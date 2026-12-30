@@ -6,6 +6,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/preview/ui/detect_servers_dialog.dart';
 import 'package:superagent_gui/features/preview/ui/preview_tab.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
@@ -330,6 +331,376 @@ void main() {
       expect(labelRect.overlaps(verifyNowRect), isFalse);
       expect(bannerTextRect.right, lessThanOrEqualTo(detectBtnRect.left - 8));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PreviewTab renders single-row toolbar under 44px at 280px and 360px with collapsible drawer and status dot',
+    (tester) async {
+      for (final dockWidth in [280.0, 360.0]) {
+        await tester.binding.setSurfaceSize(Size(dockWidth, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final (:conn, :transport) = await _makeConnectedBloc(
+          initialPreviewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+            verification: PreviewVerificationStateView(status: 'verified'),
+            servers: [
+              PreviewServerStateView(
+                name: 'web',
+                command: 'npm run dev',
+                cwd: '.',
+                port: 3000,
+                url: 'http://localhost:3000',
+                status: 'running',
+                approved: true,
+              ),
+            ],
+          ),
+        );
+        addTearDown(conn.close);
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            conn: conn,
+            child: PreviewTab(
+              key: ValueKey('preview-narrow-$dockWidth'),
+              tabId: 'preview-narrow-$dockWidth',
+              rootPath: '/repo/web',
+              projectName: 'web-app',
+              initialUrl: 'http://localhost:3000',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Single-row primary toolbar is strictly under 44px tall and drawer is closed.
+        final toolbarSize = tester.getSize(
+          find.byKey(const Key('preview.toolbar')),
+        );
+        expect(toolbarSize.height, lessThan(44.0));
+        expect(find.byKey(const Key('preview.controlsDrawer')), findsNothing);
+        expect(
+          find.byKey(const Key('preview.toolbar.controlsToggle')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview.toolbar.controlsStatusDot')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Toggling Controls expands the inline drawer with all secondary controls.
+        await tester.tap(
+          find.byKey(const Key('preview.toolbar.controlsToggle')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('preview.controlsDrawer')), findsOneWidget);
+        expect(
+          find.byKey(const Key('preview.viewport.desktop')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview.viewport.tablet')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview.viewport.mobile')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview.devServers.trigger')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview.toolbar.verifyNow')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview.toolbar.verifiedBadge')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'PreviewTab renders failed status dot on Controls toggle when verification fails',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+          verification: PreviewVerificationStateView(status: 'failed'),
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-failed-dot',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dotFinder = find.byKey(
+        const Key('preview.toolbar.controlsStatusDot'),
+      );
+      expect(dotFinder, findsOneWidget);
+      final dotBox = tester.widget<Container>(dotFinder);
+      final decoration = dotBox.decoration! as BoxDecoration;
+      expect(decoration.color, AppVisualTokens.light.dangerText);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PreviewTab renders Tablet (768px) and Mobile (390px) at true 1:1 width inside horizontally scrollable canvas',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-scroll-canvas',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+            initialUrl: 'http://localhost:3000',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open controls drawer to switch viewport presets.
+      await tester.tap(find.byKey(const Key('preview.toolbar.controlsToggle')));
+      await tester.pumpAndSettle();
+
+      // Select Tablet (768px).
+      await tester.tap(find.byKey(const Key('preview.viewport.tablet')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('preview.viewport.header')), findsOneWidget);
+      expect(find.text('Tablet · 768px (1:1)'), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const Key('preview.viewport.card'))).width,
+        768.0,
+      );
+      final scrollFinder = find.byKey(
+        const Key('preview.viewport.horizontalScroll'),
+      );
+      expect(scrollFinder, findsOneWidget);
+      expect(
+        find.ancestor(of: scrollFinder, matching: find.byType(Scrollbar)),
+        findsOneWidget,
+      );
+      final scrollView = tester.widget<SingleChildScrollView>(scrollFinder);
+      expect(scrollView.scrollDirection, Axis.horizontal);
+      expect(scrollView.controller!.position.maxScrollExtent, greaterThan(400));
+
+      // Pan horizontally and confirm scroll offset advances.
+      scrollView.controller!.jumpTo(200);
+      await tester.pump();
+      expect(scrollView.controller!.offset, 200);
+
+      // Select Mobile (390px).
+      await tester.tap(find.byKey(const Key('preview.viewport.mobile')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mobile · 390px (1:1)'), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const Key('preview.viewport.card'))).width,
+        390.0,
+      );
+      expect(scrollView.controller!.position.maxScrollExtent, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DevServersPopover clamps width to fit 280px dock with zero horizontal clipping',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+          servers: [
+            PreviewServerStateView(
+              name: 'frontend-dev-server',
+              command: 'npm run dev -- --host 127.0.0.1 --port 3000',
+              cwd: '.',
+              port: 3000,
+              url: 'http://localhost:3000',
+              status: 'running',
+              approved: true,
+            ),
+          ],
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-popover-280',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('preview.toolbar.controlsToggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+
+      final popoverRect = tester.getRect(
+        find.byKey(const Key('preview.devServers.popover')),
+      );
+      expect(popoverRect.width, lessThanOrEqualTo(256.0));
+      expect(popoverRect.left, greaterThanOrEqualTo(0.0));
+      expect(popoverRect.right, lessThanOrEqualTo(280.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'showDetectServersConfirmDialog and showConfirmStartServerDialog apply 20px padding and scroll on narrow short viewports',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(280, 320));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc();
+      addTearDown(conn.close);
+
+      late BuildContext hostCtx;
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: Builder(
+            builder: (ctx) {
+              hostCtx = ctx;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+
+      // 1. Detect servers confirmation dialog
+      const detectedServers = [
+        LaunchServerConfigView(
+          name: 'web',
+          command: 'npm run dev',
+          cwd: '.',
+          port: 3000,
+          url: 'http://localhost:3000',
+          framework: 'vite',
+        ),
+        LaunchServerConfigView(
+          name: 'api',
+          command: 'npm run api',
+          cwd: './server',
+          port: 4000,
+          url: 'http://localhost:4000',
+          framework: 'node',
+        ),
+      ];
+      final detectFuture = showDetectServersConfirmDialog(
+        hostCtx,
+        detection: const PreviewDetectResultView(
+          workspaceRoot: '/repo/web',
+          hasConfig: false,
+          detected: detectedServers,
+          suggestedConfig: LaunchConfigView(servers: detectedServers),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final detectScroll = find.descendant(
+        of: find.byType(FDialog),
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(detectScroll, findsWidgets);
+      final outerDetectScroll = tester.widget<SingleChildScrollView>(
+        detectScroll.first,
+      );
+      expect(outerDetectScroll.padding, const EdgeInsets.all(20));
+      final detectDialogRect = tester.getRect(find.byType(FDialog));
+      expect(detectDialogRect.width, lessThanOrEqualTo(280.0));
+      expect(tester.takeException(), isNull);
+
+      Navigator.of(hostCtx).pop(false);
+      await tester.pumpAndSettle();
+      expect(await detectFuture, isFalse);
+
+      // 2. Confirm start server dialog
+      final startFuture = showConfirmStartServerDialog(
+        hostCtx,
+        server: const PreviewServerStateView(
+          name: 'web',
+          command: 'npm run dev -- --host 127.0.0.1 --port 3000',
+          cwd: '/repo/web',
+          port: 3000,
+          url: 'http://localhost:3000',
+          status: 'stopped',
+          approved: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final startScroll = find.descendant(
+        of: find.byType(FDialog),
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(startScroll, findsOneWidget);
+      final startScrollWidget = tester.widget<SingleChildScrollView>(
+        startScroll,
+      );
+      expect(startScrollWidget.padding, const EdgeInsets.all(20));
+      final startDialogRect = tester.getRect(find.byType(FDialog));
+      expect(startDialogRect.width, lessThanOrEqualTo(280.0));
+      expect(tester.takeException(), isNull);
+
+      Navigator.of(hostCtx).pop(true);
+      await tester.pumpAndSettle();
+      expect(await startFuture, isTrue);
     },
   );
 }

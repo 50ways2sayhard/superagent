@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,6 +22,7 @@ class DevServersPopover extends StatelessWidget {
   final void Function(PreviewServerStateView server) onRestartServer;
   final VoidCallback onDetectServers;
   final VoidCallback? onEditLaunchJson;
+  final double? availableWidth;
 
   const DevServersPopover({
     super.key,
@@ -34,6 +37,7 @@ class DevServersPopover extends StatelessWidget {
     required this.onRestartServer,
     required this.onDetectServers,
     this.onEditLaunchJson,
+    this.availableWidth,
   });
 
   Color _dotColor(AppVisualTokens tokens, PreviewServerStateView server) {
@@ -52,277 +56,299 @@ class DevServersPopover extends StatelessWidget {
       popoverAnchor: Alignment.topRight,
       childAnchor: Alignment.bottomRight,
       spacing: const FPortalSpacing(6),
-      popoverBuilder: (popoverCtx, controller) => Container(
-        key: const Key('preview.devServers.popover'),
-        width: 310,
-        decoration: BoxDecoration(
-          color: tokens.elevated,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-          border: Border.all(color: tokens.borderSubtle),
-          boxShadow: tokens.popoverShadow,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
-              child: Row(
-                children: [
-                  Text(
-                    'MANAGED SERVICES',
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.6,
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (hasConfig && onEditLaunchJson != null)
-                    FocusableInteractiveControl(
-                      key: const Key('preview.devServers.editLaunchJson'),
-                      button: true,
-                      semanticLabel: '编辑 launch.json',
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
-                      onTap: () {
-                        controller.hide();
-                        onEditLaunchJson!();
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 3,
-                        ),
-                        child: Text(
-                          'Edit launch.json',
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: tokens.link,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Container(height: 1, color: tokens.hairline),
-            if (servers.isEmpty)
+      popoverBuilder: (popoverCtx, controller) {
+        final viewportWidth = MediaQuery.sizeOf(popoverCtx).width;
+        final effectiveMaxWidth = availableWidth != null
+            ? math.min(viewportWidth, availableWidth!)
+            : viewportWidth;
+        final popoverWidth = math.max(
+          0.0,
+          math.min(310.0, effectiveMaxWidth - 24.0),
+        );
+        return Container(
+          key: const Key('preview.devServers.popover'),
+          width: popoverWidth,
+          decoration: BoxDecoration(
+            color: tokens.elevated,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+            border: Border.all(color: tokens.borderSubtle),
+            boxShadow: tokens.popoverShadow,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  '尚未配置开发服务，可点击下方按钮自动检测项目框架。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textSecondary,
-                  ),
-                ),
-              )
-            else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final s in servers)
-                        Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'MANAGED SERVICES',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (hasConfig && onEditLaunchJson != null)
+                      FocusableInteractiveControl(
+                        key: const Key('preview.devServers.editLaunchJson'),
+                        button: true,
+                        semanticLabel: '编辑 launch.json',
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                        onTap: () {
+                          controller.hide();
+                          onEditLaunchJson!();
+                        },
+                        child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
-                            vertical: 2,
+                            vertical: 3,
                           ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: FocusableInteractiveControl(
-                                  key: Key('preview.devServers.item.${s.name}'),
-                                  button: true,
-                                  semanticLabel: '切换到 ${s.name} (${s.url})',
-                                  borderRadius: BorderRadius.circular(
-                                    AppVisualTokens.radiusSm,
-                                  ),
-                                  onTap: () {
-                                    controller.hide();
-                                    onSelectServer(s);
-                                  },
-                                  builder: (ctx, hovered, _) => Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 6,
+                          child: Text(
+                            'Edit launch.json',
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              color: tokens.link,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Container(height: 1, color: tokens.hairline),
+              if (servers.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    '尚未配置开发服务，可点击下方按钮自动检测项目框架。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 240),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final s in servers)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: FocusableInteractiveControl(
+                                    key: Key(
+                                      'preview.devServers.item.${s.name}',
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: hovered
-                                          ? tokens.hover
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(
-                                        AppVisualTokens.radiusSm,
+                                    button: true,
+                                    semanticLabel: '切换到 ${s.name} (${s.url})',
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusSm,
+                                    ),
+                                    onTap: () {
+                                      controller.hide();
+                                      onSelectServer(s);
+                                    },
+                                    builder: (ctx, hovered, _) => Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 6,
                                       ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          width: 7,
-                                          height: 7,
-                                          decoration: BoxDecoration(
-                                            color: _dotColor(tokens, s),
-                                            shape: BoxShape.circle,
-                                          ),
+                                      decoration: BoxDecoration(
+                                        color: hovered
+                                            ? tokens.hover
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(
+                                          AppVisualTokens.radiusSm,
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Flexible(
-                                                    child: Text(
-                                                      s.name,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 7,
+                                            height: 7,
+                                            decoration: BoxDecoration(
+                                              color: _dotColor(tokens, s),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
+                                                        s.name,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: theme
+                                                            .typography
+                                                            .body
+                                                            .xs
+                                                            .copyWith(
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                              color: tokens
+                                                                  .textPrimary,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 5),
+                                                    Text(
+                                                      ':${s.port}',
                                                       style: theme
                                                           .typography
                                                           .body
                                                           .xs
                                                           .copyWith(
-                                                            fontWeight:
-                                                                FontWeight.w600,
+                                                            fontSize: 11,
                                                             color: tokens
-                                                                .textPrimary,
+                                                                .textTertiary,
                                                           ),
                                                     ),
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    ':${s.port}',
-                                                    style: theme
-                                                        .typography
-                                                        .body
-                                                        .xs
-                                                        .copyWith(
-                                                          fontSize: 11,
-                                                          color: tokens
-                                                              .textTertiary,
-                                                        ),
-                                                  ),
-                                                ],
-                                              ),
-                                              Text(
-                                                s.lastError?.isNotEmpty == true
-                                                    ? s.lastError!
-                                                    : s.command,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: theme.typography.body.xs
-                                                    .copyWith(
-                                                      fontSize: 11,
-                                                      color:
-                                                          s
-                                                                  .lastError
-                                                                  ?.isNotEmpty ==
-                                                              true
-                                                          ? tokens.dangerText
-                                                          : tokens
-                                                                .textSecondary,
-                                                    ),
-                                              ),
-                                            ],
+                                                  ],
+                                                ),
+                                                Text(
+                                                  s.lastError?.isNotEmpty ==
+                                                          true
+                                                      ? s.lastError!
+                                                      : s.command,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .typography
+                                                      .body
+                                                      .xs
+                                                      .copyWith(
+                                                        fontSize: 11,
+                                                        color:
+                                                            s
+                                                                    .lastError
+                                                                    ?.isNotEmpty ==
+                                                                true
+                                                            ? tokens.dangerText
+                                                            : tokens
+                                                                  .textSecondary,
+                                                      ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              if (isAdmin) ...[
-                                if (s.isRunning || s.isStarting) ...[
-                                  AppIconButton.compact(
-                                    key: Key(
-                                      'preview.devServers.restart.${s.name}',
+                                if (isAdmin) ...[
+                                  if (s.isRunning || s.isStarting) ...[
+                                    AppIconButton.compact(
+                                      key: Key(
+                                        'preview.devServers.restart.${s.name}',
+                                      ),
+                                      semanticLabel: '重启 ${s.name}',
+                                      tooltip: '重启',
+                                      onPress: busy
+                                          ? null
+                                          : () {
+                                              controller.hide();
+                                              onRestartServer(s);
+                                            },
+                                      child: Icon(
+                                        FLucideIcons.rotateCw,
+                                        size: 13,
+                                        color: tokens.textSecondary,
+                                      ),
                                     ),
-                                    semanticLabel: '重启 ${s.name}',
-                                    tooltip: '重启',
-                                    onPress: busy
-                                        ? null
-                                        : () {
-                                            controller.hide();
-                                            onRestartServer(s);
-                                          },
-                                    child: Icon(
-                                      FLucideIcons.rotateCw,
-                                      size: 13,
-                                      color: tokens.textSecondary,
+                                    AppIconButton.compact(
+                                      key: Key(
+                                        'preview.devServers.stop.${s.name}',
+                                      ),
+                                      semanticLabel: '停止 ${s.name}',
+                                      tooltip: '停止',
+                                      onPress: busy
+                                          ? null
+                                          : () {
+                                              controller.hide();
+                                              onStopServer(s);
+                                            },
+                                      child: Icon(
+                                        FLucideIcons.square,
+                                        size: 12,
+                                        color: tokens.dangerText,
+                                      ),
                                     ),
-                                  ),
-                                  AppIconButton.compact(
-                                    key: Key(
-                                      'preview.devServers.stop.${s.name}',
+                                  ] else
+                                    AppIconButton.compact(
+                                      key: Key(
+                                        'preview.devServers.start.${s.name}',
+                                      ),
+                                      semanticLabel: '启动 ${s.name}',
+                                      tooltip: '启动',
+                                      onPress: busy
+                                          ? null
+                                          : () {
+                                              controller.hide();
+                                              onStartServer(s);
+                                            },
+                                      child: Icon(
+                                        FLucideIcons.play,
+                                        size: 13,
+                                        color: tokens.statusSuccess,
+                                      ),
                                     ),
-                                    semanticLabel: '停止 ${s.name}',
-                                    tooltip: '停止',
-                                    onPress: busy
-                                        ? null
-                                        : () {
-                                            controller.hide();
-                                            onStopServer(s);
-                                          },
-                                    child: Icon(
-                                      FLucideIcons.square,
-                                      size: 12,
-                                      color: tokens.dangerText,
-                                    ),
-                                  ),
-                                ] else
-                                  AppIconButton.compact(
-                                    key: Key(
-                                      'preview.devServers.start.${s.name}',
-                                    ),
-                                    semanticLabel: '启动 ${s.name}',
-                                    tooltip: '启动',
-                                    onPress: busy
-                                        ? null
-                                        : () {
-                                            controller.hide();
-                                            onStartServer(s);
-                                          },
-                                    child: Icon(
-                                      FLucideIcons.play,
-                                      size: 13,
-                                      color: tokens.statusSuccess,
-                                    ),
-                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
+              Container(height: 1, color: tokens.hairline),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: FButton(
+                  key: const Key('preview.devServers.detect'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  onPress: (!isAdmin || busy)
+                      ? null
+                      : () {
+                          controller.hide();
+                          onDetectServers();
+                        },
+                  prefix: const Icon(FLucideIcons.sparkles, size: 13),
+                  child: const Text('检测开发服务'),
+                ),
               ),
-            Container(height: 1, color: tokens.hairline),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: FButton(
-                key: const Key('preview.devServers.detect'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                onPress: (!isAdmin || busy)
-                    ? null
-                    : () {
-                        controller.hide();
-                        onDetectServers();
-                      },
-                prefix: const Icon(FLucideIcons.sparkles, size: 13),
-                child: const Text('检测开发服务'),
-              ),
-            ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        );
+      },
       builder: (context, controller, _) => FocusableInteractiveControl(
         key: const Key('preview.devServers.trigger'),
         button: true,
