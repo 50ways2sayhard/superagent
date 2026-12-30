@@ -725,6 +725,177 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
        WHERE id = NEW.id;
     END;
   `)
+  // Normal hub writes only INSERT into `activity` / `assignment` and update non-key columns
+  // (`activity.meta`, `assignment.status`/`session_ref`/`accepted`/`ended_reason`/`failure`),
+  // which summary queries read live via primary-key joins. The AFTER DELETE and AFTER UPDATE OF
+  // key/ordering column triggers below add zero overhead to normal writes while guaranteeing
+  // `ticket_summary` cannot drift if rows are ever deleted or reparented/reordered.
+  const ticketSummaryTriggersSql = `
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_activity_after_insert
+    AFTER INSERT ON activity
+    BEGIN
+      INSERT INTO ticket_summary (ticket_id, activity_count, latest_activity_id)
+      VALUES (NEW.ticket_id, 1, NEW.id)
+      ON CONFLICT(ticket_id) DO UPDATE SET
+        activity_count = ticket_summary.activity_count + 1,
+        latest_activity_id = CASE
+          WHEN ticket_summary.latest_activity_id IS NULL OR NEW.id >= ticket_summary.latest_activity_id
+          THEN NEW.id
+          ELSE ticket_summary.latest_activity_id
+        END;
+    END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_activity_after_delete
+    AFTER DELETE ON activity
+    BEGIN
+      UPDATE ticket_summary
+         SET activity_count = (SELECT COUNT(*) FROM activity WHERE ticket_id = OLD.ticket_id),
+             latest_activity_id = (SELECT MAX(id) FROM activity WHERE ticket_id = OLD.ticket_id)
+       WHERE ticket_id = OLD.ticket_id;
+      DELETE FROM ticket_summary
+       WHERE ticket_id = OLD.ticket_id
+         AND activity_count = 0
+         AND latest_activity_id IS NULL
+         AND latest_assignment_id IS NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_activity_after_update
+    AFTER UPDATE OF ticket_id, id ON activity
+    BEGIN
+      UPDATE ticket_summary
+         SET activity_count = (SELECT COUNT(*) FROM activity WHERE ticket_id = OLD.ticket_id),
+             latest_activity_id = (SELECT MAX(id) FROM activity WHERE ticket_id = OLD.ticket_id)
+       WHERE ticket_id = OLD.ticket_id;
+      DELETE FROM ticket_summary
+       WHERE ticket_id = OLD.ticket_id
+         AND activity_count = 0
+         AND latest_activity_id IS NULL
+         AND latest_assignment_id IS NULL;
+      INSERT INTO ticket_summary (ticket_id, activity_count, latest_activity_id)
+      SELECT NEW.ticket_id, COUNT(*), MAX(id)
+        FROM activity
+       WHERE ticket_id = NEW.ticket_id
+      ON CONFLICT(ticket_id) DO UPDATE SET
+        activity_count = excluded.activity_count,
+        latest_activity_id = excluded.latest_activity_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_assignment_after_insert
+    AFTER INSERT ON assignment
+    BEGIN
+      INSERT INTO ticket_summary (
+        ticket_id,
+        latest_assignment_id,
+        latest_assignment_created_at,
+        latest_assignment_rowid
+      )
+      VALUES (NEW.ticket_id, NEW.id, NEW.created_at, NEW.rowid)
+      ON CONFLICT(ticket_id) DO UPDATE SET
+        latest_assignment_id = excluded.latest_assignment_id,
+        latest_assignment_created_at = excluded.latest_assignment_created_at,
+        latest_assignment_rowid = excluded.latest_assignment_rowid
+      WHERE ticket_summary.latest_assignment_id IS NULL
+         OR excluded.latest_assignment_created_at > ticket_summary.latest_assignment_created_at
+         OR (
+           excluded.latest_assignment_created_at = ticket_summary.latest_assignment_created_at
+           AND excluded.latest_assignment_rowid > ticket_summary.latest_assignment_rowid
+         );
+    END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_assignment_after_delete
+    AFTER DELETE ON assignment
+    BEGIN
+      UPDATE ticket_summary
+         SET (latest_assignment_id, latest_assignment_created_at, latest_assignment_rowid) = (
+               SELECT id, created_at, rowid
+                 FROM assignment
+                WHERE ticket_id = OLD.ticket_id
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT 1
+             )
+       WHERE ticket_id = OLD.ticket_id;
+      DELETE FROM ticket_summary
+       WHERE ticket_id = OLD.ticket_id
+         AND activity_count = 0
+         AND latest_activity_id IS NULL
+         AND latest_assignment_id IS NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_assignment_after_update
+    AFTER UPDATE OF ticket_id, id, created_at ON assignment
+    BEGIN
+      UPDATE ticket_summary
+         SET (latest_assignment_id, latest_assignment_created_at, latest_assignment_rowid) = (
+               SELECT id, created_at, rowid
+                 FROM assignment
+                WHERE ticket_id = OLD.ticket_id
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT 1
+             )
+       WHERE ticket_id = OLD.ticket_id;
+      DELETE FROM ticket_summary
+       WHERE ticket_id = OLD.ticket_id
+         AND activity_count = 0
+         AND latest_activity_id IS NULL
+         AND latest_assignment_id IS NULL;
+      INSERT INTO ticket_summary (
+        ticket_id,
+        latest_assignment_id,
+        latest_assignment_created_at,
+        latest_assignment_rowid
+      )
+      SELECT NEW.ticket_id, id, created_at, rowid
+        FROM assignment
+       WHERE ticket_id = NEW.ticket_id
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT 1
+      ON CONFLICT(ticket_id) DO UPDATE SET
+        latest_assignment_id = excluded.latest_assignment_id,
+        latest_assignment_created_at = excluded.latest_assignment_created_at,
+        latest_assignment_rowid = excluded.latest_assignment_rowid;
+    END;
+  `
+  const hadTicketSummary = Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ticket_summary'")
+      .get(),
+  )
+  if (!hadTicketSummary) {
+    tx(db, () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ticket_summary (
+          ticket_id TEXT PRIMARY KEY,
+          activity_count INTEGER NOT NULL DEFAULT 0,
+          latest_activity_id INTEGER,
+          latest_assignment_id TEXT,
+          latest_assignment_created_at INTEGER,
+          latest_assignment_rowid INTEGER
+        );
+        INSERT INTO ticket_summary (ticket_id, activity_count, latest_activity_id)
+        SELECT ticket_id, COUNT(*), MAX(id)
+          FROM activity
+         GROUP BY ticket_id
+        ON CONFLICT(ticket_id) DO UPDATE SET
+          activity_count = excluded.activity_count,
+          latest_activity_id = excluded.latest_activity_id;
+        INSERT INTO ticket_summary (
+          ticket_id,
+          latest_assignment_id,
+          latest_assignment_created_at,
+          latest_assignment_rowid
+        )
+        SELECT ticket_id, id, created_at, rid
+          FROM (
+            SELECT ticket_id, id, created_at, rowid AS rid,
+                   ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, rowid DESC) AS rn
+              FROM assignment
+          )
+         WHERE rn = 1
+        ON CONFLICT(ticket_id) DO UPDATE SET
+          latest_assignment_id = excluded.latest_assignment_id,
+          latest_assignment_created_at = excluded.latest_assignment_created_at,
+          latest_assignment_rowid = excluded.latest_assignment_rowid;
+        ${ticketSummaryTriggersSql}
+      `)
+    })
+  } else {
+    db.exec(ticketSummaryTriggersSql)
+  }
   tightenDbFilePermissions(path)
   return db
 }

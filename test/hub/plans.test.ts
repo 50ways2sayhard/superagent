@@ -3858,10 +3858,13 @@ test('computePlanStatusCode preserves exact status parity across ticket types an
       addAssignmentAndReport({ ticketId: hid, assignmentId: `A-hist-${i}` })
     }
     const origPrepare = db.prepare.bind(db)
-    const assignmentWindowSql: string[] = []
+    const latestAssignmentSql: string[] = []
     db.prepare = ((sql: string) => {
-      if (sql.includes('ROW_NUMBER()') && sql.includes('FROM assignment')) {
-        assignmentWindowSql.push(sql)
+      if (
+        (sql.includes('FROM ticket_summary') && sql.includes('JOIN assignment')) ||
+        (sql.includes('ROW_NUMBER()') && sql.includes('FROM assignment'))
+      ) {
+        latestAssignmentSql.push(sql)
       }
       return origPrepare(sql)
     }) as typeof db.prepare
@@ -3870,8 +3873,8 @@ test('computePlanStatusCode preserves exact status parity across ticket types an
     } finally {
       db.prepare = origPrepare
     }
-    assert.equal(assignmentWindowSql.length, 1)
-    assert.match(assignmentWindowSql[0]!, /WHERE ticket_id IN \(/)
+    assert.equal(latestAssignmentSql.length, 1)
+    assert.match(latestAssignmentSql[0]!, /WHERE (?:s\.)?ticket_id IN \(/)
   } finally {
     db.close()
   }

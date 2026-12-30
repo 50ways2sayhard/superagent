@@ -13,6 +13,7 @@ import { tempDir } from '../support/tmp.ts'
 
 const CLI_MAIN = resolve(import.meta.dirname, '../../clients/cli/main.ts')
 const LARK_PLUGIN_DIR = resolve(import.meta.dirname, '../../plugins/lark-cli')
+const WEBHOOK_PLUGIN_DIR = resolve(import.meta.dirname, '../../plugins/webhook')
 
 function runCli(
   args: string[],
@@ -561,5 +562,32 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     ])
     assert.equal(out.code, 0, out.stderr)
     assert.equal(JSON.parse(out.stdout).cleared, true)
+  },
+)
+
+test(
+  'superagent plugin test fails with setup_required for unconfigured webhook plugin',
+  { timeout: 15_000 },
+  async () => {
+    const textRes = await runCli(['plugin', 'test', WEBHOOK_PLUGIN_DIR])
+    assert.equal(textRes.code, 1)
+    assert.match(textRes.stdout, /^FAIL webhook /m)
+    assert.match(textRes.stdout, /secret/i)
+
+    const jsonRes = await runCli(['plugin', 'test', WEBHOOK_PLUGIN_DIR, '--json'])
+    assert.equal(jsonRes.code, 1)
+    const parsed = JSON.parse(jsonRes.stdout) as {
+      ok: boolean
+      health: {
+        ok: boolean
+        state?: string
+        summary: string
+        remediation?: { missing?: string[]; summary?: string }
+      }
+    }
+    assert.equal(parsed.ok, false)
+    assert.equal(parsed.health.ok, false)
+    assert.equal(parsed.health.state, 'setup_required')
+    assert.deepEqual(parsed.health.remediation?.missing, ['secret'])
   },
 )

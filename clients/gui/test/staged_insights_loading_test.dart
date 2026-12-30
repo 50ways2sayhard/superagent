@@ -383,18 +383,18 @@ void main() {
         expect(find.text('Use physical iPhone 16'), findsOneWidget);
         expect(find.text('No force push'), findsOneWidget);
         expect(
-          find.byKey(const Key('shell.memories.toggleContent.101')),
+          find.byKey(const Key('shell.memories.contentToggle.101')),
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('shell.memories.toggleContent.102')),
+          find.byKey(const Key('shell.memories.contentToggle.102')),
           findsNothing,
         );
         expect(transport.calls, isNot(contains('memories/detail:101')));
 
         // 1. Expand #101 -> fetches memories/detail:101 once and displays full body
         await tester.tap(
-          find.byKey(const Key('shell.memories.toggleContent.101')),
+          find.byKey(const Key('shell.memories.contentToggle.101')),
         );
         await tester.pumpAndSettle();
         expect(
@@ -408,11 +408,11 @@ void main() {
 
         // Collapse and re-expand -> cached, no second RPC
         await tester.tap(
-          find.byKey(const Key('shell.memories.toggleContent.101')),
+          find.byKey(const Key('shell.memories.contentToggle.101')),
         );
         await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.memories.toggleContent.101')),
+          find.byKey(const Key('shell.memories.contentToggle.101')),
         );
         await tester.pumpAndSettle();
         expect(

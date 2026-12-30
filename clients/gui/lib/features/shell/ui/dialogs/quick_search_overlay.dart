@@ -16,6 +16,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/shortcut_keycap.dart';
 import '../../../plans/state/plans_bloc.dart';
+import '../../../tickets/state/artifact_search_query.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../state/quick_search_results.dart';
@@ -58,7 +59,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   final Map<String, GlobalKey> _itemKeys = <String, GlobalKey>{};
   final Object _archiveViewOwner = Object();
   TicketBoardCubit? _boardCubit;
+  TicketDetailBloc? _detailBloc;
   bool _archiveOwnerActive = false;
+  bool _hasDispatchedRemoteSearch = false;
 
   String _query = '';
   final ValueNotifier<int> _selectedIndexNotifier = ValueNotifier<int>(0);
@@ -70,6 +73,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   List<TicketSummary>? _cachedTickets;
   List<PlanSummary>? _cachedPlans;
   List<DeliverableView>? _cachedDeliverables;
+  List<DeliverableView>? _cachedRemoteDeliverables;
   List<QuickSearchCommand>? _cachedCommands;
   List<QuickSearchItem>? _cachedItems;
 
@@ -94,6 +98,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       }
       _boardCubit = nextBoard;
     }
+    _detailBloc = context.read<TicketDetailBloc?>();
   }
 
   void _setArchiveSearchActive(bool active) {
@@ -102,8 +107,44 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     _boardCubit?.setArchiveViewActive(active, owner: _archiveViewOwner);
   }
 
+  void _syncRemoteDeliverableSearch(
+    String rawQuery, {
+    bool immediate = false,
+    bool force = false,
+  }) {
+    final trimmed = rawQuery.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('>')) {
+      if (_hasDispatchedRemoteSearch) {
+        _hasDispatchedRemoteSearch = false;
+        _detailBloc?.add(const DeliverableSearchCleared());
+      }
+      return;
+    }
+    final parsed = parseArtifactSearchQuery(trimmed);
+    final remoteQuery = extractDeliverableRemoteSearchQuery(parsed);
+    if (remoteQuery == null) {
+      if (_hasDispatchedRemoteSearch) {
+        _hasDispatchedRemoteSearch = false;
+        _detailBloc?.add(const DeliverableSearchCleared());
+      }
+      return;
+    }
+    _hasDispatchedRemoteSearch = true;
+    _detailBloc?.add(
+      DeliverableSearchChanged(
+        query: remoteQuery,
+        immediate: immediate,
+        force: force,
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    if (_hasDispatchedRemoteSearch) {
+      _hasDispatchedRemoteSearch = false;
+      _detailBloc?.add(const DeliverableSearchCleared());
+    }
     _setArchiveSearchActive(false);
     _selectedIndexNotifier.dispose();
     _controller.dispose();
@@ -220,6 +261,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     required List<TicketSummary> tickets,
     required List<PlanSummary> plans,
     required List<DeliverableView> deliverables,
+    required List<DeliverableView> remoteDeliverables,
     required List<QuickSearchCommand> commands,
   }) {
     final cached = _cachedItems;
@@ -229,6 +271,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
         identical(_cachedTickets, tickets) &&
         identical(_cachedPlans, plans) &&
         identical(_cachedDeliverables, deliverables) &&
+        (identical(_cachedRemoteDeliverables, remoteDeliverables) ||
+            listEquals(_cachedRemoteDeliverables, remoteDeliverables)) &&
         (identical(_cachedCommands, commands) ||
             listEquals(_cachedCommands, commands))) {
       return cached;
@@ -238,6 +282,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       tickets: tickets,
       plans: plans,
       deliverables: deliverables,
+      remoteDeliverables: remoteDeliverables,
       commands: commands,
       activeWorkTargetLabel: activeWorkLabel,
     );
@@ -246,6 +291,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     _cachedTickets = tickets;
     _cachedPlans = plans;
     _cachedDeliverables = deliverables;
+    _cachedRemoteDeliverables = remoteDeliverables;
     _cachedCommands = commands;
     _cachedItems = computed;
     return computed;
@@ -320,15 +366,41 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     final plans = context.select<PlansBloc?, List<PlanSummary>>(
       (bloc) => bloc?.state.plans ?? const [],
     );
-    final (deliverables, loadingDeliverables, deliverablesTruncated) = context
-        .select<TicketDetailBloc?, (List<DeliverableView>, bool, bool)>((bloc) {
-          final s = bloc?.state;
-          return (
-            s?.globalDeliverables ?? const [],
-            s?.loadingGlobalDeliverables == true,
-            s?.globalDeliverablesHasMore == true,
+    final isCommandMode = _query.trimLeft().startsWith('>');
+    final trimmedQuery = _query.trim();
+    final remoteQuery = (isCommandMode || trimmedQuery.isEmpty)
+        ? null
+        : extractDeliverableRemoteSearchQuery(
+            parseArtifactSearchQuery(trimmedQuery),
           );
-        });
+    final (
+      deliverables,
+      loadingDeliverables,
+      deliverablesTruncated,
+      searchingDeliverables,
+      deliverableSearchError,
+      remoteDeliverables,
+    ) = context.select<
+      TicketDetailBloc?,
+      (List<DeliverableView>, bool, bool, bool, String?, List<DeliverableView>)
+    >((bloc) {
+      final s = bloc?.state;
+      final remoteMatchesActiveQuery =
+          remoteQuery != null &&
+          s?.deliverableSearchQuery == remoteQuery &&
+          s?.deliverableSearchProject == null;
+      return (
+        s?.globalDeliverables ?? const <DeliverableView>[],
+        s?.loadingGlobalDeliverables == true,
+        s?.globalDeliverablesHasMore == true,
+        remoteQuery != null &&
+            (!remoteMatchesActiveQuery || s?.searchingDeliverables == true),
+        remoteMatchesActiveQuery ? s?.deliverableSearchError : null,
+        remoteMatchesActiveQuery
+            ? (s?.deliverableSearchResults ?? const <DeliverableView>[])
+            : const <DeliverableView>[],
+      );
+    });
 
     final activeWorkLabel = _activeWorkLabel(boardViewMode);
     final items = _resolveItems(
@@ -337,9 +409,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       tickets: tickets,
       plans: plans,
       deliverables: deliverables,
+      remoteDeliverables: remoteDeliverables,
       commands: widget.commands,
     );
-    final isCommandMode = _query.trimLeft().startsWith('>');
     _currentItems = items;
     final activeIds = {for (final item in items) item.id};
     _itemKeys.removeWhere((id, _) => !activeIds.contains(id));
@@ -451,6 +523,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           trimmed.isNotEmpty &&
                                               !trimmed.startsWith('>'),
                                         );
+                                        _syncRemoteDeliverableSearch(nextQuery);
                                         _scrollSelectedIntoView();
                                       },
                                     ),
@@ -470,6 +543,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   onPress: () {
                                     _controller.clear();
                                     _setArchiveSearchActive(false);
+                                    _syncRemoteDeliverableSearch('');
                                     _selectedIndexNotifier.value = 0;
                                     setState(() {
                                       _query = '';
@@ -512,6 +586,70 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                if (deliverableSearchError != null &&
+                                    !isCommandMode)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      10,
+                                      6,
+                                      10,
+                                      4,
+                                    ),
+                                    child: Container(
+                                      key: const Key(
+                                        'shell.quickSearch.deliverableSearchError',
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 7,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.statusWarningSurface,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: tokens.statusWarningBorder,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            FLucideIcons.triangleAlert,
+                                            size: 13,
+                                            color: tokens.statusWarning,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              '产物正文搜索失败（已显示本地结果）：$deliverableSearchError',
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.typography.body.xs
+                                                  .copyWith(
+                                                    fontSize: 11,
+                                                    color: tokens.statusWarning,
+                                                  ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          FButton(
+                                            key: const Key(
+                                              'shell.quickSearch.deliverableSearchRetry',
+                                            ),
+                                            variant: FButtonVariant.outline,
+                                            size: FButtonSizeVariant.xs,
+                                            mainAxisSize: MainAxisSize.min,
+                                            onPress: () =>
+                                                _syncRemoteDeliverableSearch(
+                                                  _query,
+                                                  immediate: true,
+                                                  force: true,
+                                                ),
+                                            child: const Text('重试'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                                 if (!hasEntityMatches &&
                                     _query.trim().isNotEmpty)
                                   Padding(
@@ -526,9 +664,17 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           ? '未找到匹配的命令'
                                           : (loadingDeliverables
                                                 ? '未找到匹配的工单或计划，正在加载产物…'
-                                                : (deliverablesTruncated
-                                                      ? '未找到匹配的工单、计划或产物（产物仅含最近 $loadedDeliverablesCount 条）'
-                                                      : '未找到匹配的工单、计划或产物')),
+                                                : (searchingDeliverables
+                                                      ? '正在搜索产物正文…'
+                                                      : (deliverableSearchError !=
+                                                                null
+                                                            ? '未找到匹配的本地工单、计划或产物'
+                                                            : (remoteQuery !=
+                                                                      null
+                                                                  ? '未找到匹配的工单、计划或产物（已包含产物正文搜索）'
+                                                                  : (deliverablesTruncated
+                                                                        ? '未找到匹配的工单、计划或产物（产物仅含最近 $loadedDeliverablesCount 条）'
+                                                                        : '未找到匹配的工单、计划或产物'))))),
                                       style: theme.typography.body.xs.copyWith(
                                         color: tokens.textSecondary,
                                       ),
@@ -558,7 +704,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           if (items[i].kind ==
                                                   QuickSearchResultKind
                                                       .deliverable &&
-                                              loadingDeliverables) ...[
+                                              (loadingDeliverables ||
+                                                  searchingDeliverables)) ...[
                                             const SizedBox(width: 6),
                                             const SizedBox(
                                               width: 10,
@@ -623,11 +770,14 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   ),
                                 ),
                               ),
-                              if (loadingDeliverables) ...[
+                              if (loadingDeliverables ||
+                                  searchingDeliverables) ...[
                                 const SizedBox(width: 8),
                                 (!hasEntityMatches && _query.trim().isNotEmpty)
                                     ? Text(
-                                        '正在加载产物…',
+                                        searchingDeliverables
+                                            ? '正在搜索产物正文…'
+                                            : '正在加载产物…',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: theme.typography.body.xs
@@ -637,13 +787,33 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                             ),
                                       )
                                     : SearchResultStatus(
-                                        message: '正在加载产物…',
+                                        message: searchingDeliverables
+                                            ? '正在搜索产物正文…'
+                                            : '正在加载产物…',
                                         style: theme.typography.body.xs
                                             .copyWith(
                                               fontSize: 11,
                                               color: tokens.textSecondary,
                                             ),
                                       ),
+                              ] else if (!isCommandMode &&
+                                  remoteQuery != null &&
+                                  deliverableSearchError == null) ...[
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    '已包含产物正文搜索',
+                                    key: const Key(
+                                      'shell.quickSearch.bodySearchCoverage',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 11,
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ),
                               ] else if (!isCommandMode &&
                                   deliverablesTruncated) ...[
                                 const SizedBox(width: 8),
@@ -769,6 +939,30 @@ class _QuickSearchResultRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (item.matchedByBody) ...[
+                const SizedBox(width: 8),
+                Container(
+                  key: Key('${item.id}.bodyMatch'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.statusInfoSurface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: tokens.statusInfoBorder),
+                  ),
+                  child: Text(
+                    '正文匹配',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 10.5,
+                      height: 1.2,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.statusInfo,
+                    ),
+                  ),
+                ),
+              ],
               if (item.badge != null && item.badge!.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 if (item.kind == QuickSearchResultKind.command)

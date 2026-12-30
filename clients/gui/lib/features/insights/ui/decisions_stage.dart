@@ -16,6 +16,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/async_state_widgets.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
@@ -117,7 +118,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
         child: FDialog(
           style: style,
           animation: animation,
-          constraints: const BoxConstraints(minWidth: 340, maxWidth: 500),
+          constraints: responsiveDialogConstraints(
+            dialogContext,
+            minWidth: 340,
+            maxWidth: 500,
+            maxHeight: 640,
+          ),
           builder: (_, _) => _PromoteMemoryDialogShell(
             memory: m,
             projects: widget.gov.projects,
@@ -619,35 +625,36 @@ class _DecisionsStageState extends State<DecisionsStage> {
                             );
                           },
                         ),
-                        Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            key: Key('shell.memories.toggleContent.${m.id}'),
-                            onTap: () {
-                              final wasExpanded = _expandedContentIds.contains(
-                                m.id,
-                              );
-                              setState(() {
-                                if (wasExpanded) {
-                                  _expandedContentIds.remove(m.id);
-                                } else {
-                                  _expandedContentIds.add(m.id);
-                                }
-                              });
-                              if (!wasExpanded &&
-                                  !insights.isMemoryDetailLoaded(m)) {
-                                context.read<InsightsBloc>().add(
-                                  InsightsMemoryDetailRequested(m.id),
-                                );
+                        FocusableInteractiveControl(
+                          key: Key('shell.memories.contentToggle.${m.id}'),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
+                          expanded: _expandedContentIds.contains(m.id),
+                          onTap: () {
+                            final wasExpanded = _expandedContentIds.contains(
+                              m.id,
+                            );
+                            setState(() {
+                              if (wasExpanded) {
+                                _expandedContentIds.remove(m.id);
+                              } else {
+                                _expandedContentIds.add(m.id);
                               }
-                            },
-                            child: Text(
-                              _expandedContentIds.contains(m.id)
-                                  ? '收起细节'
-                                  : '查看详细内容…',
-                              style: theme.typography.body.xs.copyWith(
-                                color: theme.colors.primary,
-                              ),
+                            });
+                            if (!wasExpanded &&
+                                !insights.isMemoryDetailLoaded(m)) {
+                              context.read<InsightsBloc>().add(
+                                InsightsMemoryDetailRequested(m.id),
+                              );
+                            }
+                          },
+                          child: Text(
+                            _expandedContentIds.contains(m.id)
+                                ? '收起细节'
+                                : '查看详细内容…',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.primary,
                             ),
                           ),
                         ),
@@ -1044,131 +1051,137 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
 
     return KeyedSubtree(
       key: Key('shell.memories.promoteDialog.${widget.memory.id}'),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '提炼为长期确认记忆',
-            style: theme.typography.body.md.copyWith(
-              fontWeight: FontWeight.w600,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '提炼为长期确认记忆',
+              style: theme.typography.body.md.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final opt in const [
-                (kind: 'global', label: '全局'),
-                (kind: 'project', label: '项目'),
-                (kind: 'role', label: '角色'),
-                (kind: 'worker', label: executorLabel),
-              ])
-                FButton(
-                  variant: _targetKind == opt.kind
-                      ? FButtonVariant.secondary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() {
-                    _targetKind = opt.kind;
-                    if (opt.kind == 'global') _scopeIdCtrl.clear();
-                  }),
-                  child: Text(opt.label),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final opt in const [
+                  (kind: 'global', label: '全局'),
+                  (kind: 'project', label: '项目'),
+                  (kind: 'role', label: '角色'),
+                  (kind: 'worker', label: executorLabel),
+                ])
+                  FButton(
+                    variant: _targetKind == opt.kind
+                        ? FButtonVariant.secondary
+                        : FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => setState(() {
+                      _targetKind = opt.kind;
+                      if (opt.kind == 'global') _scopeIdCtrl.clear();
+                    }),
+                    child: Text(opt.label),
+                  ),
+              ],
+            ),
+            if (_targetKind != 'global') ...[
+              const SizedBox(height: 8),
+              FTextField(
+                control: FTextFieldControl.managed(controller: _scopeIdCtrl),
+                label: const Text(memoryScopeTargetLabel),
+                hint: memoryPromoteScopeIdHint,
+              ),
+              if (quickIds.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final id in quickIds)
+                      FButton(
+                        variant: _scopeIdCtrl.text.trim() == id
+                            ? FButtonVariant.secondary
+                            : FButtonVariant.ghost,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => setState(() => _scopeIdCtrl.text = id),
+                        child: Text(id),
+                      ),
+                  ],
                 ),
+              ],
             ],
-          ),
-          if (_targetKind != 'global') ...[
             const SizedBox(height: 8),
             FTextField(
-              control: FTextFieldControl.managed(controller: _scopeIdCtrl),
-              label: const Text(memoryScopeTargetLabel),
-              hint: memoryPromoteScopeIdHint,
+              control: FTextFieldControl.managed(controller: _keyCtrl),
+              label: const Text('Key'),
             ),
-            if (quickIds.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  for (final id in quickIds)
-                    FButton(
-                      variant: _scopeIdCtrl.text.trim() == id
-                          ? FButtonVariant.secondary
-                          : FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => setState(() => _scopeIdCtrl.text = id),
-                      child: Text(id),
-                    ),
-                ],
-              ),
-            ],
-          ],
-          const SizedBox(height: 8),
-          FTextField(
-            control: FTextFieldControl.managed(controller: _keyCtrl),
-            label: const Text('Key'),
-          ),
-          const SizedBox(height: 8),
-          FTextField(
-            control: FTextFieldControl.managed(controller: _abstractCtrl),
-            label: const Text('精简摘要（≤100 字符）'),
-          ),
-          if (widget.insights.memorySaveError != null) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.dangerSurface,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                widget.insights.memorySaveError!,
-                key: Key('shell.memories.promoteError.${widget.memory.id}'),
-                style: theme.typography.body.xs.copyWith(
-                  color: tokens.dangerText,
+            const SizedBox(height: 8),
+            FTextField(
+              control: FTextFieldControl.managed(controller: _abstractCtrl),
+              label: const Text('精简摘要（≤100 字符）'),
+            ),
+            if (widget.insights.memorySaveError != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.dangerSurface,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  widget.insights.memorySaveError!,
+                  key: Key('shell.memories.promoteError.${widget.memory.id}'),
+                  style: theme.typography.body.xs.copyWith(
+                    color: tokens.dangerText,
+                  ),
                 ),
               ),
+            ],
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FButton(
+                  key: Key('shell.memories.promoteCancel.${widget.memory.id}'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: widget.insights.isSaving ? null : widget.onCancel,
+                  child: const Text('取消'),
+                ),
+                FButton(
+                  key: Key('shell.memories.promoteConfirm.${widget.memory.id}'),
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: widget.insights.isSaving
+                      ? null
+                      : () => widget.onSubmit(
+                          InsightsMemoryPromoted(
+                            id: widget.memory.id,
+                            scopeKind: _targetKind,
+                            scopeId: _targetKind == 'global'
+                                ? ''
+                                : _scopeIdCtrl.text.trim(),
+                            key: _keyCtrl.text.trim(),
+                            abstractText: _abstractCtrl.text.trim(),
+                          ),
+                        ),
+                  child: Text(widget.insights.isSaving ? '提炼中…' : '确认提炼'),
+                ),
+              ],
             ),
           ],
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              FButton(
-                key: Key('shell.memories.promoteCancel.${widget.memory.id}'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: widget.insights.isSaving ? null : widget.onCancel,
-                child: const Text('取消'),
-              ),
-              const SizedBox(width: 8),
-              FButton(
-                key: Key('shell.memories.promoteConfirm.${widget.memory.id}'),
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: widget.insights.isSaving
-                    ? null
-                    : () => widget.onSubmit(
-                        InsightsMemoryPromoted(
-                          id: widget.memory.id,
-                          scopeKind: _targetKind,
-                          scopeId: _targetKind == 'global'
-                              ? ''
-                              : _scopeIdCtrl.text.trim(),
-                          key: _keyCtrl.text.trim(),
-                          abstractText: _abstractCtrl.text.trim(),
-                        ),
-                      ),
-                child: Text(widget.insights.isSaving ? '提炼中…' : '确认提炼'),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }

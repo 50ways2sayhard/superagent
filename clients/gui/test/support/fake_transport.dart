@@ -2435,6 +2435,8 @@ class FakeTransport implements SuperAgentTransport {
     ({
       String? ticketId,
       int? planId,
+      String? project,
+      String? query,
       int? limit,
       bool? includeBody,
       int? reportId,
@@ -2446,6 +2448,8 @@ class FakeTransport implements SuperAgentTransport {
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
     int? planId,
+    String? project,
+    String? query,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -2454,6 +2458,8 @@ class FakeTransport implements SuperAgentTransport {
     deliverablesCalls.add((
       ticketId: ticketId,
       planId: planId,
+      project: project,
+      query: query,
       limit: limit,
       includeBody: includeBody,
       reportId: reportId,
@@ -2469,6 +2475,42 @@ class FakeTransport implements SuperAgentTransport {
       items = items.where((d) => d.reportId == reportId);
     } else if (ticketId != null && ticketId.isNotEmpty) {
       items = items.where((d) => d.ticketId == ticketId);
+    }
+    final trimmedProject = project?.trim().toLowerCase() ?? '';
+    if (trimmedProject.isNotEmpty) {
+      items = items.where(
+        (d) =>
+            (d.project?.trim().toLowerCase() == trimmedProject) ||
+            (d.projectId?.trim().toLowerCase() == trimmedProject),
+      );
+    }
+    final trimmedQuery = query?.trim().toLowerCase() ?? '';
+    if (trimmedQuery.isNotEmpty) {
+      bool fieldContains(String? value) =>
+          value != null && value.toLowerCase().contains(trimmedQuery);
+      items = items.where((d) {
+        if (d.kind == 'handoff') return false;
+        if (fieldContains(d.title) ||
+            fieldContains(d.ticketTitle) ||
+            fieldContains(d.ticketId) ||
+            fieldContains(d.project) ||
+            fieldContains(d.role) ||
+            fieldContains(d.planTitle) ||
+            fieldContains(d.planSlug) ||
+            fieldContains(d.kind) ||
+            fieldContains(d.pr) ||
+            fieldContains(d.filePath) ||
+            fieldContains(d.body)) {
+          return true;
+        }
+        for (final f in d.files) {
+          if (fieldContains(f)) return true;
+        }
+        for (final l in d.links) {
+          if (fieldContains(l)) return true;
+        }
+        return false;
+      });
     }
     if (limit != null && limit > 0) {
       items = items.take(limit);
