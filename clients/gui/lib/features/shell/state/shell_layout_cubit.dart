@@ -22,6 +22,7 @@ enum NavSection {
   cron('定时任务', '周期调度与自动执行'),
   observability('健康与用量', '系统健康与用量'),
   appearance('外观', '主题、字体与工作台外观'),
+  notifications('通知', '桌面通知与程序坞角标'),
   general('连接与账号', '账号身份与 Hub 连接'),
   hubService('本机服务与策略', '归档策略、确认模式与本机服务'),
   mcps('MCP 工具', '已配置的 MCP 服务'),
@@ -42,6 +43,7 @@ enum NavSection {
       this == skills ||
       this == hooks ||
       this == appearance ||
+      this == notifications ||
       this == general ||
       this == hubService;
 }
@@ -351,6 +353,8 @@ class ShellLayoutState extends Equatable {
   final double monoFontSize;
   final bool mainSessionNeedsAttentionOnly;
   final bool mainSessionQuietMode;
+  final bool osNotificationsEnabled;
+  final bool dockBadgeEnabled;
   final MainSessionMessageJumpRequest? pendingMainSessionJump;
 
   static const double defaultLeftSidebarWidth = 240.0;
@@ -384,6 +388,8 @@ class ShellLayoutState extends Equatable {
     this.monoFontSize = defaultMonoFontSize,
     this.mainSessionNeedsAttentionOnly = false,
     this.mainSessionQuietMode = true,
+    this.osNotificationsEnabled = true,
+    this.dockBadgeEnabled = true,
     this.pendingMainSessionJump,
   });
 
@@ -422,6 +428,8 @@ class ShellLayoutState extends Equatable {
     double? monoFontSize,
     bool? mainSessionNeedsAttentionOnly,
     bool? mainSessionQuietMode,
+    bool? osNotificationsEnabled,
+    bool? dockBadgeEnabled,
     MainSessionMessageJumpRequest? pendingMainSessionJump,
     bool clearPendingMainSessionJump = false,
   }) {
@@ -460,6 +468,9 @@ class ShellLayoutState extends Equatable {
       mainSessionNeedsAttentionOnly:
           mainSessionNeedsAttentionOnly ?? this.mainSessionNeedsAttentionOnly,
       mainSessionQuietMode: mainSessionQuietMode ?? this.mainSessionQuietMode,
+      osNotificationsEnabled:
+          osNotificationsEnabled ?? this.osNotificationsEnabled,
+      dockBadgeEnabled: dockBadgeEnabled ?? this.dockBadgeEnabled,
       pendingMainSessionJump: clearPendingMainSessionJump
           ? null
           : (pendingMainSessionJump ?? this.pendingMainSessionJump),
@@ -489,6 +500,8 @@ class ShellLayoutState extends Equatable {
     monoFontSize,
     mainSessionNeedsAttentionOnly,
     mainSessionQuietMode,
+    osNotificationsEnabled,
+    dockBadgeEnabled,
     pendingMainSessionJump,
   ];
 }
@@ -518,6 +531,8 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
     final savedMonoFamily = storage.loadMonoFontFamily();
     final savedMonoSize = storage.loadMonoFontSize();
     final savedQuietMode = storage.loadMainSessionQuietMode();
+    final savedOsNotifications = storage.loadOsNotificationsEnabled();
+    final savedDockBadge = storage.loadDockBadgeEnabled();
     final bool? override = switch (savedTheme) {
       'dark' => true,
       'light' => false,
@@ -552,6 +567,8 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
         maxMonoFontSize,
       ),
       mainSessionQuietMode: savedQuietMode ?? true,
+      osNotificationsEnabled: savedOsNotifications ?? true,
+      dockBadgeEnabled: savedDockBadge ?? true,
     );
   }
 
@@ -949,6 +966,24 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
     final storage = _storage;
     if (storage != null) {
       unawaited(storage.saveBoardShowTokens(show));
+    }
+  }
+
+  void setOsNotificationsEnabled(bool enabled) {
+    if (enabled == state.osNotificationsEnabled) return;
+    emit(state.copyWith(osNotificationsEnabled: enabled));
+    final storage = _storage;
+    if (storage != null) {
+      unawaited(storage.saveOsNotificationsEnabled(enabled));
+    }
+  }
+
+  void setDockBadgeEnabled(bool enabled) {
+    if (enabled == state.dockBadgeEnabled) return;
+    emit(state.copyWith(dockBadgeEnabled: enabled));
+    final storage = _storage;
+    if (storage != null) {
+      unawaited(storage.saveDockBadgeEnabled(enabled));
     }
   }
 

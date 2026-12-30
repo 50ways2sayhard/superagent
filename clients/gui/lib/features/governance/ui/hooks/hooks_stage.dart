@@ -15,6 +15,7 @@ import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
 import 'hook_editor_dialog.dart';
+import 'hook_test_result_panel.dart';
 
 /// Settings → Hooks management stage: configure global & project lifecycle Hooks
 /// and inspect recent execution runs with log viewing and manual retry.
@@ -36,6 +37,7 @@ class HooksStage extends StatefulWidget {
 
 class _HooksStageState extends State<HooksStage> {
   String _searchQuery = '';
+  String? _testedHookId;
 
   @override
   void didUpdateWidget(covariant HooksStage oldWidget) {
@@ -156,6 +158,18 @@ class _HooksStageState extends State<HooksStage> {
     final filtered = hooks
         .where((h) => matchesHookSearchQuery(parsedQuery, h))
         .toList();
+    final activeTestingHookId =
+        _testedHookId != null && widget.gov.testingHookId == _testedHookId
+        ? _testedHookId
+        : null;
+    final rawTestResult = widget.gov.lastHookTestResult;
+    final matchedTestResult =
+        rawTestResult != null &&
+            _testedHookId != null &&
+            rawTestResult.hookId == _testedHookId
+        ? rawTestResult
+        : null;
+    final matchedTestHookId = matchedTestResult?.hookId;
     final runs = widget.gov.hookRuns;
     final filteredRuns = runs
         .where((r) => matchesHookRunSearchQuery(parsedQuery, r))
@@ -358,6 +372,33 @@ class _HooksStageState extends State<HooksStage> {
                                   ),
                                   if (isAdmin) ...[
                                     FButton(
+                                      key: Key(
+                                        'shell.hooks.card.${hook.id}.test',
+                                      ),
+                                      variant: FButtonVariant.ghost,
+                                      size: FButtonSizeVariant.xs,
+                                      mainAxisSize: MainAxisSize.min,
+                                      onPress: widget.gov.testingHookId != null
+                                          ? null
+                                          : () {
+                                              setState(
+                                                () => _testedHookId = hook.id,
+                                              );
+                                              context
+                                                  .read<GovernanceBloc>()
+                                                  .add(
+                                                    GovernanceHookTested(
+                                                      id: hook.id,
+                                                    ),
+                                                  );
+                                            },
+                                      child: Text(
+                                        widget.gov.testingHookId == hook.id
+                                            ? '测试中…'
+                                            : '测试',
+                                      ),
+                                    ),
+                                    FButton(
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
                                       mainAxisSize: MainAxisSize.min,
@@ -401,6 +442,41 @@ class _HooksStageState extends State<HooksStage> {
                                   'shell.hooks.card.${hook.id}.commandToggle',
                                 ),
                               ),
+                              if (activeTestingHookId == hook.id) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  key: Key(
+                                    'shell.hooks.card.${hook.id}.testing',
+                                  ),
+                                  children: [
+                                    const ExcludeSemantics(
+                                      child: SizedBox(
+                                        width: 13,
+                                        height: 13,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '正在试运行$hookTabLabel…',
+                                      style: theme.typography.body.xs.copyWith(
+                                        color: tokens.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ] else if (matchedTestResult != null &&
+                                  matchedTestHookId == hook.id) ...[
+                                const SizedBox(height: 8),
+                                HookTestResultPanel(
+                                  key: Key(
+                                    'shell.hooks.card.${hook.id}.testResult',
+                                  ),
+                                  result: matchedTestResult,
+                                ),
+                              ],
                             ],
                           ),
                         ),

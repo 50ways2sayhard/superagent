@@ -17,13 +17,14 @@ import { truncateHeadTail } from '../../protocol/text.ts'
 import { cleanEnv } from '../runner/agents/cli-agent.ts'
 
 const MAX_CAPTURE_BYTES = 128 * 1024
-const HALF_CAPTURE_BYTES = Math.floor(MAX_CAPTURE_BYTES / 2)
+const MAX_STREAM_CAPTURE_BYTES = 32 * 1024
 const KILL_GRACE_MS = 1_500
 const SUMMARY_MAX_CHARS = 1_200
 
 const SECRET_ENV_VARS = [
   'ANTHROPIC_API_KEY',
   'OPENAI_API_KEY',
+  'CODEX_API_KEY',
   'GOOGLE_API_KEY',
   'GEMINI_API_KEY',
   'DEEPSEEK_API_KEY',
@@ -44,6 +45,9 @@ function buildHookEnv(req: HookExecutionRequest, contextPath: string): NodeJS.Pr
   for (const key of SECRET_ENV_VARS) delete env[key]
   for (const key of Object.keys(env)) {
     if (key.startsWith('SUPERAGENT_')) delete env[key]
+  }
+  if (req.dryRun) {
+    env.SUPERAGENT_HOOK_DRY_RUN = '1'
   }
   env.SA_HOOK_ID = req.hookId
   env.SA_HOOK_RUN_ID = req.runId
@@ -98,6 +102,73 @@ function trimUtf8Trail(buf: Buffer): Buffer {
   return len - lead < expected ? buf.subarray(0, lead) : buf
 }
 
+function createBoundedStreamCapture(
+  maxBytes: number,
+  truncationMarker = '\n... (output truncated) ...\n',
+) {
+  const half = Math.max(1, Math.floor(maxBytes / 2))
+  const headChunks: Buffer[] = []
+  let headBytes = 0
+  const tailRing = Buffer.alloc(half)
+  let tailPos = 0
+  let tailFilled = 0
+  let totalBytes = 0
+
+  const appendTail = (chunk: Buffer) => {
+    const len = chunk.length
+    if (len === 0) return
+    if (len >= half) {
+      chunk.copy(tailRing, 0, len - half, len)
+      tailPos = 0
+      tailFilled = half
+      return
+    }
+    const firstPart = Math.min(len, half - tailPos)
+    chunk.copy(tailRing, tailPos, 0, firstPart)
+    if (firstPart < len) {
+      chunk.copy(tailRing, 0, firstPart, len)
+    }
+    tailPos = (tailPos + len) % half
+    tailFilled = Math.min(half, tailFilled + len)
+  }
+
+  const getTailBuffer = (): Buffer => {
+    if (tailFilled === 0) return Buffer.alloc(0)
+    if (tailFilled < half) return tailRing.subarray(0, tailFilled)
+    if (tailPos === 0) return tailRing
+    return Buffer.concat([tailRing.subarray(tailPos), tailRing.subarray(0, tailPos)])
+  }
+
+  return {
+    push(chunk: Buffer) {
+      if (chunk.length === 0) return
+      totalBytes += chunk.length
+      if (headBytes < half) {
+        const take = Math.min(chunk.length, half - headBytes)
+        headChunks.push(chunk.subarray(0, take))
+        headBytes += take
+      }
+      appendTail(chunk)
+    },
+    toString(): string {
+      if (totalBytes === 0) return ''
+      const tailBuf = getTailBuffer()
+      const combined =
+        totalBytes <= maxBytes
+          ? Buffer.concat([
+              ...headChunks,
+              tailBuf.subarray(Math.max(0, tailBuf.length - Math.max(0, totalBytes - headBytes))),
+            ])
+          : Buffer.concat([
+              trimUtf8Trail(Buffer.concat(headChunks)),
+              Buffer.from(truncationMarker),
+              trimUtf8Lead(tailBuf),
+            ])
+      return combined.toString('utf8')
+    },
+  }
+}
+
 export interface ShellHookRunnerOptions {
   hooksDir: string
 }
@@ -113,9 +184,10 @@ export class ShellHookRunner implements HookRunnerPort {
 
   async run(req: HookExecutionRequest): Promise<HookExecutionResult> {
     const startedAt = Date.now()
+    const isDryRun = Boolean(req.dryRun)
     const safeRunId = req.runId.replace(/[^a-zA-Z0-9._-]/g, '_')
     const contextPath = join(this.hooksDir, `${safeRunId}.context.json`)
-    const logPath = join(this.hooksDir, `${safeRunId}.log`)
+    const logPath = isDryRun ? '' : join(this.hooksDir, `${safeRunId}.log`)
     const abortedResult = (): HookExecutionResult => ({
       status: 'failed',
       durationMs: Math.max(0, Date.now() - startedAt),
@@ -144,11 +216,16 @@ export class ShellHookRunner implements HookRunnerPort {
     if (this.closed) return abortedResult()
     if (!cwdIsDir) {
       const msg = `working directory not found: ${resolvedCwd}`
-      await writeFile(logPath, `${msg}\n`, { encoding: 'utf8', mode: 0o600 })
+      if (!isDryRun) {
+        await writeFile(logPath, `${msg}\n`, { encoding: 'utf8', mode: 0o600 })
+      }
       return {
         status: 'failed',
         durationMs: Math.max(0, Date.now() - startedAt),
         error: msg,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
         logPath,
         contextPath,
       }
@@ -161,67 +238,30 @@ export class ShellHookRunner implements HookRunnerPort {
     const env = buildHookEnv(req, contextPath)
 
     if (this.closed) return abortedResult()
-    const logStream = createWriteStream(logPath, { flags: 'w', mode: 0o600 })
-    let logWriteEnabled = true
+    const logStream = isDryRun ? undefined : createWriteStream(logPath, { flags: 'w', mode: 0o600 })
+    let logWriteEnabled = Boolean(logStream)
     let activeChild: ChildProcess | undefined
     let waitingForDrain = false
     const resumeChildStreams = () => {
       if (!waitingForDrain) return
       waitingForDrain = false
-      logStream.off('drain', resumeChildStreams)
+      logStream?.off('drain', resumeChildStreams)
       activeChild?.stdout?.resume()
       activeChild?.stderr?.resume()
     }
-    logStream.on('error', () => {
+    logStream?.on('error', () => {
       logWriteEnabled = false
       resumeChildStreams()
     })
 
-    const headChunks: Buffer[] = []
-    let headBytes = 0
-    const tailRing = Buffer.alloc(HALF_CAPTURE_BYTES)
-    let tailPos = 0
-    let tailFilled = 0
-    let totalBytes = 0
-
-    const appendTail = (chunk: Buffer) => {
-      const len = chunk.length
-      if (len === 0) return
-      if (len >= HALF_CAPTURE_BYTES) {
-        chunk.copy(tailRing, 0, len - HALF_CAPTURE_BYTES, len)
-        tailPos = 0
-        tailFilled = HALF_CAPTURE_BYTES
-        return
-      }
-      const firstPart = Math.min(len, HALF_CAPTURE_BYTES - tailPos)
-      chunk.copy(tailRing, tailPos, 0, firstPart)
-      if (firstPart < len) {
-        chunk.copy(tailRing, 0, firstPart, len)
-      }
-      tailPos = (tailPos + len) % HALF_CAPTURE_BYTES
-      tailFilled = Math.min(HALF_CAPTURE_BYTES, tailFilled + len)
-    }
-
-    const getTailBuffer = (): Buffer => {
-      if (tailFilled === 0) return Buffer.alloc(0)
-      if (tailFilled < HALF_CAPTURE_BYTES) {
-        return tailRing.subarray(0, tailFilled)
-      }
-      if (tailPos === 0) {
-        return tailRing
-      }
-      return Buffer.concat([tailRing.subarray(tailPos), tailRing.subarray(0, tailPos)])
-    }
+    const combinedCapture = createBoundedStreamCapture(
+      MAX_CAPTURE_BYTES,
+      '\n... (log truncated) ...\n',
+    )
 
     const capture = (chunk: Buffer) => {
-      totalBytes += chunk.length
-      if (headBytes < HALF_CAPTURE_BYTES) {
-        const take = Math.min(chunk.length, HALF_CAPTURE_BYTES - headBytes)
-        headChunks.push(chunk.subarray(0, take))
-        headBytes += take
-      }
-      appendTail(chunk)
-      if (logWriteEnabled) {
+      combinedCapture.push(chunk)
+      if (logStream && logWriteEnabled) {
         try {
           if (!logStream.write(chunk) && !waitingForDrain && activeChild) {
             waitingForDrain = true
@@ -237,19 +277,7 @@ export class ShellHookRunner implements HookRunnerPort {
     }
 
     const buildSummary = (): string | undefined => {
-      const tailBuf = getTailBuffer()
-      const combined =
-        totalBytes <= MAX_CAPTURE_BYTES
-          ? Buffer.concat([
-              ...headChunks,
-              tailBuf.subarray(Math.max(0, tailBuf.length - Math.max(0, totalBytes - headBytes))),
-            ])
-          : Buffer.concat([
-              trimUtf8Trail(Buffer.concat(headChunks)),
-              Buffer.from('\n... (log truncated) ...\n'),
-              trimUtf8Lead(tailBuf),
-            ])
-      const text = combined.toString('utf8').trim()
+      const text = combinedCapture.toString().trim()
       if (!text) return undefined
       return truncateHeadTail(text, { maxChars: SUMMARY_MAX_CHARS, pointer: 'see full hook log' })
         .text
@@ -259,7 +287,7 @@ export class ShellHookRunner implements HookRunnerPort {
       const shouldEnd = logWriteEnabled
       logWriteEnabled = false
       resumeChildStreams()
-      if (logStream.closed || logStream.destroyed) return Promise.resolve()
+      if (!logStream || logStream.closed || logStream.destroyed) return Promise.resolve()
       return new Promise<void>((resolveClose) => {
         let done = false
         const onDone = () => {
@@ -287,6 +315,8 @@ export class ShellHookRunner implements HookRunnerPort {
       let settled = false
       let timedOut = false
       let killTimer: NodeJS.Timeout | undefined
+      const stdoutCapture = createBoundedStreamCapture(MAX_STREAM_CAPTURE_BYTES)
+      const stderrCapture = createBoundedStreamCapture(MAX_STREAM_CAPTURE_BYTES)
 
       let child: ChildProcess
       try {
@@ -305,6 +335,9 @@ export class ShellHookRunner implements HookRunnerPort {
             durationMs: Math.max(0, Date.now() - startedAt),
             summary: buildSummary(),
             error: message,
+            stdout: stdoutCapture.toString(),
+            stderr: stderrCapture.toString(),
+            timedOut: false,
             logPath,
             contextPath,
           }),
@@ -335,12 +368,16 @@ export class ShellHookRunner implements HookRunnerPort {
       }, timeoutMs)
       timeoutTimer.unref?.()
 
-      child.stdout?.on('data', (d: Buffer | string) =>
-        capture(Buffer.isBuffer(d) ? d : Buffer.from(d)),
-      )
-      child.stderr?.on('data', (d: Buffer | string) =>
-        capture(Buffer.isBuffer(d) ? d : Buffer.from(d)),
-      )
+      child.stdout?.on('data', (d: Buffer | string) => {
+        const buf = Buffer.isBuffer(d) ? d : Buffer.from(d)
+        capture(buf)
+        stdoutCapture.push(buf)
+      })
+      child.stderr?.on('data', (d: Buffer | string) => {
+        const buf = Buffer.isBuffer(d) ? d : Buffer.from(d)
+        capture(buf)
+        stderrCapture.push(buf)
+      })
 
       child.on('error', (err) => {
         capture(Buffer.from(`spawn error: ${err.message}\n`))
@@ -349,6 +386,9 @@ export class ShellHookRunner implements HookRunnerPort {
           durationMs: Math.max(0, Date.now() - startedAt),
           summary: buildSummary(),
           error: err.message,
+          stdout: stdoutCapture.toString(),
+          stderr: stderrCapture.toString(),
+          timedOut: false,
           logPath,
           contextPath,
         })
@@ -357,6 +397,8 @@ export class ShellHookRunner implements HookRunnerPort {
       child.on('close', (code, signal) => {
         const durationMs = Math.max(0, Date.now() - startedAt)
         const summary = buildSummary()
+        const stdout = stdoutCapture.toString()
+        const stderr = stderrCapture.toString()
         if (timedOut) {
           finish({
             status: 'timed_out',
@@ -364,6 +406,9 @@ export class ShellHookRunner implements HookRunnerPort {
             durationMs,
             ...(summary ? { summary } : {}),
             error: `hook timed out after ${timeoutMs}ms`,
+            stdout,
+            stderr,
+            timedOut: true,
             logPath,
             contextPath,
           })
@@ -375,6 +420,9 @@ export class ShellHookRunner implements HookRunnerPort {
             exitCode: 0,
             durationMs,
             ...(summary ? { summary } : {}),
+            stdout,
+            stderr,
+            timedOut: false,
             logPath,
             contextPath,
           })
@@ -394,6 +442,9 @@ export class ShellHookRunner implements HookRunnerPort {
           durationMs,
           ...(summary ? { summary } : {}),
           error: errText,
+          stdout,
+          stderr,
+          timedOut: false,
           logPath,
           contextPath,
         })

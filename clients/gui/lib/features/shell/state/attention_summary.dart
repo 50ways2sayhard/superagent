@@ -1,4 +1,42 @@
+import 'package:equatable/equatable.dart';
+
 import '../../../core/models/hub_models.dart';
+
+/// Category of an unsnoozed human-attention item tracked by [AttentionSummary].
+enum AttentionItemKind { ticket, plan, proposal, question }
+
+/// Deduplicated human-attention entry suitable for diffing and native desktop
+/// notification dispatch.
+class AttentionItem extends Equatable {
+  final String key;
+  final AttentionItemKind kind;
+  final String targetId;
+  final String title;
+  final String? subtitle;
+  final String? project;
+  final String? conversationTargetId;
+
+  const AttentionItem({
+    required this.key,
+    required this.kind,
+    required this.targetId,
+    required this.title,
+    this.subtitle,
+    this.project,
+    this.conversationTargetId,
+  });
+
+  @override
+  List<Object?> get props => [
+    key,
+    kind,
+    targetId,
+    title,
+    subtitle,
+    project,
+    conversationTargetId,
+  ];
+}
 
 /// Unified, deduplicated attention summary across live Tickets, Plans,
 /// Question cards, and Control Proposals, excluding archived, completed,
@@ -6,10 +44,19 @@ import '../../../core/models/hub_models.dart';
 class AttentionSummary {
   final int totalCount;
   final Map<String, int> byProject;
+  final Map<String, AttentionItem> items;
 
-  const AttentionSummary({required this.totalCount, required this.byProject});
+  const AttentionSummary({
+    required this.totalCount,
+    required this.byProject,
+    this.items = const {},
+  });
 
-  static const empty = AttentionSummary(totalCount: 0, byProject: {});
+  static const empty = AttentionSummary(
+    totalCount: 0,
+    byProject: {},
+    items: {},
+  );
 
   int countForProject(String projectName) => byProject[projectName] ?? 0;
 
@@ -211,6 +258,7 @@ AttentionSummary computeAttentionSummary({
 
   final seenKeys = <String>{};
   final byProject = <String, int>{};
+  final items = <String, AttentionItem>{};
 
   final ticketById = <String, TicketSummary>{for (final t in tickets) t.id: t};
   final planById = <int, PlanSummary>{for (final p in plans) p.id: p};
@@ -226,12 +274,30 @@ AttentionSummary computeAttentionSummary({
     pendingPlanHumanQuestionCounts: mergedPlanQuestions,
   );
 
-  void record(String key, String? projectName) {
+  void record(
+    String key,
+    String? projectName, {
+    required AttentionItemKind kind,
+    required String targetId,
+    required String title,
+    String? subtitle,
+    String? conversationTargetId,
+  }) {
     if (!seenKeys.add(key)) return;
     final p = projectName?.trim();
-    if (p != null && p.isNotEmpty) {
-      byProject[p] = (byProject[p] ?? 0) + 1;
+    final normalizedProject = (p != null && p.isNotEmpty) ? p : null;
+    if (normalizedProject != null) {
+      byProject[normalizedProject] = (byProject[normalizedProject] ?? 0) + 1;
     }
+    items[key] = AttentionItem(
+      key: key,
+      kind: kind,
+      targetId: targetId,
+      title: title,
+      subtitle: subtitle,
+      project: normalizedProject,
+      conversationTargetId: conversationTargetId,
+    );
   }
 
   // Pass 1: Live Plans.
@@ -245,7 +311,17 @@ AttentionSummary computeAttentionSummary({
         p.isSnoozedAt(effectiveNow)) {
       continue;
     }
-    record('plan:${p.id}', p.project);
+    final planTitle = p.title.trim().isNotEmpty
+        ? p.title.trim()
+        : (p.slug.trim().isNotEmpty ? p.slug.trim() : '计划 #${p.id}');
+    record(
+      'plan:${p.id}',
+      p.project,
+      kind: AttentionItemKind.plan,
+      targetId: '${p.id}',
+      title: planTitle,
+      subtitle: p.status.needsPerson ? p.status.label : '待回答',
+    );
   }
 
   // Pass 2: Live Tickets (excluding legacy planning tickets already represented
@@ -258,7 +334,17 @@ AttentionSummary computeAttentionSummary({
         coveredPlanningIds.contains(t.id)) {
       continue;
     }
-    record('ticket:${t.id}', t.projectLabel);
+    final ticketTitle = t.title.trim().isNotEmpty
+        ? t.title.trim()
+        : (t.shortName.trim().isNotEmpty ? t.shortName.trim() : t.id);
+    record(
+      'ticket:${t.id}',
+      t.projectLabel,
+      kind: AttentionItemKind.ticket,
+      targetId: t.id,
+      title: ticketTitle,
+      subtitle: t.displayPhaseLabel,
+    );
   }
 
   // Pass 3a: Latest plan card / notice per plan in conversation when `plans`
@@ -290,7 +376,19 @@ AttentionSummary computeAttentionSummary({
           (item.planNotice?.deleted ?? false);
       if (!cardDeleted && _isPlanCardRelevant(cardStatus)) {
         final proj = item.planCard?.project ?? item.planNotice?.project;
-        record('plan:$pid', proj);
+        final rawTitle = item.planCard?.title ?? item.planNotice?.title ?? '';
+        final rawSlug = item.planCard?.slug ?? item.planNotice?.slug ?? '';
+        final planTitle = rawTitle.trim().isNotEmpty
+            ? rawTitle.trim()
+            : (rawSlug.trim().isNotEmpty ? rawSlug.trim() : '计划 #$pid');
+        record(
+          'plan:$pid',
+          proj,
+          kind: AttentionItemKind.plan,
+          targetId: '$pid',
+          title: planTitle,
+          subtitle: cardStatus.label,
+        );
       }
     }
   }
@@ -298,12 +396,16 @@ AttentionSummary computeAttentionSummary({
   // Pass 3b: Pending proposals & human questions in conversation, deduplicating
   // any item already represented by its owning ticket or plan.
   for (final item in conversationItems) {
+    final convTarget = item.id > 0 ? 'conv:${item.id}' : null;
     for (final prop in item.allProposalCards) {
       if (!prop.isPending) continue;
       if (prop.expiresAt > 0) {
         noteFutureExpiry(prop.expiresAt);
         if (prop.expiresAt <= effectiveNow) continue;
       }
+      final propTitle = prop.summary.trim().isNotEmpty
+          ? prop.summary.trim()
+          : '待确认操作';
       final tid = prop.sourceTicketId?.trim();
       if (tid != null && tid.isNotEmpty) {
         if (coveredPlanningIds.contains(tid) ||
@@ -316,9 +418,25 @@ AttentionSummary computeAttentionSummary({
                 sourceTicket.isSnoozedAt(effectiveNow))) {
           continue;
         }
-        record('proposal:${prop.proposalId}', sourceTicket?.projectLabel);
+        record(
+          'proposal:${prop.proposalId}',
+          sourceTicket?.projectLabel,
+          kind: AttentionItemKind.proposal,
+          targetId: prop.proposalId,
+          title: propTitle,
+          subtitle: '待确认提案',
+          conversationTargetId: convTarget,
+        );
       } else {
-        record('proposal:${prop.proposalId}', null);
+        record(
+          'proposal:${prop.proposalId}',
+          null,
+          kind: AttentionItemKind.proposal,
+          targetId: prop.proposalId,
+          title: propTitle,
+          subtitle: '待确认提案',
+          conversationTargetId: convTarget,
+        );
       }
     }
 
@@ -332,6 +450,11 @@ AttentionSummary computeAttentionSummary({
         q.isSnoozedAt(effectiveNow)) {
       continue;
     }
+    final questionTitle = (q.title?.trim().isNotEmpty ?? false)
+        ? q.title!.trim()
+        : (q.questions.isNotEmpty && q.questions.first.prompt.trim().isNotEmpty
+              ? q.questions.first.prompt.trim()
+              : '待回答问题');
     final tid = q.ticketId?.trim();
     final matchedTicket = (tid != null && tid.isNotEmpty)
         ? ticketById[tid]
@@ -359,10 +482,30 @@ AttentionSummary computeAttentionSummary({
         continue;
       }
       final proj = matchedPlan?.project ?? matchedTicket?.projectLabel;
-      record('plan:$pid', proj);
+      final planTitle =
+          matchedPlan != null && matchedPlan.title.trim().isNotEmpty
+          ? matchedPlan.title.trim()
+          : questionTitle;
+      record(
+        'plan:$pid',
+        proj,
+        kind: AttentionItemKind.plan,
+        targetId: '$pid',
+        title: planTitle,
+        subtitle: '待回答',
+        conversationTargetId: convTarget,
+      );
       continue;
     }
-    record('question:${q.questionId}', matchedTicket?.projectLabel);
+    record(
+      'question:${q.questionId}',
+      matchedTicket?.projectLabel,
+      kind: AttentionItemKind.question,
+      targetId: q.questionId,
+      title: questionTitle,
+      subtitle: '待回答',
+      conversationTargetId: convTarget,
+    );
   }
 
   // Pass 4: Fallback for open plan human questions whose plan is not yet in `plans`.
@@ -374,12 +517,20 @@ AttentionSummary computeAttentionSummary({
         seenKeys.contains('plan:$planId')) {
       continue;
     }
-    record('plan:$planId', null);
+    record(
+      'plan:$planId',
+      null,
+      kind: AttentionItemKind.plan,
+      targetId: '$planId',
+      title: '计划 #$planId',
+      subtitle: '待回答',
+    );
   }
 
   final result = AttentionSummary(
     totalCount: seenKeys.length,
     byProject: Map<String, int>.unmodifiable(byProject),
+    items: Map<String, AttentionItem>.unmodifiable(items),
   );
   if (_attentionSummaryCache.length >= _kAttentionSummaryCacheCapacity) {
     _attentionSummaryCache.removeAt(0);
@@ -397,6 +548,22 @@ AttentionSummary computeAttentionSummary({
     ),
   );
   return result;
+}
+
+/// Returns unsnoozed attention items present in [current] whose deduplication
+/// key was not present in [previous].
+List<AttentionItem> diffNewAttentionItems({
+  required AttentionSummary previous,
+  required AttentionSummary current,
+}) {
+  if (current.items.isEmpty) return const [];
+  final added = <AttentionItem>[];
+  for (final entry in current.items.entries) {
+    if (!previous.items.containsKey(entry.key)) {
+      added.add(entry.value);
+    }
+  }
+  return added;
 }
 
 /// Counts unsnoozed pending-decision tickets and plans inside [projectScope]

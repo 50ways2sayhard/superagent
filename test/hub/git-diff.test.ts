@@ -404,6 +404,378 @@ test('getGitStatus and getGitFileDiff surface clear 413 errors on maxBuffer over
   assert.equal(diffOverflow.error, 'diff output too large to display')
 })
 
+test('chunked untracked file inspection handles empty, multi-chunk, no-trailing-newline, and binary probe boundaries', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-untracked-chunks-')
+  initRepo(repoDir)
+
+  // Empty file
+  writeFileSync(join(repoDir, '01-empty.txt'), '')
+  // Single line without trailing newline
+  writeFileSync(join(repoDir, '02-no-nl.txt'), 'hello world')
+  // Multi-line without trailing newline
+  writeFileSync(join(repoDir, '03-multi-no-nl.txt'), 'a\nb\nc')
+  // Multi-chunk text file (> 64 KiB, ~150 KiB) with trailing newline
+  const chunkLine = `${'x'.repeat(99)}\n` // 100 bytes per line
+  writeFileSync(join(repoDir, '04-multichunk-nl.txt'), chunkLine.repeat(1500))
+  // Multi-chunk text file (> 64 KiB) without trailing newline
+  writeFileSync(join(repoDir, '05-multichunk-no-nl.txt'), `${chunkLine.repeat(700)}tail`)
+  // Large text file (> 512 KiB MAX_DIFF_BYTES): 6000 lines * 100 bytes = 600 KiB
+  // First 512 KiB (524288 bytes) contains 5242 complete 100-byte lines + 88 bytes of line 5243 => 5243 lines
+  writeFileSync(join(repoDir, '06-over-max.txt'), chunkLine.repeat(6000))
+  // Binary file > 8 KiB with NUL byte inside first 8 KiB
+  const binEarly = Buffer.alloc(200 * 1024, 0x41)
+  binEarly[4096] = 0x00
+  writeFileSync(join(repoDir, '07-binary-early.bin'), binEarly)
+  // Binary file with NUL byte at offset 8191 (last byte of 8 KiB probe)
+  const binEdge = Buffer.alloc(16 * 1024, 0x41)
+  binEdge[8191] = 0x00
+  writeFileSync(join(repoDir, '08-binary-edge.bin'), binEdge)
+  // File with NUL byte at offset 8192 (just past 8 KiB probe) -> treated as text
+  const nulAfterProbe = Buffer.alloc(10 * 1024, 0x41)
+  nulAfterProbe[8192] = 0x00
+  writeFileSync(join(repoDir, '09-nul-after-probe.txt'), nulAfterProbe)
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const origAlloc = Buffer.alloc
+  let largeAllocBytes = 0
+  let maxSingleAlloc = 0
+  Buffer.alloc = ((size: number, ...rest: unknown[]) => {
+    if (size >= 64 * 1024) {
+      largeAllocBytes += size
+      if (size > maxSingleAlloc) maxSingleAlloc = size
+    }
+    return (origAlloc as (...args: unknown[]) => Buffer)(size, ...rest)
+  }) as typeof Buffer.alloc
+
+  let status
+  try {
+    status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  } finally {
+    Buffer.alloc = origAlloc
+  }
+
+  assert.ok(!('error' in status))
+  // Worker buffers are 64 KiB chunks, never 512 KiB per file
+  assert.ok(maxSingleAlloc <= 64 * 1024, `expected <= 64 KiB alloc, got ${maxSingleAlloc}`)
+  assert.ok(
+    largeAllocBytes <= 16 * 64 * 1024,
+    `expected <= 1 MiB total alloc, got ${largeAllocBytes}`,
+  )
+
+  const byPath = new Map(status.files.map((f) => [f.path, f]))
+  assert.deepEqual(
+    { added: byPath.get('01-empty.txt')?.added, binary: byPath.get('01-empty.txt')?.binary },
+    { added: 0, binary: false },
+  )
+  assert.deepEqual(
+    { added: byPath.get('02-no-nl.txt')?.added, binary: byPath.get('02-no-nl.txt')?.binary },
+    { added: 1, binary: false },
+  )
+  assert.deepEqual(
+    {
+      added: byPath.get('03-multi-no-nl.txt')?.added,
+      binary: byPath.get('03-multi-no-nl.txt')?.binary,
+    },
+    { added: 3, binary: false },
+  )
+  assert.deepEqual(
+    {
+      added: byPath.get('04-multichunk-nl.txt')?.added,
+      binary: byPath.get('04-multichunk-nl.txt')?.binary,
+    },
+    { added: 1500, binary: false },
+  )
+  assert.deepEqual(
+    {
+      added: byPath.get('05-multichunk-no-nl.txt')?.added,
+      binary: byPath.get('05-multichunk-no-nl.txt')?.binary,
+    },
+    { added: 701, binary: false },
+  )
+  assert.deepEqual(
+    {
+      added: byPath.get('06-over-max.txt')?.added,
+      binary: byPath.get('06-over-max.txt')?.binary,
+    },
+    { added: 5243, binary: false },
+  )
+  assert.deepEqual(
+    {
+      added: byPath.get('07-binary-early.bin')?.added,
+      binary: byPath.get('07-binary-early.bin')?.binary,
+    },
+    { added: 0, binary: true },
+  )
+  assert.deepEqual(
+    {
+      added: byPath.get('08-binary-edge.bin')?.added,
+      binary: byPath.get('08-binary-edge.bin')?.binary,
+    },
+    { added: 0, binary: true },
+  )
+  assert.deepEqual(
+    {
+      added: byPath.get('09-nul-after-probe.txt')?.added,
+      binary: byPath.get('09-nul-after-probe.txt')?.binary,
+    },
+    { added: 1, binary: false },
+  )
+})
+
+test('working scope preserves exact ordering under concurrency and truncates at 500 allowed files', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-working-500-')
+  const outsideDir = makeTempDir(t, 'sa-git-working-outside-')
+  initRepo(repoDir)
+
+  writeFileSync(join(outsideDir, 'secret.txt'), 'nope\n')
+  writeFileSync(join(repoDir, '.env'), 'SECRET=1\n')
+  symlinkSync(join(outsideDir, 'secret.txt'), join(repoDir, 'aaa-escape.txt'))
+
+  const expectedPaths: string[] = []
+  for (let i = 0; i < 505; i++) {
+    const name = `file-${String(i).padStart(3, '0')}.txt`
+    expectedPaths.push(name)
+    writeFileSync(join(repoDir, name), `line 1\nline ${(i % 5) + 2}\n`)
+  }
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in status))
+  assert.equal(status.truncated, true)
+  assert.equal(status.files.length, 500)
+  assert.deepEqual(
+    status.files.map((f) => f.path),
+    expectedPaths.slice(0, 500),
+  )
+  assert.equal(status.totalAdded, 1000)
+
+  // Remove the extra 5 files so exactly 500 allowed files remain (disallowed files sort before them)
+  for (let i = 500; i < 505; i++) {
+    unlinkSync(join(repoDir, `file-${String(i).padStart(3, '0')}.txt`))
+  }
+  const exactStatus = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in exactStatus))
+  assert.equal(exactStatus.truncated, false)
+  assert.equal(exactStatus.files.length, 500)
+  assert.deepEqual(
+    exactStatus.files.map((f) => f.path),
+    expectedPaths.slice(0, 500),
+  )
+})
+
+test('base scope preserves exact ordering under concurrency and truncates at 500 allowed files', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-base-500-')
+  const outsideDir = makeTempDir(t, 'sa-git-base-outside-')
+  initRepo(repoDir)
+
+  git(repoDir, ['checkout', '-b', 'feat/base-trunc'])
+  writeFileSync(join(outsideDir, 'secret.txt'), 'nope\n')
+  writeFileSync(join(repoDir, '.env'), 'SECRET=1\n')
+  symlinkSync(join(outsideDir, 'secret.txt'), join(repoDir, 'aaa-escape.txt'))
+
+  const expectedPaths: string[] = []
+  for (let i = 0; i < 520; i++) {
+    const name = `base-${String(i).padStart(3, '0')}.txt`
+    expectedPaths.push(name)
+    writeFileSync(join(repoDir, name), `row 1\nrow 2\n`)
+  }
+  git(repoDir, ['add', '.'])
+  git(repoDir, ['commit', '-m', 'add 520 files plus guarded entries'])
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const status = await getGitStatus({
+    path: repoDir,
+    scope: 'base',
+    baseRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in status))
+  assert.equal(status.truncated, true)
+  assert.equal(status.files.length, 500)
+  assert.deepEqual(
+    status.files.map((f) => f.path),
+    expectedPaths.slice(0, 500),
+  )
+  assert.equal(status.totalAdded, 1000)
+
+  // Drop 20 allowed files so exactly 500 allowed files + 2 disallowed files remain
+  for (let i = 500; i < 520; i++) {
+    unlinkSync(join(repoDir, `base-${String(i).padStart(3, '0')}.txt`))
+  }
+  git(repoDir, ['add', '-A'])
+  git(repoDir, ['commit', '-m', 'trim to 500 allowed files'])
+
+  const exactStatus = await getGitStatus({
+    path: repoDir,
+    scope: 'base',
+    baseRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in exactStatus))
+  assert.equal(exactStatus.truncated, false)
+  assert.equal(exactStatus.files.length, 500)
+  assert.deepEqual(
+    exactStatus.files.map((f) => f.path),
+    expectedPaths.slice(0, 500),
+  )
+})
+
+test('resolveBaseRef preserves candidate precedence when probing refs concurrently', async (t) => {
+  const remoteDir = makeTempDir(t, 'sa-git-prec-remote-')
+  git(remoteDir, ['init', '--bare', '-b', 'main'])
+
+  const repoDir = makeTempDir(t, 'sa-git-prec-repo-')
+  initRepo(repoDir)
+  git(repoDir, ['remote', 'add', 'origin', remoteDir])
+  git(repoDir, ['push', '-u', 'origin', 'main'])
+
+  git(repoDir, ['checkout', '-b', 'feat/prec'])
+  writeFileSync(join(repoDir, 'a.txt'), 'a\n')
+  git(repoDir, ['add', 'a.txt'])
+  git(repoDir, ['commit', '-m', 'commit 1'])
+  writeFileSync(join(repoDir, 'b.txt'), 'b\n')
+  git(repoDir, ['add', 'b.txt'])
+  git(repoDir, ['commit', '-m', 'commit 2'])
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+
+  // Both origin/main, main, and HEAD~1 exist -> origin/main wins
+  const withRemote = await getGitStatus({
+    path: repoDir,
+    scope: 'base',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in withRemote))
+  assert.equal(withRemote.baseRef, 'origin/main')
+  assert.deepEqual(
+    withRemote.files.map((f) => f.path),
+    ['a.txt', 'b.txt'],
+  )
+
+  // Remove origin remote -> main wins over HEAD~1
+  git(repoDir, ['remote', 'remove', 'origin'])
+  const localOnly = await getGitStatus({
+    path: repoDir,
+    scope: 'base',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in localOnly))
+  assert.equal(localOnly.baseRef, 'main')
+  assert.deepEqual(
+    localOnly.files.map((f) => f.path),
+    ['a.txt', 'b.txt'],
+  )
+})
+
+test('working scope tolerates untracked nested git repos, symlinks, and FIFO symlinks without crashing or hanging', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-nonregular-')
+  initRepo(repoDir)
+
+  // Normal untracked file for baseline verification
+  writeFileSync(join(repoDir, 'regular.txt'), 'line 1\nline 2\n')
+
+  // Untracked nested Git repository (reported as `?? nested-repo/` by git status)
+  const nestedRepoDir = join(repoDir, 'nested-repo')
+  mkdirSync(nestedRepoDir, { recursive: true })
+  initRepo(nestedRepoDir)
+
+  // Untracked in-repo symlink to a regular file
+  symlinkSync(join(repoDir, 'README.md'), join(repoDir, 'link-to-readme.txt'))
+
+  // On POSIX, create a FIFO and an untracked symlink pointing to it
+  const hasFifo = process.platform !== 'win32'
+  if (hasFifo) {
+    const fifoPath = join(repoDir, 'pipe.fifo')
+    execFileSync('mkfifo', [fifoPath], { stdio: 'pipe' })
+    symlinkSync(fifoPath, join(repoDir, 'fifo-link'))
+  }
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in status), `unexpected error: ${'error' in status ? status.error : ''}`)
+
+  const byPath = new Map(status.files.map((f) => [f.path, f]))
+  assert.equal(byPath.get('regular.txt')?.status, '?')
+  assert.equal(byPath.get('regular.txt')?.added, 2)
+  assert.equal(byPath.get('regular.txt')?.binary, false)
+
+  assert.equal(byPath.get('nested-repo/')?.status, '?')
+  assert.equal(byPath.get('nested-repo/')?.added, 0)
+  assert.equal(byPath.get('nested-repo/')?.binary, false)
+
+  assert.equal(byPath.get('link-to-readme.txt')?.status, '?')
+  assert.equal(byPath.get('link-to-readme.txt')?.added, 0)
+  assert.equal(byPath.get('link-to-readme.txt')?.binary, false)
+
+  if (hasFifo) {
+    assert.equal(byPath.get('fifo-link')?.status, '?')
+    assert.equal(byPath.get('fifo-link')?.added, 0)
+    assert.equal(byPath.get('fifo-link')?.binary, false)
+  }
+})
+
+test('working scope does not set truncated when disallowed files sort after the 500th allowed file (same-batch and next-batch)', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-working-500-tail-')
+  const outsideDir = makeTempDir(t, 'sa-git-working-500-tail-outside-')
+  initRepo(repoDir)
+
+  writeFileSync(join(outsideDir, 'secret.txt'), 'nope\n')
+
+  const expectedPaths: string[] = []
+  for (let i = 0; i < 500; i++) {
+    const name = `file-${String(i).padStart(3, '0')}.txt`
+    expectedPaths.push(name)
+    writeFileSync(join(repoDir, name), 'ok\n')
+  }
+
+  // Disallowed entries sorting AFTER file-499.txt (same batch: indices 500, 501 in batch 496..511)
+  mkdirSync(join(repoDir, 'zzz'), { recursive: true })
+  writeFileSync(join(repoDir, 'zzz', '.env'), 'SECRET=tail\n')
+  symlinkSync(join(outsideDir, 'secret.txt'), join(repoDir, 'zzz-escape.txt'))
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const sameBatchStatus = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in sameBatchStatus))
+  assert.equal(sameBatchStatus.truncated, false)
+  assert.equal(sameBatchStatus.files.length, 500)
+  assert.deepEqual(
+    sameBatchStatus.files.map((f) => f.path),
+    expectedPaths,
+  )
+
+  // Pad with 12 disallowed entries sorting BEFORE file-000.txt so file-499.txt lands at index 511
+  // (exact end of batch 496..511) and zzz-escape.txt / zzz/.env land in the NEXT batch (512..527).
+  for (let i = 0; i < 12; i++) {
+    symlinkSync(
+      join(outsideDir, 'secret.txt'),
+      join(repoDir, `aaa-escape-${String(i).padStart(2, '0')}.txt`),
+    )
+  }
+  const nextBatchStatus = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in nextBatchStatus))
+  assert.equal(nextBatchStatus.truncated, false)
+  assert.equal(nextBatchStatus.files.length, 500)
+  assert.deepEqual(
+    nextBatchStatus.files.map((f) => f.path),
+    expectedPaths,
+  )
+
+  // Adding a 501st allowed file after the trailing disallowed entries flips truncated to true
+  writeFileSync(join(repoDir, 'zzz-extra.txt'), 'allowed 501st\n')
+  const truncatedStatus = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in truncatedStatus))
+  assert.equal(truncatedStatus.truncated, true)
+  assert.equal(truncatedStatus.files.length, 500)
+  assert.deepEqual(
+    truncatedStatus.files.map((f) => f.path),
+    expectedPaths,
+  )
+})
+
 test('compare scope supports three-dot vs two-dot while checked out on a third dirty branch', async (t) => {
   const repoDir = makeTempDir(t, 'sa-git-compare-')
   initRepo(repoDir)

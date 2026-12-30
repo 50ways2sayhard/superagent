@@ -482,6 +482,7 @@ class TicketInput extends Equatable {
   final String text;
   final String? title;
   final String? url;
+  final String? assignmentId;
   final int at;
 
   /// Pasted images that traveled with the input, in order.
@@ -494,6 +495,7 @@ class TicketInput extends Equatable {
     required this.text,
     this.title,
     this.url,
+    this.assignmentId,
     required this.at,
     this.images = const [],
   });
@@ -506,6 +508,7 @@ class TicketInput extends Equatable {
       text: json['text'] as String? ?? '',
       title: json['title'] as String?,
       url: json['url'] as String?,
+      assignmentId: json['assignmentId'] as String?,
       at: (json['at'] as num?)?.toInt() ?? 0,
       images: (json['images'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
@@ -515,7 +518,17 @@ class TicketInput extends Equatable {
   }
 
   @override
-  List<Object?> get props => [id, author, source, text, title, url, at, images];
+  List<Object?> get props => [
+    id,
+    author,
+    source,
+    text,
+    title,
+    url,
+    assignmentId,
+    at,
+    images,
+  ];
 }
 
 /// One structured checklist item from a worker's `TodoWrite` or `todo_list` call.
@@ -883,6 +896,8 @@ class TicketCheckpointView extends Equatable {
   final String ref;
   final String kind;
   final bool? filesChanged;
+  final int? changedFileCount;
+  final String? promptSnippet;
   final int createdAt;
 
   const TicketCheckpointView({
@@ -892,6 +907,8 @@ class TicketCheckpointView extends Equatable {
     required this.ref,
     required this.kind,
     this.filesChanged,
+    this.changedFileCount,
+    this.promptSnippet,
     required this.createdAt,
   });
 
@@ -905,6 +922,8 @@ class TicketCheckpointView extends Equatable {
       ref: json['ref'] as String? ?? '',
       kind: json['kind'] as String? ?? 'turn',
       filesChanged: json['filesChanged'] as bool?,
+      changedFileCount: (json['changedFileCount'] as num?)?.toInt(),
+      promptSnippet: json['promptSnippet'] as String?,
       createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
     );
   }
@@ -917,7 +936,101 @@ class TicketCheckpointView extends Equatable {
     ref,
     kind,
     filesChanged,
+    changedFileCount,
+    promptSnippet,
     createdAt,
+  ];
+}
+
+class CheckpointDiffFile extends Equatable {
+  final String path;
+  final String status;
+  final int additions;
+  final int deletions;
+  final bool binary;
+  final String diff;
+  final bool truncated;
+
+  const CheckpointDiffFile({
+    required this.path,
+    required this.status,
+    required this.additions,
+    required this.deletions,
+    this.binary = false,
+    this.diff = '',
+    this.truncated = false,
+  });
+
+  String get statusCode => switch (status) {
+    'added' => 'A',
+    'deleted' => 'D',
+    _ => 'M',
+  };
+
+  factory CheckpointDiffFile.fromJson(Map<String, dynamic> json) {
+    return CheckpointDiffFile(
+      path: json['path'] as String? ?? '',
+      status: json['status'] as String? ?? 'modified',
+      additions: (json['additions'] as num?)?.toInt() ?? 0,
+      deletions: (json['deletions'] as num?)?.toInt() ?? 0,
+      binary: json['binary'] as bool? ?? false,
+      diff: json['diff'] as String? ?? '',
+      truncated: json['truncated'] as bool? ?? false,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    path,
+    status,
+    additions,
+    deletions,
+    binary,
+    diff,
+    truncated,
+  ];
+}
+
+class TicketCheckpointDiff extends Equatable {
+  final String ticketId;
+  final String checkpointId;
+  final List<CheckpointDiffFile> files;
+  final int totalAdditions;
+  final int totalDeletions;
+  final bool truncated;
+
+  const TicketCheckpointDiff({
+    required this.ticketId,
+    required this.checkpointId,
+    required this.files,
+    required this.totalAdditions,
+    required this.totalDeletions,
+    this.truncated = false,
+  });
+
+  factory TicketCheckpointDiff.fromJson(Map<String, dynamic> json) {
+    final raw = json['files'] as List<dynamic>? ?? const [];
+    return TicketCheckpointDiff(
+      ticketId: json['ticketId'] as String? ?? '',
+      checkpointId: json['checkpointId'] as String? ?? '',
+      files: raw
+          .whereType<Map<String, dynamic>>()
+          .map(CheckpointDiffFile.fromJson)
+          .toList(),
+      totalAdditions: (json['totalAdditions'] as num?)?.toInt() ?? 0,
+      totalDeletions: (json['totalDeletions'] as num?)?.toInt() ?? 0,
+      truncated: json['truncated'] as bool? ?? false,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    ticketId,
+    checkpointId,
+    files,
+    totalAdditions,
+    totalDeletions,
+    truncated,
   ];
 }
 

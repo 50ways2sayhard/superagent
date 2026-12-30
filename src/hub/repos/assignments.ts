@@ -45,6 +45,15 @@ export function hasActiveAssignment(db: Db, ticketId: string): boolean {
     .get(ticketId)
 }
 
+export function getFirstWorkAssignmentId(db: Db, ticketId: string): string | undefined {
+  const row = db
+    .prepare(
+      "SELECT id FROM assignment WHERE ticket_id = ? AND role = 'work' ORDER BY created_at ASC, rowid ASC LIMIT 1",
+    )
+    .get(ticketId) as { id: string } | undefined
+  return row?.id
+}
+
 export function maxAssignmentAtByTicket(
   db: Db,
   ticketIds?: readonly string[],

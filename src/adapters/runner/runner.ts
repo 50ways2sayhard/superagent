@@ -10,6 +10,7 @@ import {
   isReadOnlyAssignment,
   type AssignmentSpec,
   type CheckpointCaptured,
+  type CheckpointDiffFile,
   type CheckpointKind,
   type ContextItem,
   type Executor,
@@ -26,7 +27,9 @@ import { RunArchiveWriter } from './archive.ts'
 import {
   captureGitCheckpoint,
   computeWorkingTreeSha,
+  countTreeChangedFiles,
   deleteGitCheckpointRefs,
+  diffGitCheckpoint,
   hasGitUncommittedChanges,
   resolveGitRepoRoot,
   rewindGitCheckpoint,
@@ -376,6 +379,19 @@ export class Runner implements Executor {
     ref: string
   }): Promise<{ ok: true } | { ok: false; error: string }> {
     return rewindGitCheckpoint(args)
+  }
+
+  async diffCheckpoint(args: { workspaceDir: string; ref: string; maxBytes?: number }): Promise<
+    | {
+        ok: true
+        files: CheckpointDiffFile[]
+        totalAdditions: number
+        totalDeletions: number
+        truncated: boolean
+      }
+    | { ok: false; error: string }
+  > {
+    return diffGitCheckpoint(args)
   }
 
   async deleteCheckpointRefs(args: { workspaceDir: string; refs: string[] }): Promise<void> {
@@ -750,11 +766,21 @@ export class Runner implements Executor {
       }
       if (stopped()) return
       let filesChanged: boolean | undefined
+      let changedFileCount: number | undefined
       if (checkpoint) {
         try {
           const endTreeSha = await computeWorkingTreeSha(checkpoint.workspaceDir)
           if (endTreeSha !== null) {
             filesChanged = endTreeSha !== checkpoint.treeSha
+            const count = await countTreeChangedFiles(
+              checkpoint.workspaceDir,
+              checkpoint.treeSha,
+              endTreeSha,
+              { repoRoot: checkpoint.workspaceDir },
+            )
+            if (count !== null) {
+              changedFileCount = count
+            }
           }
         } catch (e) {
           // Leave filesChanged undefined if post-turn inspection fails.
@@ -774,6 +800,7 @@ export class Runner implements Executor {
         repairs: archive.repairs,
         ...(checkpoint ? { checkpointId: checkpoint.id } : {}),
         ...(filesChanged !== undefined ? { filesChanged } : {}),
+        ...(changedFileCount !== undefined ? { changedFileCount } : {}),
         ...(usage ? { usage } : {}),
       }
       await archive.writeSummary(run)

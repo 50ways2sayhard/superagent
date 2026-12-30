@@ -2352,3 +2352,330 @@ test('ControlEngine.hooks (sa_hooks) enforces L2 confirmation for all writes, me
     await hub.close?.()
   }
 })
+
+test('POST /api/v1/hooks/test enforces admin gating, injects SUPERAGENT_HOOK_DRY_RUN=1, handles errors/timeouts, and leaves zero DB or temp-file side effects', async () => {
+  const { readdirSync } = await import('node:fs')
+  const savedHook: HookConfig = {
+    id: 'dry-run-echo',
+    name: 'Dry Run Echo',
+    enabled: true,
+    scope: 'project',
+    projectId: 'prj_orchestrator',
+    project: 'driver',
+    on: ['plan.completed'],
+    priority: 50,
+    action: {
+      type: 'command',
+      command:
+        'printf "dry=%s slug=%s id=%s secret=%s\\n" "$SUPERAGENT_HOOK_DRY_RUN" "$SA_PLAN_SLUG" "$SA_PLAN_ID" "$SUPERAGENT_TEST_LEAK"; printf "warn-line\\n" >&2',
+      cwd: 'project',
+      timeoutMs: 10_000,
+    },
+    visibility: 'summary',
+    vars: { mode: 'check' },
+  }
+
+  const prevLeak = process.env.SUPERAGENT_TEST_LEAK
+  const prevDry = process.env.SUPERAGENT_HOOK_DRY_RUN
+  process.env.SUPERAGENT_TEST_LEAK = 'should-be-stripped'
+  process.env.SUPERAGENT_HOOK_DRY_RUN = 'inherited-should-be-stripped'
+
+  const { hub, dir, projDir, hookRunner } = makeHub({ hooks: [savedHook] })
+  const adminToken = hub.users.add('alice', { admin: true })
+  const memberToken = hub.users.add('bob', { admin: false })
+  const roToken = hub.users.add('ops-ro', { admin: false, scope: 'readonly_debug' })
+  const srv = await startApi(hub)
+
+  try {
+    // 1. Admin gating: non-admin & readonly_debug are rejected with 403.
+    const memberRes = await srv.api('hooks/test', memberToken, { id: 'dry-run-echo' })
+    assert.equal(memberRes.status, 403)
+    const roRes = await srv.api('hooks/test', roToken, { id: 'dry-run-echo' })
+    assert.equal(roRes.status, 403)
+
+    // 2. Request validation: missing id/hook -> 400; unknown id -> 404; invalid event / non-string event / array hook -> 400.
+    const emptyRes = await srv.api('hooks/test', adminToken, {})
+    assert.equal(emptyRes.status, 400)
+    const missingRes = await srv.api('hooks/test', adminToken, { id: 'does-not-exist' })
+    assert.equal(missingRes.status, 404)
+    const badEventRes = await srv.api('hooks/test', adminToken, {
+      id: 'dry-run-echo',
+      event: 'plan.invalid',
+    })
+    assert.equal(badEventRes.status, 400)
+    const nonStringEventRes = await srv.api('hooks/test', adminToken, {
+      id: 'dry-run-echo',
+      event: 123,
+    })
+    assert.equal(nonStringEventRes.status, 400)
+    const arrayHookRes = await srv.api('hooks/test', adminToken, {
+      hook: [],
+    })
+    assert.equal(arrayHookRes.status, 400)
+    const primitiveHookRes = await srv.api('hooks/test', adminToken, {
+      hook: 'not-an-object',
+    })
+    assert.equal(primitiveHookRes.status, 400)
+
+    // 3. Saved hook dry-run succeeds with SUPERAGENT_HOOK_DRY_RUN=1, synthetic plan #0, separate stdout/stderr.
+    const passRes = await srv.api('hooks/test', adminToken, {
+      id: 'dry-run-echo',
+      event: 'plan.completed',
+    })
+    assert.equal(passRes.status, 200)
+    assert.equal(passRes.data.result.ok, true)
+    assert.equal(passRes.data.result.status, 'succeeded')
+    assert.equal(passRes.data.result.exitCode, 0)
+    assert.equal(passRes.data.result.timedOut, false)
+    assert.equal(passRes.data.result.cwd, projDir)
+    assert.equal(passRes.data.result.stdout.trim(), 'dry=1 slug=dry-run-sample id=0 secret=')
+    assert.equal(passRes.data.result.stderr.trim(), 'warn-line')
+
+    // 4. Draft hook with invalid cwd returns failed result (no crash, no DB rows).
+    const badCwdRes = await srv.api('hooks/test', adminToken, {
+      hook: {
+        id: 'draft-bad-cwd',
+        name: 'Bad CWD',
+        enabled: true,
+        scope: 'global',
+        on: ['plan.completed'],
+        priority: 100,
+        action: {
+          type: 'command',
+          command: 'echo hi',
+          cwd: join(dir, 'nonexistent-subdir'),
+          timeoutMs: 5_000,
+        },
+        visibility: 'summary',
+      },
+    })
+    assert.equal(badCwdRes.status, 200)
+    assert.equal(badCwdRes.data.result.ok, false)
+    assert.equal(badCwdRes.data.result.status, 'failed')
+    assert.equal(badCwdRes.data.result.timedOut, false)
+    assert.match(badCwdRes.data.result.error, /working directory not found/i)
+
+    // 5. Draft hook with non-zero exit code reports exitCode and stderr.
+    const failRes = await srv.api('hooks/test', adminToken, {
+      hook: {
+        id: 'draft-fail',
+        name: 'Draft Fail',
+        enabled: true,
+        scope: 'global',
+        on: ['plan.cancelled'],
+        priority: 100,
+        action: {
+          type: 'command',
+          command: 'echo out-msg; echo err-msg >&2; exit 42',
+          cwd: 'hub_dir',
+          timeoutMs: 5_000,
+        },
+        visibility: 'summary',
+      },
+    })
+    assert.equal(failRes.status, 200)
+    assert.equal(failRes.data.result.ok, false)
+    assert.equal(failRes.data.result.status, 'failed')
+    assert.equal(failRes.data.result.exitCode, 42)
+    assert.equal(failRes.data.result.timedOut, false)
+    assert.equal(failRes.data.result.stdout.trim(), 'out-msg')
+    assert.equal(failRes.data.result.stderr.trim(), 'err-msg')
+
+    // 6. Draft hook timeout reporting.
+    const timeoutRes = await srv.api('hooks/test', adminToken, {
+      hook: {
+        id: 'draft-timeout',
+        name: 'Draft Timeout',
+        enabled: true,
+        scope: 'global',
+        on: ['plan.completed'],
+        priority: 100,
+        action: {
+          type: 'command',
+          command: 'echo starting; sleep 10',
+          cwd: 'hub_dir',
+          timeoutMs: 1_000,
+        },
+        visibility: 'summary',
+      },
+    })
+    assert.equal(timeoutRes.status, 200)
+    assert.equal(timeoutRes.data.result.ok, false)
+    assert.equal(timeoutRes.data.result.status, 'timed_out')
+    assert.equal(timeoutRes.data.result.timedOut, true)
+    assert.match(timeoutRes.data.result.error, /timed out/i)
+
+    // 7. Zero DB side effects and temporary dry-run files cleaned up.
+    assert.deepEqual(hub.listHookRuns({ limit: 50 }), [])
+    const hooksDir = join(dir, '.hooks')
+    const leftoverFiles = existsSync(hooksDir) ? readdirSync(hooksDir) : []
+    assert.deepEqual(leftoverFiles, [])
+
+    // 8. Normal (non-dry-run) ShellHookRunner.run does NOT inject SUPERAGENT_HOOK_DRY_RUN.
+    const normalRes = await hookRunner.run({
+      runId: 'normal_check_1',
+      hookId: 'dry-run-echo',
+      event: 'plan.completed',
+      command: 'printf "dry=%s\\n" "$SUPERAGENT_HOOK_DRY_RUN"',
+      cwd: projDir,
+      timeoutMs: 5_000,
+      context: {
+        hookId: 'dry-run-echo',
+        hookName: 'Dry Run Echo',
+        runId: 'normal_check_1',
+        event: 'plan.completed',
+        triggeredAt: 1_700_000_000_000,
+        triggeredBy: 'alice',
+        plan: { id: 1, slug: 'real-plan', title: 'Real', status: 'completed', initiator: 'alice' },
+        project: null,
+        tickets: [],
+        targets: [],
+        vars: {},
+      },
+    })
+    assert.equal(normalRes.status, 'succeeded')
+    assert.equal(normalRes.stdout?.trim(), 'dry=')
+    assert.equal(normalRes.timedOut, false)
+  } finally {
+    if (prevLeak === undefined) delete process.env.SUPERAGENT_TEST_LEAK
+    else process.env.SUPERAGENT_TEST_LEAK = prevLeak
+    if (prevDry === undefined) delete process.env.SUPERAGENT_HOOK_DRY_RUN
+    else process.env.SUPERAGENT_HOOK_DRY_RUN = prevDry
+    await srv.close()
+    await hub.close?.()
+  }
+})
+
+test('hooks/test scrubs CODEX_API_KEY, truncates >32 KiB UTF-8 output without writing .log, rejects unresolved project scope, and cleans contextPath on throw', async () => {
+  const { readdirSync, writeFileSync: writeFsSync } = await import('node:fs')
+  const prevCodex = process.env.CODEX_API_KEY
+  process.env.CODEX_API_KEY = 'sk-codex-secret-should-be-stripped'
+
+  const { hub, dir, hookRunner } = makeHub({ projects: [] })
+  const adminToken = hub.users.add('alice', { admin: true })
+  const srv = await startApi(hub)
+
+  try {
+    // 1. scope: 'project' with empty c.projects returns HTTP 400 (no silent fallback to hubDir).
+    const emptyProjRes = await srv.api('hooks/test', adminToken, {
+      hook: {
+        id: 'proj-no-projects',
+        name: 'Proj Hook',
+        enabled: true,
+        scope: 'project',
+        project: 'missing-proj',
+        on: ['plan.completed'],
+        priority: 100,
+        action: { type: 'command', command: 'pwd', cwd: 'project', timeoutMs: 5_000 },
+        visibility: 'summary',
+      },
+    })
+    assert.equal(emptyProjRes.status, 400)
+
+    // 2. CODEX_API_KEY is stripped and >32 KiB multi-byte UTF-8 stdout is bounded & valid UTF-8.
+    const truncRes = await srv.api('hooks/test', adminToken, {
+      hook: {
+        id: 'dry-run-trunc',
+        name: 'Dry Run Truncate',
+        enabled: true,
+        scope: 'global',
+        on: ['plan.completed'],
+        priority: 100,
+        action: {
+          type: 'command',
+          command: `node -e "process.stdout.write('CODEX=' + (process.env.CODEX_API_KEY || '') + '\\n'); process.stdout.write('中'.repeat(20000)); process.stdout.write('\\nEND_MARKER\\n')"`,
+          cwd: 'hub_dir',
+          timeoutMs: 5_000,
+        },
+        visibility: 'summary',
+      },
+    })
+    assert.equal(truncRes.status, 200)
+    assert.equal(truncRes.data.result.ok, true)
+    const out = truncRes.data.result.stdout as string
+    assert.ok(out.startsWith('CODEX=\n'))
+    assert.ok(out.includes('... (output truncated) ...'))
+    assert.ok(out.endsWith('\nEND_MARKER\n'))
+    assert.equal(out.includes('\uFFFD'), false)
+    assert.ok(Buffer.byteLength(out, 'utf8') <= 34 * 1024)
+
+    // 3. Direct ShellHookRunner.run with dryRun: true creates NO .log file and returns logPath === ''.
+    const directDry = await hookRunner.run({
+      runId: 'dryrun_nolog_check',
+      hookId: 'dry-run-trunc',
+      event: 'plan.completed',
+      command: 'echo dry-no-log',
+      cwd: dir,
+      timeoutMs: 5_000,
+      dryRun: true,
+      context: {
+        hookId: 'dry-run-trunc',
+        hookName: 'Dry Run Truncate',
+        runId: 'dryrun_nolog_check',
+        event: 'plan.completed',
+        triggeredAt: 1_700_000_000_000,
+        triggeredBy: 'alice',
+        plan: {
+          id: 0,
+          slug: 'dry-run-sample',
+          title: 'Dry',
+          status: 'completed',
+          initiator: 'alice',
+        },
+        project: null,
+        tickets: [],
+        targets: [],
+        vars: {},
+      },
+    })
+    assert.equal(directDry.status, 'succeeded')
+    assert.equal(directDry.logPath, '')
+    const hooksDir = join(dir, '.hooks')
+    assert.equal(existsSync(join(hooksDir, 'dryrun_nolog_check.log')), false)
+    assert.equal(existsSync(directDry.contextPath), true)
+    // Clean up direct test context file.
+    const { unlinkSync } = await import('node:fs')
+    unlinkSync(directDry.contextPath)
+
+    // 4. If hookRunner.run throws after writing contextPath, testHook still cleans it up in finally.
+    let throwHooksDir = ''
+    const throwingRunner: HookRunnerPort = {
+      async run(req) {
+        mkdirSync(throwHooksDir, { recursive: true })
+        writeFsSync(join(throwHooksDir, `${req.runId}.context.json`), '{}')
+        throw new Error('simulated runner crash')
+      },
+      readLog: async () => ({ ok: false, error: 'not found' }),
+    }
+    const throwHubSetup = makeHub({ hookRunner: throwingRunner, projects: [] })
+    throwHooksDir = join(throwHubSetup.dir, '.hooks')
+    try {
+      const throwRes = await throwHubSetup.hub.testHook(
+        {
+          hook: {
+            id: 'throw-check',
+            name: 'Throw Check',
+            enabled: true,
+            scope: 'global',
+            on: ['plan.completed'],
+            priority: 100,
+            action: { type: 'command', command: 'echo hi', cwd: 'hub_dir', timeoutMs: 5_000 },
+            visibility: 'summary',
+          },
+        },
+        { login: 'alice', admin: true },
+      )
+      assert.equal(throwRes.ok, false)
+      if (!throwRes.ok) assert.equal(throwRes.status, 500)
+      const remaining = existsSync(throwHooksDir) ? readdirSync(throwHooksDir) : []
+      assert.deepEqual(remaining, [])
+    } finally {
+      await throwHubSetup.hub.close?.()
+    }
+  } finally {
+    if (prevCodex === undefined) delete process.env.CODEX_API_KEY
+    else process.env.CODEX_API_KEY = prevCodex
+    await srv.close()
+    await hub.close?.()
+  }
+})

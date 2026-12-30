@@ -44,6 +44,7 @@ const GET_ROUTES = new Set([
   'models',
   'tickets',
   'tickets/checkpoints',
+  'tickets/checkpoint-diff',
   'status',
   'usage',
   'metrics',

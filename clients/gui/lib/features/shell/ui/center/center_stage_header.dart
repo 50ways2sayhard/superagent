@@ -170,6 +170,7 @@ class CenterStageHeader extends StatelessWidget {
         '定时任务 (${gov.cronJobs.length + gov.wakeups.where((w) => w.status == 'pending').length + gov.watches.where((w) => w.status == 'active').length})',
       NavSection.observability => '健康与用量',
       NavSection.appearance => '设置 · 外观',
+      NavSection.notifications => '设置 · 通知',
       NavSection.general => '设置 · 连接与账号',
       NavSection.hubService => '设置 · 本机服务与策略',
     };
