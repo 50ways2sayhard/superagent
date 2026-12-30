@@ -618,6 +618,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   final Map<(String, GitDiffScope), List<ReviewCommentDraft>> _draftBuckets =
       {};
   int _diffRequestId = 0;
+  int _focusRequestId = 0;
   int _nextTargetSeq = 1;
   int _nextCommentSeq = 0;
 
@@ -1394,6 +1395,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         .replaceFirst(RegExp(r'^\./'), '');
     if (normalized.isEmpty) return;
 
+    final reqId = ++_focusRequestId;
     String? matchedTargetId = state.activeEntry?.id;
     String matchedPath = normalized;
 
@@ -1433,7 +1435,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     if (matchedTargetId != null) {
       await selectFile(matchedPath, targetId: matchedTargetId);
     }
-    if (isClosed) return;
+    if (isClosed || reqId != _focusRequestId) return;
     emit(
       state.copyWith(
         highlightedFilePath: matchedPath,

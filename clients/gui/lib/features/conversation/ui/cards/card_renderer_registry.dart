@@ -34,13 +34,26 @@ class ConversationCardContext {
 /// Polymorphic card dispatcher for [ConversationBubble] (ADR-0004), replacing
 /// inline monolithic branches across task/plan/question/proposal/receipt/link cards.
 abstract final class CardRendererRegistry {
+  static String? _cachedReviewText;
+  static ParsedCodeReviewCard? _cachedReviewCard;
+
+  static ParsedCodeReviewCard? _parseReviewCached(String text) {
+    if (identical(text, _cachedReviewText) || text == _cachedReviewText) {
+      return _cachedReviewCard;
+    }
+    final parsed = parseCodeReviewCard(text);
+    _cachedReviewText = text;
+    _cachedReviewCard = parsed;
+    return parsed;
+  }
+
   static bool hasPrimaryStructuredCard(ConversationItemView item) =>
       item.taskCard != null ||
       item.taskCards.isNotEmpty ||
       item.planNotice != null ||
       item.planCard != null ||
       item.questionCard != null ||
-      (!item.isPerson && parseCodeReviewCard(item.text) != null);
+      (!item.isPerson && _parseReviewCached(item.text) != null);
 
   static Widget? buildPrimaryBody(
     BuildContext context,
@@ -96,7 +109,7 @@ abstract final class CardRendererRegistry {
       );
     }
     if (!item.isPerson) {
-      final reviewCard = parseCodeReviewCard(item.text);
+      final reviewCard = _parseReviewCached(item.text);
       if (reviewCard != null) {
         return InlineCodeReviewCard(
           messageId: item.id,

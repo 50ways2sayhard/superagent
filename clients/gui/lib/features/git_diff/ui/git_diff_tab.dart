@@ -252,6 +252,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   final FocusNode _tabFocusNode = FocusNode(debugLabel: 'shell.gitDiff.focus');
   final DiffHighlightCache _highlightCache = DiffHighlightCache();
   bool _narrowShowingDiff = false;
+  bool _aiReviewBusy = false;
   _ActiveCommentAnchor? _editingAnchor;
   String _editorDraftText = '';
   final Map<String, String> _editingCardDrafts = {};
@@ -429,7 +430,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
       }
     }
     if (matchIndex == null) return;
-    final rowHeight = math.max(22.0, _cachedSplitRowHeight);
+    final rowHeight = state.viewMode == GitDiffViewMode.unified
+        ? AppVisualTokens.minTargetSize
+        : math.max(AppVisualTokens.minTargetSize, _cachedSplitRowHeight);
     final rawOffset = math.max(0.0, (matchIndex - 3) * rowHeight);
     final maxExtent = _diffVerticalScrollController.position.maxScrollExtent;
     _diffVerticalScrollController.jumpTo(rawOffset.clamp(0.0, maxExtent));
@@ -716,9 +719,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }
 
   Future<void> _handleAiReview(GitDiffState state) async {
+    if (_aiReviewBusy) return;
     final onSend = widget.onSendReviewBatch;
     final activeEntry = state.activeEntry;
     if (onSend == null || activeEntry == null) return;
+    final activeEntryId = activeEntry.id;
     final repoPath = activeEntry.effectiveRepoPath.trim();
     if (repoPath.isEmpty) return;
 
@@ -742,38 +747,51 @@ class _GitDiffTabState extends State<GitDiffTab> {
         ?.currentSession
         .repositories
         ?.workspaceFs;
-    if (fs != null) {
-      try {
-        final normalizedRoot = repoPath.endsWith('/')
-            ? repoPath.substring(0, repoPath.length - 1)
-            : repoPath;
-        final candidatePath = '$normalizedRoot/REVIEW.md';
-        final doc = await fs.readFile(path: candidatePath, maxBytes: 16384);
-        final trimmed = doc.content?.trim() ?? '';
-        if (trimmed.isNotEmpty) {
-          reviewMdPath = candidatePath;
-          reviewMdContent = trimmed;
+    setState(() => _aiReviewBusy = true);
+    try {
+      if (fs != null) {
+        try {
+          final normalizedRoot = repoPath.endsWith('/')
+              ? repoPath.substring(0, repoPath.length - 1)
+              : repoPath;
+          final candidatePath = '$normalizedRoot/REVIEW.md';
+          final doc = await fs.readFile(path: candidatePath, maxBytes: 16384);
+          final trimmed = doc.content?.trim() ?? '';
+          if (trimmed.isNotEmpty) {
+            reviewMdPath = candidatePath;
+            reviewMdContent = trimmed;
+          }
+        } catch (_) {
+          // REVIEW.md is optional; ignore if absent or unreadable.
         }
-      } catch (_) {
-        // REVIEW.md is optional; ignore if absent or unreadable.
+      }
+      if (!mounted || _cubit.isClosed) return;
+      final currentEntry = _cubit.state.activeEntry;
+      if (currentEntry == null ||
+          currentEntry.id != activeEntryId ||
+          currentEntry.effectiveRepoPath.trim() != repoPath) {
+        return;
+      }
+
+      final prompt = formatAiCodeReviewPrompt(
+        repoPath: repoPath,
+        repoLabel: currentEntry.target.label ?? _projectNameForPath(repoPath),
+        scope: scope,
+        baseRef: baseRef,
+        sourceRef: sourceRef,
+        targetRef: targetRef,
+        compareMode: compareMode,
+        changedFiles: changedFiles,
+        autoFix: false,
+        reviewMdPath: reviewMdPath,
+        reviewMdContent: reviewMdContent,
+      );
+      onSend(prompt, kind: DiffPromptKind.aiReviewRequest);
+    } finally {
+      if (mounted) {
+        setState(() => _aiReviewBusy = false);
       }
     }
-    if (!mounted) return;
-
-    final prompt = formatAiCodeReviewPrompt(
-      repoPath: repoPath,
-      repoLabel: activeEntry.target.label ?? _projectNameForPath(repoPath),
-      scope: scope,
-      baseRef: baseRef,
-      sourceRef: sourceRef,
-      targetRef: targetRef,
-      compareMode: compareMode,
-      changedFiles: changedFiles,
-      autoFix: false,
-      reviewMdPath: reviewMdPath,
-      reviewMdContent: reviewMdContent,
-    );
-    onSend(prompt, kind: DiffPromptKind.aiReviewRequest);
   }
 
   Future<void> _handleClearReviewComments(GitDiffState state) async {
@@ -1254,6 +1272,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             onAiReview: widget.onSendReviewBatch != null
                                 ? () => unawaited(_handleAiReview(state))
                                 : null,
+                            aiReviewDisabled: _aiReviewBusy,
                             onDismissFeedback: _cubit.dismissMutationFeedback,
                           ),
                         Expanded(

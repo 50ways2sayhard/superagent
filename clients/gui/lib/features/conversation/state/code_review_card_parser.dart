@@ -129,7 +129,7 @@ class ParsedCodeReviewCard extends Equatable {
 }
 
 final RegExp _codeReviewFenceRe = RegExp(
-  r'```(?:superagent-code-review|code-review)\s*\r?\n([\s\S]*?)\r?\n?```',
+  r'```(?:superagent-code-review|code-review)[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?:\r?\n|$)',
   caseSensitive: false,
 );
 
@@ -208,6 +208,7 @@ ParsedCodeReviewCard? parseCodeReviewCard(String text) {
       final parsed = _parseFinding(decoded[i], i);
       if (parsed != null) findings.add(parsed);
     }
+    if (decoded.isNotEmpty && findings.isEmpty) return null;
     return ParsedCodeReviewCard(
       findings: List<CodeReviewFinding>.unmodifiable(findings),
       leadingText: leadingText,
@@ -224,6 +225,7 @@ ParsedCodeReviewCard? parseCodeReviewCard(String text) {
     final parsed = _parseFinding(rawFindings[i], i);
     if (parsed != null) findings.add(parsed);
   }
+  if (rawFindings.isNotEmpty && findings.isEmpty) return null;
 
   final summary = _readString(decoded['summary']);
   final repoPath = _readString(decoded['repoPath'] ?? decoded['repo_path']);

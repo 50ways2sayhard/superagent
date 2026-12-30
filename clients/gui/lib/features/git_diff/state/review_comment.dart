@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:equatable/equatable.dart';
 
 import '../../../core/models/plan_models.dart';
@@ -347,13 +349,9 @@ String formatAiCodeReviewPrompt({
     ..writeln('```superagent-code-review')
     ..writeln('{')
     ..writeln('  "summary": "Brief overall assessment",')
-    ..writeln(
-      '  "repoPath": "${trimmedRepoPath.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}",',
-    )
+    ..writeln('  "repoPath": ${jsonEncode(trimmedRepoPath)},')
     ..writeln('  "scope": "$normalizedScope",')
-    ..writeln(
-      '  "baseRef": "${trimmedBase.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}",',
-    )
+    ..writeln('  "baseRef": ${jsonEncode(trimmedBase)},')
     ..writeln('  "findings": [')
     ..writeln('    {')
     ..writeln('      "id": "f1",')

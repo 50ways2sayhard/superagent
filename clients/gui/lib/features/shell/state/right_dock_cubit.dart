@@ -866,11 +866,13 @@ class RightDockCubit extends Cubit<RightDockState> {
         return updated;
       }
     }
-    if (!hasRoot && !hasProject && reusableFallback != null) {
+    if (effectiveFocusFile != null &&
+        !hasRoot &&
+        !hasProject &&
+        reusableFallback != null) {
       final t = reusableFallback;
       final updated = t.copyWith(
         previewFilePath: effectiveFocusFile,
-        clearPreviewFilePath: effectiveFocusFile == null,
         highlightStartLine: effectiveHighlightStart,
         highlightEndLine: effectiveHighlightEnd,
         clearHighlight: effectiveHighlightStart == null,

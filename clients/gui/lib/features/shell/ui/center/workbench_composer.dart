@@ -2292,7 +2292,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           targetRef: targetRef,
           compareMode: compareMode,
         );
-        if (!mounted || widget.controller.currentSessionId != submitSessionId) {
+        if (!mounted ||
+            epoch != _slashActionEpoch ||
+            widget.controller.currentSessionId != submitSessionId) {
           if (mounted && epoch == _slashActionEpoch) {
             setState(() => _runningSlashActionSessionId = null);
           }
@@ -2306,6 +2308,14 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           if (f.path.trim().isNotEmpty) changedFiles.add(f.path.trim());
         }
       } catch (_) {
+        if (!mounted ||
+            epoch != _slashActionEpoch ||
+            widget.controller.currentSessionId != submitSessionId) {
+          if (mounted && epoch == _slashActionEpoch) {
+            setState(() => _runningSlashActionSessionId = null);
+          }
+          return;
+        }
         // Proceed with the best available context when git status fails.
       }
       if (repoPath != null && repoPath.isNotEmpty) {
@@ -2321,10 +2331,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           // REVIEW.md is optional.
         }
       }
-      if (!mounted) return;
-      if (epoch == _slashActionEpoch) {
-        _runningSlashActionSessionId = null;
-      }
+      if (!mounted || epoch != _slashActionEpoch) return;
+      _runningSlashActionSessionId = null;
       if (widget.controller.currentSessionId != submitSessionId) {
         setState(() {});
         return;

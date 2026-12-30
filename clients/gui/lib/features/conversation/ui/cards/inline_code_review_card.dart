@@ -164,7 +164,36 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
     final layoutCubit = context.read<ShellLayoutCubit?>();
     final mainSession = context.read<MainSessionBloc?>();
     final activeTicket = context.read<TicketDetailBloc?>()?.state.ticket;
+    final ticketBoard = context.read<TicketBoardCubit?>();
     final itemTicketId = widget.item?.ticketId?.trim();
+    final actionLabel = applyAll ? '全部修复请求' : '单项修复请求';
+
+    if (itemTicketId != null && itemTicketId.isNotEmpty) {
+      if (mainSession != null) {
+        mainSession.add(
+          MainSessionReplySubmitted(ticketId: itemTicketId, text: prompt),
+        );
+        String? resolvedLabel;
+        if (activeTicket != null && activeTicket.id == itemTicketId) {
+          final shortName = activeTicket.shortName.trim();
+          if (shortName.isNotEmpty) resolvedLabel = shortName;
+        }
+        if (resolvedLabel == null && ticketBoard != null) {
+          for (final t in ticketBoard.state.tickets) {
+            if (t.id == itemTicketId) {
+              final shortName = t.shortName.trim();
+              if (shortName.isNotEmpty) resolvedLabel = shortName;
+              break;
+            }
+          }
+        }
+        final ticketLabel = resolvedLabel ?? itemTicketId;
+        ActionToastScope.maybeOf(context)
+            ?.showInfo('已发送$actionLabel到任务 $ticketLabel');
+      }
+      return;
+    }
+
     final viewingPlans =
         layoutCubit?.state.section == NavSection.work &&
         layoutCubit?.state.boardViewMode == 'plans';
@@ -175,8 +204,6 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
       viewingPlans: viewingPlans,
       activeTicket: activeTicket,
     );
-
-    final actionLabel = applyAll ? '全部修复请求' : '单项修复请求';
 
     if (target.kind == DiffReviewTargetKind.plan &&
         plansBloc != null &&
@@ -197,26 +224,21 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
       return;
     }
 
-    final effectiveTicketId = (itemTicketId != null && itemTicketId.isNotEmpty)
-        ? itemTicketId
-        : target.ticketId;
-    if (effectiveTicketId != null &&
-        effectiveTicketId.isNotEmpty &&
+    if (target.kind == DiffReviewTargetKind.ticket &&
+        target.ticketId != null &&
+        target.ticketId!.isNotEmpty &&
         mainSession != null) {
       mainSession.add(
-        MainSessionReplySubmitted(ticketId: effectiveTicketId, text: prompt),
+        MainSessionReplySubmitted(ticketId: target.ticketId!, text: prompt),
       );
-      final ticketLabel = target.ticketLabel ?? effectiveTicketId;
+      final ticketLabel = target.ticketLabel ?? target.ticketId!;
       ActionToastScope.maybeOf(context)
           ?.showInfo('已发送$actionLabel到任务 $ticketLabel');
       return;
     }
 
     if (mainSession != null) {
-      final scope = context
-          .read<TicketBoardCubit?>()
-          ?.state
-          .selectedProjectScope;
+      final scope = ticketBoard?.state.selectedProjectScope;
       mainSession.add(MainSessionAskSubmitted(text: prompt, scope: scope));
       ActionToastScope.maybeOf(context)?.showInfo('已发送$actionLabel到当前会话');
     }
