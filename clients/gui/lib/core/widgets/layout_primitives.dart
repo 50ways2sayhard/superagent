@@ -184,7 +184,7 @@ class _SegmentedPillOption<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusSm - 1);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
     return FocusableInteractiveControl(
       key: item.key,
       onTap: onTap,
@@ -198,18 +198,12 @@ class _SegmentedPillOption<T> extends StatelessWidget {
           color: selected
               ? (isDark ? tokens.active : tokens.elevated)
               : hovered
-              ? tokens.active.withValues(alpha: 0.45)
-              : tokens.active.withValues(alpha: 0.0),
+              ? (isDark
+                    ? Color.lerp(tokens.hover, tokens.elevated, 0.55)!
+                    : tokens.hoverSubtle)
+              : Colors.transparent,
           borderRadius: radius,
-          boxShadow: selected && !isDark
-              ? const [
-                  BoxShadow(
-                    color: Color(0x0D000000),
-                    blurRadius: 4,
-                    offset: Offset(0, 1),
-                  ),
-                ]
-              : null,
+          boxShadow: selected && !isDark ? tokens.segmentShadow : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -314,7 +308,7 @@ class MetaInfoChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: tokens.hover,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       child: Text(
         label,

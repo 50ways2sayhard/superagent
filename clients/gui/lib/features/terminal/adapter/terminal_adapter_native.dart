@@ -7,6 +7,7 @@ import 'package:ghostty_dart_flutter/ghostty_dart_flutter.dart';
 
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/platform/text_selection_colors.dart';
+import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import 'terminal_adapter.dart';
 
@@ -160,7 +161,11 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
       brightMagenta: palette.brightMagenta,
       brightCyan: palette.brightCyan,
       brightWhite: palette.brightWhite,
-      searchHitBackground: theme.colors.primary.withValues(alpha: 0.3),
+      searchHitBackground:
+          (theme.colors.brightness == Brightness.dark
+                  ? AppVisualTokens.dark
+                  : AppVisualTokens.light)
+              .searchHitSurface,
       searchHitBackgroundCurrent: theme.colors.primary,
       searchHitForeground: theme.colors.background,
     );

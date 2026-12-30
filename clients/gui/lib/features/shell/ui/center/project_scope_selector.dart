@@ -85,7 +85,7 @@ class ProjectScopeSelector extends StatelessWidget {
     final semanticLabel = hasHiddenAttention
         ? '项目范围：$scopeLabel，其他项目有 $hiddenOtherProjectAttention 项待你决定'
         : '项目范围：$scopeLabel';
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusFull);
 
     // Combine configured projects with any additional project labels present on
     // non-archived tickets (preserving alphabetical order for ticket-only scopes).
@@ -321,7 +321,7 @@ class _ScopeClearButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusFull);
     return AppTooltip(
       message: '切换回全部项目',
       child: FocusableInteractiveControl(
@@ -334,9 +334,7 @@ class _ScopeClearButton extends StatelessWidget {
             width: AppVisualTokens.minTargetSize,
             height: AppVisualTokens.minTargetSize,
             decoration: BoxDecoration(
-              color: hovered
-                  ? tokens.active
-                  : tokens.hover.withValues(alpha: 0.0),
+              color: hovered ? tokens.active : Colors.transparent,
               borderRadius: radius,
             ),
             alignment: Alignment.center,

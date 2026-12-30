@@ -1513,7 +1513,9 @@ class _BoardColumn extends StatelessWidget {
                   height: 7,
                   decoration: BoxDecoration(
                     color: accentColor,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusMicro,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -2577,7 +2579,9 @@ class _BoardListViewState extends State<_BoardListView> {
                               height: 6,
                               decoration: BoxDecoration(
                                 color: status.color,
-                                borderRadius: BorderRadius.circular(2),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusMicro,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -2784,7 +2788,7 @@ class _FallbackCardIcon extends StatelessWidget {
       height: 20,
       decoration: BoxDecoration(
         color: tokens.hover,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       alignment: Alignment.center,
       child: Icon(FLucideIcons.sparkles, size: 12, color: tokens.textSecondary),

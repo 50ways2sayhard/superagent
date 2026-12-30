@@ -223,7 +223,7 @@ class ConversationBubble extends StatelessWidget {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isDanger = item.status == 'failed' || item.status == 'blocked';
-    final borderRadius = BorderRadius.circular(10);
+    final borderRadius = BorderRadius.circular(AppVisualTokens.radiusMd);
     return Align(
       alignment: Alignment.centerLeft,
       child: ConstrainedBox(
@@ -491,7 +491,11 @@ class ConversationBubble extends StatelessWidget {
             CardRendererRegistry.buildTrailingAttachments(context, cardContext);
         final isRouterFailed =
             emphasizeError || (item.isRouter && item.status == 'failed');
-        final bodyRadius = BorderRadius.circular(isRouterFailed ? 14 : 12);
+        final bodyRadius = BorderRadius.circular(
+          isRouterFailed
+              ? AppVisualTokens.radiusLg
+              : AppVisualTokens.radiusCard,
+        );
 
         final hasQuote =
             quotePreview != null && quotePreview!.trim().isNotEmpty;
@@ -783,7 +787,7 @@ class _SoftBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: danger ? tokens.dangerSurface : tokens.hover,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
       ),
       child: Text(
         label,

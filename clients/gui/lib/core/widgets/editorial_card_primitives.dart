@@ -109,9 +109,7 @@ class EditorialReceiptSurface extends StatelessWidget {
         color: danger ? tokens.dangerSurface : tokens.softCard,
         borderRadius: borderRadius,
         border: Border.all(
-          color: danger
-              ? tokens.dangerText.withValues(alpha: 0.28)
-              : tokens.hairline,
+          color: danger ? tokens.dangerBorder : tokens.hairline,
         ),
       ),
       foregroundDecoration: foregroundDecoration,
@@ -238,7 +236,7 @@ class _EditorialGhostActionState extends State<EditorialGhostAction> {
     final fg =
         widget.foregroundColor ??
         (enabled && _hovered ? tokens.textPrimary : tokens.textSecondary);
-    final effectiveFg = enabled ? fg : fg.withValues(alpha: 0.48);
+    final effectiveFg = enabled ? fg : AppVisualTokens.disabledOf(fg);
 
     Widget content = MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,

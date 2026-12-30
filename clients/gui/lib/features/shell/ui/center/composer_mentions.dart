@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 import 'package:forui/forui.dart';
@@ -141,7 +142,7 @@ class _ContextChip extends StatelessWidget {
       padding: const EdgeInsets.only(left: 8, right: 2),
       decoration: BoxDecoration(
         color: theme.colors.secondary,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         border: Border.all(color: context.visualTokens.borderSubtle),
       ),
       child: Row(
@@ -599,20 +600,17 @@ class _MentionRow extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.sm.copyWith(
-                    fontWeight: FontWeight.w500,
-                    fontFamily:
-                        (item.kind == ComposerMentionKind.slashCommand ||
-                            item.kind == ComposerMentionKind.skill)
-                        ? 'monospace'
-                        : null,
-                    color:
-                        selected &&
-                            (item.kind == ComposerMentionKind.slashCommand ||
-                                item.kind == ComposerMentionKind.skill)
-                        ? theme.colors.primary
-                        : null,
-                  ),
+                  style:
+                      (item.kind == ComposerMentionKind.slashCommand ||
+                          item.kind == ComposerMentionKind.skill)
+                      ? buildMonoTextStyle(
+                          base: theme.typography.body.sm,
+                          fontWeight: FontWeight.w500,
+                          color: selected ? theme.colors.primary : null,
+                        )
+                      : theme.typography.body.sm.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
                 ),
                 if (subtitle.isNotEmpty)
                   Text(

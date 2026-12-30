@@ -173,7 +173,9 @@ class _DependencyLayerColumn extends StatelessWidget {
                   height: 7,
                   decoration: BoxDecoration(
                     color: stageAccent,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusMicro,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -226,12 +228,16 @@ class _DependencyLayerColumn extends StatelessWidget {
                   child: FocusableInteractiveControl(
                     key: Key('shell.board.deps.card.${t.id}'),
                     onTap: () => onOpenTicket(t),
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusMd,
+                    ),
                     semanticLabel: '${t.title}，${t.phase.label}',
                     child: Container(
                       decoration: BoxDecoration(
                         color: bg,
-                        borderRadius: BorderRadius.circular(11),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMd,
+                        ),
                         border: Border.all(color: borderColor),
                       ),
                       child: Column(
@@ -420,7 +426,7 @@ class _DepChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
         border: Border.all(color: borderColor),
       ),
       child: Text(

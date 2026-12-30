@@ -13,6 +13,7 @@ import 'mcp_form_sections.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Builds a compact single-line summary of an MCP server's command or endpoint URL.
 String formatMcpEndpoint(IntegrationView item) {
@@ -238,8 +239,8 @@ class _McpDetailViewState extends State<McpDetailView> {
                           tool.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
                             fontWeight: FontWeight.w500,
                             color: tokens.textPrimary,
                           ),
@@ -364,8 +365,8 @@ class _McpDetailViewState extends State<McpDetailView> {
                 endpoint,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.xs.copyWith(
-                  fontFamily: 'monospace',
+                style: buildMonoTextStyle(
+                  base: theme.typography.body.xs,
                   color: tokens.textSecondary,
                 ),
               ),

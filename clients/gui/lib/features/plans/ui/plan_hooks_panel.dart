@@ -18,6 +18,7 @@ import '../../../../core/widgets/stage_scaffold.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
 import '../state/plans_bloc.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Plan-scoped panel for a Plan's effective Hooks, registered external
 /// target workspaces (for orchestrator projects), and Hook execution history.
@@ -413,8 +414,8 @@ class PlanHooksPanel extends StatelessWidget {
                         (log?.content.isNotEmpty ?? false)
                             ? log!.content
                             : '（无日志输出）',
-                        style: innerCtx.theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
+                        style: buildMonoTextStyle(
+                          base: innerCtx.theme.typography.body.xs,
                         ),
                       ),
                     ),
@@ -561,7 +562,7 @@ class PlanHooksPanel extends StatelessWidget {
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 color: tokens.canvas,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: Column(
@@ -682,7 +683,7 @@ class PlanHooksPanel extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: tokens.canvas,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: CompactActionCluster(
@@ -699,8 +700,8 @@ class PlanHooksPanel extends StatelessWidget {
                     ),
                     Text(
                       t.path,
-                      style: theme.typography.body.xs.copyWith(
-                        fontFamily: 'monospace',
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
                         color: theme.colors.mutedForeground,
                       ),
                     ),
@@ -768,7 +769,7 @@ class PlanHooksPanel extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: tokens.canvas,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: CompactActionCluster(

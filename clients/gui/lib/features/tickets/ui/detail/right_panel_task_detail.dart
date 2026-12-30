@@ -732,8 +732,8 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                   if (retryAt != null)
                     Text(
                       '预计重试：${formatMessageTime(retryAt)}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontFamily: 'monospace',
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
                         color: theme.colors.mutedForeground,
                       ),
                     ),
@@ -1006,7 +1006,9 @@ class _LiveProgressPreviewCard extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
+                      ),
                       child: FDeterminateProgress(
                         value: total == 0 ? 0.0 : done / total,
                         style: .delta(
@@ -1147,9 +1149,9 @@ Widget _previewStepRow(
         const SizedBox(width: 6),
         Text(
           dur,
-          style: theme.typography.body.xs.copyWith(
+          style: buildMonoTextStyle(
+            base: theme.typography.body.xs,
             fontSize: 10.5,
-            fontFamily: 'monospace',
             color: tokens.textTertiary,
           ),
         ),

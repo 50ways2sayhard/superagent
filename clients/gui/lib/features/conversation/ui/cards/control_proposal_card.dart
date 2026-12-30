@@ -361,6 +361,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
     final isCodeField = item.field == 'command' || item.field == 'cwd';
     final baseLineStyle = isCodeField
         ? buildMonoTextStyle(
+            base: theme.typography.body.sm,
             fontSize: 12.5,
             height: 1.65,
             color: theme.colors.foreground,
@@ -438,7 +439,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

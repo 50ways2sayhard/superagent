@@ -23,6 +23,7 @@ import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
 import 'memory_editor_dialog.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Unified 记忆 (Layered Memory + legacy Decision Log) management stage.
 class DecisionsStage extends StatefulWidget {
@@ -300,7 +301,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: tokens.softCard,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
               border: Border.all(color: tokens.borderSubtle),
             ),
             child: Column(
@@ -335,7 +336,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: tokens.card,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
                           border: Border.all(color: tokens.borderSubtle),
                         ),
                         child: Column(
@@ -357,8 +360,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                 ),
                                 Text(
                                   prop.key,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontFamily: 'monospace',
+                                  style: buildMonoTextStyle(
+                                    base: theme.typography.body.xs,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -543,8 +546,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
                             Expanded(
                               child: Text(
                                 m.key,
-                                style: theme.typography.body.sm.copyWith(
-                                  fontFamily: 'monospace',
+                                style: buildMonoTextStyle(
+                                  base: theme.typography.body.sm,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -651,7 +654,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
                                     color: tokens.hover,
-                                    borderRadius: BorderRadius.circular(6),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusXs,
+                                    ),
                                   ),
                                   child: isDetailLoading
                                       ? const AsyncLoadingIndicator(
@@ -1217,7 +1222,7 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
                 ),
                 decoration: BoxDecoration(
                   color: tokens.dangerSurface,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 ),
                 child: Text(
                   widget.insights.memorySaveError!,
@@ -1549,7 +1554,7 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: tokens.dangerSurface,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               border: Border.all(color: tokens.alertBorder),
             ),
             child: Text(

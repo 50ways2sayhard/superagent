@@ -454,7 +454,9 @@ class _GithubRepoRow extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: isSelected ? tokens.card : tokens.softCard,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
+                      ),
                       border: Border.all(color: tokens.borderSubtle),
                     ),
                     child: Text(

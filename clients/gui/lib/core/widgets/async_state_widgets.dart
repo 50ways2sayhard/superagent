@@ -165,9 +165,7 @@ class AsyncErrorCard extends StatelessWidget {
         ? tokens.statusWarningBorder
         : tokens.alertBorder;
     final titleColor = isWarning ? tokens.statusWarning : tokens.dangerText;
-    final messageColor = isWarning
-        ? tokens.textSecondary
-        : tokens.dangerText.withValues(alpha: 0.9);
+    final messageColor = isWarning ? tokens.textSecondary : tokens.dangerText;
     final resolvedIcon =
         icon ??
         (isWarning ? FLucideIcons.triangleAlert : FLucideIcons.circleAlert);

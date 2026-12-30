@@ -15,6 +15,7 @@ import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'hook_test_result_panel.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Opens a modal dialog to create or edit a global/project lifecycle Hook.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -532,8 +533,8 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             existing.id,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
                               color: tokens.textTertiary,
                             ),
                           )
@@ -813,14 +814,29 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           minLines: 2,
                           maxLines: 5,
                           hint: './scripts/clean-workspace.sh --context "\$SA_HOOK_CONTEXT_FILE"',
-                          style: .delta(
-                            contentTextStyle: .delta([
-                              .all(.delta(fontFamily: 'monospace')),
-                            ]),
-                            hintTextStyle: .delta([
-                              .all(.delta(fontFamily: 'monospace')),
-                            ]),
-                          ),
+                          style: () {
+                            final monoStyle = buildMonoTextStyle();
+                            return FTextFieldStyleDelta.delta(
+                              contentTextStyle: .delta([
+                                .all(
+                                  .delta(
+                                    fontFamily: monoStyle.fontFamily,
+                                    fontFamilyFallback:
+                                        monoStyle.fontFamilyFallback,
+                                  ),
+                                ),
+                              ]),
+                              hintTextStyle: .delta([
+                                .all(
+                                  .delta(
+                                    fontFamily: monoStyle.fontFamily,
+                                    fontFamilyFallback:
+                                        monoStyle.fontFamilyFallback,
+                                  ),
+                                ),
+                              ]),
+                            );
+                          }(),
                         ),
                         const SizedBox(height: 6),
                         Row(
@@ -1297,9 +1313,7 @@ class _TriggerEventTile extends StatelessWidget {
           color: selected ? tokens.softCard : Colors.transparent,
           borderRadius: borderRadius,
           border: Border.all(
-            color: selected
-                ? theme.colors.primary.withValues(alpha: 0.45)
-                : tokens.borderSubtle,
+            color: selected ? tokens.focusRingSubtle : tokens.borderSubtle,
           ),
         ),
         child: Row(
@@ -1335,8 +1349,8 @@ class _TriggerEventTile extends StatelessWidget {
                     eventCode,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       fontSize: 11,
                       color: tokens.textTertiary,
                     ),
