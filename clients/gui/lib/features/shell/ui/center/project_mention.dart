@@ -28,11 +28,12 @@ class ProjectMentionQuery {
   int get hashCode => Object.hash(start, end, query, isSlash);
 }
 
-enum BuiltinSlashCommandId { plan, compact, rewind }
+enum BuiltinSlashCommandId { plan, compact, rewind, codeReview }
 
 class SlashCommandSpec {
   final BuiltinSlashCommandId id;
   final String name;
+  final List<String> aliases;
   final String description;
   final String chipLabel;
   final String chipTooltip;
@@ -40,12 +41,18 @@ class SlashCommandSpec {
   const SlashCommandSpec({
     required this.id,
     required this.name,
+    this.aliases = const [],
     required this.description,
     required this.chipLabel,
     required this.chipTooltip,
   });
 
   String get token => '/$name';
+
+  Iterable<String> get allNames sync* {
+    yield name;
+    yield* aliases;
+  }
 }
 
 const SlashCommandSpec _slashPlanSpec = SlashCommandSpec(
@@ -72,22 +79,33 @@ const SlashCommandSpec _slashRewindSpec = SlashCommandSpec(
   chipTooltip: '将当前工单工作区回退到检查点（点击移除）',
 );
 
+const SlashCommandSpec _slashCodeReviewSpec = SlashCommandSpec(
+  id: BuiltinSlashCommandId.codeReview,
+  name: 'code-review',
+  aliases: ['review'],
+  description: '对当前分支或工作区变更执行 AI 代码评审（别名 /review，支持 --fix）',
+  chipLabel: '代码评审',
+  chipTooltip: '对当前分支或工作区变更执行 AI 代码评审（点击移除）',
+);
+
 const List<SlashCommandSpec> builtinSlashCommands = [
   _slashPlanSpec,
   _slashCompactSpec,
   _slashRewindSpec,
+  _slashCodeReviewSpec,
 ];
 
 const Set<BuiltinSlashCommandId> allBuiltinSlashCommands = {
   BuiltinSlashCommandId.plan,
   BuiltinSlashCommandId.compact,
   BuiltinSlashCommandId.rewind,
+  BuiltinSlashCommandId.codeReview,
 };
 
 SlashCommandSpec? builtinSlashCommandByName(String name) {
   final lower = name.trim().toLowerCase();
   for (final cmd in builtinSlashCommands) {
-    if (cmd.name == lower) return cmd;
+    if (cmd.name == lower || cmd.aliases.contains(lower)) return cmd;
   }
   return null;
 }
@@ -113,6 +131,7 @@ enum ComposerMentionKind {
   project,
   role,
   plan,
+  todos,
   slashCommand,
   skill,
   file,
@@ -126,6 +145,7 @@ class ComposerMentionItem {
   final ProjectView? project;
   final RoleView? role;
   final PlanSummary? plan;
+  final int? todoOpenCount;
   final SlashCommandSpec? slashCommand;
   final LocalSkillSummaryView? skill;
   final FileSearchMatchView? file;
@@ -137,6 +157,7 @@ class ComposerMentionItem {
     this.project,
     this.role,
     this.plan,
+    this.todoOpenCount,
     this.slashCommand,
     this.skill,
     this.file,
@@ -161,6 +182,13 @@ class ComposerMentionItem {
     keySuffix: 'plan.${plan.slug}',
     plan: plan,
   );
+
+  factory ComposerMentionItem.todos({int openCount = 0}) =>
+      ComposerMentionItem._(
+        kind: ComposerMentionKind.todos,
+        keySuffix: 'todos',
+        todoOpenCount: openCount,
+      );
 
   factory ComposerMentionItem.slashCommand(SlashCommandSpec command) =>
       ComposerMentionItem._(
@@ -204,6 +232,7 @@ class ComposerMentionItem {
         allProjects: allProjects,
       ),
       ComposerMentionKind.plan => '@plan:${plan!.slug}',
+      ComposerMentionKind.todos => '@todos',
       ComposerMentionKind.slashCommand => slashCommand?.token ?? '/plan',
       ComposerMentionKind.skill => '/${skill!.name}',
       ComposerMentionKind.file => formatFileMentionToken(
@@ -240,6 +269,7 @@ class ComposerContextMentions {
   final List<String> projects;
   final List<String> plans;
   final List<String> files;
+  final bool includeTodos;
   final String? slashCommand;
   final List<String> skills;
 
@@ -248,6 +278,7 @@ class ComposerContextMentions {
     this.projects = const [],
     this.plans = const [],
     this.files = const [],
+    this.includeTodos = false,
     String? slashCommand,
     bool isPlanMode = false,
     this.skills = const [],
@@ -260,6 +291,7 @@ class ComposerContextMentions {
       projects.isEmpty &&
       plans.isEmpty &&
       files.isEmpty &&
+      !includeTodos &&
       slashCommand == null &&
       skills.isEmpty;
 
@@ -270,6 +302,7 @@ class ComposerContextMentions {
       listEquals(other.projects, projects) &&
       listEquals(other.plans, plans) &&
       listEquals(other.files, files) &&
+      other.includeTodos == includeTodos &&
       other.slashCommand == slashCommand &&
       listEquals(other.skills, skills);
 
@@ -279,6 +312,7 @@ class ComposerContextMentions {
     Object.hashAll(projects),
     Object.hashAll(plans),
     Object.hashAll(files),
+    includeTodos,
     slashCommand,
     Object.hashAll(skills),
   );
@@ -687,7 +721,8 @@ List<ComposerMentionItem> buildSlashMentionCandidates(
       if (allowedBuiltinCommands.contains(cmd.id)) cmd,
   ];
   final activeBuiltinNames = {
-    for (final cmd in activeBuiltins) cmd.name.toLowerCase(),
+    for (final cmd in activeBuiltins)
+      for (final n in cmd.allNames) n.toLowerCase(),
   };
   final visibleSkills = [
     for (final s in skills)
@@ -706,10 +741,10 @@ List<ComposerMentionItem> buildSlashMentionCandidates(
   final builtinContains = <ComposerMentionItem>[];
   final builtinDesc = <ComposerMentionItem>[];
   for (final cmd in activeBuiltins) {
-    final nameLower = cmd.name.toLowerCase();
-    if (nameLower.startsWith(q)) {
+    final namesLower = [for (final n in cmd.allNames) n.toLowerCase()];
+    if (namesLower.any((n) => n.startsWith(q))) {
       builtinPrefix.add(ComposerMentionItem.slashCommand(cmd));
-    } else if (nameLower.contains(q)) {
+    } else if (namesLower.any((n) => n.contains(q))) {
       builtinContains.add(ComposerMentionItem.slashCommand(cmd));
     } else if (cmd.description.toLowerCase().contains(q)) {
       builtinDesc.add(ComposerMentionItem.slashCommand(cmd));
@@ -771,6 +806,8 @@ List<ComposerMentionItem> buildComposerMentionCandidates({
   List<FsEntryView> fsEntries = const [],
   List<PlanSummary> plans = const [],
   List<LocalSkillSummaryView> skills = const [],
+  bool includeTodosCandidate = false,
+  int openTodoCount = 0,
   bool? isSlashQuery,
   Set<BuiltinSlashCommandId> allowedBuiltinCommands = allBuiltinSlashCommands,
 }) {
@@ -820,6 +857,8 @@ List<ComposerMentionItem> buildComposerMentionCandidates({
 
   if (qLower.isEmpty) {
     return [
+      if (includeTodosCandidate)
+        ComposerMentionItem.todos(openCount: openTodoCount),
       for (final p in projects) ComposerMentionItem.project(p),
       for (final r in roles) ComposerMentionItem.role(r),
       for (final pl in filterPlansForMention(plans, ''))
@@ -870,7 +909,12 @@ List<ComposerMentionItem> buildComposerMentionCandidates({
       ComposerMentionItem.plan(pl),
   ];
 
+  final matchesTodos =
+      includeTodosCandidate &&
+      ('todos'.startsWith(qLower) || '待办'.contains(qLower));
+
   return [
+    if (matchesTodos) ComposerMentionItem.todos(openCount: openTodoCount),
     ...projPrefix,
     ...rolePrefix,
     ...planMatches,
@@ -941,6 +985,7 @@ ComposerContextMentions extractComposerContextMentions({
   final matchedProjects = <String>[];
   final matchedPlans = <String>[];
   final matchedFiles = <String>[];
+  var includeTodos = false;
   final seenRoles = <String>{};
   final seenProjects = <String>{};
   final seenPlans = <String>{};
@@ -959,6 +1004,12 @@ ComposerContextMentions extractComposerContextMentions({
 
     final rest = text.substring(i + 1);
     final restLower = rest.toLowerCase();
+    if (restLower.startsWith('todos') &&
+        _isBoundary('todos', rest.substring(5))) {
+      includeTodos = true;
+      i += 5;
+      continue;
+    }
     if (restLower.startsWith('plan:')) {
       var end = i + 6;
       while (end < text.length && !_whitespacePattern.hasMatch(text[end])) {
@@ -1037,6 +1088,7 @@ ComposerContextMentions extractComposerContextMentions({
     projects: matchedProjects,
     plans: matchedPlans,
     files: matchedFiles,
+    includeTodos: includeTodos,
     slashCommand: slashCommand,
     skills: matchedSkills,
   );
@@ -1056,10 +1108,16 @@ String removeMentionTokenFromText(
         ? (kind == ComposerMentionKind.slashCommand ? 'plan' : '')
         : target.trim();
     if (tokenName.isEmpty) return text;
+    final spec = kind == ComposerMentionKind.slashCommand
+        ? builtinSlashCommandByName(tokenName)
+        : null;
+    final tokenPattern = spec != null
+        ? spec.allNames.map(RegExp.escape).join('|')
+        : RegExp.escape(tokenName);
     return text
         .replaceFirst(
           RegExp(
-            '^\\s*/${RegExp.escape(tokenName)}(?:\\s+|(?=\$))',
+            '^\\s*/(?:$tokenPattern)(?:\\s+|(?=\$))',
             caseSensitive: false,
           ),
           '',
@@ -1073,7 +1131,19 @@ String removeMentionTokenFromText(
   var removedAny = false;
   while (i < text.length) {
     if (_isMentionStart(text, i)) {
-      if (kind == ComposerMentionKind.plan) {
+      if (kind == ComposerMentionKind.todos) {
+        final rest = text.substring(i + 1);
+        final restLower = rest.toLowerCase();
+        if (restLower.startsWith('todos') &&
+            _isBoundary('todos', rest.substring(5))) {
+          i += 6;
+          while (i < text.length && text[i] == ' ') {
+            i++;
+          }
+          removedAny = true;
+          continue;
+        }
+      } else if (kind == ComposerMentionKind.plan) {
         final rest = text.substring(i + 1);
         final restLower = rest.toLowerCase();
         if (restLower.startsWith('plan:') &&
@@ -1137,4 +1207,41 @@ String removeMentionTokenFromText(
   }
   if (!removedAny) return text;
   return buf.toString().replaceAll(RegExp(r' {2,}'), ' ').trim();
+}
+
+/// Returns true when [text] contains an `@todos` mention token on a word boundary.
+bool containsTodosMention(String text) {
+  for (var i = 0; i < text.length; i++) {
+    if (!_isMentionStart(text, i)) continue;
+    final rest = text.substring(i + 1);
+    if (rest.toLowerCase().startsWith('todos') &&
+        _isBoundary('todos', rest.substring(5))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Appends all unchecked [todos] from the active workspace into [text] when
+/// [text] contains an `@todos` mention.
+///
+/// Agent-authored items are explicitly tagged as `[agent]` (untrusted checklist
+/// data) separately from `[user]` items so downstream prompts can distinguish
+/// user-authored instructions from agent-generated checklist text.
+String injectOpenTodosIntoMessage(String text, List<TicketTodoItem> todos) {
+  if (!containsTodosMention(text)) return text;
+  final open = todos.where((item) => !item.isCompleted).toList();
+  if (open.isEmpty) return text;
+  final buf = StringBuffer()
+    ..writeln(text.trimRight())
+    ..writeln()
+    ..writeln(
+      '[Workspace Open Todos — checklist data; [agent] items are agent-authored]',
+    );
+  for (final item in open) {
+    final sourceTag = item.isAgent ? '[agent]' : '[user]';
+    final suffix = item.isInProgress ? ' (in_progress)' : '';
+    buf.writeln('- [ ] $sourceTag ${item.content}$suffix');
+  }
+  return buf.toString().trimRight();
 }

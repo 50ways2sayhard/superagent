@@ -355,6 +355,8 @@ export const workspaceRoutes: Record<string, RouteDef> = {
   'fs/pr-merge': {
     admin: true,
     run: async (d, user, b) => {
+      const explicitTicketId =
+        typeof b?.ticketId === 'string' && b.ticketId.trim() ? b.ticketId.trim() : undefined
       const out = await mergePr({
         path: typeof b?.path === 'string' ? b.path : undefined,
         prNumber: typeof b?.prNumber === 'number' ? b.prNumber : undefined,
@@ -362,6 +364,8 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         deleteBranch: b?.deleteBranch === true,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
+        checkUnfinishedTodos: (repoRoot) =>
+          d.queries.findOpenTodosForRepoRoot(repoRoot, explicitTicketId),
       })
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)

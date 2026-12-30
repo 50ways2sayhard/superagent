@@ -762,6 +762,7 @@ void main() {
         expect(toastRectDetail.width, lessThanOrEqualTo(460.0));
         expect(toastRectDetail.overlaps(rightPanelSendRect), isFalse);
         await tester.enterText(rightPanelField, 'follow up while toast open');
+        await tester.pump();
         await tester.tap(rightPanelSend);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));

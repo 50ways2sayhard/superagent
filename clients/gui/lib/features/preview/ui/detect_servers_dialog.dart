@@ -6,12 +6,15 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/semantic_heading.dart';
 
+/// User decision returned by [showDetectServersConfirmDialog].
+enum DetectServersDialogOutcome { cancel, saveDetected, createEmptyAndOpen }
+
 /// Explicit confirmation dialog before writing `.superagent/launch.json`.
-Future<bool> showDetectServersConfirmDialog(
+Future<DetectServersDialogOutcome> showDetectServersConfirmDialog(
   BuildContext context, {
   required PreviewDetectResultView detection,
 }) async {
-  final confirmed = await showFDialog<bool>(
+  final outcome = await showFDialog<DetectServersDialogOutcome>(
     context: context,
     builder: (dialogCtx, style, animation) => FDialog(
       style: style,
@@ -65,9 +68,10 @@ Future<bool> showDetectServersConfirmDialog(
                         border: Border.all(color: tokens.borderSubtle),
                       ),
                       child: Text(
-                        '未自动识别到常见前端/后端开发服务（Vite / Next.js / Flutter Web / Node），请手动编辑 .superagent/launch.json。',
+                        '未自动识别到常见前端/后端开发服务（Vite / Next.js / Flutter Web / Node）。可直接创建 .superagent/launch.json 模板并在编辑器中手动配置。',
                         style: theme.typography.body.xs.copyWith(
                           color: tokens.textSecondary,
+                          height: 1.45,
                         ),
                       ),
                     )
@@ -163,19 +167,34 @@ Future<bool> showDetectServersConfirmDialog(
                         variant: FButtonVariant.outline,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(ctx).pop(false),
+                        onPress: () =>
+                            Navigator.of(ctx)
+                                .pop(DetectServersDialogOutcome.cancel),
                         child: const Text('取消'),
                       ),
-                      if (servers.isNotEmpty) ...[
-                        const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                      if (servers.isEmpty)
+                        FButton(
+                          key: const Key(
+                            'preview.detectDialog.createLaunchJson',
+                          ),
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => Navigator.of(
+                            ctx,
+                          ).pop(DetectServersDialogOutcome.createEmptyAndOpen),
+                          child: const Text('创建 .superagent/launch.json'),
+                        )
+                      else
                         FButton(
                           key: const Key('preview.detectDialog.confirm'),
                           size: FButtonSizeVariant.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => Navigator.of(ctx).pop(true),
+                          onPress: () =>
+                              Navigator.of(ctx)
+                                  .pop(DetectServersDialogOutcome.saveDetected),
                           child: const Text('确认写入配置'),
                         ),
-                      ],
                     ],
                   ),
                 ],
@@ -186,7 +205,7 @@ Future<bool> showDetectServersConfirmDialog(
       },
     ),
   );
-  return confirmed == true;
+  return outcome ?? DetectServersDialogOutcome.cancel;
 }
 
 /// Explicit confirmation dialog before running a newly configured dev server

@@ -471,63 +471,58 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
         // Row 1: theme mode selector.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '界面配色方案',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.visualTokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '默认跟随系统亮暗外观，也可手动固定为浅色或深色模式。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: context.visualTokens.textSecondary,
-                      ),
-                    ),
-                  ],
+          child: _ResponsiveSettingRow(
+            label: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '界面配色方案',
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: context.visualTokens.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              SegmentedPillControl<String>(
-                items: const [
-                  SegmentedPillItem<String>(
-                    value: 'system',
-                    label: '跟随系统',
-                    key: Key('shell.theme.system'),
+                const SizedBox(height: 3),
+                Text(
+                  '默认跟随系统亮暗外观，也可手动固定为浅色或深色模式。',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 12.5,
+                    color: context.visualTokens.textSecondary,
                   ),
-                  SegmentedPillItem<String>(
-                    value: 'light',
-                    label: '浅色',
-                    icon: FLucideIcons.sun,
-                    key: Key('shell.theme.light'),
-                  ),
-                  SegmentedPillItem<String>(
-                    value: 'dark',
-                    label: '深色',
-                    icon: FLucideIcons.moon,
-                    key: Key('shell.theme.dark'),
-                  ),
-                ],
-                selected: override == null
-                    ? 'system'
-                    : override
-                    ? 'dark'
-                    : 'light',
-                onSelected: (mode) => context
-                    .read<ShellLayoutCubit>()
-                    .setThemeOverride(mode == 'system' ? null : mode == 'dark'),
-              ),
-            ],
+                ),
+              ],
+            ),
+            controlBuilder: (context, stacked) => SegmentedPillControl<String>(
+              expand: stacked,
+              items: const [
+                SegmentedPillItem<String>(
+                  value: 'system',
+                  label: '跟随系统',
+                  key: Key('shell.theme.system'),
+                ),
+                SegmentedPillItem<String>(
+                  value: 'light',
+                  label: '浅色',
+                  icon: FLucideIcons.sun,
+                  key: Key('shell.theme.light'),
+                ),
+                SegmentedPillItem<String>(
+                  value: 'dark',
+                  label: '深色',
+                  icon: FLucideIcons.moon,
+                  key: Key('shell.theme.dark'),
+                ),
+              ],
+              selected: override == null
+                  ? 'system'
+                  : override
+                  ? 'dark'
+                  : 'light',
+              onSelected: (mode) => context
+                  .read<ShellLayoutCubit>()
+                  .setThemeOverride(mode == 'system' ? null : mode == 'dark'),
+            ),
           ),
         ),
         const AppDivider(),
@@ -1035,34 +1030,31 @@ class _NotificationsSettingsStageState
         // Row 4: Verify delivery.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '验证通知投递',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '发送一条示例 macOS 通知，确认桌面横幅正常显示。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                  ],
+          child: _ResponsiveSettingRow(
+            horizontalGap: 16,
+            label: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '验证通知投递',
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              FButton(
+                const SizedBox(height: 3),
+                Text(
+                  '发送一条示例 macOS 通知，确认桌面横幅正常显示。',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 12.5,
+                    color: tokens.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            controlBuilder: (context, stacked) {
+              final button = FButton(
                 key: const Key('shell.settings.sendTestNotificationButton'),
                 size: FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
@@ -1070,8 +1062,15 @@ class _NotificationsSettingsStageState
                     ? _handleSendTestNotification
                     : null,
                 child: const Text('发送测试通知'),
-              ),
-            ],
+              );
+              if (stacked) {
+                return Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: button,
+                );
+              }
+              return button;
+            },
           ),
         ),
       ],
@@ -1123,7 +1122,10 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           conn.user?.login ?? '未登录',
@@ -1133,17 +1135,14 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                             color: context.visualTokens.textPrimary,
                           ),
                         ),
-                        if (conn.user != null) ...[
-                          const SizedBox(width: 8),
+                        if (conn.user != null)
                           FBadge(
                             variant: isAdmin
                                 ? FBadgeVariant.secondary
                                 : FBadgeVariant.outline,
                             child: Text(isAdmin ? '管理员' : '成员'),
                           ),
-                        ],
-                        if (conn.localHubSupported) ...[
-                          const SizedBox(width: 6),
+                        if (conn.localHubSupported)
                           FBadge(
                             key: const Key('shell.settings.modeBadge'),
                             variant: FBadgeVariant.outline,
@@ -1156,7 +1155,6 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                                   : '远程服务',
                             ),
                           ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 3),
@@ -1448,38 +1446,34 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
           // Row 1: auto-archive policy.
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '已结束工单自动归档',
-                        style: theme.typography.body.sm.copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: context.visualTokens.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        isAdmin
-                            ? '超过指定天数且无新跟进的已结束工单会自动归档，收到回复时自动激活。'
-                            : '仅管理员可修改 Hub 自动归档策略（当前：${_autoArchiveDays == 0 ? "已关闭" : "$_autoArchiveDays 天"}）。',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 12.5,
-                          color: context.visualTokens.textSecondary,
-                        ),
-                      ),
-                    ],
+            child: _ResponsiveSettingRow(
+              label: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '已结束工单自动归档',
+                    style: theme.typography.body.sm.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: context.visualTokens.textPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                if (isAdmin && _autoArchiveConfigurable)
-                  SizedBox(
-                    width: 180,
+                  const SizedBox(height: 3),
+                  Text(
+                    isAdmin
+                        ? '超过指定天数且无新跟进的已结束工单会自动归档，收到回复时自动激活。'
+                        : '仅管理员可修改 Hub 自动归档策略（当前：${_autoArchiveDays == 0 ? "已关闭" : "$_autoArchiveDays 天"}）。',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 12.5,
+                      color: context.visualTokens.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              controlBuilder: (context, stacked) {
+                if (isAdmin && _autoArchiveConfigurable) {
+                  return SizedBox(
+                    width: stacked ? double.infinity : 180,
                     child: Semantics(
                       label: '已结束工单自动归档周期',
                       child: FSelect<int>(
@@ -1504,54 +1498,57 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                         ),
                       ),
                     ),
-                  )
-                else
-                  FBadge(
-                    key: const Key('shell.settings.autoArchiveBadge'),
-                    variant: FBadgeVariant.outline,
-                    child: Text(
-                      _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
-                    ),
+                  );
+                }
+                final badge = FBadge(
+                  key: const Key('shell.settings.autoArchiveBadge'),
+                  variant: FBadgeVariant.outline,
+                  child: Text(
+                    _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
                   ),
-              ],
+                );
+                if (stacked) {
+                  return Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: badge,
+                  );
+                }
+                return badge;
+              },
             ),
           ),
           const AppDivider(),
           // Row 2: control confirm mode.
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '对话配置变更确认模式',
-                        style: theme.typography.body.sm.copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: context.visualTokens.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        isAdmin
-                            ? '分级确认：低风险可逆变更直接生效并附回执，高风险/删除/终端命令需确认；严格模式：所有对话写入变更均需确认。'
-                            : '仅管理员可修改对话配置变更确认模式（当前：${_controlConfirmMode == "strict" ? "严格模式" : "分级确认"}）。',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 12.5,
-                          color: context.visualTokens.textSecondary,
-                        ),
-                      ),
-                    ],
+            child: _ResponsiveSettingRow(
+              label: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '对话配置变更确认模式',
+                    style: theme.typography.body.sm.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: context.visualTokens.textPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                if (isAdmin && _autoArchiveConfigurable)
-                  SizedBox(
-                    width: 180,
+                  const SizedBox(height: 3),
+                  Text(
+                    isAdmin
+                        ? '分级确认：低风险可逆变更直接生效并附回执，高风险/删除/终端命令需确认；严格模式：所有对话写入变更均需确认。'
+                        : '仅管理员可修改对话配置变更确认模式（当前：${_controlConfirmMode == "strict" ? "严格模式" : "分级确认"}）。',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 12.5,
+                      color: context.visualTokens.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              controlBuilder: (context, stacked) {
+                if (isAdmin && _autoArchiveConfigurable) {
+                  return SizedBox(
+                    width: stacked ? double.infinity : 180,
                     child: Semantics(
                       label: '对话配置变更确认模式',
                       child: FSelect<String>(
@@ -1570,16 +1567,23 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                         ),
                       ),
                     ),
-                  )
-                else
-                  FBadge(
-                    key: const Key('shell.settings.confirmModeBadge'),
-                    variant: FBadgeVariant.outline,
-                    child: Text(
-                      _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
-                    ),
+                  );
+                }
+                final badge = FBadge(
+                  key: const Key('shell.settings.confirmModeBadge'),
+                  variant: FBadgeVariant.outline,
+                  child: Text(
+                    _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
                   ),
-              ],
+                );
+                if (stacked) {
+                  return Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: badge,
+                  );
+                }
+                return badge;
+              },
             ),
           ),
         ],
@@ -1601,6 +1605,49 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
     final isExternal = conn.localOwnership == LocalHubOwnership.external;
     final logFile = conn.localLogFile ?? info?.logFile;
 
+    final statusLabel = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: statusToneColors(
+              running ? StatusTone.live : StatusTone.muted,
+              context.visualTokens,
+            ).color,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                running
+                    ? '运行中${info?.pid != null ? ' · PID ${info!.pid}' : ''}'
+                    : '未运行',
+                style: theme.typography.body.sm.copyWith(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: context.visualTokens.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${info?.hubUrl ?? AppDefaults.defaultHubUrl} · 数据目录：${info?.dataDir ?? (prefs.dataDir.isEmpty ? AppDefaults.defaultDataDirDisplay : prefs.dataDir)}',
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12.5,
+                  color: context.visualTokens.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
     return Column(
       key: const Key('shell.settings.localHubCard'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1608,58 +1655,30 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
         // Row 1: service status.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: statusToneColors(
-                    running ? StatusTone.live : StatusTone.muted,
-                    context.visualTokens,
-                  ).color,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      running
-                          ? '运行中${info?.pid != null ? ' · PID ${info!.pid}' : ''}'
-                          : '未运行',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.visualTokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${info?.hubUrl ?? AppDefaults.defaultHubUrl} · 数据目录：${info?.dataDir ?? (prefs.dataDir.isEmpty ? AppDefaults.defaultDataDirDisplay : prefs.dataDir)}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: context.visualTokens.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (logFile != null && logFile.isNotEmpty)
-                FButton(
-                  key: const Key('shell.localHub.openLogButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () =>
-                      context.read<ConnectionBloc>().revealLocalPath(logFile),
-                  child: const Text('查看日志'),
-                ),
-            ],
-          ),
+          child: logFile != null && logFile.isNotEmpty
+              ? _ResponsiveSettingRow(
+                  label: statusLabel,
+                  controlBuilder: (context, stacked) {
+                    final button = FButton(
+                      key: const Key('shell.localHub.openLogButton'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () => context
+                          .read<ConnectionBloc>()
+                          .revealLocalPath(logFile),
+                      child: const Text('查看日志'),
+                    );
+                    if (stacked) {
+                      return Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: button,
+                      );
+                    }
+                    return button;
+                  },
+                )
+              : statusLabel,
         ),
         const AppDivider(),
         // Row 2: start/stop actions.
@@ -1922,6 +1941,47 @@ class _CompactNavPillState extends State<_CompactNavPill> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Responsive settings row that places [label] and control side-by-side at
+/// widths >= [stackBreakpoint] (480px) and stacks the control below [label]
+/// on narrower viewports to prevent cramped labels or horizontal overflow.
+class _ResponsiveSettingRow extends StatelessWidget {
+  static const double stackBreakpoint = 480.0;
+
+  final Widget label;
+  final Widget Function(BuildContext context, bool stacked) controlBuilder;
+  final double horizontalGap;
+
+  const _ResponsiveSettingRow({
+    required this.label,
+    required this.controlBuilder,
+    this.horizontalGap = 12.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stacked = constraints.maxWidth < stackBreakpoint;
+        final control = controlBuilder(context, stacked);
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [label, const SizedBox(height: 12), control],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: label),
+            SizedBox(width: horizontalGap),
+            control,
+          ],
+        );
+      },
     );
   }
 }
