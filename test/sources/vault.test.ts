@@ -123,24 +123,61 @@ test('EncryptedFileVault encrypts with AES-256-GCM, enforces 0600 perms and AAD 
   await assert.rejects(() => vault.get('../etc/passwd'), /invalid vault/)
 })
 
-test('MacKeychainVault uses /usr/bin/security args with hub-scoped service and non-secret index', async () => {
+function parseSecurityInteractiveLine(line: string): string[] {
+  const tokens: string[] = []
+  let i = 0
+  const trimmed = line.trim()
+  while (i < trimmed.length) {
+    while (i < trimmed.length && /\s/.test(trimmed[i])) i += 1
+    if (i >= trimmed.length) break
+    let token = ''
+    if (trimmed[i] === '"') {
+      i += 1
+      while (i < trimmed.length && trimmed[i] !== '"') {
+        if (trimmed[i] === '\\' && i + 1 < trimmed.length) {
+          i += 1
+        }
+        token += trimmed[i]
+        i += 1
+      }
+      assert.equal(trimmed[i], '"', 'unterminated quoted argument in security -i stdin')
+      i += 1
+    } else {
+      while (i < trimmed.length && !/\s/.test(trimmed[i])) {
+        token += trimmed[i]
+        i += 1
+      }
+    }
+    tokens.push(token)
+  }
+  return tokens
+}
+
+test('MacKeychainVault passes secrets via stdin to security -i with hub-scoped service and non-secret index', async () => {
   const dir = tempDir('sa-vault-kc-')
   const store = new Map<string, string>()
-  const calls: string[][] = []
+  const calls: Array<{ args: string[]; stdin?: string }> = []
 
   const vault = new MacKeychainVault({
     vaultDir: dir,
-    execSecurity: async (args) => {
-      calls.push(args)
+    execSecurity: async (args, opts) => {
+      calls.push({ args: [...args], stdin: opts?.stdin })
+      if (args.length === 1 && args[0] === '-i') {
+        assert.ok(opts?.stdin, 'security -i must receive command via stdin')
+        const tokens = parseSecurityInteractiveLine(opts.stdin)
+        assert.equal(tokens[0], 'add-generic-password')
+        assert.ok(tokens.includes('-U'))
+        const sIdx = tokens.indexOf('-s')
+        const aIdx = tokens.indexOf('-a')
+        const wIdx = tokens.indexOf('-w')
+        const key = `${tokens[sIdx + 1]}:${tokens[aIdx + 1]}`
+        store.set(key, tokens[wIdx + 1])
+        return { exitCode: 0, stdout: '', stderr: '' }
+      }
       const [cmd] = args
       const sIdx = args.indexOf('-s')
       const aIdx = args.indexOf('-a')
       const key = `${args[sIdx + 1]}:${args[aIdx + 1]}`
-      if (cmd === 'add-generic-password') {
-        const wIdx = args.indexOf('-w')
-        store.set(key, args[wIdx + 1])
-        return { exitCode: 0, stdout: '', stderr: '' }
-      }
       if (cmd === 'find-generic-password') {
         const val = store.get(key)
         if (!val)
@@ -165,11 +202,17 @@ test('MacKeychainVault uses /usr/bin/security args with hub-scoped service and n
   assert.equal(await vault.get('my-bot'), null)
 
   const token = 'kc-secret-token-xyz'
-  await vault.set('my-bot', { accessToken: token, updatedAt: 42 })
-  const addCall = calls.find((c) => c[0] === 'add-generic-password')
+  const record = { accessToken: token, updatedAt: 42 }
+  const encodedPayload = Buffer.from(JSON.stringify(record), 'utf8').toString('base64')
+  await vault.set('my-bot', record)
+  const addCall = calls.find((c) => c.args.length === 1 && c.args[0] === '-i')
   assert.ok(addCall)
-  assert.ok(addCall.includes('-U'))
-  assert.ok(addCall.includes(vault.serviceName))
+  assert.deepEqual(addCall.args, ['-i'])
+  assert.ok(addCall.stdin?.includes(vault.serviceName))
+  for (const arg of addCall.args) {
+    assert.ok(!arg.includes(token), 'raw token must never appear in argv')
+    assert.ok(!arg.includes(encodedPayload), 'base64 token payload must never appear in argv')
+  }
 
   // Index file must ONLY contain IDs, never tokens
   const indexRaw = readFileSync(join(dir, 'keychain-index.json'), 'utf8')
@@ -183,7 +226,88 @@ test('MacKeychainVault uses /usr/bin/security args with hub-scoped service and n
   assert.deepEqual(await vault.listIds(), [])
 })
 
-test('FallbackCredentialVault falls back cleanly to EncryptedFileVault on Keychain failure', async () => {
+test('MacKeychainVault quotes custom serviceName safely, rejects control chars, and keeps secrets out of argv via createCredentialVault', async () => {
+  const dir = tempDir('sa-vault-kc-quote-')
+  const store = new Map<string, string>()
+
+  const customService = 'superagent "vault" \\ with spaces'
+  const vault = new MacKeychainVault({
+    vaultDir: dir,
+    serviceName: customService,
+    execSecurity: async (args, opts) => {
+      if (args.length === 1 && args[0] === '-i') {
+        assert.ok(opts?.stdin)
+        const tokens = parseSecurityInteractiveLine(opts.stdin)
+        assert.equal(tokens[0], 'add-generic-password')
+        const sIdx = tokens.indexOf('-s')
+        const aIdx = tokens.indexOf('-a')
+        const wIdx = tokens.indexOf('-w')
+        store.set(`${tokens[sIdx + 1]}:${tokens[aIdx + 1]}`, tokens[wIdx + 1])
+        return { exitCode: 0, stdout: '', stderr: '' }
+      }
+      if (args[0] === 'find-generic-password') {
+        const key = `${args[args.indexOf('-s') + 1]}:${args[args.indexOf('-a') + 1]}`
+        const val = store.get(key)
+        return val
+          ? { exitCode: 0, stdout: `${val}\n`, stderr: '' }
+          : { exitCode: 44, stdout: '', stderr: 'could not be found' }
+      }
+      return { exitCode: 1, stdout: '', stderr: 'unsupported' }
+    },
+  })
+
+  await vault.set('quoted-bot', { accessToken: 'quoted-secret', updatedAt: 100 })
+  assert.equal((await vault.get('quoted-bot'))?.accessToken, 'quoted-secret')
+
+  // Control characters / newlines in serviceName must be rejected before calling execSecurity.
+  for (const badService of ['bad\nservice', 'bad\rservice', 'bad\0service']) {
+    let called = false
+    const badVault = new MacKeychainVault({
+      vaultDir: dir,
+      serviceName: badService,
+      execSecurity: async () => {
+        called = true
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    })
+    await assert.rejects(
+      () => badVault.set('bot-a', { accessToken: 'tok', updatedAt: 1 }),
+      /control characters/,
+    )
+    assert.equal(called, false)
+  }
+
+  // Verify createCredentialVault on darwin never leaks secret markers in argv.
+  const capturedCalls: Array<{ args: string[]; hasStdin: boolean }> = []
+  const darwinVault = createCredentialVault({
+    vaultDir: tempDir('sa-vault-darwin-'),
+    mode: 'auto',
+    platform: 'darwin',
+    execSecurity: async (args, opts) => {
+      capturedCalls.push({ args: [...args], hasStdin: Boolean(opts?.stdin) })
+      return { exitCode: 0, stdout: '', stderr: '' }
+    },
+  })
+  const accessMarker = 'INERT_TEST_MARKER_ACCESS_TOKEN'
+  const refreshMarker = 'INERT_TEST_MARKER_REFRESH_TOKEN'
+  await darwinVault.set('demo-integration', {
+    accessToken: accessMarker,
+    refreshToken: refreshMarker,
+    updatedAt: 1_700_000_000_000,
+  })
+  assert.equal(capturedCalls.length, 1)
+  assert.deepEqual(capturedCalls[0].args, ['-i'])
+  assert.equal(capturedCalls[0].hasStdin, true)
+  for (const arg of capturedCalls[0].args) {
+    assert.ok(!arg.includes(accessMarker))
+    assert.ok(!arg.includes(refreshMarker))
+    const decoded = Buffer.from(arg, 'base64').toString('utf8')
+    assert.ok(!decoded.includes(accessMarker))
+    assert.ok(!decoded.includes(refreshMarker))
+  }
+})
+
+test('FallbackCredentialVault falls back cleanly to EncryptedFileVault on Keychain failure and stderr-only security -i error', async () => {
   const dir = tempDir('sa-vault-fb-')
   const logs: Array<Record<string, unknown>> = []
   const failingPrimary = new MacKeychainVault({
@@ -201,6 +325,28 @@ test('FallbackCredentialVault falls back cleanly to EncryptedFileVault on Keycha
   assert.equal((await vault.get('demo'))?.accessToken, 'fb-tok')
   assert.equal(existsSync(join(dir, 'demo.enc')), true)
   assert.equal(await vault.delete('demo'), true)
+
+  // security -i may exit 0 while reporting a subcommand error on stderr; fallback must still trigger.
+  const dir2 = tempDir('sa-vault-fb-stderr-')
+  const logs2: Array<Record<string, unknown>> = []
+  const stderrOnlyPrimary = new MacKeychainVault({
+    vaultDir: dir2,
+    execSecurity: async () => ({
+      exitCode: 0,
+      stdout: '',
+      stderr: 'security: SecKeychainItemCreateFromContent: User interaction is not allowed.\n',
+    }),
+  })
+  const vault2 = new FallbackCredentialVault(
+    stderrOnlyPrimary,
+    new EncryptedFileVault({ vaultDir: dir2 }),
+    (e) => logs2.push(e),
+  )
+  await vault2.set('demo-stderr', { accessToken: 'fb-stderr-tok', updatedAt: 8 })
+  assert.equal(vault2.backend, 'file')
+  assert.equal(logs2.length, 1)
+  assert.equal(logs2[0].kind, 'vault.keychain_fallback')
+  assert.equal((await vault2.get('demo-stderr'))?.accessToken, 'fb-stderr-tok')
 
   const factoryVault = createCredentialVault({ vaultDir: dir, mode: 'file' })
   assert.equal(factoryVault.backend, 'file')
@@ -251,18 +397,23 @@ test('MacKeychainVault serializes concurrent set and delete updates to keychain-
 
   const vault = new MacKeychainVault({
     vaultDir: dir,
-    execSecurity: async (args) => {
+    execSecurity: async (args, opts) => {
       // Simulate variable async subprocess latency so index updates overlap without serialization.
       await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 5)))
+      if (args.length === 1 && args[0] === '-i') {
+        assert.ok(opts?.stdin)
+        const tokens = parseSecurityInteractiveLine(opts.stdin)
+        assert.equal(tokens[0], 'add-generic-password')
+        const sIdx = tokens.indexOf('-s')
+        const aIdx = tokens.indexOf('-a')
+        const wIdx = tokens.indexOf('-w')
+        store.set(`${tokens[sIdx + 1]}:${tokens[aIdx + 1]}`, tokens[wIdx + 1])
+        return { exitCode: 0, stdout: '', stderr: '' }
+      }
       const [cmd] = args
       const sIdx = args.indexOf('-s')
       const aIdx = args.indexOf('-a')
       const key = `${args[sIdx + 1]}:${args[aIdx + 1]}`
-      if (cmd === 'add-generic-password') {
-        const wIdx = args.indexOf('-w')
-        store.set(key, args[wIdx + 1])
-        return { exitCode: 0, stdout: '', stderr: '' }
-      }
       if (cmd === 'find-generic-password') {
         const val = store.get(key)
         if (!val) return { exitCode: 44, stdout: '', stderr: 'could not be found' }
@@ -380,20 +531,25 @@ test('MacKeychainVault serializes same-ID execSecurity + updateIndex and propaga
 
   const vault = new MacKeychainVault({
     vaultDir: dir,
-    execSecurity: async (args) => {
+    execSecurity: async (args, opts) => {
+      if (args.length === 1 && args[0] === '-i') {
+        assert.ok(opts?.stdin)
+        const tokens = parseSecurityInteractiveLine(opts.stdin)
+        assert.equal(tokens[0], 'add-generic-password')
+        const callNum = ++addCount
+        // Make the first write deliberately slower so unsynchronized calls would finish out of order.
+        await new Promise((r) => setTimeout(r, callNum === 1 ? 25 : 2))
+        const sIdx = tokens.indexOf('-s')
+        const aIdx = tokens.indexOf('-a')
+        const wIdx = tokens.indexOf('-w')
+        store.set(`${tokens[sIdx + 1]}:${tokens[aIdx + 1]}`, tokens[wIdx + 1])
+        opOrder.push(`add#${callNum}`)
+        return { exitCode: 0, stdout: '', stderr: '' }
+      }
       const [cmd] = args
       const sIdx = args.indexOf('-s')
       const aIdx = args.indexOf('-a')
       const key = `${args[sIdx + 1]}:${args[aIdx + 1]}`
-      if (cmd === 'add-generic-password') {
-        const callNum = ++addCount
-        // Make the first write deliberately slower so unsynchronized calls would finish out of order.
-        await new Promise((r) => setTimeout(r, callNum === 1 ? 25 : 2))
-        const wIdx = args.indexOf('-w')
-        store.set(key, args[wIdx + 1])
-        opOrder.push(`add#${callNum}`)
-        return { exitCode: 0, stdout: '', stderr: '' }
-      }
       if (cmd === 'find-generic-password') {
         const val = store.get(key)
         if (!val) return { exitCode: 44, stdout: '', stderr: 'could not be found' }
