@@ -1677,6 +1677,230 @@ class FakeTransport implements SuperAgentTransport {
   Future<GithubRepoListView> Function({String? query, int limit})?
   onListGithubRepos;
 
+  PreviewWorkspaceSnapshot previewSnapshot = const PreviewWorkspaceSnapshot(
+    rootPath: '/workspace/demo',
+    configPath: '/workspace/demo/.superagent/launch.json',
+    hasLaunchJson: false,
+    servers: [],
+    autoVerify: true,
+  );
+  PreviewDetectResult previewDetectResult = const PreviewDetectResult(
+    rootPath: '/workspace/demo',
+    configPath: '/workspace/demo/.superagent/launch.json',
+    hasLaunchJson: false,
+    candidates: [],
+  );
+  final Map<String, List<DevServerLogEntry>> previewLogsByServer = {};
+  PreviewVerificationStatus previewVerifyResult =
+      const PreviewVerificationStatus(
+        verified: true,
+        url: 'http://localhost:3000',
+        title: 'Demo App',
+        statusCode: 200,
+        consoleErrors: 0,
+        consoleWarnings: 0,
+        verifiedAt: 1700000000000,
+        engine: 'cdp',
+        summary: 'Auto-verified on http://localhost:3000 · 0 console errors',
+      );
+  bool previewConfigSavedConfirmed = false;
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewStatus({
+    String? path,
+    String? project,
+  }) async {
+    calls.add('previewStatus:${path ?? project ?? ''}');
+    return previewSnapshot;
+  }
+
+  @override
+  Future<PreviewDetectResult> previewDetect({
+    String? path,
+    String? project,
+  }) async {
+    calls.add('previewDetect:${path ?? project ?? ''}');
+    return previewDetectResult;
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewSaveConfig({
+    String? path,
+    String? project,
+    required Map<String, dynamic> config,
+    required bool confirmed,
+  }) async {
+    calls.add('previewSaveConfig:$confirmed');
+    if (!confirmed) {
+      throw const SuperAgentApiException(
+        400,
+        'explicit user confirmation (confirmed: true) is required',
+      );
+    }
+    previewConfigSavedConfirmed = true;
+    final rawServers = config['servers'] as List<dynamic>? ?? const [];
+    final servers = rawServers.whereType<Map<String, dynamic>>().map((entry) {
+      final port = (entry['port'] as num?)?.toInt() ?? 3000;
+      return DevServerView(
+        name: (entry['name'] as String?) ?? 'web',
+        command: (entry['command'] as String?) ?? '',
+        cwd: (entry['cwd'] as String?) ?? previewSnapshot.rootPath,
+        port: port,
+        url: (entry['url'] as String?) ?? 'http://localhost:$port',
+        framework: entry['framework'] as String?,
+        status: DevServerStatus.stopped,
+      );
+    }).toList();
+    previewSnapshot = PreviewWorkspaceSnapshot(
+      rootPath: path ?? previewSnapshot.rootPath,
+      configPath: previewSnapshot.configPath,
+      hasLaunchJson: true,
+      servers: servers,
+      autoVerify: previewSnapshot.autoVerify,
+      lastVerification: previewSnapshot.lastVerification,
+    );
+    return previewSnapshot;
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewStart({
+    String? path,
+    String? project,
+    required String name,
+  }) async {
+    calls.add('previewStart:$name');
+    final nextServers = [
+      for (final s in previewSnapshot.servers)
+        if (s.name == name)
+          DevServerView(
+            name: s.name,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            framework: s.framework,
+            status: DevServerStatus.running,
+            pid: 4242,
+          )
+        else
+          s,
+    ];
+    previewSnapshot = PreviewWorkspaceSnapshot(
+      rootPath: previewSnapshot.rootPath,
+      configPath: previewSnapshot.configPath,
+      hasLaunchJson: previewSnapshot.hasLaunchJson,
+      servers: nextServers,
+      autoVerify: previewSnapshot.autoVerify,
+      lastVerification: previewSnapshot.lastVerification,
+    );
+    return previewSnapshot;
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewStop({
+    String? path,
+    String? project,
+    required String name,
+  }) async {
+    calls.add('previewStop:$name');
+    final nextServers = [
+      for (final s in previewSnapshot.servers)
+        if (s.name == name)
+          DevServerView(
+            name: s.name,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            framework: s.framework,
+            status: DevServerStatus.stopped,
+          )
+        else
+          s,
+    ];
+    previewSnapshot = PreviewWorkspaceSnapshot(
+      rootPath: previewSnapshot.rootPath,
+      configPath: previewSnapshot.configPath,
+      hasLaunchJson: previewSnapshot.hasLaunchJson,
+      servers: nextServers,
+      autoVerify: previewSnapshot.autoVerify,
+      lastVerification: previewSnapshot.lastVerification,
+    );
+    return previewSnapshot;
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewRestart({
+    String? path,
+    String? project,
+    required String name,
+  }) async {
+    calls.add('previewRestart:$name');
+    return previewStart(path: path, project: project, name: name);
+  }
+
+  @override
+  Future<List<DevServerLogEntry>> previewLogs({
+    String? path,
+    String? project,
+    required String name,
+    int? afterSeq,
+    int? limit,
+  }) async {
+    calls.add('previewLogs:$name');
+    final all = previewLogsByServer[name] ?? const <DevServerLogEntry>[];
+    final filtered = afterSeq != null
+        ? all.where((e) => e.seq > afterSeq).toList()
+        : List<DevServerLogEntry>.from(all);
+    if (limit != null && filtered.length > limit) {
+      return filtered.sublist(filtered.length - limit);
+    }
+    return filtered;
+  }
+
+  @override
+  Future<bool> previewSetAutoVerify({
+    String? path,
+    String? project,
+    required bool enabled,
+  }) async {
+    calls.add('previewSetAutoVerify:$enabled');
+    previewSnapshot = PreviewWorkspaceSnapshot(
+      rootPath: previewSnapshot.rootPath,
+      configPath: previewSnapshot.configPath,
+      hasLaunchJson: previewSnapshot.hasLaunchJson,
+      servers: previewSnapshot.servers,
+      autoVerify: enabled,
+      lastVerification: previewSnapshot.lastVerification,
+    );
+    return enabled;
+  }
+
+  @override
+  Future<
+    ({
+      PreviewVerificationStatus verification,
+      PreviewWorkspaceSnapshot snapshot,
+    })
+  >
+  previewVerify({
+    String? path,
+    String? project,
+    String? name,
+    String? url,
+  }) async {
+    calls.add('previewVerify:${name ?? url ?? ''}');
+    previewSnapshot = PreviewWorkspaceSnapshot(
+      rootPath: previewSnapshot.rootPath,
+      configPath: previewSnapshot.configPath,
+      hasLaunchJson: previewSnapshot.hasLaunchJson,
+      servers: previewSnapshot.servers,
+      autoVerify: previewSnapshot.autoVerify,
+      lastVerification: previewVerifyResult,
+    );
+    return (verification: previewVerifyResult, snapshot: previewSnapshot);
+  }
+
   @override
   Future<GithubRepoListView> listGithubRepos({
     String? query,

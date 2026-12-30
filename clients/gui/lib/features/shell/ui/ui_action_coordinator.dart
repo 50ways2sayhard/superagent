@@ -120,6 +120,33 @@ class UiActionCoordinator {
         }
         return;
 
+      case 'open_preview':
+        final project = (payload['project'] as String?)?.trim();
+        final rawPath =
+            (payload['rootPath'] as String?)?.trim() ??
+            (payload['path'] as String?)?.trim();
+        final resolvedRoot = (rawPath != null && rawPath.isNotEmpty)
+            ? rawPath
+            : _projectRootFor(context, projectName: project);
+        final url = (payload['url'] as String?)?.trim();
+        final serverName =
+            (payload['server'] as String?)?.trim() ??
+            (payload['name'] as String?)?.trim();
+        layoutCubit?.openInspector(sizeClass: sizeClass);
+        dockCubit?.openPreviewTab(
+          rootPath: resolvedRoot,
+          projectName: (project != null && project.isNotEmpty) ? project : null,
+          url: (url != null && url.isNotEmpty) ? url : null,
+          serverName: (serverName != null && serverName.isNotEmpty)
+              ? serverName
+              : null,
+        );
+        final label = action.label?.trim();
+        if (label != null && label.isNotEmpty) {
+          ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $label');
+        }
+        return;
+
       case 'open_diff':
         final project = (payload['project'] as String?)?.trim();
         final rawPlanId = payload['planId'];

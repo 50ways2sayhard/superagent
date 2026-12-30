@@ -77,6 +77,7 @@ import type {
   PlanTargetRecord,
   ResolvedPlanHookView,
 } from '../protocol/hooks.ts'
+import type { PreviewSupervisorPort } from '../protocol/preview.ts'
 import { validateHooks } from '../config/hooks.ts'
 import {
   ExplicitAcceptSession,
@@ -509,6 +510,7 @@ export interface HubOptions {
   hooks?: HookConfig[]
   onHooksChanged?: (hooks: HookConfig[]) => void
   hookRunner?: HookRunnerPort
+  preview?: PreviewSupervisorPort
   timing?: Partial<Timing>
   onAutoArchiveDaysChanged?: (days: number) => void
   modelCatalog?: ModelCatalog
@@ -3623,6 +3625,10 @@ export function openHub(opts: HubOptions): Hub {
     by: { login: string; admin: boolean },
   ) => testHookService(c, input, by.login)
 
+  const unsubPreview = opts.preview?.subscribe(() => {
+    notifyChange({ kind: 'preview.changed' })
+  })
+
   const sharedDeps = {
     inspect,
     inspectContext,
@@ -3706,6 +3712,7 @@ export function openHub(opts: HubOptions): Hub {
     ) => exportPlanToProjectFile(c, planRef, by, pOpts),
     retryHealthItem,
     dismissHealthItem,
+    ...(opts.preview ? { preview: opts.preview } : {}),
   } satisfies Omit<SharedHubDeps, 'modelCatalog' | 'setMainSessionModel'>
 
   const control = createControlEngine(c, {
@@ -4383,7 +4390,9 @@ export function openHub(opts: HubOptions): Hub {
       closing = true
       clearInterval(pump)
       pump = undefined
+      unsubPreview?.()
       await waitAllLanesSettled()
+      await opts.preview?.stopAll()
       await c.executor.close()
       await c.hookRunner?.close?.()
       await c.planSessions?.close?.()

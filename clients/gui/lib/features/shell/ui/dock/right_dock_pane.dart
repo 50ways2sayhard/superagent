@@ -22,6 +22,7 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../file_browser/ui/file_browser_tab.dart';
 import '../../../git_diff/state/review_comment.dart';
 import '../../../git_diff/ui/git_diff_tab.dart';
+import '../../../preview/ui/preview_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
 import 'active_context_dock_tab.dart';
@@ -188,6 +189,26 @@ class RightDockPane extends StatelessWidget {
                           );
                         },
                       ),
+                      RightPanelTabKind.preview =>
+                        BlocSelector<
+                          ShellLayoutCubit,
+                          ShellLayoutState,
+                          String?
+                        >(
+                          selector: (s) => s.monoFontFamily,
+                          builder: (ctx, monoFontFamily) => PreviewTab(
+                            key: ValueKey('preview-${tab.id}'),
+                            tab: tab,
+                            monoFontFamily: monoFontFamily,
+                            onOpenConfigFile:
+                                (filePath, {projectName, rootPath}) =>
+                                    ctx.read<RightDockCubit>().openFilePreview(
+                                      path: filePath,
+                                      projectName: projectName,
+                                      rootPath: rootPath,
+                                    ),
+                          ),
+                        ),
                       RightPanelTabKind.terminal =>
                         BlocSelector<
                           ShellLayoutCubit,
@@ -239,6 +260,7 @@ class _DockTabChip extends StatelessWidget {
     RightPanelTabKind.context => FLucideIcons.pin,
     RightPanelTabKind.files => FLucideIcons.folderTree,
     RightPanelTabKind.diff => FLucideIcons.fileDiff,
+    RightPanelTabKind.preview => FLucideIcons.globe,
     RightPanelTabKind.terminal => FLucideIcons.terminal,
   };
 
@@ -556,6 +578,38 @@ class _AddTabButton extends StatelessWidget {
                           rootPath: resolved.path,
                           projectName: resolved.projectName,
                           planId: planDetail?.id,
+                        );
+                      }
+                    : null,
+              ),
+              FItem(
+                key: const Key('shell.rightDock.add.preview'),
+                enabled: dock.canAddPreviewTab,
+                prefix: const Icon(FLucideIcons.globe, size: 15),
+                title: const Text('预览'),
+                subtitle: dock.canAddPreviewTab
+                    ? null
+                    : const Text('已达标签上限 (8)'),
+                onPress: dock.canAddPreviewTab
+                    ? () {
+                        controller.hide();
+                        final resolved = resolveDefaultDockContext(
+                          selectedTicket: actionContext
+                              .read<TicketDetailBloc>()
+                              .state
+                              .ticket,
+                          selectedProjectScope: actionContext
+                              .read<TicketBoardCubit>()
+                              .state
+                              .selectedProjectScope,
+                          projects: actionContext
+                              .read<GovernanceBloc>()
+                              .state
+                              .projects,
+                        );
+                        actionContext.read<RightDockCubit>().openPreviewTab(
+                          rootPath: resolved.path,
+                          projectName: resolved.projectName,
                         );
                       }
                     : null,

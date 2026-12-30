@@ -14,6 +14,7 @@ import type {
   SkillFileContent,
 } from '../../protocol/assignment.ts'
 import type { HookConfig, HookRunStatus, HookRunView } from '../../protocol/hooks.ts'
+import type { PreviewSupervisorPort } from '../../protocol/preview.ts'
 import type { CronJobStatusView } from '../hub.ts'
 import type { Inspector } from '../inspect/index.ts'
 import type { FeedbackLabel } from '../inspect/replay.ts'
@@ -202,4 +203,5 @@ export interface SharedHubDeps {
   ): { ok: true; result: PlanExportResult } | { ok: false; status: number; error: string }
   retryHealthItem?(kind: 'effect' | 'outbox', id: number, by: string): boolean
   dismissHealthItem?(kind: 'effect' | 'outbox', id: number, by: string): boolean
+  preview?: PreviewSupervisorPort
 }

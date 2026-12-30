@@ -1,4 +1,8 @@
 // Workspace browsing (`fs/*`) and terminal session management routes.
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { expandHome } from '../../config/path.ts'
+import { validateLaunchJson } from '../../protocol/preview.ts'
 import {
   commitGitChanges,
   createPr,
@@ -34,6 +38,45 @@ function resolveExtraDiffRoots(
     typeof b?.ticketId === 'string' && b.ticketId.trim() ? b.ticketId.trim() : undefined
   if (!planId && !ticketId) return []
   return d.queries.listAuthorizedDiffRoots(user, { planId, ticketId })
+}
+
+function resolvePreviewRoot(
+  d: ClientApiDeps,
+  user: { login: string; admin: boolean },
+  b: Record<string, unknown> | undefined,
+): { ok: true; rootPath: string } | { ok: false; status: number; error: string } {
+  const rawPath =
+    typeof b?.rootPath === 'string'
+      ? b.rootPath.trim()
+      : typeof b?.path === 'string'
+        ? b.path.trim()
+        : ''
+  const rawProject = typeof b?.project === 'string' ? b.project.trim() : ''
+  const localProjects = (d.projects ?? []).filter((p) => p.kind === 'local' && p.path?.trim())
+
+  let candidate = ''
+  if (rawPath) {
+    candidate = resolve(expandHome(rawPath))
+  } else if (rawProject) {
+    const clean = rawProject.startsWith('@') ? rawProject.slice(1) : rawProject
+    const hit = localProjects.find((p) => p.name === clean || p.id === clean)
+    if (!hit?.path) return { ok: false, status: 404, error: `local project not found: ${clean}` }
+    candidate = resolve(expandHome(hit.path.trim()))
+  } else if (localProjects.length > 0 && localProjects[0].path) {
+    candidate = resolve(expandHome(localProjects[0].path.trim()))
+  }
+  if (!candidate) return { ok: false, status: 400, error: 'rootPath or local project is required' }
+  if (!existsSync(candidate))
+    return { ok: false, status: 404, error: `directory not found: ${candidate}` }
+
+  if (!user.admin) {
+    const allowed = localProjects.some((p) => {
+      const pRoot = resolve(expandHome(p.path!.trim()))
+      return candidate === pRoot || candidate.startsWith(`${pRoot}/`)
+    })
+    if (!allowed) return { ok: false, status: 403, error: 'forbidden workspace path' }
+  }
+  return { ok: true, rootPath: candidate }
 }
 
 export const workspaceRoutes: Record<string, RouteDef> = {
@@ -335,6 +378,127 @@ export const workspaceRoutes: Record<string, RouteDef> = {
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
         : out
+    },
+  },
+  'preview/status': {
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      return d.preview.getWorkspaceSnapshot(root.rootPath)
+    },
+  },
+  'preview/detect': {
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      return d.preview.detectServers(root.rootPath)
+    },
+  },
+  'preview/config/save': {
+    admin: true,
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      if (b?.confirmed !== true) {
+        return fail(
+          400,
+          'explicit user confirmation (confirmed: true) is required to write .superagent/launch.json',
+        )
+      }
+      const validated = validateLaunchJson(b?.config ?? { version: 1, servers: b?.servers })
+      if (!validated.ok) return fail(400, validated.error)
+      const res = await d.preview.writeLaunchConfig(root.rootPath, validated.config)
+      if (!res.ok) return fail(400, res.error)
+      const snapshot = await d.preview.getWorkspaceSnapshot(root.rootPath)
+      return { ok: true, configPath: res.configPath, snapshot }
+    },
+  },
+  'preview/start': {
+    admin: true,
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      const name = typeof b?.name === 'string' ? b.name.trim() : ''
+      if (!name) return fail(400, 'server name is required')
+      const res = await d.preview.startServer(root.rootPath, name)
+      if (!res.ok) return fail(400, res.error)
+      const snapshot = await d.preview.getWorkspaceSnapshot(root.rootPath)
+      return { ok: true, server: res.server, snapshot }
+    },
+  },
+  'preview/stop': {
+    admin: true,
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      const name = typeof b?.name === 'string' ? b.name.trim() : ''
+      if (!name) return fail(400, 'server name is required')
+      const res = await d.preview.stopServer(root.rootPath, name)
+      if (!res.ok) return fail(400, res.error)
+      const snapshot = await d.preview.getWorkspaceSnapshot(root.rootPath)
+      return { ok: true, server: res.server, snapshot }
+    },
+  },
+  'preview/restart': {
+    admin: true,
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      const name = typeof b?.name === 'string' ? b.name.trim() : ''
+      if (!name) return fail(400, 'server name is required')
+      const res = await d.preview.restartServer(root.rootPath, name)
+      if (!res.ok) return fail(400, res.error)
+      const snapshot = await d.preview.getWorkspaceSnapshot(root.rootPath)
+      return { ok: true, server: res.server, snapshot }
+    },
+  },
+  'preview/logs': {
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      const name = typeof b?.name === 'string' ? b.name.trim() : ''
+      if (!name) return fail(400, 'server name is required')
+      const rawAfter = typeof b?.afterSeq === 'string' ? Number(b.afterSeq) : b?.afterSeq
+      const rawLimit = typeof b?.limit === 'string' ? Number(b.limit) : b?.limit
+      const logs = d.preview.getLogs(root.rootPath, name, {
+        afterSeq: typeof rawAfter === 'number' && Number.isFinite(rawAfter) ? rawAfter : undefined,
+        limit: typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? rawLimit : undefined,
+      })
+      return { ok: true, rootPath: root.rootPath, name, logs }
+    },
+  },
+  'preview/auto-verify': {
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      if (typeof b?.enabled !== 'boolean') return fail(400, 'enabled (boolean) is required')
+      const enabled = d.preview.setAutoVerify(root.rootPath, b.enabled)
+      return { ok: true, rootPath: root.rootPath, autoVerify: enabled }
+    },
+  },
+  'preview/verify': {
+    admin: true,
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_supervisor_unavailable')
+      const root = resolvePreviewRoot(d, user, b)
+      if (!root.ok) return fail(root.status, root.error)
+      const res = await d.preview.screenshot({
+        rootPath: root.rootPath,
+        url: typeof b?.url === 'string' ? b.url : undefined,
+        serverName: typeof b?.name === 'string' ? b.name : undefined,
+        fullPage: b?.fullPage === true,
+      })
+      if ('ok' in res && res.ok === false) return fail(400, res.error)
+      const snapshot = await d.preview.getWorkspaceSnapshot(root.rootPath)
+      return { ok: true, verification: res, snapshot }
     },
   },
 }

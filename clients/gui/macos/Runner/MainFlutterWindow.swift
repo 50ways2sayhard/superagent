@@ -3,6 +3,7 @@ import Darwin
 import FlutterMacOS
 import UniformTypeIdentifiers
 import UserNotifications
+import WebKit
 
 class MainFlutterWindow: NSWindow {
   private var directoryPickerChannel: FlutterMethodChannel?
@@ -22,6 +23,14 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    let previewRegistrar = flutterViewController.registrar(
+      forPlugin: "SuperAgentPreviewWebViewPlugin"
+    )
+    previewRegistrar.register(
+      PreviewWebViewFactory(messenger: previewRegistrar.messenger),
+      withId: "superagent/preview_webview"
+    )
 
     let channel = FlutterMethodChannel(
       name: "superagent/directory_picker",
@@ -642,4 +651,110 @@ private func listMonospaceFontFamilies() -> [String] {
     }
   }
   return families.sorted()
+}
+
+private func isLoopbackPreviewURL(_ url: URL) -> Bool {
+  guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+    return false
+  }
+  guard let host = url.host?.lowercased() else {
+    return false
+  }
+  return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+}
+
+private final class PreviewWebViewFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+
+  init(messenger: FlutterBinaryMessenger) {
+    self.messenger = messenger
+    super.init()
+  }
+
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol) {
+    return FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
+    let params = args as? [String: Any]
+    let initialUrl = params?["url"] as? String
+    return PreviewPlatformWebView(
+      viewId: viewId,
+      messenger: messenger,
+      initialUrl: initialUrl
+    )
+  }
+}
+
+private final class PreviewPlatformWebView: NSView, WKNavigationDelegate {
+  private let webView: WKWebView
+  private let channel: FlutterMethodChannel
+
+  init(viewId: Int64, messenger: FlutterBinaryMessenger, initialUrl: String?) {
+    let config = WKWebViewConfiguration()
+    self.webView = WKWebView(frame: .zero, configuration: config)
+    self.channel = FlutterMethodChannel(
+      name: "superagent/preview_webview_\(viewId)",
+      binaryMessenger: messenger
+    )
+    super.init(frame: .zero)
+    self.webView.navigationDelegate = self
+    self.webView.translatesAutoresizingMaskIntoConstraints = false
+    self.addSubview(self.webView)
+    NSLayoutConstraint.activate([
+      self.webView.leadingAnchor.constraint(equalTo: self.leadingAnchor),
+      self.webView.trailingAnchor.constraint(equalTo: self.trailingAnchor),
+      self.webView.topAnchor.constraint(equalTo: self.topAnchor),
+      self.webView.bottomAnchor.constraint(equalTo: self.bottomAnchor),
+    ])
+
+    self.channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "loadUrl":
+        let args = call.arguments as? [String: Any]
+        if let raw = args?["url"] as? String,
+           let url = URL(string: raw),
+           isLoopbackPreviewURL(url) {
+          self.webView.load(URLRequest(url: url))
+          result(true)
+        } else {
+          result(false)
+        }
+      case "reload":
+        self.webView.reload()
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    if let raw = initialUrl, let url = URL(string: raw), isLoopbackPreviewURL(url) {
+      self.webView.load(URLRequest(url: url))
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = navigationAction.request.url else {
+      decisionHandler(.cancel)
+      return
+    }
+    if url.absoluteString == "about:blank" || isLoopbackPreviewURL(url) {
+      decisionHandler(.allow)
+    } else {
+      decisionHandler(.cancel)
+    }
+  }
 }

@@ -75,6 +75,8 @@ const GET_ROUTES = new Set([
   'fs/git-status',
   'fs/git-refs',
   'fs/diff',
+  'preview/status',
+  'preview/logs',
   'workspace/github-repos',
   'plans',
   'plans/detail',

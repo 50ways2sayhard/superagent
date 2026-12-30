@@ -68,6 +68,7 @@ import {
 } from '../config/hub-files.ts'
 import { loadHooksFile, saveHooksFile } from '../config/hooks.ts'
 import { ShellHookRunner } from '../adapters/hooks/runner.ts'
+import { DevServerSupervisor } from '../adapters/preview/supervisor.ts'
 import {
   restoreHubConfigFile,
   saveAutoArchiveDays,
@@ -125,6 +126,7 @@ export async function serve(
     saveHooksFile(hooksPath, hooks)
   }
   const hookRunner = new ShellHookRunner({ hooksDir: resolve(hubDir, '.hooks') })
+  const preview = new DevServerSupervisor()
   const settingsPath =
     cfg.settings ??
     (existsSync(resolve(hubDir, 'capabilities.yaml'))
@@ -291,6 +293,7 @@ export async function serve(
     hooks,
     onHooksChanged: (next) => saveHooksFile(hooksPath, next),
     hookRunner,
+    preview,
     timing: { relayBatchWindowMs: 3_000, relayRateLimitMax: 3, ...cfg.timing },
     onAutoArchiveDaysChanged: (days) => saveAutoArchiveDays(hubConfigPath, days),
     rules: loadRules(rulesPath, cfg.admin.login),
@@ -625,6 +628,7 @@ export async function serve(
       reloadTimer = undefined
     }
     integrationsWatcher?.close()
+    await preview.stopAll()
     await terminal.close()
     await integrations.close()
     await hub.close()
@@ -664,6 +668,7 @@ export async function serve(
       for (const s of sockets) s.destroy()
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))
+      await preview.stopAll()
       await terminal.close()
       await integrations.close()
       await hub.close()

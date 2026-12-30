@@ -232,6 +232,52 @@ abstract class SuperAgentTransport implements HubRpcChannel {
 
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 
+  Future<PreviewWorkspaceSnapshot> previewStatus({
+    String? path,
+    String? project,
+  });
+  Future<PreviewDetectResult> previewDetect({String? path, String? project});
+  Future<PreviewWorkspaceSnapshot> previewSaveConfig({
+    String? path,
+    String? project,
+    required Map<String, dynamic> config,
+    required bool confirmed,
+  });
+  Future<PreviewWorkspaceSnapshot> previewStart({
+    String? path,
+    String? project,
+    required String name,
+  });
+  Future<PreviewWorkspaceSnapshot> previewStop({
+    String? path,
+    String? project,
+    required String name,
+  });
+  Future<PreviewWorkspaceSnapshot> previewRestart({
+    String? path,
+    String? project,
+    required String name,
+  });
+  Future<List<DevServerLogEntry>> previewLogs({
+    String? path,
+    String? project,
+    required String name,
+    int? afterSeq,
+    int? limit,
+  });
+  Future<bool> previewSetAutoVerify({
+    String? path,
+    String? project,
+    required bool enabled,
+  });
+  Future<
+    ({
+      PreviewVerificationStatus verification,
+      PreviewWorkspaceSnapshot snapshot,
+    })
+  >
+  previewVerify({String? path, String? project, String? name, String? url});
+
   @override
   Future<TerminalSessionView> createTerminalSession({
     String? cwd,
@@ -1672,6 +1718,177 @@ class SuperAgentClient implements SuperAgentTransport {
       'limit': limit,
     });
     return GithubRepoListView.fromJson(data);
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewStatus({
+    String? path,
+    String? project,
+  }) async {
+    final data = await call('preview/status', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+    });
+    return PreviewWorkspaceSnapshot.fromJson(data);
+  }
+
+  @override
+  Future<PreviewDetectResult> previewDetect({
+    String? path,
+    String? project,
+  }) async {
+    final data = await call('preview/detect', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+    });
+    return PreviewDetectResult.fromJson(data);
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewSaveConfig({
+    String? path,
+    String? project,
+    required Map<String, dynamic> config,
+    required bool confirmed,
+  }) async {
+    final data = await call('preview/config/save', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      'config': config,
+      'confirmed': confirmed,
+    });
+    final snap = data['snapshot'];
+    if (snap is Map<String, dynamic>) {
+      return PreviewWorkspaceSnapshot.fromJson(snap);
+    }
+    return PreviewWorkspaceSnapshot.fromJson(data);
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewStart({
+    String? path,
+    String? project,
+    required String name,
+  }) async {
+    final data = await call('preview/start', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      'name': name,
+    });
+    final snap = data['snapshot'];
+    if (snap is Map<String, dynamic>) {
+      return PreviewWorkspaceSnapshot.fromJson(snap);
+    }
+    return PreviewWorkspaceSnapshot.fromJson(data);
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewStop({
+    String? path,
+    String? project,
+    required String name,
+  }) async {
+    final data = await call('preview/stop', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      'name': name,
+    });
+    final snap = data['snapshot'];
+    if (snap is Map<String, dynamic>) {
+      return PreviewWorkspaceSnapshot.fromJson(snap);
+    }
+    return PreviewWorkspaceSnapshot.fromJson(data);
+  }
+
+  @override
+  Future<PreviewWorkspaceSnapshot> previewRestart({
+    String? path,
+    String? project,
+    required String name,
+  }) async {
+    final data = await call('preview/restart', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      'name': name,
+    });
+    final snap = data['snapshot'];
+    if (snap is Map<String, dynamic>) {
+      return PreviewWorkspaceSnapshot.fromJson(snap);
+    }
+    return PreviewWorkspaceSnapshot.fromJson(data);
+  }
+
+  @override
+  Future<List<DevServerLogEntry>> previewLogs({
+    String? path,
+    String? project,
+    required String name,
+    int? afterSeq,
+    int? limit,
+  }) async {
+    final data = await call('preview/logs', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      'name': name,
+      'afterSeq': ?afterSeq,
+      'limit': ?limit,
+    });
+    final raw = data['logs'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(DevServerLogEntry.fromJson)
+        .toList();
+  }
+
+  @override
+  Future<bool> previewSetAutoVerify({
+    String? path,
+    String? project,
+    required bool enabled,
+  }) async {
+    final data = await call('preview/auto-verify', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      'enabled': enabled,
+    });
+    return data['autoVerify'] == true;
+  }
+
+  @override
+  Future<
+    ({
+      PreviewVerificationStatus verification,
+      PreviewWorkspaceSnapshot snapshot,
+    })
+  >
+  previewVerify({
+    String? path,
+    String? project,
+    String? name,
+    String? url,
+  }) async {
+    final data = await call('preview/verify', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      if (url != null && url.trim().isNotEmpty) 'url': url.trim(),
+    });
+    final rawVerification =
+        data['verification'] as Map<String, dynamic>? ?? const {};
+    final rawSnapshot = data['snapshot'] as Map<String, dynamic>? ?? const {};
+    return (
+      verification: PreviewVerificationStatus.fromJson(rawVerification),
+      snapshot: PreviewWorkspaceSnapshot.fromJson(rawSnapshot),
+    );
   }
 
   @override
