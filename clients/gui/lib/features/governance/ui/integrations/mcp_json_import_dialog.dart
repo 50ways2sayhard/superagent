@@ -10,6 +10,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
 
@@ -21,6 +22,8 @@ Future<void> showMcpJsonImportDialog(
 }) {
   return showGovernanceEditorDialog(
     context,
+    title: '导入 MCP JSON',
+    showDefaultHeader: false,
     dialogKey: const Key('shell.mcps.importJson.dialog'),
     minWidth: 520,
     maxWidth: 680,
@@ -253,11 +256,14 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '导入 MCP JSON',
-                          style: theme.typography.body.md.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textPrimary,
+                        SemanticHeading(
+                          level: 2,
+                          child: Text(
+                            '导入 MCP JSON',
+                            style: theme.typography.body.md.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 2),

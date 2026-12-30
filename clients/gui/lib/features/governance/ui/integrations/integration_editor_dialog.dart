@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
 import '../shared/governance_unsaved_guard.dart';
@@ -23,6 +24,8 @@ Future<void> showIntegrationEditorDialog(
 }) {
   return showGovernanceEditorDialog(
     context,
+    title: existing != null ? '编辑 MCP 服务' : '添加 MCP 服务',
+    showDefaultHeader: false,
     dialogKey: const Key('shell.integrations.editor.dialog'),
     minWidth: 520,
     maxWidth: 620,
@@ -234,11 +237,14 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          _isEditing ? '编辑 MCP 服务' : '添加 MCP 服务',
-                          style: theme.typography.body.md.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textPrimary,
+                        SemanticHeading(
+                          level: 2,
+                          child: Text(
+                            _isEditing ? '编辑 MCP 服务' : '添加 MCP 服务',
+                            style: theme.typography.body.md.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 2),

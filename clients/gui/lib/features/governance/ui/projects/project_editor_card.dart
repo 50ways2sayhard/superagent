@@ -15,6 +15,7 @@ import '../../../shell/ui/dialogs/directory_picker_dialog.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'github_repo_picker_panel.dart';
 
@@ -424,12 +425,15 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    _editingOriginalName == null
-                        ? '新建项目'
-                        : '编辑项目：$_editingOriginalName',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
+                  SemanticHeading(
+                    level: widget.embeddedInDialog ? 2 : 3,
+                    child: Text(
+                      _editingOriginalName == null
+                          ? '新建项目'
+                          : '编辑项目：$_editingOriginalName',
+                      style: theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                   Text(

@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -11,6 +12,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 
 Future<bool?> showPluginAuthDialog(
@@ -24,16 +26,25 @@ Future<bool?> showPluginAuthDialog(
     barrierDismissible: true,
     builder: (dialogCtx, style, animation) => BlocProvider.value(
       value: govBloc,
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 440,
-          maxWidth: 600,
+      child: Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label:
+            '登录授权 · ${integration.name.isEmpty ? integration.id : integration.name}',
+        child: FDialog(
+          style: style,
+          animation: animation,
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 440,
+            maxWidth: 600,
+          ),
+          builder: (_, _) =>
+              _PluginAuthDialogBody(integration: integration, plugin: plugin),
         ),
-        builder: (_, _) =>
-            _PluginAuthDialogBody(integration: integration, plugin: plugin),
       ),
     ),
   );
@@ -288,11 +299,14 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      '登录授权 · ${widget.integration.name.isEmpty ? widget.integration.id : widget.integration.name}',
-                      style: theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                    child: SemanticHeading(
+                      level: 2,
+                      child: Text(
+                        '登录授权 · ${widget.integration.name.isEmpty ? widget.integration.id : widget.integration.name}',
+                        style: theme.typography.body.md.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textPrimary,
+                        ),
                       ),
                     ),
                   ),

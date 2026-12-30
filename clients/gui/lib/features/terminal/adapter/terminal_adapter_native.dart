@@ -1,11 +1,13 @@
 import 'dart:typed_data';
 
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:ghostty_dart_flutter/ghostty_dart_flutter.dart';
 
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/platform/text_selection_colors.dart';
+import '../../../core/widgets/semantic_heading.dart';
 import 'terminal_adapter.dart';
 
 const bool kTerminalNativeSupported = true;
@@ -191,40 +193,51 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
           final lines = text.split('\n').length;
           final confirmed = await showFDialog<bool>(
             context: context,
-            builder: (dialogContext, style, animation) => FDialog(
-              style: style,
-              animation: animation,
-              builder: (_, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '粘贴多行内容？',
-                    style: dialogContext.theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w600,
+            builder: (dialogContext, style, animation) => Semantics(
+              role: SemanticsRole.dialog,
+              container: true,
+              explicitChildNodes: true,
+              scopesRoute: true,
+              namesRoute: true,
+              label: '粘贴多行内容？',
+              child: FDialog(
+                style: style,
+                animation: animation,
+                builder: (_, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SemanticHeading(
+                      level: 2,
+                      child: Text(
+                        '粘贴多行内容？',
+                        style: dialogContext.theme.typography.body.md.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('即将粘贴 $lines 行文本到终端。粘贴的内容可能包含会立即执行的命令，请确认来源可信。'),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        onPress: () => Navigator.of(dialogContext).pop(false),
-                        child: const Text('取消'),
-                      ),
-                      const SizedBox(width: 8),
-                      FButton(
-                        size: FButtonSizeVariant.xs,
-                        onPress: () => Navigator.of(dialogContext).pop(true),
-                        child: const Text('粘贴'),
-                      ),
-                    ],
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Text('即将粘贴 $lines 行文本到终端。粘贴的内容可能包含会立即执行的命令，请确认来源可信。'),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        FButton(
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          onPress: () => Navigator.of(dialogContext).pop(false),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        FButton(
+                          size: FButtonSizeVariant.xs,
+                          onPress: () => Navigator.of(dialogContext).pop(true),
+                          child: const Text('粘贴'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           );

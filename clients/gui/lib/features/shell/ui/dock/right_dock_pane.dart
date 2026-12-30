@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -17,6 +18,7 @@ import '../../state/shell_layout_cubit.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../file_browser/ui/file_browser_tab.dart';
 import '../../../git_diff/state/review_comment.dart';
 import '../../../git_diff/ui/git_diff_tab.dart';
@@ -53,159 +55,170 @@ class RightDockPane extends StatelessWidget {
     final dock =
         context.watch<RightDockCubit?>()?.state ?? RightDockState.initial();
     final labels = resolveRightPanelTabLabels(dock.tabs);
-    return Column(
-      key: const Key('shell.rightInspector'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          key: const Key('shell.rightDock.tabBar'),
-          constraints: const BoxConstraints(
-            minHeight: AppVisualTokens.headerHeight,
-          ),
-          decoration: BoxDecoration(
-            color: context.visualTokens.canvas,
-            border: Border(
-              bottom: BorderSide(color: context.visualTokens.hairline),
+    return Semantics(
+      role: SemanticsRole.complementary,
+      container: true,
+      explicitChildNodes: true,
+      label: '右侧工具面板',
+      child: Column(
+        key: const Key('shell.rightInspector'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            key: const Key('shell.rightDock.tabBar'),
+            constraints: const BoxConstraints(
+              minHeight: AppVisualTokens.headerHeight,
             ),
-          ),
-          child: MacOsWindowDragArea(
-            child: Row(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 4, 0),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final tab in dock.tabs)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: _DockTabChip(
-                              key: ValueKey('chip-${tab.id}'),
-                              tab: tab,
-                              label:
-                                  labels[tab.id] ??
-                                  (
-                                    title: tab.kind.label,
-                                    tooltip: tab.kind.label,
-                                  ),
-                              active: tab.id == dock.activeTabId,
+            decoration: BoxDecoration(
+              color: context.visualTokens.canvas,
+              border: Border(
+                bottom: BorderSide(color: context.visualTokens.hairline),
+              ),
+            ),
+            child: MacOsWindowDragArea(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        12,
+                        0,
+                        4,
+                        0,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final tab in dock.tabs)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: _DockTabChip(
+                                key: ValueKey('chip-${tab.id}'),
+                                tab: tab,
+                                label:
+                                    labels[tab.id] ??
+                                    (
+                                      title: tab.kind.label,
+                                      tooltip: tab.kind.label,
+                                    ),
+                                active: tab.id == dock.activeTabId,
+                              ),
                             ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                _AddTabButton(dock: dock),
-                if (sizeClass == WindowSizeClass.expanded)
-                  BlocSelector<ShellLayoutCubit, ShellLayoutState, bool>(
-                    selector: (s) => s.rightInspectorWide,
-                    builder: (context, rightInspectorWide) => AppIconButton(
-                      key: const Key('shell.rightDock.wideToggleButton'),
-                      semanticLabel: rightInspectorWide ? '还原面板宽度' : '加宽面板',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      onPress: () => context
-                          .read<ShellLayoutCubit>()
-                          .toggleRightInspectorWide(),
-                      child: Icon(
-                        rightInspectorWide
-                            ? FLucideIcons.minimize2
-                            : FLucideIcons.maximize2,
-                        size: 14,
+                        ],
                       ),
                     ),
                   ),
-                AppIconButton(
-                  key: const Key('shell.closeRightInspectorButton'),
-                  semanticLabel: '收起右侧面板',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  onPress: () => context
-                      .read<ShellLayoutCubit>()
-                      .toggleRightInspector(sizeClass: sizeClass),
-                  child: const Icon(FLucideIcons.x, size: 14),
-                ),
-                const SizedBox(width: 4),
+                  _AddTabButton(dock: dock),
+                  if (sizeClass == WindowSizeClass.expanded)
+                    BlocSelector<ShellLayoutCubit, ShellLayoutState, bool>(
+                      selector: (s) => s.rightInspectorWide,
+                      builder: (context, rightInspectorWide) => AppIconButton(
+                        key: const Key('shell.rightDock.wideToggleButton'),
+                        semanticLabel: rightInspectorWide ? '还原面板宽度' : '加宽面板',
+                        variant: FButtonVariant.ghost,
+                        size: FButtonSizeVariant.xs,
+                        onPress: () => context
+                            .read<ShellLayoutCubit>()
+                            .toggleRightInspectorWide(),
+                        child: Icon(
+                          rightInspectorWide
+                              ? FLucideIcons.minimize2
+                              : FLucideIcons.maximize2,
+                          size: 14,
+                        ),
+                      ),
+                    ),
+                  AppIconButton(
+                    key: const Key('shell.closeRightInspectorButton'),
+                    semanticLabel: '收起右侧面板',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: () => context
+                        .read<ShellLayoutCubit>()
+                        .toggleRightInspector(sizeClass: sizeClass),
+                    child: const Icon(FLucideIcons.x, size: 14),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: IndexedStack(
+              index: dock.activeIndex,
+              children: [
+                for (final tab in dock.tabs)
+                  KeyedSubtree(
+                    key: ValueKey(tab.id),
+                    child: switch (tab.kind) {
+                      RightPanelTabKind.context => const ActiveContextDockTab(),
+                      RightPanelTabKind.files => Builder(
+                        builder: (ctx) {
+                          final layout = ctx.watch<ShellLayoutCubit>().state;
+                          final conn = ctx.watch<ConnectionBloc>().state;
+                          final gov = ctx.watch<GovernanceBloc>().state;
+                          return FileBrowserTab(
+                            key: ValueKey('files-${tab.id}'),
+                            tab: tab,
+                            layout: layout,
+                            conn: conn,
+                            gov: gov,
+                            onInsertFileMention: onInsertFileMention,
+                            onQuoteFromFile: onQuoteFromFile,
+                            onOpenTerminalAtPath: (cwd, projectName) =>
+                                ctx.read<RightDockCubit>().openTerminalTab(
+                                  cwd: cwd,
+                                  projectName: projectName,
+                                ),
+                          );
+                        },
+                      ),
+                      RightPanelTabKind.diff => Builder(
+                        builder: (ctx) {
+                          final layout = ctx.watch<ShellLayoutCubit>().state;
+                          final gov = ctx.watch<GovernanceBloc>().state;
+                          return GitDiffTab(
+                            key: ValueKey('diff-${tab.id}'),
+                            tab: tab,
+                            layout: layout,
+                            gov: gov,
+                            onQuoteFromFile: onQuoteFromFile,
+                            onSendReviewBatch: onSendReviewBatch,
+                          );
+                        },
+                      ),
+                      RightPanelTabKind.terminal =>
+                        BlocSelector<
+                          ShellLayoutCubit,
+                          ShellLayoutState,
+                          ({String? monoFontFamily, double monoFontSize})
+                        >(
+                          selector: (s) => (
+                            monoFontFamily: s.monoFontFamily,
+                            monoFontSize: s.monoFontSize,
+                          ),
+                          builder: (ctx, font) => TerminalTab(
+                            tabId: tab.id,
+                            cwd: tab.rootPath,
+                            projectName: tab.projectName,
+                            pendingCommand: tab.pendingCommand,
+                            pendingCommandSeq: tab.pendingCommandSeq,
+                            monoFontFamily: font.monoFontFamily,
+                            monoFontSize: font.monoFontSize,
+                            onTitleChanged: (title) => ctx
+                                .read<RightDockCubit?>()
+                                ?.updateTab(tab.id, oscTitle: title),
+                            onFocusChanged: onTerminalFocusChanged,
+                          ),
+                        ),
+                    },
+                  ),
               ],
             ),
           ),
-        ),
-        Expanded(
-          child: IndexedStack(
-            index: dock.activeIndex,
-            children: [
-              for (final tab in dock.tabs)
-                KeyedSubtree(
-                  key: ValueKey(tab.id),
-                  child: switch (tab.kind) {
-                    RightPanelTabKind.context => const ActiveContextDockTab(),
-                    RightPanelTabKind.files => Builder(
-                      builder: (ctx) {
-                        final layout = ctx.watch<ShellLayoutCubit>().state;
-                        final conn = ctx.watch<ConnectionBloc>().state;
-                        final gov = ctx.watch<GovernanceBloc>().state;
-                        return FileBrowserTab(
-                          key: ValueKey('files-${tab.id}'),
-                          tab: tab,
-                          layout: layout,
-                          conn: conn,
-                          gov: gov,
-                          onInsertFileMention: onInsertFileMention,
-                          onQuoteFromFile: onQuoteFromFile,
-                          onOpenTerminalAtPath: (cwd, projectName) =>
-                              ctx.read<RightDockCubit>().openTerminalTab(
-                                cwd: cwd,
-                                projectName: projectName,
-                              ),
-                        );
-                      },
-                    ),
-                    RightPanelTabKind.diff => Builder(
-                      builder: (ctx) {
-                        final layout = ctx.watch<ShellLayoutCubit>().state;
-                        final gov = ctx.watch<GovernanceBloc>().state;
-                        return GitDiffTab(
-                          key: ValueKey('diff-${tab.id}'),
-                          tab: tab,
-                          layout: layout,
-                          gov: gov,
-                          onQuoteFromFile: onQuoteFromFile,
-                          onSendReviewBatch: onSendReviewBatch,
-                        );
-                      },
-                    ),
-                    RightPanelTabKind.terminal =>
-                      BlocSelector<
-                        ShellLayoutCubit,
-                        ShellLayoutState,
-                        ({String? monoFontFamily, double monoFontSize})
-                      >(
-                        selector: (s) => (
-                          monoFontFamily: s.monoFontFamily,
-                          monoFontSize: s.monoFontSize,
-                        ),
-                        builder: (ctx, font) => TerminalTab(
-                          tabId: tab.id,
-                          cwd: tab.rootPath,
-                          projectName: tab.projectName,
-                          pendingCommand: tab.pendingCommand,
-                          pendingCommandSeq: tab.pendingCommandSeq,
-                          monoFontFamily: font.monoFontFamily,
-                          monoFontSize: font.monoFontSize,
-                          onTitleChanged: (title) => ctx
-                              .read<RightDockCubit?>()
-                              ?.updateTab(tab.id, oscTitle: title),
-                          onFocusChanged: onTerminalFocusChanged,
-                        ),
-                      ),
-                  },
-                ),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -640,43 +653,54 @@ class _RenameTerminalDialogState extends State<_RenameTerminalDialog> {
     return FDialog(
       style: widget.style,
       animation: widget.animation,
-      builder: (_, _) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '重命名终端标签',
-            style: context.theme.typography.body.md.copyWith(
-              fontWeight: FontWeight.w600,
+      builder: (_, _) => Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label: '重命名终端标签',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                '重命名终端标签',
+                style: context.theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          FTextField(
-            control: FTextFieldControl.managed(controller: _controller),
-            label: const Text('自定义名称'),
-            hint: '留空恢复自动命名',
-          ),
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              FButton(
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(context).pop(),
-                child: const Text('取消'),
-              ),
-              const SizedBox(width: 8),
-              FButton(
-                size: FButtonSizeVariant.xs,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(context).pop(_controller.text),
-                child: const Text('保存'),
-              ),
-            ],
-          ),
-        ],
+            const SizedBox(height: 10),
+            FTextField(
+              control: FTextFieldControl.managed(controller: _controller),
+              label: const Text('自定义名称'),
+              hint: '留空恢复自动命名',
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                FButton(
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                FButton(
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(_controller.text),
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

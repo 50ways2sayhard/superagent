@@ -11,6 +11,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -745,11 +746,14 @@ class _PluginDetailViewState extends State<PluginDetailView> {
               ? widget.onToggleEnabled
               : null,
           body: [
-            Text(
-              entry.displayName,
-              style: theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                entry.displayName,
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: tokens.textPrimary,
+                ),
               ),
             ),
             if (entry.version != null || entry.isLink) ...[

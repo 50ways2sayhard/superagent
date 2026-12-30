@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
@@ -8,6 +9,7 @@ import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/form_error_banner.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 
 class _EditableStep {
@@ -58,19 +60,27 @@ Future<void> showPlanEditorDialog(
     barrierDismissible: false,
     builder: (dialogCtx, style, animation) => BlocProvider.value(
       value: plansBloc,
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 520,
-          maxWidth: 740,
-        ),
-        builder: (_, _) => _PlanEditorDialog(
-          existing: existing,
-          projects: projects,
-          roles: roles,
-          initialProject: initialProject,
+      child: Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label: existing != null ? '编辑计划' : '新建计划',
+        child: FDialog(
+          style: style,
+          animation: animation,
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 520,
+            maxWidth: 740,
+          ),
+          builder: (_, _) => _PlanEditorDialog(
+            existing: existing,
+            projects: projects,
+            roles: roles,
+            initialProject: initialProject,
+          ),
         ),
       ),
     ),
@@ -362,10 +372,13 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        isEdit ? '编辑计划' : '新建计划',
-                        style: theme.typography.body.lg.copyWith(
-                          fontWeight: FontWeight.w700,
+                      SemanticHeading(
+                        level: 2,
+                        child: Text(
+                          isEdit ? '编辑计划' : '新建计划',
+                          style: theme.typography.body.lg.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 12),

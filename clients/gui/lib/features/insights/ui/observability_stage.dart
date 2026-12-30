@@ -13,6 +13,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/copyable_command_chip.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../../connect/state/connection_bloc.dart';
@@ -416,9 +417,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
   }) {
     final remainingCount = sortedTickets.length - _initialVisibleTickets;
     return [
-      Text(
-        '用量概览',
-        style: theme.typography.body.md.copyWith(fontWeight: FontWeight.w600),
+      SemanticHeading(
+        level: 2,
+        child: Text(
+          '用量概览',
+          style: theme.typography.body.md.copyWith(fontWeight: FontWeight.w600),
+        ),
       ),
       const SizedBox(height: 10),
       Wrap(
@@ -564,9 +568,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     required bool isAdmin,
   }) {
     return [
-      Text(
-        hubStatus == null ? '系统健康状态' : '系统健康状态 (${statusItems.length})',
-        style: theme.typography.body.sm.copyWith(fontWeight: FontWeight.w600),
+      SemanticHeading(
+        level: 2,
+        child: Text(
+          hubStatus == null ? '系统健康状态' : '系统健康状态 (${statusItems.length})',
+          style: theme.typography.body.sm.copyWith(fontWeight: FontWeight.w600),
+        ),
       ),
       const SizedBox(height: 8),
       if (insights.isLoading && hubStatus == null)
@@ -799,10 +806,13 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text(
-            '队列与事件流排查',
-            style: theme.typography.body.md.copyWith(
-              fontWeight: FontWeight.w600,
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              '队列与事件流排查',
+              style: theme.typography.body.md.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           FButton(

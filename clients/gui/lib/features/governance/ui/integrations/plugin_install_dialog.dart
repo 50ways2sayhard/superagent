@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -10,6 +11,7 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import 'plugin_logs_dialog.dart';
 
@@ -20,15 +22,23 @@ Future<PluginInstallResultView?> showPluginInstallDialog(BuildContext context) {
     barrierDismissible: true,
     builder: (dialogCtx, style, animation) => BlocProvider.value(
       value: govBloc,
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 480,
-          maxWidth: 680,
+      child: Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label: '安装插件',
+        child: FDialog(
+          style: style,
+          animation: animation,
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 480,
+            maxWidth: 680,
+          ),
+          builder: (_, _) => const _PluginInstallDialogBody(),
         ),
-        builder: (_, _) => const _PluginInstallDialogBody(),
       ),
     ),
   );
@@ -157,15 +167,18 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    switch (_stage) {
-                      _InstallStage.source => '从来源安装插件',
-                      _InstallStage.preview => '安装确认',
-                      _InstallStage.result => '安装完成',
-                    },
-                    style: theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      switch (_stage) {
+                        _InstallStage.source => '从来源安装插件',
+                        _InstallStage.preview => '安装确认',
+                        _InstallStage.result => '安装完成',
+                      },
+                      style: theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textPrimary,
+                      ),
                     ),
                   ),
                 ),

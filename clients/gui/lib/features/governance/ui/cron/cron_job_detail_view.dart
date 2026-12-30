@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../shared/governance_detail_chrome.dart';
 import '../shared/governance_detail_lifecycle.dart';
@@ -385,15 +386,18 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
           switchTooltip: _enabled ? '已启用' : '已暂停',
           onSwitchChanged: isAdmin ? (v) => setState(() => _enabled = v) : null,
           body: [
-            Text(
-              widget.isCreating || existingJob == null
-                  ? '新建定时任务'
-                  : '编辑定时任务 · ${existingJob.job}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                widget.isCreating || existingJob == null
+                    ? '新建定时任务'
+                    : '编辑定时任务 · ${existingJob.job}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: tokens.textPrimary,
+                ),
               ),
             ),
             const SizedBox(height: 3),

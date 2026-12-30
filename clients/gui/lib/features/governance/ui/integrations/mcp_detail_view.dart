@@ -11,6 +11,7 @@ import '../shared/governance_detail_lifecycle.dart';
 import 'mcp_form_controller.dart';
 import 'mcp_form_sections.dart';
 import 'watches_summary_card.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 
 /// Builds a compact single-line summary of an MCP server's command or endpoint URL.
@@ -336,11 +337,14 @@ class _McpDetailViewState extends State<McpDetailView> {
               ? widget.onToggleEnabled
               : null,
           body: [
-            Text(
-              item.name,
-              style: theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                item.name,
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: tokens.textPrimary,
+                ),
               ),
             ),
             const SizedBox(height: 2),

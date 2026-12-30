@@ -40,6 +40,8 @@ class _ProjectsSectionState extends State<ProjectsSection> {
     return showGovernanceEditorDialog(
       context,
       dialogKey: const Key('shell.projects.editorDialog'),
+      title: project == null ? '新建项目' : '编辑项目：${project.name}',
+      showDefaultHeader: false,
       maxWidth: 620,
       builder: (dialogCtx, conn, gov, onCancel, markAwaitingSave) =>
           ProjectEditorCard(

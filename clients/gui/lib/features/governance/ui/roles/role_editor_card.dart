@@ -7,10 +7,10 @@ import '../../../../core/models/hub_models.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
-import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'role_card.dart';
 import '../shared/thinking_level_options.dart';
@@ -480,30 +480,26 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
     final formContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                _editingOriginalName == null
-                    ? '新建角色'
-                    : '编辑角色：$_editingOriginalName',
-                style: theme.typography.body.md.copyWith(
-                  fontWeight: FontWeight.w600,
+        if (!widget.embeddedInDialog) ...[
+          Row(
+            children: [
+              Expanded(
+                child: SemanticHeading(
+                  level: 3,
+                  child: Text(
+                    _editingOriginalName == null
+                        ? '新建角色'
+                        : '编辑角色：$_editingOriginalName',
+                    style: theme.typography.body.md.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ),
-            ),
-            if (widget.embeddedInDialog)
-              AppIconButton(
-                key: const Key('shell.roles.closeEditorButton'),
-                semanticLabel: '关闭编辑器',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
-                onPress: widget.gov.isSaving ? null : _handleCancel,
-                child: const Icon(FLucideIcons.x, size: 15),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
         FTextField(
           key: const Key('shell.roles.nameField'),
           control: FTextFieldControl.managed(

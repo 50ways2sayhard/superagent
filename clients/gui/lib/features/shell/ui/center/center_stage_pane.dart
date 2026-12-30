@@ -38,6 +38,7 @@ class CenterStagePane extends StatefulWidget {
   final double? frozenBodyWidth;
   final FocusNode? searchFocusNode;
   final FocusNode? mobileDrawerButtonFocusNode;
+  final FocusNode? mainContentFocusNode;
   final VoidCallback? onOpenMobileDrawer;
   final VoidCallback? onOpenQuickSearch;
   final ValueChanged<double>? onBottomComposerHeightChanged;
@@ -49,6 +50,7 @@ class CenterStagePane extends StatefulWidget {
     this.frozenBodyWidth,
     this.searchFocusNode,
     this.mobileDrawerButtonFocusNode,
+    this.mainContentFocusNode,
     this.onOpenMobileDrawer,
     this.onOpenQuickSearch,
     this.onBottomComposerHeightChanged,
@@ -241,433 +243,459 @@ class _CenterStagePaneState extends State<CenterStagePane> {
             listener: (ctx, _) => _syncScrollState(ctx),
           ),
         ],
-        child: ColoredBox(
-          color: context.visualTokens.canvas,
-          child: Column(
-            key: const Key('shell.centerStage'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _CenterHeaderSlot(
-                sizeClass: widget.sizeClass,
-                hairlineListenable: _headerHairlineVisible,
-                onCitePlanInMainSession: _citePlanInMainSession,
-                mobileDrawerButtonFocusNode: widget.mobileDrawerButtonFocusNode,
-                onOpenMobileDrawer: widget.onOpenMobileDrawer,
-                onOpenQuickSearch: widget.onOpenQuickSearch,
-              ),
-              const _ScopedWorkspaceReadinessBanner(),
-              Expanded(
-                child: Builder(
-                  builder: (context) {
-                    final stageBody = switch (section) {
-                      NavSection.workbench => Builder(
-                        key: const ValueKey<String>(
-                          'shell.stageBody.workbench',
-                        ),
-                        builder: (context) {
-                          final conn = context.watch<ConnectionBloc>().state;
-                          final gov = context.watch<GovernanceBloc>().state;
-                          final boardSlice = context.select(
-                            (TicketBoardCubit c) => (
-                              tickets: c.state.tickets,
-                              selectedProjectScope:
-                                  c.state.selectedProjectScope,
-                              searchQuery: c.state.searchQuery,
+        child: Semantics(
+          role: SemanticsRole.main,
+          container: true,
+          explicitChildNodes: true,
+          label: '主内容区',
+          child: Focus(
+            focusNode: widget.mainContentFocusNode,
+            debugLabel: 'shell.mainContent',
+            skipTraversal: true,
+            child: ColoredBox(
+              color: context.visualTokens.canvas,
+              child: Column(
+                key: const Key('shell.centerStage'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _CenterHeaderSlot(
+                    sizeClass: widget.sizeClass,
+                    hairlineListenable: _headerHairlineVisible,
+                    onCitePlanInMainSession: _citePlanInMainSession,
+                    mobileDrawerButtonFocusNode:
+                        widget.mobileDrawerButtonFocusNode,
+                    onOpenMobileDrawer: widget.onOpenMobileDrawer,
+                    onOpenQuickSearch: widget.onOpenQuickSearch,
+                  ),
+                  const _ScopedWorkspaceReadinessBanner(),
+                  Expanded(
+                    child: Builder(
+                      builder: (context) {
+                        final stageBody = switch (section) {
+                          NavSection.workbench => Builder(
+                            key: const ValueKey<String>(
+                              'shell.stageBody.workbench',
                             ),
-                          );
-                          final board = TicketBoardState(
-                            tickets: boardSlice.tickets,
-                            selectedProjectScope:
-                                boardSlice.selectedProjectScope,
-                            searchQuery: boardSlice.searchQuery,
-                          );
-                          final session = context
-                              .watch<MainSessionBloc>()
-                              .state;
+                            builder: (context) {
+                              final conn = context
+                                  .watch<ConnectionBloc>()
+                                  .state;
+                              final gov = context.watch<GovernanceBloc>().state;
+                              final boardSlice = context.select(
+                                (TicketBoardCubit c) => (
+                                  tickets: c.state.tickets,
+                                  selectedProjectScope:
+                                      c.state.selectedProjectScope,
+                                  searchQuery: c.state.searchQuery,
+                                ),
+                              );
+                              final board = TicketBoardState(
+                                tickets: boardSlice.tickets,
+                                selectedProjectScope:
+                                    boardSlice.selectedProjectScope,
+                                searchQuery: boardSlice.searchQuery,
+                              );
+                              final session = context
+                                  .watch<MainSessionBloc>()
+                                  .state;
 
-                          void syncHeaderHairline(ScrollMetrics metrics) {
-                            final distanceFromTop =
-                                metrics.axisDirection == AxisDirection.up
-                                ? metrics.extentAfter
-                                : metrics.extentBefore;
-                            final hairline =
-                                distanceFromTop >
-                                ChatScrollConstants.headerHairlineThreshold;
-                            if (hairline != _headerHairlineVisible.value &&
-                                mounted) {
-                              // Scroll/metrics notifications can fire synchronously from
-                              // within viewport layout — never update listeners in the
-                              // middle of a frame, defer to the next one instead.
-                              final next = hairline;
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (!mounted ||
-                                    _headerHairlineVisible.value == next) {
-                                  return;
+                              void syncHeaderHairline(ScrollMetrics metrics) {
+                                final distanceFromTop =
+                                    metrics.axisDirection == AxisDirection.up
+                                    ? metrics.extentAfter
+                                    : metrics.extentBefore;
+                                final hairline =
+                                    distanceFromTop >
+                                    ChatScrollConstants.headerHairlineThreshold;
+                                if (hairline != _headerHairlineVisible.value &&
+                                    mounted) {
+                                  // Scroll/metrics notifications can fire synchronously from
+                                  // within viewport layout — never update listeners in the
+                                  // middle of a frame, defer to the next one instead.
+                                  final next = hairline;
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    if (!mounted ||
+                                        _headerHairlineVisible.value == next) {
+                                      return;
+                                    }
+                                    _headerHairlineVisible.value = next;
+                                  });
                                 }
-                                _headerHairlineVisible.value = next;
-                              });
-                            }
-                          }
+                              }
 
-                          return ListenableBuilder(
-                            listenable: _scrollCoordinator,
-                            builder: (context, _) {
-                              final highlightedMessageKey =
-                                  _scrollCoordinator.highlightedMessageKey;
-                              final content = RouterConversationView(
-                                conn: conn,
-                                gov: gov,
-                                board: board,
-                                session: session,
-                                scrollControllerFor:
-                                    _scrollCoordinator.controllerFor,
-                                onUserScroll: (notification) =>
-                                    _scrollCoordinator.handleUserScroll(
-                                      context,
-                                      notification,
-                                    ),
-                                highlightedMessageKey: highlightedMessageKey,
-                                wrapTarget: _scrollCoordinator.wrapTarget,
-                                onJumpToMessage: (targetId) =>
-                                    _scrollCoordinator.jumpToMessage(
-                                      context,
-                                      targetId,
-                                      slotId: 'shell.scroll.router',
-                                      isMounted: () => mounted,
-                                      loadOlderBatch:
-                                          _loadOlderMainSessionBatch,
-                                    ),
-                                onJumpToLoadedMessage:
-                                    (targetId, resolveLoadedTarget) =>
+                              return ListenableBuilder(
+                                listenable: _scrollCoordinator,
+                                builder: (context, _) {
+                                  final highlightedMessageKey =
+                                      _scrollCoordinator.highlightedMessageKey;
+                                  final content = RouterConversationView(
+                                    conn: conn,
+                                    gov: gov,
+                                    board: board,
+                                    session: session,
+                                    scrollControllerFor:
+                                        _scrollCoordinator.controllerFor,
+                                    onUserScroll: (notification) =>
+                                        _scrollCoordinator.handleUserScroll(
+                                          context,
+                                          notification,
+                                        ),
+                                    highlightedMessageKey:
+                                        highlightedMessageKey,
+                                    wrapTarget: _scrollCoordinator.wrapTarget,
+                                    onJumpToMessage: (targetId) =>
                                         _scrollCoordinator.jumpToMessage(
                                           context,
                                           targetId,
                                           slotId: 'shell.scroll.router',
-                                          resolveLoadedTarget:
-                                              resolveLoadedTarget,
                                           isMounted: () => mounted,
                                           loadOlderBatch:
                                               _loadOlderMainSessionBatch,
                                         ),
-                                onSelectReplyTarget:
-                                    _composerController.selectReplyTarget,
-                                onPrefillPrompt:
-                                    _composerController.prefillAndFocus,
-                                readPaginationAnchor: (slotId) =>
-                                    _scrollCoordinator.paginationAnchorFor(
-                                      context,
-                                      slotId,
-                                    ),
-                                writePaginationAnchor: (slotId, anchor) =>
-                                    _scrollCoordinator.setPaginationAnchor(
-                                      context,
-                                      slotId,
-                                      anchor,
-                                    ),
-                                isSlotReadyForLoadMore: (slotId) =>
-                                    _scrollCoordinator.isSlotReadyForLoadMore(
-                                      context,
-                                      slotId,
-                                    ),
-                                isSlotVisuallySettled: (slotId) =>
-                                    _scrollCoordinator.isSlotVisuallySettled(
-                                      context,
-                                      slotId,
-                                    ),
-                                measuredExtentsFor:
-                                    _scrollCoordinator.measuredExtentsFor,
-                                onLoadMoreOlder: () => context
-                                    .read<MainSessionBloc>()
-                                    .add(const MainSessionOlderRequested()),
-                              );
-
-                              return ConversationScrollFrame(
-                                coordinator: _scrollCoordinator,
-                                isMounted: () => mounted,
-                                showScrollToBottom: true,
-                                child:
-                                    NotificationListener<
-                                      ScrollMetricsNotification
-                                    >(
-                                      onNotification: (notification) {
-                                        if (!_scrollCoordinator
-                                            .isActiveChatScrollMetrics(
-                                              notification,
-                                            )) {
-                                          return false;
-                                        }
-                                        syncHeaderHairline(
-                                          notification.metrics,
-                                        );
-                                        return false;
-                                      },
-                                      child:
-                                          NotificationListener<
-                                            ScrollNotification
-                                          >(
-                                            onNotification: (notification) {
-                                              if (notification.depth == 0) {
-                                                syncHeaderHairline(
-                                                  notification.metrics,
-                                                );
-                                              }
-                                              return false;
-                                            },
-                                            child: QuoteIntentScope(
-                                              handleQuote: _handleQuote,
-                                              child: content,
+                                    onJumpToLoadedMessage:
+                                        (targetId, resolveLoadedTarget) =>
+                                            _scrollCoordinator.jumpToMessage(
+                                              context,
+                                              targetId,
+                                              slotId: 'shell.scroll.router',
+                                              resolveLoadedTarget:
+                                                  resolveLoadedTarget,
+                                              isMounted: () => mounted,
+                                              loadOlderBatch:
+                                                  _loadOlderMainSessionBatch,
                                             ),
-                                          ),
-                                    ),
+                                    onSelectReplyTarget:
+                                        _composerController.selectReplyTarget,
+                                    onPrefillPrompt:
+                                        _composerController.prefillAndFocus,
+                                    readPaginationAnchor: (slotId) =>
+                                        _scrollCoordinator.paginationAnchorFor(
+                                          context,
+                                          slotId,
+                                        ),
+                                    writePaginationAnchor: (slotId, anchor) =>
+                                        _scrollCoordinator.setPaginationAnchor(
+                                          context,
+                                          slotId,
+                                          anchor,
+                                        ),
+                                    isSlotReadyForLoadMore: (slotId) =>
+                                        _scrollCoordinator
+                                            .isSlotReadyForLoadMore(
+                                              context,
+                                              slotId,
+                                            ),
+                                    isSlotVisuallySettled: (slotId) =>
+                                        _scrollCoordinator
+                                            .isSlotVisuallySettled(
+                                              context,
+                                              slotId,
+                                            ),
+                                    measuredExtentsFor:
+                                        _scrollCoordinator.measuredExtentsFor,
+                                    onLoadMoreOlder: () => context
+                                        .read<MainSessionBloc>()
+                                        .add(const MainSessionOlderRequested()),
+                                  );
+
+                                  return ConversationScrollFrame(
+                                    coordinator: _scrollCoordinator,
+                                    isMounted: () => mounted,
+                                    showScrollToBottom: true,
+                                    child:
+                                        NotificationListener<
+                                          ScrollMetricsNotification
+                                        >(
+                                          onNotification: (notification) {
+                                            if (!_scrollCoordinator
+                                                .isActiveChatScrollMetrics(
+                                                  notification,
+                                                )) {
+                                              return false;
+                                            }
+                                            syncHeaderHairline(
+                                              notification.metrics,
+                                            );
+                                            return false;
+                                          },
+                                          child:
+                                              NotificationListener<
+                                                ScrollNotification
+                                              >(
+                                                onNotification: (notification) {
+                                                  if (notification.depth == 0) {
+                                                    syncHeaderHairline(
+                                                      notification.metrics,
+                                                    );
+                                                  }
+                                                  return false;
+                                                },
+                                                child: QuoteIntentScope(
+                                                  handleQuote: _handleQuote,
+                                                  child: content,
+                                                ),
+                                              ),
+                                        ),
+                                  );
+                                },
                               );
                             },
-                          );
-                        },
-                      ),
-                      NavSection.work => Builder(
-                        key: const ValueKey<String>('shell.stageBody.work'),
-                        builder: (context) {
-                          final boardSlice = context.select(
-                            (TicketBoardCubit c) => (
-                              tickets: c.state.tickets,
-                              selectedProjectScope:
-                                  c.state.selectedProjectScope,
-                              searchQuery: c.state.searchQuery,
-                              selectedTicketIds: c.state.selectedTicketIds,
-                              lastToggledTicketId: c.state.lastToggledTicketId,
-                            ),
-                          );
-                          final govSlice = context.select(
-                            (GovernanceBloc b) => (
-                              projects: b.state.projects,
-                              roles: b.state.roles,
-                              defaultRole: b.state.defaultRole,
-                              skills: b.state.skills,
-                            ),
-                          );
-                          return BoardStage(
-                            board: TicketBoardState(
-                              tickets: boardSlice.tickets,
-                              selectedProjectScope:
-                                  boardSlice.selectedProjectScope,
-                              searchQuery: boardSlice.searchQuery,
-                              selectedTicketIds: boardSlice.selectedTicketIds,
-                              lastToggledTicketId:
-                                  boardSlice.lastToggledTicketId,
-                            ),
-                            gov: GovernanceState(
-                              projects: govSlice.projects,
-                              roles: govSlice.roles,
-                              defaultRole: govSlice.defaultRole,
-                              skills: govSlice.skills,
-                            ),
-                            isAdmin: context.select(
-                              (ConnectionBloc b) => b.state.user?.admin == true,
-                            ),
-                            scrollController: _scrollCoordinator.controllerFor(
-                              'shell.scroll.board',
-                            ),
-                            plansScrollController: _scrollCoordinator
-                                .controllerFor('shell.scroll.plans'),
-                            searchFocusNode: widget.searchFocusNode,
-                            onCitePlanInMainSession: _citePlanInMainSession,
-                            onDraftPlanInMainSession: _draftPlanInMainSession,
-                          );
-                        },
-                      ),
-                      NavSection.cron => Builder(
-                        key: const ValueKey<String>('shell.stageBody.cron'),
-                        builder: (context) => CronStage(
-                          conn: context.watch<ConnectionBloc>().state,
-                          gov: context.watch<GovernanceBloc>().state,
-                          scrollController: _scrollCoordinator.controllerFor(
-                            'shell.scroll.cron',
                           ),
-                        ),
-                      ),
-                      NavSection.decisions => Builder(
-                        builder: (context) => DecisionsStage(
-                          conn: context.watch<ConnectionBloc>().state,
-                          gov: context.watch<GovernanceBloc>().state,
-                          insights: context.watch<InsightsBloc>().state,
-                          scrollController: _scrollCoordinator.controllerFor(
-                            'shell.scroll.decisions',
-                          ),
-                        ),
-                      ),
-                      NavSection.observability => Builder(
-                        builder: (context) => ObservabilityStage(
-                          conn: context.watch<ConnectionBloc>().state,
-                          insights: context.watch<InsightsBloc>().state,
-                          scrollController: _scrollCoordinator.controllerFor(
-                            'shell.scroll.observability',
-                          ),
-                        ),
-                      ),
-                      _ => Builder(
-                        key: const ValueKey<String>('shell.stageBody.settings'),
-                        builder: (context) => SettingsStage(
-                          layout: context.watch<ShellLayoutCubit>().state,
-                          conn: context.watch<ConnectionBloc>().state,
-                          gov: context.watch<GovernanceBloc>().state,
-                          sizeClass: widget.sizeClass,
-                          scrollControllerFor: _scrollCoordinator.controllerFor,
-                          onStartChatWithProject: _startChatWithProject,
-                        ),
-                      ),
-                    };
-                    final freezeHeavyBody =
-                        section == NavSection.work ||
-                        section == NavSection.cron ||
-                        section == NavSection.decisions ||
-                        section == NavSection.observability ||
-                        section.isSettings;
-                    final frozenWidth =
-                        freezeHeavyBody &&
-                            widget.frozenBodyWidth != null &&
-                            widget.frozenBodyWidth! > 0
-                        ? widget.frozenBodyWidth
-                        : null;
-                    // Keep ClipRect + OverflowBox mounted unconditionally so the
-                    // center stage subtree never unmounts/remounts when sidebar
-                    // folding animation starts or ends.
-                    return ClipRect(
-                      child: OverflowBox(
-                        alignment: AlignmentDirectional.topStart,
-                        minWidth: frozenWidth,
-                        maxWidth: frozenWidth,
-                        child: stageBody,
-                      ),
-                    );
-                  },
-                ),
-              ),
-              if (section == NavSection.workbench)
-                _ComposerHeightObserver(
-                  onHeightChanged: widget.onBottomComposerHeightChanged,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Builder(
-                        builder: (context) {
-                          final plansSlice = context.select(
-                            (PlansBloc b) => (
-                              plans: b.state.plans,
-                              mutating: b.state.mutating,
-                              pendingHumanQuestionCounts:
-                                  b.state.pendingHumanQuestionCounts,
-                            ),
-                          );
-                          final plans = PlansState(
-                            plans: plansSlice.plans,
-                            mutating: plansSlice.mutating,
-                            pendingHumanQuestionCounts:
-                                plansSlice.pendingHumanQuestionCounts,
-                          );
-                          return _centeredReadingColumn(
-                            ActivePlansComposerStrip(
-                              plans: plans,
-                              onCitePlan: _citePlanInMainSession,
-                              onOpenPlan: (planId) {
-                                context.read<PlansBloc>().add(
-                                  PlanSelected(planId),
-                                );
-                                context.read<ShellLayoutCubit>().openWork(
-                                  mode: 'plans',
-                                );
-                              },
-                              onOpenAllPlans: () => context
-                                  .read<ShellLayoutCubit>()
-                                  .openWork(mode: 'plans'),
-                              onAcceptPlan: (planId) =>
-                                  confirmAndAcceptPlanById(context, planId),
-                              onExecutePlan: (planId) => context
-                                  .read<PlansBloc>()
-                                  .add(PlanExecuted(planId, mode: 'auto')),
-                              onStartBacklog: (planId) => context
-                                  .read<PlansBloc>()
-                                  .add(PlanBacklogStarted(planId)),
-                            ),
-                          );
-                        },
-                      ),
-                      Builder(
-                        builder: (context) {
-                          final connSlice = context.select(
-                            (ConnectionBloc b) => (
-                              hubUrl: b.state.hubUrl,
-                              isConnected: b.state.isConnected,
-                              user: b.state.user,
-                            ),
-                          );
-                          final govSlice = context.select(
-                            (GovernanceBloc b) => (
-                              projects: b.state.projects,
-                              roles: b.state.roles,
-                              defaultRole: b.state.defaultRole,
-                              skills: b.state.skills,
-                            ),
-                          );
-                          final boardSlice = context.select(
-                            (TicketBoardCubit c) => (
-                              tickets: c.state.tickets,
-                              selectedProjectScope:
-                                  c.state.selectedProjectScope,
-                            ),
-                          );
-                          final sessionSlice = context.select(
-                            (MainSessionBloc b) => (
-                              sending: b.state.sending,
-                              failedDraftNonce: b.state.failedDraftNonce,
-                              failedDraftText: b.state.failedDraftText,
-                            ),
-                          );
-                          final plansList = context.select(
-                            (PlansBloc b) => b.state.plans,
-                          );
-                          return WorkbenchComposer(
-                            controller: _composerController,
-                            conn: HubConnectionState(
-                              hubUrl: connSlice.hubUrl,
-                              phase: connSlice.isConnected
-                                  ? HubConnectionPhase.connected
-                                  : HubConnectionPhase.disconnected,
-                              user: connSlice.user,
-                            ),
-                            gov: GovernanceState(
-                              projects: govSlice.projects,
-                              roles: govSlice.roles,
-                              defaultRole: govSlice.defaultRole,
-                              skills: govSlice.skills,
-                            ),
-                            board: TicketBoardState(
-                              tickets: boardSlice.tickets,
-                              selectedProjectScope:
-                                  boardSlice.selectedProjectScope,
-                            ),
-                            detail: const TicketDetailState(),
-                            session: MainSessionState(
-                              sending: sessionSlice.sending,
-                              failedDraftNonce: sessionSlice.failedDraftNonce,
-                              failedDraftText: sessionSlice.failedDraftText,
-                            ),
-                            plans: PlansState(plans: plansList),
-                            onJumpToMessage: (targetId) => _scrollCoordinator
-                                .jumpToMessage(context, targetId),
-                            onMessageSent: () {
-                              _scrollCoordinator.onMessageSent(
-                                context,
-                                isMounted: () => mounted,
+                          NavSection.work => Builder(
+                            key: const ValueKey<String>('shell.stageBody.work'),
+                            builder: (context) {
+                              final boardSlice = context.select(
+                                (TicketBoardCubit c) => (
+                                  tickets: c.state.tickets,
+                                  selectedProjectScope:
+                                      c.state.selectedProjectScope,
+                                  searchQuery: c.state.searchQuery,
+                                  selectedTicketIds: c.state.selectedTicketIds,
+                                  lastToggledTicketId:
+                                      c.state.lastToggledTicketId,
+                                ),
+                              );
+                              final govSlice = context.select(
+                                (GovernanceBloc b) => (
+                                  projects: b.state.projects,
+                                  roles: b.state.roles,
+                                  defaultRole: b.state.defaultRole,
+                                  skills: b.state.skills,
+                                ),
+                              );
+                              return BoardStage(
+                                board: TicketBoardState(
+                                  tickets: boardSlice.tickets,
+                                  selectedProjectScope:
+                                      boardSlice.selectedProjectScope,
+                                  searchQuery: boardSlice.searchQuery,
+                                  selectedTicketIds:
+                                      boardSlice.selectedTicketIds,
+                                  lastToggledTicketId:
+                                      boardSlice.lastToggledTicketId,
+                                ),
+                                gov: GovernanceState(
+                                  projects: govSlice.projects,
+                                  roles: govSlice.roles,
+                                  defaultRole: govSlice.defaultRole,
+                                  skills: govSlice.skills,
+                                ),
+                                isAdmin: context.select(
+                                  (ConnectionBloc b) =>
+                                      b.state.user?.admin == true,
+                                ),
+                                scrollController: _scrollCoordinator
+                                    .controllerFor('shell.scroll.board'),
+                                plansScrollController: _scrollCoordinator
+                                    .controllerFor('shell.scroll.plans'),
+                                searchFocusNode: widget.searchFocusNode,
+                                onCitePlanInMainSession: _citePlanInMainSession,
+                                onDraftPlanInMainSession:
+                                    _draftPlanInMainSession,
                               );
                             },
-                          );
-                        },
-                      ),
-                    ],
+                          ),
+                          NavSection.cron => Builder(
+                            key: const ValueKey<String>('shell.stageBody.cron'),
+                            builder: (context) => CronStage(
+                              conn: context.watch<ConnectionBloc>().state,
+                              gov: context.watch<GovernanceBloc>().state,
+                              scrollController: _scrollCoordinator
+                                  .controllerFor('shell.scroll.cron'),
+                            ),
+                          ),
+                          NavSection.decisions => Builder(
+                            builder: (context) => DecisionsStage(
+                              conn: context.watch<ConnectionBloc>().state,
+                              gov: context.watch<GovernanceBloc>().state,
+                              insights: context.watch<InsightsBloc>().state,
+                              scrollController: _scrollCoordinator
+                                  .controllerFor('shell.scroll.decisions'),
+                            ),
+                          ),
+                          NavSection.observability => Builder(
+                            builder: (context) => ObservabilityStage(
+                              conn: context.watch<ConnectionBloc>().state,
+                              insights: context.watch<InsightsBloc>().state,
+                              scrollController: _scrollCoordinator
+                                  .controllerFor('shell.scroll.observability'),
+                            ),
+                          ),
+                          _ => Builder(
+                            key: const ValueKey<String>(
+                              'shell.stageBody.settings',
+                            ),
+                            builder: (context) => SettingsStage(
+                              layout: context.watch<ShellLayoutCubit>().state,
+                              conn: context.watch<ConnectionBloc>().state,
+                              gov: context.watch<GovernanceBloc>().state,
+                              sizeClass: widget.sizeClass,
+                              scrollControllerFor:
+                                  _scrollCoordinator.controllerFor,
+                              onStartChatWithProject: _startChatWithProject,
+                            ),
+                          ),
+                        };
+                        final freezeHeavyBody =
+                            section == NavSection.work ||
+                            section == NavSection.cron ||
+                            section == NavSection.decisions ||
+                            section == NavSection.observability ||
+                            section.isSettings;
+                        final frozenWidth =
+                            freezeHeavyBody &&
+                                widget.frozenBodyWidth != null &&
+                                widget.frozenBodyWidth! > 0
+                            ? widget.frozenBodyWidth
+                            : null;
+                        // Keep ClipRect + OverflowBox mounted unconditionally so the
+                        // center stage subtree never unmounts/remounts when sidebar
+                        // folding animation starts or ends.
+                        return ClipRect(
+                          child: OverflowBox(
+                            alignment: AlignmentDirectional.topStart,
+                            minWidth: frozenWidth,
+                            maxWidth: frozenWidth,
+                            child: stageBody,
+                          ),
+                        );
+                      },
+                    ),
                   ),
-                ),
-            ],
+                  if (section == NavSection.workbench)
+                    _ComposerHeightObserver(
+                      onHeightChanged: widget.onBottomComposerHeightChanged,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Builder(
+                            builder: (context) {
+                              final plansSlice = context.select(
+                                (PlansBloc b) => (
+                                  plans: b.state.plans,
+                                  mutating: b.state.mutating,
+                                  pendingHumanQuestionCounts:
+                                      b.state.pendingHumanQuestionCounts,
+                                ),
+                              );
+                              final plans = PlansState(
+                                plans: plansSlice.plans,
+                                mutating: plansSlice.mutating,
+                                pendingHumanQuestionCounts:
+                                    plansSlice.pendingHumanQuestionCounts,
+                              );
+                              return _centeredReadingColumn(
+                                ActivePlansComposerStrip(
+                                  plans: plans,
+                                  onCitePlan: _citePlanInMainSession,
+                                  onOpenPlan: (planId) {
+                                    context.read<PlansBloc>().add(
+                                      PlanSelected(planId),
+                                    );
+                                    context.read<ShellLayoutCubit>().openWork(
+                                      mode: 'plans',
+                                    );
+                                  },
+                                  onOpenAllPlans: () => context
+                                      .read<ShellLayoutCubit>()
+                                      .openWork(mode: 'plans'),
+                                  onAcceptPlan: (planId) =>
+                                      confirmAndAcceptPlanById(context, planId),
+                                  onExecutePlan: (planId) => context
+                                      .read<PlansBloc>()
+                                      .add(PlanExecuted(planId, mode: 'auto')),
+                                  onStartBacklog: (planId) => context
+                                      .read<PlansBloc>()
+                                      .add(PlanBacklogStarted(planId)),
+                                ),
+                              );
+                            },
+                          ),
+                          Builder(
+                            builder: (context) {
+                              final connSlice = context.select(
+                                (ConnectionBloc b) => (
+                                  hubUrl: b.state.hubUrl,
+                                  isConnected: b.state.isConnected,
+                                  user: b.state.user,
+                                ),
+                              );
+                              final govSlice = context.select(
+                                (GovernanceBloc b) => (
+                                  projects: b.state.projects,
+                                  roles: b.state.roles,
+                                  defaultRole: b.state.defaultRole,
+                                  skills: b.state.skills,
+                                ),
+                              );
+                              final boardSlice = context.select(
+                                (TicketBoardCubit c) => (
+                                  tickets: c.state.tickets,
+                                  selectedProjectScope:
+                                      c.state.selectedProjectScope,
+                                ),
+                              );
+                              final sessionSlice = context.select(
+                                (MainSessionBloc b) => (
+                                  sending: b.state.sending,
+                                  failedDraftNonce: b.state.failedDraftNonce,
+                                  failedDraftText: b.state.failedDraftText,
+                                ),
+                              );
+                              final plansList = context.select(
+                                (PlansBloc b) => b.state.plans,
+                              );
+                              return WorkbenchComposer(
+                                controller: _composerController,
+                                conn: HubConnectionState(
+                                  hubUrl: connSlice.hubUrl,
+                                  phase: connSlice.isConnected
+                                      ? HubConnectionPhase.connected
+                                      : HubConnectionPhase.disconnected,
+                                  user: connSlice.user,
+                                ),
+                                gov: GovernanceState(
+                                  projects: govSlice.projects,
+                                  roles: govSlice.roles,
+                                  defaultRole: govSlice.defaultRole,
+                                  skills: govSlice.skills,
+                                ),
+                                board: TicketBoardState(
+                                  tickets: boardSlice.tickets,
+                                  selectedProjectScope:
+                                      boardSlice.selectedProjectScope,
+                                ),
+                                detail: const TicketDetailState(),
+                                session: MainSessionState(
+                                  sending: sessionSlice.sending,
+                                  failedDraftNonce:
+                                      sessionSlice.failedDraftNonce,
+                                  failedDraftText: sessionSlice.failedDraftText,
+                                ),
+                                plans: PlansState(plans: plansList),
+                                onJumpToMessage: (targetId) =>
+                                    _scrollCoordinator.jumpToMessage(
+                                      context,
+                                      targetId,
+                                    ),
+                                onMessageSent: () {
+                                  _scrollCoordinator.onMessageSent(
+                                    context,
+                                    isMounted: () => mounted,
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

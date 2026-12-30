@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -12,6 +13,7 @@ import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/guarded_authoring_dialog.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
@@ -367,61 +369,72 @@ class PlanHooksPanel extends StatelessWidget {
       if (!context.mounted) return;
       await showFDialog<void>(
         context: context,
-        builder: (dialogCtx, style, animation) => FDialog(
-          animation: animation,
-          constraints: responsiveDialogConstraints(
-            dialogCtx,
-            minWidth: 340,
-            maxWidth: 640,
-            maxHeight: 540,
-          ),
-          builder: (innerCtx, _) => SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '日志 · ${run.hookName}',
-                  style: innerCtx.theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: responsiveDialogMaxHeight(
-                      innerCtx,
-                      maxHeight: 320,
-                      reservedHeight: 140,
-                    ),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      (log?.content.isNotEmpty ?? false)
-                          ? log!.content
-                          : '（无日志输出）',
-                      style: innerCtx.theme.typography.body.xs.copyWith(
-                        fontFamily: 'monospace',
+        builder: (dialogCtx, style, animation) => Semantics(
+          role: SemanticsRole.dialog,
+          container: true,
+          explicitChildNodes: true,
+          scopesRoute: true,
+          namesRoute: true,
+          label: '日志 · ${run.hookName}',
+          child: FDialog(
+            animation: animation,
+            constraints: responsiveDialogConstraints(
+              dialogCtx,
+              minWidth: 340,
+              maxWidth: 640,
+              maxHeight: 540,
+            ),
+            builder: (innerCtx, _) => SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      '日志 · ${run.hookName}',
+                      style: innerCtx.theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(),
-                      child: const Text('关闭'),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: responsiveDialogMaxHeight(
+                        innerCtx,
+                        maxHeight: 320,
+                        reservedHeight: 140,
+                      ),
                     ),
-                  ],
-                ),
-              ],
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        (log?.content.isNotEmpty ?? false)
+                            ? log!.content
+                            : '（无日志输出）',
+                        style: innerCtx.theme.typography.body.xs.copyWith(
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FButton(
+                        variant: FButtonVariant.outline,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => Navigator.of(dialogCtx).pop(),
+                        child: const Text('关闭'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

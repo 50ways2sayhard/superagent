@@ -355,18 +355,19 @@ void main() {
           '${NavSection.workbench.label} - SuperAgent',
         );
 
-        for (final section in const [
-          NavSection.work,
-          NavSection.projects,
-          NavSection.appearance,
-          NavSection.general,
-          NavSection.workbench,
-        ]) {
-          layoutCubit.selectSection(section);
+        final expectedBySection = <NavSection, String>{
+          NavSection.work: '工作 · 看板 - SuperAgent',
+          NavSection.projects: '设置 · ${NavSection.projects.label} - SuperAgent',
+          NavSection.appearance:
+              '设置 · ${NavSection.appearance.label} - SuperAgent',
+          NavSection.general: '设置 · ${NavSection.general.label} - SuperAgent',
+          NavSection.workbench: '${NavSection.workbench.label} - SuperAgent',
+        };
+        for (final entry in expectedBySection.entries) {
+          layoutCubit.selectSection(entry.key);
           await tester.pumpAndSettle();
-          final expected = '${section.label} - SuperAgent';
-          expect(shellTitle().title, expected);
-          expect(switcherLabels.last, expected);
+          expect(shellTitle().title, entry.value);
+          expect(switcherLabels.last, entry.value);
         }
       },
     );

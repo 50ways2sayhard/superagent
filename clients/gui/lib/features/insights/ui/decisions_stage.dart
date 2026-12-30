@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -18,6 +19,7 @@ import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
 import 'memory_editor_dialog.dart';
@@ -115,20 +117,28 @@ class _DecisionsStageState extends State<DecisionsStage> {
       barrierDismissible: false,
       builder: (dialogContext, style, animation) => BlocProvider.value(
         value: bloc,
-        child: FDialog(
-          style: style,
-          animation: animation,
-          constraints: responsiveDialogConstraints(
-            dialogContext,
-            minWidth: 340,
-            maxWidth: 500,
-            maxHeight: 640,
-          ),
-          builder: (_, _) => _PromoteMemoryDialogShell(
-            memory: m,
-            projects: widget.gov.projects,
-            roles: widget.gov.roles,
-            profiles: widget.gov.profiles,
+        child: Semantics(
+          role: SemanticsRole.dialog,
+          container: true,
+          explicitChildNodes: true,
+          scopesRoute: true,
+          namesRoute: true,
+          label: '提炼为长期确认记忆',
+          child: FDialog(
+            style: style,
+            animation: animation,
+            constraints: responsiveDialogConstraints(
+              dialogContext,
+              minWidth: 340,
+              maxWidth: 500,
+              maxHeight: 640,
+            ),
+            builder: (_, _) => _PromoteMemoryDialogShell(
+              memory: m,
+              projects: widget.gov.projects,
+              roles: widget.gov.roles,
+              profiles: widget.gov.profiles,
+            ),
           ),
         ),
       ),
@@ -151,17 +161,25 @@ class _DecisionsStageState extends State<DecisionsStage> {
       barrierDismissible: false,
       builder: (dialogCtx, style, animation) => BlocProvider.value(
         value: insightsBloc,
-        child: FDialog(
-          style: style,
-          animation: animation,
-          constraints: responsiveDialogConstraints(
-            dialogCtx,
-            minWidth: 420,
-            maxWidth: 560,
-          ),
-          builder: (_, _) => _LegacyDecisionEditorDialogShell(
-            entry: entry,
-            availableScopes: availableScopes,
+        child: Semantics(
+          role: SemanticsRole.dialog,
+          container: true,
+          explicitChildNodes: true,
+          scopesRoute: true,
+          namesRoute: true,
+          label: '编辑历史定论 #${entry.id}',
+          child: FDialog(
+            style: style,
+            animation: animation,
+            constraints: responsiveDialogConstraints(
+              dialogCtx,
+              minWidth: 420,
+              maxWidth: 560,
+            ),
+            builder: (_, _) => _LegacyDecisionEditorDialogShell(
+              entry: entry,
+              availableScopes: availableScopes,
+            ),
           ),
         ),
       ),
@@ -1090,10 +1108,13 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              '提炼为长期确认记忆',
-              style: theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w600,
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                '提炼为长期确认记忆',
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -1452,9 +1473,14 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '编辑历史定论 #${widget.entry.id}',
-          style: theme.typography.body.md.copyWith(fontWeight: FontWeight.w600),
+        SemanticHeading(
+          level: 2,
+          child: Text(
+            '编辑历史定论 #${widget.entry.id}',
+            style: theme.typography.body.md.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
         const SizedBox(height: 12),
         FTextField(

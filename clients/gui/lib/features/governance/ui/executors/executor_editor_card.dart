@@ -13,6 +13,7 @@ import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/live_status_region.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import '../shared/thinking_level_options.dart';
 
@@ -890,30 +891,26 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     final formContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                _editingOriginalId == null
-                    ? '新建本机执行器'
-                    : '编辑本机执行器：$_editingOriginalId',
-                style: theme.typography.body.md.copyWith(
-                  fontWeight: FontWeight.w600,
+        if (!widget.embeddedInDialog) ...[
+          Row(
+            children: [
+              Expanded(
+                child: SemanticHeading(
+                  level: 3,
+                  child: Text(
+                    _editingOriginalId == null
+                        ? '新建本机执行器'
+                        : '编辑本机执行器：$_editingOriginalId',
+                    style: theme.typography.body.md.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ),
-            ),
-            if (widget.embeddedInDialog)
-              AppIconButton(
-                key: const Key('shell.executors.closeEditorButton'),
-                semanticLabel: '关闭编辑器',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
-                onPress: widget.gov.isSaving ? null : _handleCancel,
-                child: const Icon(FLucideIcons.x, size: 15),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

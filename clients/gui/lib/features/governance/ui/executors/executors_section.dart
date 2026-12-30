@@ -51,6 +51,8 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
     return showGovernanceEditorDialog(
       context,
       dialogKey: const Key('shell.executors.editorDialog'),
+      title: profile == null ? '新建本机执行器' : '编辑本机执行器：${profile.id}',
+      closeButtonKey: const Key('shell.executors.closeEditorButton'),
       maxWidth: 660,
       builder: (dialogCtx, _, gov, onCancel, markAwaitingSave) =>
           ExecutorEditorCard(

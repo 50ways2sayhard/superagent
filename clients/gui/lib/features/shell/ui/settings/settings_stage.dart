@@ -177,42 +177,48 @@ class SettingsStage extends StatelessWidget {
             key: const Key('shell.settingsStage'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: guardCtx.visualTokens.sidebar,
-                  border: Border(
-                    bottom: BorderSide(color: guardCtx.visualTokens.hairline),
+              Semantics(
+                role: SemanticsRole.navigation,
+                container: true,
+                explicitChildNodes: true,
+                label: '设置导航',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
                   ),
-                ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final item in [
-                        ..._kWorkspaceSettingsItems,
-                        ..._kExtensionsSettingsItems,
-                        ..._kAppAndHubSettingsItems,
-                      ]) ...[
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: _CompactNavPill(
-                            key: Key('shell.nav.${item.section.name}'),
-                            icon: item.icon,
-                            label: item.label,
-                            selected: activeSection == item.section,
-                            onTap: () => _selectSection(
-                              guardCtx,
-                              activeSection,
-                              item.section,
+                  decoration: BoxDecoration(
+                    color: guardCtx.visualTokens.sidebar,
+                    border: Border(
+                      bottom: BorderSide(color: guardCtx.visualTokens.hairline),
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final item in [
+                          ..._kWorkspaceSettingsItems,
+                          ..._kExtensionsSettingsItems,
+                          ..._kAppAndHubSettingsItems,
+                        ]) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: _CompactNavPill(
+                              key: Key('shell.nav.${item.section.name}'),
+                              icon: item.icon,
+                              label: item.label,
+                              selected: activeSection == item.section,
+                              onTap: () => _selectSection(
+                                guardCtx,
+                                activeSection,
+                                item.section,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

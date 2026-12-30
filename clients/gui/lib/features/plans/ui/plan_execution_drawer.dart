@@ -6,6 +6,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
@@ -109,14 +110,17 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '计划产出与任务',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.sm.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      '计划产出与任务',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.sm.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textPrimary,
+                      ),
                     ),
                   ),
                 ),

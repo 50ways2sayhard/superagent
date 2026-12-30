@@ -10,6 +10,7 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
 import '../shared/governance_unsaved_guard.dart';
@@ -28,6 +29,8 @@ Future<void> showHookEditorDialog(
 }) {
   return showGovernanceEditorDialog(
     context,
+    title: existing != null ? '编辑生命周期 Hook' : '新建生命周期 Hook',
+    showDefaultHeader: false,
     dialogKey: const Key('hooks.editor.dialog'),
     minWidth: 480,
     maxWidth: 600,
@@ -511,13 +514,16 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          isEdit ? '编辑生命周期 Hook' : '新建生命周期 Hook',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.md.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textPrimary,
+                        SemanticHeading(
+                          level: 2,
+                          child: Text(
+                            isEdit ? '编辑生命周期 Hook' : '新建生命周期 Hook',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.md.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 2),

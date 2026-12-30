@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
+import '../../../core/platform/macos_window_chrome.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../connect/state/connection_bloc.dart';
@@ -41,6 +43,53 @@ import 'dock/right_dock_pane.dart';
 import 'sidebar/divided_sidebar_slot.dart';
 import 'sidebar/left_sidebar_pane.dart';
 
+/// Builds a context-aware document title for the shell [Title] widget
+/// (WCAG 2.2 SC 2.4.2). Includes the active plan title, open ticket identifier
+/// or title, work board mode, or settings prefix alongside the app name.
+String buildShellDocumentTitle({
+  required NavSection section,
+  String boardViewMode = 'kanban',
+  String? activePlanTitle,
+  String? openTicketLabel,
+  String? openTicketTitle,
+}) {
+  const appName = 'SuperAgent';
+  if (section.isSettings) {
+    final label = section.label.trim();
+    return label.isEmpty ? '设置 - $appName' : '设置 · $label - $appName';
+  }
+  if (section == NavSection.work) {
+    final planTitle = activePlanTitle?.trim();
+    if (boardViewMode == 'plans' && planTitle != null && planTitle.isNotEmpty) {
+      return '$planTitle · 计划 - $appName';
+    }
+    final ticketTitle = openTicketTitle?.trim();
+    final ticketLabel = openTicketLabel?.trim();
+    if (ticketTitle != null && ticketTitle.isNotEmpty) {
+      final prefix =
+          ticketLabel != null &&
+              ticketLabel.isNotEmpty &&
+              !ticketTitle.contains(ticketLabel)
+          ? '$ticketLabel $ticketTitle'
+          : ticketTitle;
+      return '$prefix · 工作 - $appName';
+    }
+    if (ticketLabel != null && ticketLabel.isNotEmpty) {
+      return '$ticketLabel · 工作 - $appName';
+    }
+    final modeLabel = switch (boardViewMode) {
+      'plans' => '计划',
+      'artifacts' => '产物库',
+      'list' => '列表',
+      'deps' => '依赖拓扑',
+      _ => '看板',
+    };
+    return '工作 · $modeLabel - $appName';
+  }
+  final sectionLabel = section.label.trim();
+  return sectionLabel.isEmpty ? appName : '$sectionLabel - $appName';
+}
+
 /// LobeHub-style multi-column responsive shell supporting Desktop, Web, and Mobile.
 class LobeShellView extends StatefulWidget {
   const LobeShellView({super.key});
@@ -65,6 +114,9 @@ class _LobeShellViewState extends State<LobeShellView> {
   );
   final FocusNode _mobileDrawerButtonFocusNode = FocusNode(
     debugLabel: 'shell.mobileDrawerTrigger',
+  );
+  final FocusNode _mainContentFocusNode = FocusNode(
+    debugLabel: 'shell.mainContent',
   );
   final WorkbenchComposerController _composerController =
       WorkbenchComposerController();
@@ -135,6 +187,7 @@ class _LobeShellViewState extends State<LobeShellView> {
     _searchFocusNode.dispose();
     _foldButtonFocusNode.dispose();
     _mobileDrawerButtonFocusNode.dispose();
+    _mainContentFocusNode.dispose();
     _composerController.dispose();
     _centerComposerHeight.dispose();
     super.dispose();
@@ -556,6 +609,13 @@ class _LobeShellViewState extends State<LobeShellView> {
     }
   }
 
+  void _focusMainContent() {
+    if (!mounted) return;
+    if (_mainContentFocusNode.canRequestFocus) {
+      _mainContentFocusNode.requestFocus();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocListener<ConnectionBloc, HubConnectionState>(
@@ -569,13 +629,8 @@ class _LobeShellViewState extends State<LobeShellView> {
       },
       child: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
         builder: (context, layout) {
-          final sectionLabel = layout.section.label.trim();
-          final pageTitle = sectionLabel.isEmpty
-              ? 'SuperAgent'
-              : '$sectionLabel - SuperAgent';
-          return Title(
-            title: pageTitle,
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 1.0),
+          return _ShellDocumentTitle(
+            layout: layout,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final showLeftList = primaryNavSections.contains(
@@ -878,6 +933,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                           : null,
                       searchFocusNode: _searchFocusNode,
                       mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
+                      mainContentFocusNode: _mainContentFocusNode,
                       onOpenQuickSearch: () => _openQuickSearch(context),
                       onBottomComposerHeightChanged:
                           _handleCenterComposerHeightChanged,
@@ -1035,6 +1091,16 @@ class _LobeShellViewState extends State<LobeShellView> {
                   ),
                 ),
               ),
+            PositionedDirectional(
+              top: 8,
+              start: isMacOsDesktopChrome
+                  ? AppVisualTokens.macOsTrafficLightsInset + 8
+                  : 12,
+              child: FocusTraversalOrder(
+                order: const NumericFocusOrder(0),
+                child: _SkipToMainLink(onActivate: _focusMainContent),
+              ),
+            ),
           ],
         ),
       ),
@@ -1093,6 +1159,7 @@ class _LobeShellViewState extends State<LobeShellView> {
             composerController: _composerController,
             searchFocusNode: _searchFocusNode,
             mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
+            mainContentFocusNode: _mainContentFocusNode,
             onOpenMobileDrawer: () => _openMobileDrawer(context),
             onOpenQuickSearch: () => _openQuickSearch(context),
             onBottomComposerHeightChanged: _handleCenterComposerHeightChanged,
@@ -1495,73 +1562,223 @@ class _CompactBottomNav extends StatelessWidget {
       _ when section.isSettings => 2,
       _ => -1,
     };
-    return FBottomNavigationBar(
-      key: const Key('shell.bottomNavigationBar'),
-      index: currentIndex,
-      onChange: (idx) {
-        if (idx == currentIndex) return;
-        unawaited(() async {
-          final proceed = await confirmDiscardBeforeGovernanceNavigation(
-            context,
-          );
-          if (!proceed || !context.mounted) return;
-          final cubit = context.read<ShellLayoutCubit>();
-          switch (idx) {
-            case 0:
-              cubit.selectSection(NavSection.workbench);
-            case 1:
-              cubit.openWork();
-            case 2:
-              cubit.openSettings();
-          }
-        }());
-      },
-      children: [
-        FBottomNavigationBarItem(
-          icon: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              const Icon(FLucideIcons.bot),
-              if (needsPersonCount > 0)
-                Positioned(
-                  right: -6,
-                  top: -4,
-                  child: Container(
-                    key: const Key('shell.nav.workbenchBadge'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colors.destructive,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    constraints: const BoxConstraints(minWidth: 14),
-                    child: Text(
-                      needsPersonCount > 99 ? '99+' : '$needsPersonCount',
-                      style: TextStyle(
-                        color: theme.colors.destructiveForeground,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        height: 1.1,
+    return Semantics(
+      role: SemanticsRole.navigation,
+      container: true,
+      explicitChildNodes: true,
+      label: '底部导航',
+      child: FBottomNavigationBar(
+        key: const Key('shell.bottomNavigationBar'),
+        index: currentIndex,
+        onChange: (idx) {
+          if (idx == currentIndex) return;
+          unawaited(() async {
+            final proceed = await confirmDiscardBeforeGovernanceNavigation(
+              context,
+            );
+            if (!proceed || !context.mounted) return;
+            final cubit = context.read<ShellLayoutCubit>();
+            switch (idx) {
+              case 0:
+                cubit.selectSection(NavSection.workbench);
+              case 1:
+                cubit.openWork();
+              case 2:
+                cubit.openSettings();
+            }
+          }());
+        },
+        children: [
+          FBottomNavigationBarItem(
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(FLucideIcons.bot),
+                if (needsPersonCount > 0)
+                  Positioned(
+                    right: -6,
+                    top: -4,
+                    child: Container(
+                      key: const Key('shell.nav.workbenchBadge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
                       ),
-                      textAlign: TextAlign.center,
+                      decoration: BoxDecoration(
+                        color: theme.colors.destructive,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      constraints: const BoxConstraints(minWidth: 14),
+                      child: Text(
+                        needsPersonCount > 99 ? '99+' : '$needsPersonCount',
+                        style: TextStyle(
+                          color: theme.colors.destructiveForeground,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          height: 1.1,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
+            label: Text(NavSection.workbench.label),
           ),
-          label: Text(NavSection.workbench.label),
+          FBottomNavigationBarItem(
+            icon: const Icon(FLucideIcons.kanban),
+            label: Text(NavSection.work.label),
+          ),
+          const FBottomNavigationBarItem(
+            icon: Icon(FLucideIcons.settings),
+            label: Text('设置'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShellDocumentTitle extends StatelessWidget {
+  final ShellLayoutState layout;
+  final Widget child;
+
+  const _ShellDocumentTitle({required this.layout, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final activePlanTitle = context.select<PlansBloc?, String?>((bloc) {
+      if (layout.section != NavSection.work ||
+          layout.boardViewMode != 'plans') {
+        return null;
+      }
+      final state = bloc?.state;
+      final selectedId = state?.selectedPlanId;
+      if (selectedId == null) return null;
+      final detailTitle = state?.detail?.title.trim();
+      if (detailTitle != null && detailTitle.isNotEmpty) {
+        return detailTitle;
+      }
+      for (final p in state?.plans ?? const <PlanSummary>[]) {
+        if (p.id == selectedId) {
+          final t = p.title.trim();
+          if (t.isNotEmpty) return t;
+        }
+      }
+      return null;
+    });
+    final ticketContext = context
+        .select<TicketDetailBloc?, ({String? label, String? title})>((bloc) {
+          if (layout.section != NavSection.work) {
+            return (label: null, title: null);
+          }
+          final state = bloc?.state;
+          final openId = state?.openTicketId;
+          if (openId == null || openId.trim().isEmpty) {
+            return (label: null, title: null);
+          }
+          final ticket = state?.ticket;
+          final label = ticket?.shortName.trim();
+          final title = ticket?.title.trim();
+          return (
+            label: label != null && label.isNotEmpty ? label : openId.trim(),
+            title: title != null && title.isNotEmpty ? title : null,
+          );
+        });
+    final pageTitle = buildShellDocumentTitle(
+      section: layout.section,
+      boardViewMode: layout.boardViewMode,
+      activePlanTitle: activePlanTitle,
+      openTicketLabel: ticketContext.label,
+      openTicketTitle: ticketContext.title,
+    );
+    return Title(
+      title: pageTitle,
+      color: Theme.of(context).colorScheme.primary.withValues(alpha: 1.0),
+      child: child,
+    );
+  }
+}
+
+/// Focus-visible skip-to-main control (WCAG 2.2 SC 2.4.1) placed ahead of
+/// `LeftSidebarPane` in focus traversal order. Stays visually hidden and
+/// ignores pointer hits when unfocused so it never obstructs macOS window
+/// drag areas or header controls.
+class _SkipToMainLink extends StatefulWidget {
+  final VoidCallback onActivate;
+
+  const _SkipToMainLink({required this.onActivate});
+
+  @override
+  State<_SkipToMainLink> createState() => _SkipToMainLinkState();
+}
+
+class _SkipToMainLinkState extends State<_SkipToMainLink> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return IgnorePointer(
+      ignoring: !_focused,
+      child: Semantics(
+        button: true,
+        label: '跳至主内容',
+        child: FocusableActionDetector(
+          key: const Key('shell.skipToMainLink'),
+          onFocusChange: (focused) {
+            if (_focused != focused && mounted) {
+              setState(() => _focused = focused);
+            }
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onActivate();
+                return null;
+              },
+            ),
+            ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+              onInvoke: (_) {
+                widget.onActivate();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            onTap: widget.onActivate,
+            child: Opacity(
+              opacity: _focused ? 1.0 : 0.0,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colors.primary,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                  border: Border.all(color: tokens.borderFocus, width: 2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.2),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  '跳至主内容',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.primaryForeground,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
-        FBottomNavigationBarItem(
-          icon: const Icon(FLucideIcons.kanban),
-          label: Text(NavSection.work.label),
-        ),
-        const FBottomNavigationBarItem(
-          icon: Icon(FLucideIcons.settings),
-          label: Text('设置'),
-        ),
-      ],
+      ),
     );
   }
 }

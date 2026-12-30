@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -11,6 +12,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/live_status_region.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../git_diff/state/diff_parser.dart';
 import '../../state/ticket_detail_bloc.dart';
 
@@ -31,17 +33,25 @@ Future<void> showCheckpointRewindDialog(
     builder: (dialogContext, _, animation) =>
         BlocProvider<TicketDetailBloc>.value(
           value: bloc,
-          child: FDialog(
-            animation: animation,
-            constraints: responsiveDialogConstraints(
-              dialogContext,
-              minWidth: 280,
-              maxWidth: 840,
-              maxHeight: 740,
-            ),
-            builder: (_, _) => _CheckpointRewindDialogBody(
-              ticket: ticket,
-              initialCheckpointId: initialCheckpointId,
+          child: Semantics(
+            role: SemanticsRole.dialog,
+            container: true,
+            explicitChildNodes: true,
+            scopesRoute: true,
+            namesRoute: true,
+            label: '检查点回退 · ${ticket.id}',
+            child: FDialog(
+              animation: animation,
+              constraints: responsiveDialogConstraints(
+                dialogContext,
+                minWidth: 280,
+                maxWidth: 840,
+                maxHeight: 740,
+              ),
+              builder: (_, _) => _CheckpointRewindDialogBody(
+                ticket: ticket,
+                initialCheckpointId: initialCheckpointId,
+              ),
             ),
           ),
         ),
@@ -305,13 +315,16 @@ class _CheckpointRewindDialogBodyState
             Icon(FLucideIcons.history, size: 16, color: tokens.textPrimary),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                '检查点回退 · ${activeTicket.id}',
-                style: theme.typography.body.md.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: tokens.textPrimary,
+              child: SemanticHeading(
+                level: 2,
+                child: Text(
+                  '检查点回退 · ${activeTicket.id}',
+                  style: theme.typography.body.md.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textPrimary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
-                overflow: TextOverflow.ellipsis,
               ),
             ),
             FocusableInteractiveControl(

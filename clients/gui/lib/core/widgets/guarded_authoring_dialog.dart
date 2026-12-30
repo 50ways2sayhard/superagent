@@ -1,4 +1,5 @@
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +7,7 @@ import '../theme/app_visual_tokens.dart';
 import 'action_feedback.dart';
 import 'app_icon_button.dart';
 import 'layout_primitives.dart';
+import 'semantic_heading.dart';
 
 /// Default confirmation copy for discarding unsaved edits across all guarded
 /// authoring dialogs and inline governance editors.
@@ -317,12 +319,15 @@ class _GuardedDialogShellState<T> extends State<GuardedDialogShell<T>> {
             child: Row(
               children: [
                 Flexible(
-                  child: Text(
-                    widget.title!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w600,
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      widget.title!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -405,24 +410,35 @@ class _GuardedDialogShellState<T> extends State<GuardedDialogShell<T>> {
       wrapped = KeyedSubtree(key: widget.dialogKey, child: wrapped);
     }
 
-    return Actions(
-      actions: <Type, Action<Intent>>{
-        DismissIntent: CallbackAction<DismissIntent>(
-          onInvoke: (_) {
-            _requestClose();
-            return null;
-          },
-        ),
-      },
-      child: FocusScope(
-        autofocus: true,
-        child: PopScope<Object?>(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop) return;
-            _requestClose();
-          },
-          child: wrapped,
+    final trimmedTitle = widget.title?.trim();
+    return Semantics(
+      role: SemanticsRole.dialog,
+      container: true,
+      explicitChildNodes: true,
+      scopesRoute: true,
+      namesRoute: trimmedTitle != null && trimmedTitle.isNotEmpty,
+      label: trimmedTitle != null && trimmedTitle.isNotEmpty
+          ? trimmedTitle
+          : null,
+      child: Actions(
+        actions: <Type, Action<Intent>>{
+          DismissIntent: CallbackAction<DismissIntent>(
+            onInvoke: (_) {
+              _requestClose();
+              return null;
+            },
+          ),
+        },
+        child: FocusScope(
+          autofocus: true,
+          child: PopScope<Object?>(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              _requestClose();
+            },
+            child: wrapped,
+          ),
         ),
       ),
     );
