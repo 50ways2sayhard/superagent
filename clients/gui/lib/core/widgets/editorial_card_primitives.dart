@@ -448,7 +448,12 @@ class EditorialCardFooter extends StatelessWidget {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Expanded(child: leading!),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: leading!,
+              ),
+            ),
             SizedBox(width: spacing),
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxActionsWidth),

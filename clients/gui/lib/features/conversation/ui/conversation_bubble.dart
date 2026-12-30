@@ -8,6 +8,7 @@ import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/copy_button.dart';
 import '../../../core/widgets/editorial_card_primitives.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
 import '../../../core/widgets/markdown_message_body.dart';
 import '../../../core/widgets/message_image_thumbnails.dart';
@@ -579,7 +580,10 @@ class ConversationBubble extends StatelessWidget {
 
         final bodyContainer = AnimatedContainer(
           key: bubbleKey ?? Key('shell.conversation.${item.id}'),
-          duration: const Duration(milliseconds: 220),
+          duration: FocusableInteractiveControl.transitionDuration(
+            context,
+            normal: const Duration(milliseconds: 220),
+          ),
           curve: Curves.easeOut,
           padding: isRouterFailed
               ? const EdgeInsets.symmetric(horizontal: 14, vertical: 12)
@@ -587,10 +591,10 @@ class ConversationBubble extends StatelessWidget {
                     ? const EdgeInsets.only(left: 10)
                     : EdgeInsets.zero),
           decoration: BoxDecoration(
-            color: isRouterFailed ? tokens.dangerSurface : Colors.transparent,
+            color: isRouterFailed ? tokens.dangerSurface : null,
             borderRadius: isForwarded && !hasStructuredCard ? null : bodyRadius,
             border: isRouterFailed
-                ? Border.all(color: tokens.dangerText.withValues(alpha: 0.28))
+                ? Border.all(color: tokens.alertBorder)
                 : (isForwarded && !hasStructuredCard
                       ? Border(
                           left: BorderSide(

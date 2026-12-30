@@ -410,20 +410,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
               color: theme.colors.mutedForeground,
             ),
           ),
-          TextSpan(
-            text: detail,
-            style: isCodeField
-                ? buildMonoTextStyle(
-                    fontSize: 12.5,
-                    height: 1.6,
-                    color: theme.colors.foreground,
-                  )
-                : theme.typography.body.sm.copyWith(
-                    fontSize: 12.5,
-                    height: 1.6,
-                    color: theme.colors.foreground,
-                  ),
-          ),
+          TextSpan(text: detail, style: baseLineStyle.copyWith(height: 1.6)),
         ],
       ),
     );

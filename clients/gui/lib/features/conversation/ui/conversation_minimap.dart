@@ -176,13 +176,17 @@ class ConversationMinimap extends StatefulWidget {
   /// Clamps the hover preview card width so it fits inside narrow viewports
   /// and split panes alongside the minimap rail and edge margins.
   static double previewCardWidthFor(double availableWidth) {
-    if (!availableWidth.isFinite || availableWidth <= 0) {
+    if (availableWidth.isNaN || availableWidth <= 0) {
+      return 0.0;
+    }
+    if (!availableWidth.isFinite) {
       return maxPreviewCardWidth;
     }
-    return (availableWidth - 64.0).clamp(
-      minPreviewCardWidth,
-      maxPreviewCardWidth,
-    );
+    final upper = availableWidth < maxPreviewCardWidth
+        ? availableWidth
+        : maxPreviewCardWidth;
+    final lower = minPreviewCardWidth < upper ? minPreviewCardWidth : upper;
+    return (availableWidth - 64.0).clamp(lower, upper);
   }
 
   final List<MinimapTurn> turns;
@@ -280,10 +284,9 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
     if (explicitMax == null || !explicitMax.isFinite) {
       return viewportClamped;
     }
-    final clampedExplicit = explicitMax.clamp(
-      ConversationMinimap.minPreviewCardWidth,
-      ConversationMinimap.maxPreviewCardWidth,
-    );
+    final clampedExplicit = explicitMax <= 0
+        ? 0.0
+        : explicitMax.clamp(0.0, ConversationMinimap.maxPreviewCardWidth);
     return clampedExplicit < viewportClamped
         ? clampedExplicit
         : viewportClamped;

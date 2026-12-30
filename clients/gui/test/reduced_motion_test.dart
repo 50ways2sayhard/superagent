@@ -312,12 +312,33 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 200));
 
+        // While disableAnimations is false, live progress shimmer is actively
+        // running and advancing its sweep animation.
+        expect(find.byType(Shimmer), findsOneWidget);
+        expect(find.byType(ShaderMask), findsOneWidget);
+        final shimmerBuilderFinder = find.descendant(
+          of: find.byType(Shimmer),
+          matching: find.byType(AnimatedBuilder),
+        );
+        expect(shimmerBuilderFinder, findsOneWidget);
+        final sweep =
+            tester.widget<AnimatedBuilder>(shimmerBuilderFinder).listenable
+                as AnimationController;
+        expect(sweep.isAnimating, isTrue);
+        final sweepValueA = sweep.value;
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(sweep.isAnimating, isTrue);
+        expect(sweep.value, isNot(equals(sweepValueA)));
+
         // Toggle reduced motion on at runtime.
         await tester.pumpWidget(
           _host(buildCard(item: item, board: board), disableAnimations: true),
         );
         await tester.pump(const Duration(milliseconds: 300));
+        expect(sweep.isAnimating, isFalse);
+        expect(find.byType(Shimmer), findsOneWidget);
         expect(find.byType(ShaderMask), findsNothing);
+        expect(shimmerBuilderFinder, findsNothing);
 
         // Dispose cleanly after runtime toggle.
         await tester.pumpWidget(const SizedBox.shrink());

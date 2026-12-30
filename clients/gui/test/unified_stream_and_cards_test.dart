@@ -166,6 +166,42 @@ void main() {
     );
 
     testWidgets(
+      'EditorialCardFooter hugs clickable pill chip on wide panes instead of stretching it',
+      (tester) async {
+        const card = ControlProposalCardMeta(
+          proposalId: 'prop-wide-1',
+          domain: 'terminal',
+          action: 'run_command',
+          riskLevel: 'safe',
+          status: 'pending',
+          summary: 'Run unit tests',
+          diff: ControlProposalDiff(items: []),
+          sourceTicketId: 'T-42',
+          createdAt: 1700000000000,
+        );
+
+        await tester.pumpWidget(
+          _host(
+            const SingleChildScrollView(child: ControlProposalCard(card: card)),
+            width: 680,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final chipRect = tester.getRect(
+          find.byKey(
+            const Key('shell.controlProposal.sourceTicket.prop-wide-1'),
+          ),
+        );
+        final footerRect = tester.getRect(find.byType(EditorialCardFooter));
+        // Chip must hug its short label ("来自工单 T-42") rather than stretching
+        // across the remaining left width of the 680px card.
+        expect(chipRect.width, lessThan(200.0));
+        expect(chipRect.width, lessThan(footerRect.width * 0.5));
+      },
+    );
+
+    testWidgets(
       'InlineTaskCard uses EditorialCardSurface and EditorialCardFooter without overflow on narrow widths',
       (tester) async {
         const card = TaskCardMeta(
@@ -217,8 +253,15 @@ void main() {
     });
 
     test('previewCardWidthFor clamps hover preview width to pane width', () {
-      expect(ConversationMinimap.previewCardWidthFor(220), 156.0);
+      expect(ConversationMinimap.previewCardWidthFor(-20), 0.0);
+      expect(ConversationMinimap.previewCardWidthFor(0), 0.0);
+      expect(ConversationMinimap.previewCardWidthFor(double.nan), 0.0);
+      expect(ConversationMinimap.previewCardWidthFor(double.infinity), 300.0);
+      expect(ConversationMinimap.previewCardWidthFor(80), 80.0);
+      expect(ConversationMinimap.previewCardWidthFor(119), 119.0);
+      expect(ConversationMinimap.previewCardWidthFor(120), 120.0);
       expect(ConversationMinimap.previewCardWidthFor(150), 120.0);
+      expect(ConversationMinimap.previewCardWidthFor(220), 156.0);
       expect(ConversationMinimap.previewCardWidthFor(500), 300.0);
     });
 
