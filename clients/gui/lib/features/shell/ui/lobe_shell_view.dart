@@ -38,6 +38,7 @@ import 'dialogs/quick_search_overlay.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/modal_overlay_shell.dart';
 import '../../../core/platform/shortcut_platform.dart';
+import 'dock/animated_right_dock_slot.dart';
 import 'dock/right_dock_pane.dart';
 import 'sidebar/divided_sidebar_slot.dart';
 import 'sidebar/left_sidebar_pane.dart';
@@ -100,6 +101,7 @@ class LobeShellView extends StatefulWidget {
 class _LobeShellViewState extends State<LobeShellView> {
   bool _terminalFocused = false;
   bool _sidebarAnimating = false;
+  bool _rightDockAnimating = false;
   bool _quickSearchOpen = false;
   bool _shortcutsDialogOpen = false;
   bool _quickSearchRestoreFocusOnClose = true;
@@ -596,6 +598,12 @@ class _LobeShellViewState extends State<LobeShellView> {
     }
   }
 
+  void _handleRightDockAnimatingChanged(bool animating) {
+    if (_rightDockAnimating != animating && mounted) {
+      setState(() => _rightDockAnimating = animating);
+    }
+  }
+
   void _handleCenterComposerHeightChanged(double height) {
     if (!mounted) return;
     if ((height - _centerComposerHeight.value).abs() > 0.5) {
@@ -934,7 +942,8 @@ class _LobeShellViewState extends State<LobeShellView> {
                     child: CenterStagePane(
                       sizeClass: sizeClass,
                       composerController: _composerController,
-                      frozenBodyWidth: _sidebarAnimating
+                      frozenBodyWidth:
+                          (_sidebarAnimating || _rightDockAnimating)
                           ? viewport.centerWidth
                           : null,
                       searchFocusNode: _searchFocusNode,
@@ -946,33 +955,30 @@ class _LobeShellViewState extends State<LobeShellView> {
                     ),
                   ),
                 ),
-                if (viewport.rightDockVisible &&
-                    !viewport.rightDockAsOverlay) ...[
-                  Container(width: 1, color: tokens.hairline),
+                if (!viewport.rightDockAsOverlay)
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(5),
-                    child: SizedBox(
+                    child: AnimatedRightDockSlot(
+                      open: viewport.rightDockVisible,
                       width: viewport.rightDockWidth,
-                      child: ColoredBox(
-                        color: tokens.canvas,
-                        child: RightDockPane(
-                          sizeClass: sizeClass,
-                          onInsertFileMention: _insertFileMention,
-                          onQuoteFromFile: _quoteFromFile,
-                          onSendReviewBatch: (
-                            message, {
-                            kind = DiffPromptKind.reviewBatch,
-                          }) => _sendReviewBatch(context, message, kind: kind),
-                          onTerminalFocusChanged: (focused) {
-                            if (_terminalFocused != focused && mounted) {
-                              setState(() => _terminalFocused = focused);
-                            }
-                          },
-                        ),
+                      wide: layout.rightInspectorWide,
+                      onAnimatingChanged: _handleRightDockAnimatingChanged,
+                      child: RightDockPane(
+                        sizeClass: sizeClass,
+                        onInsertFileMention: _insertFileMention,
+                        onQuoteFromFile: _quoteFromFile,
+                        onSendReviewBatch: (
+                          message, {
+                          kind = DiffPromptKind.reviewBatch,
+                        }) => _sendReviewBatch(context, message, kind: kind),
+                        onTerminalFocusChanged: (focused) {
+                          if (_terminalFocused != focused && mounted) {
+                            setState(() => _terminalFocused = focused);
+                          }
+                        },
                       ),
                     ),
                   ),
-                ],
               ],
             ),
             if (sizeClass == WindowSizeClass.expanded &&
@@ -1037,7 +1043,8 @@ class _LobeShellViewState extends State<LobeShellView> {
             if (sizeClass == WindowSizeClass.expanded &&
                 !hasOverlay &&
                 viewport.rightDockVisible &&
-                !viewport.rightDockAsOverlay)
+                !viewport.rightDockAsOverlay &&
+                !_rightDockAnimating)
               PositionedDirectional(
                 top: AppVisualTokens.headerHeight,
                 bottom: 0,
