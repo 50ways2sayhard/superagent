@@ -1098,8 +1098,15 @@ export function getLatestAssignmentSummary(
   }
 }
 
-function isMissingTicketSummaryError(err: unknown): boolean {
-  return err instanceof Error && /no such table:\s*ticket_summary/i.test(err.message)
+const SQLITE_ERROR_CODE = 1
+
+function isMissingTicketSummaryError(db: Db, err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  const sqliteErr = err as Error & { code?: unknown; errcode?: unknown }
+  if (sqliteErr.code !== 'ERR_SQLITE_ERROR' || sqliteErr.errcode !== SQLITE_ERROR_CODE) {
+    return false
+  }
+  return !tableExists(db, 'ticket_summary')
 }
 
 export function listLatestAssignmentSummariesByTicket(
@@ -1144,7 +1151,7 @@ export function listLatestAssignmentSummariesByTicket(
       })
       return out
     } catch (err) {
-      if (!isMissingTicketSummaryError(err)) throw err
+      if (!isMissingTicketSummaryError(db, err)) throw err
       out.clear()
       forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
         const rows = db
@@ -1176,7 +1183,7 @@ export function listLatestAssignmentSummariesByTicket(
     addRows(rows)
     return out
   } catch (err) {
-    if (!isMissingTicketSummaryError(err)) throw err
+    if (!isMissingTicketSummaryError(db, err)) throw err
     const rows = db
       .prepare(
         `SELECT id, ticket_id, status, role, ended_reason, failure, created_at
@@ -1867,7 +1874,7 @@ export function listTicketActivitySummaries(
       addRows(rows)
       return out
     } catch (err) {
-      if (!isMissingTicketSummaryError(err)) throw err
+      if (!isMissingTicketSummaryError(db, err)) throw err
       const rows = db
         .prepare(
           `SELECT a.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, stats.cnt
@@ -1900,7 +1907,7 @@ export function listTicketActivitySummaries(
       })
       return out
     } catch (err) {
-      if (!isMissingTicketSummaryError(err)) throw err
+      if (!isMissingTicketSummaryError(db, err)) throw err
       out.clear()
       forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
         const rows = db
@@ -1932,7 +1939,7 @@ export function listTicketActivitySummaries(
     addRows(rows)
     return out
   } catch (err) {
-    if (!isMissingTicketSummaryError(err)) throw err
+    if (!isMissingTicketSummaryError(db, err)) throw err
     const rows = db
       .prepare(
         `SELECT a.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, stats.cnt

@@ -577,3 +577,165 @@ test('legacy database backfill is idempotent on writable openStore and falls bac
     reopened.close()
   }
 })
+
+test('ticket_summary stays in sync across activity and assignment DELETE and key-column UPDATE statements', () => {
+  const db = openStore(':memory:')
+  try {
+    const assertParity = (label: string) => {
+      const refAct = referenceActivitySummaries(db)
+      const matAct = listTicketActivitySummaries(db, undefined)
+      assert.equal(matAct.size, refAct.size, `${label}: activity map size`)
+      for (const [tid, expected] of refAct) {
+        const actual = matAct.get(tid)
+        assert.ok(actual, `${label}: missing activity summary for ${tid}`)
+        assert.equal(actual.count, expected.count, `${label}: activity count for ${tid}`)
+        assert.equal(actual.latest.id, expected.id, `${label}: latest activity id for ${tid}`)
+        assert.equal(actual.latest.text, expected.text, `${label}: latest activity text for ${tid}`)
+      }
+
+      const refAsg = referenceLatestAssignments(db)
+      const matAsg = listLatestAssignmentSummariesByTicket(db, undefined)
+      assert.equal(matAsg.size, refAsg.size, `${label}: assignment map size`)
+      for (const [tid, expected] of refAsg) {
+        assert.deepStrictEqual(
+          matAsg.get(tid),
+          expected,
+          `${label}: latest assignment mismatch for ${tid}`,
+        )
+      }
+    }
+
+    let act1Id = 0
+    let act2Id = 0
+    let act3Id = 0
+    tx(db, () => {
+      insertTicket(db, 'T-a', 1_000)
+      insertTicket(db, 'T-b', 1_001)
+      insertTicket(db, 'T-c', 1_002)
+
+      insertAssignmentWithDepth(db, {
+        id: 'A-1',
+        ticketId: 'T-a',
+        role: 'work',
+        prompt: 'p1',
+        context: [],
+        attempt: 1,
+        createdAt: 2_000,
+        depth: 0,
+      })
+      insertAssignmentWithDepth(db, {
+        id: 'A-2',
+        ticketId: 'T-a',
+        role: 'work',
+        prompt: 'p2',
+        context: [],
+        attempt: 2,
+        createdAt: 3_000,
+        depth: 0,
+      })
+      insertAssignmentWithDepth(db, {
+        id: 'A-3',
+        ticketId: 'T-a',
+        role: 'review',
+        prompt: 'p3',
+        context: [],
+        attempt: 1,
+        createdAt: 3_000,
+        depth: 0,
+      })
+
+      act1Id = insertActivity(db, {
+        ticketId: 'T-a',
+        assignmentId: 'A-1',
+        kind: 'text',
+        text: 'step 1',
+        at: 2_100,
+      }).id
+      act2Id = insertActivity(db, {
+        ticketId: 'T-a',
+        assignmentId: 'A-2',
+        kind: 'text',
+        text: 'step 2',
+        at: 3_100,
+      }).id
+      act3Id = insertActivity(db, {
+        ticketId: 'T-a',
+        assignmentId: 'A-3',
+        kind: 'text',
+        text: 'step 3',
+        at: 3_200,
+      }).id
+    })
+    assertParity('initial seed')
+
+    // 1. Delete non-latest activity -> count decrements, latest unchanged
+    db.prepare('DELETE FROM activity WHERE id = ?').run(act1Id)
+    assertParity('after deleting non-latest activity')
+
+    // 2. Delete latest activity -> rolls back to previous activity
+    db.prepare('DELETE FROM activity WHERE id = ?').run(act3Id)
+    assertParity('after deleting latest activity')
+
+    // 3. Move remaining activity to a brand-new ticket T-b via UPDATE ticket_id
+    db.prepare('UPDATE activity SET ticket_id = ? WHERE id = ?').run('T-b', act2Id)
+    assertParity('after moving activity ticket_id to T-b')
+
+    // 4. Delete last activity on T-b (which has no assignments) -> cleans up empty ticket_summary row
+    db.prepare('DELETE FROM activity WHERE id = ?').run(act2Id)
+    assertParity('after deleting last activity on T-b')
+    assert.equal(
+      db.prepare('SELECT 1 FROM ticket_summary WHERE ticket_id = ?').get('T-b'),
+      undefined,
+      'empty ticket_summary row should be cleaned up when no activity or assignment remains',
+    )
+
+    // 5. Update assignment created_at so A-1 becomes newer than A-2/A-3
+    db.prepare('UPDATE assignment SET created_at = ? WHERE id = ?').run(4_000, 'A-1')
+    assertParity('after updating assignment created_at to newest')
+
+    // 6. Delete latest assignment (A-1) -> rolls back to A-3 (equal timestamp tie-break over A-2)
+    db.prepare('DELETE FROM assignment WHERE id = ?').run('A-1')
+    assertParity('after deleting latest assignment A-1')
+
+    // 7. Rename assignment id and reparent A-3 to T-c
+    db.prepare('UPDATE assignment SET id = ?, ticket_id = ? WHERE id = ?').run(
+      'A-3-moved',
+      'T-c',
+      'A-3',
+    )
+    assertParity('after renaming and reparenting assignment A-3 to T-c')
+
+    // 8. Delete remaining assignments on T-a and T-c -> ticket_summary becomes empty
+    db.prepare('DELETE FROM assignment WHERE id IN (?, ?)').run('A-2', 'A-3-moved')
+    assertParity('after deleting all remaining assignments')
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) AS c FROM ticket_summary').get() as { c: number }).c,
+      0,
+      'ticket_summary should have no leftover empty rows',
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('missing ticket_summary fallback does not swallow unrelated SQLite errors when ticket_summary exists', () => {
+  const db = openStore(':memory:')
+  try {
+    // Drop a column referenced by the summary query while keeping ticket_summary present:
+    // SQLite raises ERR_SQLITE_ERROR (errcode=1), but tableExists('ticket_summary') is true,
+    // so the error must propagate instead of falling back.
+    db.exec('DROP TABLE ticket_summary; CREATE TABLE ticket_summary (ticket_id TEXT PRIMARY KEY);')
+    assert.throws(
+      () => listTicketActivitySummaries(db, undefined),
+      (err: unknown) =>
+        err instanceof Error && (err as Error & { code?: unknown }).code === 'ERR_SQLITE_ERROR',
+    )
+    assert.throws(
+      () => listLatestAssignmentSummariesByTicket(db, undefined),
+      (err: unknown) =>
+        err instanceof Error && (err as Error & { code?: unknown }).code === 'ERR_SQLITE_ERROR',
+    )
+  } finally {
+    db.close()
+  }
+})
