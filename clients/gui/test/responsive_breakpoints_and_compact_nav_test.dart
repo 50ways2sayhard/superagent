@@ -191,6 +191,25 @@ void main() {
             closeTo(ShellLayoutState.foldedLeftSidebarWidth, 0.5),
           );
 
+          // Reopen and dismiss via scrim tap (preserving leftSidebarOpen preference).
+          await tester.tap(
+            find.byKey(const Key('shell.toggleLeftSidebarButton')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('shell.mediumSidebarOverlay')),
+            findsOneWidget,
+          );
+          final scrimRect = tester.getRect(
+            find.byKey(const Key('shell.mediumSidebarScrim')),
+          );
+          await tester.tapAt(Offset(scrimRect.right - 16, scrimRect.center.dy));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('shell.mediumSidebarOverlay')),
+            findsNothing,
+          );
+
           // Reopen and dismiss via toggle button inside overlay.
           await tester.tap(
             find.byKey(const Key('shell.toggleLeftSidebarButton')),
@@ -213,6 +232,117 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      '600–648px overlay: collapse button and Cmd/Ctrl+\\ both persist leftSidebarOpen=false when widening to 1024px',
+      (tester) async {
+        final ctx = await _pumpConnectedShell(
+          tester,
+          size: const Size(648, 840),
+        );
+
+        // Start from explicitly closed leftSidebarOpen state.
+        ctx.layoutCubit.toggleLeftSidebar(currentlyVisuallyOpen: true);
+        await tester.pumpAndSettle();
+        expect(ctx.layoutCubit.state.leftSidebarOpen, isFalse);
+
+        // 1. Expand via toggle button -> collapse via toggle button -> widen to 1024px.
+        await tester.tap(
+          find.byKey(const Key('shell.toggleLeftSidebarButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.mediumSidebarOverlay')),
+          findsOneWidget,
+        );
+        expect(ctx.layoutCubit.state.leftSidebarOpen, isTrue);
+
+        await tester.tap(
+          find.byKey(const Key('shell.toggleLeftSidebarButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.mediumSidebarOverlay')),
+          findsNothing,
+        );
+        expect(ctx.layoutCubit.state.leftSidebarOpen, isFalse);
+
+        tester.view.physicalSize = const Size(1024, 840);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.expandedLayout')), findsOneWidget);
+        expect(ctx.layoutCubit.state.leftSidebarOpen, isFalse);
+        expect(
+          tester.getRect(find.byKey(const Key('shell.leftSidebar'))).width,
+          closeTo(ShellLayoutState.foldedLeftSidebarWidth, 0.5),
+        );
+
+        // 2. Return to 648px, open and collapse via Cmd/Ctrl+\, then widen to 1024px.
+        tester.view.physicalSize = const Size(648, 840);
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.mediumSidebarOverlay')),
+          findsOneWidget,
+        );
+        expect(ctx.layoutCubit.state.leftSidebarOpen, isTrue);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.mediumSidebarOverlay')),
+          findsNothing,
+        );
+        expect(ctx.layoutCubit.state.leftSidebarOpen, isFalse);
+
+        tester.view.physicalSize = const Size(1024, 840);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.byKey(const Key('shell.expandedLayout')), findsOneWidget);
+        expect(ctx.layoutCubit.state.leftSidebarOpen, isFalse);
+        expect(
+          tester.getRect(find.byKey(const Key('shell.leftSidebar'))).width,
+          closeTo(ShellLayoutState.foldedLeftSidebarWidth, 0.5),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Crossing 649px -> 648px mid-sidebar-animation resets animating state so resize handle remains visible at 1024px',
+      (tester) async {
+        await _pumpConnectedShell(tester, size: const Size(649, 840));
+
+        // Trigger the 580ms inline DividedSidebarSlot expand animation at 649px.
+        await tester.tap(
+          find.byKey(const Key('shell.toggleLeftSidebarButton')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+
+        // Cross into 648px mid-animation, unmounting DividedSidebarSlot for the overlay placeholder.
+        tester.view.physicalSize = const Size(648, 840);
+        await tester.pump();
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.mediumSidebarOverlay')),
+          findsOneWidget,
+        );
+
+        // Widen to 1024px expanded layout: _sidebarAnimating must be false so resize handle renders.
+        tester.view.physicalSize = const Size(1024, 840);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.byKey(const Key('shell.expandedLayout')), findsOneWidget);
+        expect(find.byKey(const Key('shell.leftResizeHandle')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     for (final width in [650.0, 768.0, 800.0]) {
       testWidgets(
@@ -369,9 +499,28 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      '360px with 2.0x text scale: 5-tab compact nav renders without overflow',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(
+          () => tester.platformDispatcher.clearTextScaleFactorTestValue(),
+        );
+
+        await _pumpConnectedShell(tester, size: const Size(360, 844));
+
+        expect(find.byKey(const Key('shell.compactLayout')), findsOneWidget);
+        final navFinder = find.byKey(const Key('shell.bottomNavigationBar'));
+        expect(navFinder, findsOneWidget);
+        final bar = tester.widget<FBottomNavigationBar>(navFinder);
+        expect(bar.children.length, 5);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
-  group('SettingsStage responsive stacking & badge wrapping on 360px/390px', () {
+  group('SettingsStage responsive stacking & badge wrapping on 360px/390px/600px', () {
     for (final width in [360.0, 390.0]) {
       testWidgets(
         '${width.toInt()}px: all 4 affected SettingsStage subviews stack controls and wrap badges without overflow',
@@ -438,6 +587,39 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      '600px: all 4 SettingsStage subviews render in medium layout without overflow',
+      (tester) async {
+        final fake = FakeTransport()
+          ..user = const HubUser(
+            login: 'alice_long_engineering_username',
+            admin: true,
+          );
+        final ctx = await _pumpConnectedShell(
+          tester,
+          size: const Size(600, 840),
+          fake: fake,
+        );
+
+        expect(find.byKey(const Key('shell.mediumLayout')), findsOneWidget);
+
+        for (final section in const [
+          NavSection.appearance,
+          NavSection.notifications,
+          NavSection.general,
+          NavSection.hubService,
+        ]) {
+          ctx.layoutCubit.openSettings(section);
+          await tester.pumpAndSettle();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'No RenderFlex overflow expected on $section at 600px',
+          );
+        }
+      },
+    );
   });
 
   group('400px center-stage overflow audit', () {

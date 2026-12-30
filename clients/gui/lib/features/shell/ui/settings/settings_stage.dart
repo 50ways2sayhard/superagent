@@ -1605,6 +1605,49 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
     final isExternal = conn.localOwnership == LocalHubOwnership.external;
     final logFile = conn.localLogFile ?? info?.logFile;
 
+    final statusLabel = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: statusToneColors(
+              running ? StatusTone.live : StatusTone.muted,
+              context.visualTokens,
+            ).color,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                running
+                    ? '运行中${info?.pid != null ? ' · PID ${info!.pid}' : ''}'
+                    : '未运行',
+                style: theme.typography.body.sm.copyWith(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: context.visualTokens.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${info?.hubUrl ?? AppDefaults.defaultHubUrl} · 数据目录：${info?.dataDir ?? (prefs.dataDir.isEmpty ? AppDefaults.defaultDataDirDisplay : prefs.dataDir)}',
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12.5,
+                  color: context.visualTokens.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
     return Column(
       key: const Key('shell.settings.localHubCard'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1612,58 +1655,30 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
         // Row 1: service status.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: statusToneColors(
-                    running ? StatusTone.live : StatusTone.muted,
-                    context.visualTokens,
-                  ).color,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      running
-                          ? '运行中${info?.pid != null ? ' · PID ${info!.pid}' : ''}'
-                          : '未运行',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.visualTokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${info?.hubUrl ?? AppDefaults.defaultHubUrl} · 数据目录：${info?.dataDir ?? (prefs.dataDir.isEmpty ? AppDefaults.defaultDataDirDisplay : prefs.dataDir)}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: context.visualTokens.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (logFile != null && logFile.isNotEmpty)
-                FButton(
-                  key: const Key('shell.localHub.openLogButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () =>
-                      context.read<ConnectionBloc>().revealLocalPath(logFile),
-                  child: const Text('查看日志'),
-                ),
-            ],
-          ),
+          child: logFile != null && logFile.isNotEmpty
+              ? _ResponsiveSettingRow(
+                  label: statusLabel,
+                  controlBuilder: (context, stacked) {
+                    final button = FButton(
+                      key: const Key('shell.localHub.openLogButton'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () => context
+                          .read<ConnectionBloc>()
+                          .revealLocalPath(logFile),
+                      child: const Text('查看日志'),
+                    );
+                    if (stacked) {
+                      return Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: button,
+                      );
+                    }
+                    return button;
+                  },
+                )
+              : statusLabel,
         ),
         const AppDivider(),
         // Row 2: start/stop actions.

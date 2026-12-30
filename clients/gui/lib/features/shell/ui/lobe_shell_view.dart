@@ -934,7 +934,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                     .clearSidebarAutoFoldOverride(),
                 onToggleFold: () => context
                     .read<ShellLayoutCubit>()
-                    .clearSidebarAutoFoldOverride(),
+                    .toggleLeftSidebar(currentlyVisuallyOpen: true),
               ),
             ),
           ),

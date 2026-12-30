@@ -522,7 +522,7 @@ void main() {
         expect(find.byKey(const Key('shell.mediumLayout')), findsOneWidget);
         expect(find.byKey(const Key('shell.rightInspector')), findsNothing);
 
-        // Resize to Mobile (< 768px) and verify compact layout + bottom navigation bar.
+        // Resize to Mobile (< 600px) and verify compact layout + bottom navigation bar.
         tester.view.physicalSize = const Size(430, 840);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.compactLayout')), findsOneWidget);

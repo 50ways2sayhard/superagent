@@ -255,7 +255,7 @@ class ShellViewportLayout extends Equatable {
           centerWidth: math.max(0.0, maxWidth - railWidth - hairline),
         );
       }
-      // User explicitly expanded the auto-folded sidebar: overlay the dock so center stays >= 560px.
+      // User explicitly expanded the auto-folded sidebar: overlay the dock so center stays >= 400px.
       return ShellViewportLayout(
         sizeClass: sizeClass,
         showSidebar: true,
