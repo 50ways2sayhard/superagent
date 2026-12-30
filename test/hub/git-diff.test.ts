@@ -2,8 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -1146,4 +1148,317 @@ test('verifyGitDiffTargetsSync normalizes subdirectories to repo root, deduplica
   assert.equal(res.verified[0].repoPath, realRoot)
   assert.equal(res.verified[0].scope, 'compare')
   assert.equal(res.errors.length, 2)
+})
+
+function withGitSpawnRecorder<T>(
+  t: test.TestContext,
+  fn: (record: <R>(run: () => Promise<R>) => Promise<{ result: R; calls: string[] }>) => Promise<T>,
+): Promise<T> {
+  if (process.platform === 'win32') {
+    return fn(async (run) => ({ result: await run(), calls: [] }))
+  }
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const wrapDir = makeTempDir(t, 'sa-git-wrap-')
+  const logFile = join(wrapDir, 'git.log')
+  const wrapBin = join(wrapDir, 'git')
+  writeFileSync(wrapBin, `#!/bin/sh\nprintf "%s\\n" "$*" >> "${logFile}"\nexec "${realGit}" "$@"\n`)
+  chmodSync(wrapBin, 0o755)
+
+  const origPath = process.env.PATH ?? ''
+  return fn(async (run) => {
+    writeFileSync(logFile, '')
+    process.env.PATH = `${wrapDir}:${origPath}`
+    try {
+      const result = await run()
+      const calls = readFileSync(logFile, 'utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+      return { result, calls }
+    } finally {
+      process.env.PATH = origPath
+    }
+  })
+}
+
+test('getGitStatus and getGitFileDiff stay within subprocess spawn budgets and avoid redundant probes', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-spawns-')
+  initRepo(repoDir)
+
+  git(repoDir, ['checkout', '-b', 'feat/spawns'])
+  writeFileSync(join(repoDir, 'added.ts'), 'export const v = 1\n')
+  writeFileSync(join(repoDir, 'README.md'), 'line 1\nline 2 feat\nline 3\n')
+  git(repoDir, ['add', '.'])
+  git(repoDir, ['commit', '-m', 'feat commit'])
+
+  // Add working-tree modification + untracked file
+  writeFileSync(join(repoDir, 'README.md'), 'line 1\nline 2 dirty\nline 3\n')
+  writeFileSync(join(repoDir, 'scratch.txt'), 'untracked\n')
+
+  await withGitSpawnRecorder(t, async (record) => {
+    const workingStatus = await record(() => getGitStatus({ path: repoDir, scope: 'working' }))
+    assert.ok(!('error' in workingStatus.result))
+    assert.ok(
+      workingStatus.calls.length <= 4,
+      `working status expected <= 4 spawns, got ${workingStatus.calls.length}: ${workingStatus.calls.join(' | ')}`,
+    )
+    assert.ok(workingStatus.calls.every((c) => c.startsWith('--no-optional-locks ')))
+    assert.ok(workingStatus.calls.some((c) => c.includes('status') && c.includes('-uall')))
+
+    const baseExplicit = await record(() =>
+      getGitStatus({ path: repoDir, scope: 'base', baseRef: 'main' }),
+    )
+    assert.ok(!('error' in baseExplicit.result))
+    assert.ok(
+      baseExplicit.calls.length <= 4,
+      `base explicit expected <= 4 spawns, got ${baseExplicit.calls.length}`,
+    )
+    assert.ok(baseExplicit.calls.some((c) => c.includes('status') && c.includes('-unormal')))
+    assert.ok(!baseExplicit.calls.some((c) => c.includes('-uall')))
+
+    const baseAuto = await record(() => getGitStatus({ path: repoDir, scope: 'base' }))
+    assert.ok(!('error' in baseAuto.result))
+    assert.equal(baseAuto.result.baseRef, 'main')
+    assert.ok(
+      baseAuto.calls.length <= 4,
+      `base auto expected <= 4 spawns, got ${baseAuto.calls.length}`,
+    )
+    assert.equal(
+      baseAuto.calls.filter((c) => c.includes('for-each-ref')).length,
+      1,
+      'auto-detect base ref should use a single for-each-ref call',
+    )
+    assert.ok(!baseAuto.calls.some((c) => c.includes('-uall')))
+
+    const compareExplicit = await record(() =>
+      getGitStatus({
+        path: repoDir,
+        scope: 'compare',
+        sourceRef: 'feat/spawns',
+        targetRef: 'main',
+      }),
+    )
+    assert.ok(!('error' in compareExplicit.result))
+    assert.ok(
+      compareExplicit.calls.length <= 4,
+      `compare explicit expected <= 4 spawns, got ${compareExplicit.calls.length}`,
+    )
+    assert.ok(!compareExplicit.calls.some((c) => c.includes('rev-parse --verify HEAD')))
+    assert.ok(compareExplicit.calls.some((c) => c.includes('status') && c.includes('-unormal')))
+    assert.ok(!compareExplicit.calls.some((c) => c.includes('-uall')))
+
+    const compareAuto = await record(() =>
+      getGitStatus({ path: repoDir, scope: 'compare', sourceRef: 'feat/spawns' }),
+    )
+    assert.ok(!('error' in compareAuto.result))
+    assert.equal(compareAuto.result.targetRef, 'main')
+    assert.ok(
+      compareAuto.calls.length <= 4,
+      `compare auto expected <= 4 spawns, got ${compareAuto.calls.length}`,
+    )
+    assert.equal(compareAuto.calls.filter((c) => c.includes('for-each-ref')).length, 1)
+    assert.ok(!compareAuto.calls.some((c) => c.includes('rev-parse --verify HEAD')))
+    assert.ok(!compareAuto.calls.some((c) => c.includes('-uall')))
+
+    const diffWorkingTracked = await record(() =>
+      getGitFileDiff({ path: repoDir, filePath: 'README.md', scope: 'working' }),
+    )
+    assert.ok(!('error' in diffWorkingTracked.result))
+    assert.ok(
+      diffWorkingTracked.calls.length <= 2,
+      `working tracked diff expected <= 2 spawns, got ${diffWorkingTracked.calls.length}`,
+    )
+    assert.ok(!diffWorkingTracked.calls.some((c) => c.includes('rev-parse --verify HEAD')))
+
+    const diffWorkingUntracked = await record(() =>
+      getGitFileDiff({ path: repoDir, filePath: 'scratch.txt', scope: 'working' }),
+    )
+    assert.ok(!('error' in diffWorkingUntracked.result))
+    assert.equal(diffWorkingUntracked.result.status, '?')
+    assert.ok(
+      diffWorkingUntracked.calls.length <= 1,
+      `working untracked diff expected <= 1 spawn, got ${diffWorkingUntracked.calls.length}`,
+    )
+
+    const diffBaseExplicit = await record(() =>
+      getGitFileDiff({ path: repoDir, filePath: 'added.ts', scope: 'base', baseRef: 'main' }),
+    )
+    assert.ok(!('error' in diffBaseExplicit.result))
+    assert.equal(diffBaseExplicit.result.status, 'A')
+    assert.ok(
+      diffBaseExplicit.calls.length <= 3,
+      `base explicit diff expected <= 3 spawns, got ${diffBaseExplicit.calls.length}`,
+    )
+    assert.ok(!diffBaseExplicit.calls.some((c) => c.includes('--name-status')))
+
+    const diffBaseAuto = await record(() =>
+      getGitFileDiff({ path: repoDir, filePath: 'added.ts', scope: 'base' }),
+    )
+    assert.ok(!('error' in diffBaseAuto.result))
+    assert.equal(diffBaseAuto.result.status, 'A')
+    assert.ok(
+      diffBaseAuto.calls.length <= 3,
+      `base auto diff expected <= 3 spawns, got ${diffBaseAuto.calls.length}`,
+    )
+    assert.ok(!diffBaseAuto.calls.some((c) => c.includes('--name-status')))
+
+    const diffCompareAuto = await record(() =>
+      getGitFileDiff({
+        path: repoDir,
+        filePath: 'added.ts',
+        scope: 'compare',
+        sourceRef: 'feat/spawns',
+      }),
+    )
+    assert.ok(!('error' in diffCompareAuto.result))
+    assert.equal(diffCompareAuto.result.status, 'A')
+    assert.ok(
+      diffCompareAuto.calls.length <= 3,
+      `compare auto diff expected <= 3 spawns, got ${diffCompareAuto.calls.length}`,
+    )
+    assert.ok(!diffCompareAuto.calls.some((c) => c.includes('--name-status')))
+  })
+})
+
+test('compare and base scopes use -unormal for nested untracked directories while working scope expands individual files', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-unormal-')
+  initRepo(repoDir)
+
+  git(repoDir, ['checkout', '-b', 'feat/unormal'])
+  writeFileSync(join(repoDir, 'feature.ts'), 'export const ok = true\n')
+  git(repoDir, ['add', 'feature.ts'])
+  git(repoDir, ['commit', '-m', 'add feature'])
+
+  // Create a nested untracked directory with 200 files
+  const nestedDir = join(repoDir, 'build-artifacts', 'chunks')
+  mkdirSync(nestedDir, { recursive: true })
+  for (let i = 0; i < 200; i++) {
+    writeFileSync(join(nestedDir, `chunk-${String(i).padStart(3, '0')}.js`), `// ${i}\n`)
+  }
+
+  const compareStatus = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'feat/unormal',
+    targetRef: 'main',
+  })
+  assert.ok(!('error' in compareStatus))
+  assert.equal(compareStatus.workingTreeDirty, true)
+  // -unormal collapses the entire untracked directory into 1 porcelain entry
+  assert.equal(compareStatus.uncommittedCount, 1)
+
+  const baseStatus = await getGitStatus({
+    path: repoDir,
+    scope: 'base',
+    baseRef: 'main',
+  })
+  assert.ok(!('error' in baseStatus))
+  assert.equal(baseStatus.workingTreeDirty, true)
+  assert.equal(baseStatus.uncommittedCount, 1)
+
+  // working scope still expands individual untracked files via -uall
+  const workingStatus = await getGitStatus({
+    path: repoDir,
+    scope: 'working',
+  })
+  assert.ok(!('error' in workingStatus))
+  assert.equal(workingStatus.files.length, 200)
+  assert.equal(workingStatus.files[0].path, 'build-artifacts/chunks/chunk-000.js')
+  assert.equal(workingStatus.files[0].status, '?')
+})
+
+test('getGitFileDiff derives status and oldPath from unified diff headers for empty, binary, and renamed files', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-diff-meta-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, 'orig.txt'), 'alpha\nbeta\ngamma\ndelta\n')
+  git(repoDir, ['add', 'orig.txt'])
+  git(repoDir, ['commit', '-m', 'seed orig'])
+
+  git(repoDir, ['checkout', '-b', 'feat/meta'])
+  writeFileSync(join(repoDir, 'empty.txt'), '')
+  writeFileSync(join(repoDir, 'added.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]))
+  git(repoDir, ['mv', 'orig.txt', 'renamed.txt'])
+  writeFileSync(join(repoDir, 'renamed.txt'), 'alpha\nbeta\ngamma\ndelta\nepsilon\n')
+  unlinkSync(join(repoDir, 'remove_me.txt'))
+  git(repoDir, ['add', '-A'])
+  git(repoDir, ['commit', '-m', 'meta changes'])
+
+  const emptyDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'empty.txt',
+    scope: 'compare',
+    sourceRef: 'feat/meta',
+    targetRef: 'main',
+  })
+  assert.ok(!('error' in emptyDiff))
+  assert.equal(emptyDiff.status, 'A')
+
+  const binDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'added.bin',
+    scope: 'compare',
+    sourceRef: 'feat/meta',
+    targetRef: 'main',
+  })
+  assert.ok(!('error' in binDiff))
+  assert.equal(binDiff.status, 'A')
+  assert.equal(binDiff.binary, true)
+
+  const renamedDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'renamed.txt',
+    oldPath: 'orig.txt',
+    scope: 'base',
+    baseRef: 'main',
+  })
+  assert.ok(!('error' in renamedDiff))
+  assert.equal(renamedDiff.status, 'R')
+  assert.equal(renamedDiff.oldPath, 'orig.txt')
+
+  const deletedDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'remove_me.txt',
+    scope: 'base',
+    baseRef: 'main',
+  })
+  assert.ok(!('error' in deletedDiff))
+  assert.equal(deletedDiff.status, 'D')
+})
+
+test('getGitStatus and getGitFileDiff handle detached HEAD and unborn repositories cleanly', async (t) => {
+  // Unborn repo (0 commits)
+  const unbornDir = makeTempDir(t, 'sa-git-unborn-')
+  git(unbornDir, ['init', '-b', 'main'])
+  writeFileSync(join(unbornDir, 'first.ts'), 'export const first = true\n')
+  git(unbornDir, ['add', 'first.ts'])
+
+  const unbornWorking = await getGitStatus({ path: unbornDir, scope: 'working' })
+  assert.ok(!('error' in unbornWorking))
+  assert.equal(unbornWorking.branch, 'main')
+  assert.equal(unbornWorking.files.length, 1)
+  assert.equal(unbornWorking.files[0].status, 'A')
+  assert.equal(unbornWorking.files[0].added, 1)
+
+  const unbornDiff = await getGitFileDiff({
+    path: unbornDir,
+    filePath: 'first.ts',
+    scope: 'working',
+  })
+  assert.ok(!('error' in unbornDiff))
+  assert.equal(unbornDiff.status, 'A')
+  assert.match(unbornDiff.diff, /\+export const first = true/)
+
+  const unbornBase = await getGitStatus({ path: unbornDir, scope: 'base' })
+  assert.ok(!('error' in unbornBase))
+  assert.equal(unbornBase.branch, 'main')
+  assert.equal(unbornBase.baseRef, null)
+  assert.deepEqual(unbornBase.files, [])
+
+  // Detached HEAD
+  const detachedDir = makeTempDir(t, 'sa-git-detached-')
+  initRepo(detachedDir)
+  git(detachedDir, ['checkout', '--detach', 'HEAD'])
+  const detachedStatus = await getGitStatus({ path: detachedDir, scope: 'working' })
+  assert.ok(!('error' in detachedStatus))
+  assert.match(detachedStatus.branch ?? '', /^HEAD \([0-9a-f]+\)$/)
 })
