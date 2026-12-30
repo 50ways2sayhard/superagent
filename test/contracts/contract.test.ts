@@ -52,7 +52,7 @@ test('backend ROUTES and Flutter SuperAgentClient ops stay in sync (zero 404 dri
     for (const name of readdirSync(dir)) {
       if (!name.endsWith('.dart')) continue
       const dartSrc = readFileSync(resolve(dir, name), 'utf8')
-      for (const m of dartSrc.matchAll(/\bcall\(\s*'([^']+)'/g)) {
+      for (const m of dartSrc.matchAll(/(?:\bcall|_callWs)\(\s*'([^']+)'/g)) {
         guiOps.add(m[1])
       }
     }
