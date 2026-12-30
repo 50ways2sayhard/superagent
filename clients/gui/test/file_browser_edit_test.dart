@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -121,6 +122,7 @@ void main() {
     Size viewportSize = const Size(760, 720),
     String? initialFilePath = '/repo/app/README.md',
     Duration autoSaveDebounce = const Duration(milliseconds: 50),
+    String hubUrl = 'http://127.0.0.1:7788',
   }) async {
     tester.view.physicalSize = viewportSize;
     tester.view.devicePixelRatio = 1.0;
@@ -137,12 +139,7 @@ void main() {
     final connectedFuture = bloc.stream.firstWhere(
       (s) => s.phase == HubConnectionPhase.connected,
     );
-    bloc.add(
-      const ConnectionRequested(
-        hubUrl: 'http://127.0.0.1:7788',
-        token: 'alice-token',
-      ),
-    );
+    bloc.add(ConnectionRequested(hubUrl: hubUrl, token: 'alice-token'));
     await tester.runAsync(() => connectedFuture);
 
     final fTheme = systemCjkLightDesktopTheme;
@@ -448,24 +445,329 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
-  testWidgets('narrow (360px) editing layout renders without overflow', (
+  testWidgets(
+    'narrow (360px) editing layout, conflict banner, and unsaved dialog render without overflow',
+    (tester) async {
+      final transport = buildTransport();
+      final editor = _RecordingExternalEditor();
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+        viewportSize: const Size(360, 720),
+      );
+
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+        findsOneWidget,
+      );
+
+      // Trigger 409 conflict at 360px width to verify conflict banner wraps without overflow.
+      await tester.enterText(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+        'narrow conflict edit',
+      );
+      await tester.pump();
+      transport.filePreviews['/repo/app/README.md'] = const FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: 12,
+        mtimeMs: 9999,
+        truncated: false,
+        content: 'disk edit\n',
+      );
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.saveEdit')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('shell.fileBrowser.conflictBanner')),
+        findsOneWidget,
+      );
+
+      // Trigger unsaved changes dialog at 360px width via back button.
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.backToList')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedDialog')),
+        findsOneWidget,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('conflictReload discards local draft and reloads disk content', (
     tester,
   ) async {
     final transport = buildTransport();
     final editor = _RecordingExternalEditor();
-    await pumpFileBrowser(
-      tester,
-      transport: transport,
-      externalEditor: editor,
-      viewportSize: const Size(360, 720),
-    );
+    await pumpFileBrowser(tester, transport: transport, externalEditor: editor);
 
     await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+    await tester.enterText(
+      find.byKey(const Key('shell.fileBrowser.codeEditor')),
+      'local draft to discard',
+    );
+    await tester.pump();
+
+    transport.filePreviews['/repo/app/README.md'] = const FsFilePreviewView(
+      path: '/repo/app/README.md',
+      name: 'README.md',
+      kind: 'text',
+      encoding: 'utf8',
+      sizeBytes: 16,
+      mtimeMs: 9999,
+      truncated: false,
+      content: 'reloaded disk v2\n',
+    );
+
+    await tester.tap(find.byKey(const Key('shell.fileBrowser.saveEdit')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('shell.fileBrowser.conflictBanner')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('shell.fileBrowser.conflictReload')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('shell.fileBrowser.conflictBanner')),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('shell.fileBrowser.codeEditor')), findsNothing);
+    expect(find.textContaining('reloaded disk v2'), findsOneWidget);
+  });
+
+  testWidgets('unsaved changes dialog supports Cancel and Save & Continue', (
+    tester,
+  ) async {
+    final transport = buildTransport();
+    final editor = _RecordingExternalEditor();
+    await pumpFileBrowser(tester, transport: transport, externalEditor: editor);
+
+    await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('shell.fileBrowser.codeEditor')),
+      'saved before switch',
+    );
+    await tester.pump();
+
+    // Attempt to switch file -> Cancel keeps us editing README.md.
+    await tester.tap(find.text('notes.txt'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('shell.fileBrowser.unsavedDialog')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const Key('shell.fileBrowser.unsavedDialog.cancel')),
+    );
+    await tester.pumpAndSettle();
+
     expect(
       find.byKey(const Key('shell.fileBrowser.codeEditor')),
       findsOneWidget,
     );
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    expect(transport.writeFileCalls, isEmpty);
+
+    // Attempt again -> Save persists README.md then switches to notes.txt.
+    await tester.tap(find.text('notes.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const Key('shell.fileBrowser.unsavedDialog.save')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      transport.filePreviews['/repo/app/README.md']?.content,
+      'saved before switch',
+    );
+    expect(find.textContaining('hello notes'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Cmd+S / Ctrl+S saves dirty draft and is suppressed while in conflict',
+    (tester) async {
+      final transport = buildTransport();
+      final editor = _RecordingExternalEditor();
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+      );
+
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+        'shortcut saved\n',
+      );
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+
+      expect(transport.writeFileCalls.length, 1);
+      expect(
+        transport.filePreviews['/repo/app/README.md']?.content,
+        'shortcut saved\n',
+      );
+
+      // Now simulate conflict and verify Ctrl+S does NOT fire a repeated 409 request.
+      await tester.enterText(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+        'conflicting shortcut edit\n',
+      );
+      await tester.pump();
+      transport.filePreviews['/repo/app/README.md'] = const FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: 12,
+        mtimeMs: 9999,
+        truncated: false,
+        content: 'disk change\n',
+      );
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.saveEdit')));
+      await tester.pumpAndSettle();
+      expect(transport.writeFileCalls.length, 2);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(transport.writeFileCalls.length, 2);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'file-tree context menu invokes ExternalEditorPort on loopback Hub and hides on remote Hub',
+    (tester) async {
+      final transport = buildTransport();
+      final editor = _RecordingExternalEditor();
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+      );
+
+      // Header reveal button works on local loopback Hub.
+      await tester.tap(
+        find.byKey(const Key('shell.fileBrowser.revealInFileManager')),
+      );
+      await tester.pumpAndSettle();
+      expect(editor.revealedPaths, ['/repo/app/README.md']);
+
+      // Open file-tree context menu for notes.txt.
+      await tester.tap(
+        find.byKey(const Key('shell.fileBrowser.fileActions.notes.txt')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          const Key('shell.fileBrowser.contextMenu.openInEditor.notes.txt'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(editor.openedPaths, ['/repo/app/notes.txt']);
+
+      // Re-open menu and reveal notes.txt.
+      await tester.tap(
+        find.byKey(const Key('shell.fileBrowser.fileActions.notes.txt')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('shell.fileBrowser.contextMenu.reveal.notes.txt')),
+      );
+      await tester.pumpAndSettle();
+      expect(editor.revealedPaths, [
+        '/repo/app/README.md',
+        '/repo/app/notes.txt',
+      ]);
+
+      // On a remote (non-loopback) Hub, external editor / reveal actions are hidden.
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+        hubUrl: 'https://hub.example.com',
+      );
+      expect(
+        find.byKey(const Key('shell.fileBrowser.openInEditor')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('shell.fileBrowser.revealInFileManager')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const Key('shell.fileBrowser.fileActions.notes.txt')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const Key('shell.fileBrowser.contextMenu.openInEditor.notes.txt'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('shell.fileBrowser.contextMenu.reveal.notes.txt')),
+        findsNothing,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('editor line-number gutter syncs scroll with editor content', (
+    tester,
+  ) async {
+    final transport = buildTransport();
+    final longText = List.generate(120, (i) => 'line ${i + 1}').join('\n');
+    transport.filePreviews['/repo/app/README.md'] = FsFilePreviewView(
+      path: '/repo/app/README.md',
+      name: 'README.md',
+      kind: 'text',
+      encoding: 'utf8',
+      sizeBytes: longText.length,
+      mtimeMs: 1000,
+      truncated: false,
+      content: longText,
+    );
+    final editor = _RecordingExternalEditor();
+    await pumpFileBrowser(tester, transport: transport, externalEditor: editor);
+
+    await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+    await tester.pumpAndSettle();
+
+    final gutterFinder = find.byKey(
+      const Key('shell.fileBrowser.editorGutter'),
+    );
+    final gutterScroll = tester.widget<SingleChildScrollView>(gutterFinder);
+    expect(gutterScroll.controller, isNotNull);
+    expect(gutterScroll.controller!.offset, 0.0);
+
+    // Drag the editor upward to scroll down.
+    await tester.drag(
+      find.byKey(const Key('shell.fileBrowser.codeEditor')),
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gutterScroll.controller!.offset, greaterThan(0.0));
+  });
 }

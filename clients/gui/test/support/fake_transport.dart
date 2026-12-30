@@ -6,6 +6,8 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/protocol/superagent_client.dart';
 
+import 'fake_repositories.dart';
+
 class FakeTransport implements SuperAgentTransport {
   @override
   final String clientSessionId = 'fake-gui-session';
@@ -1464,36 +1466,12 @@ class FakeTransport implements SuperAgentTransport {
     if (onWriteFile != null) {
       return onWriteFile!(path, content, expectedMtimeMs, force);
     }
-    final existing = filePreviews[path];
-    if (existing != null && !force && existing.mtimeMs != expectedMtimeMs) {
-      throw SuperAgentApiException(
-        409,
-        'file has been modified on disk since last read',
-        {
-          'code': 'FILE_CONFLICT',
-          'currentMtimeMs': existing.mtimeMs,
-          'currentSizeBytes': existing.sizeBytes,
-        },
-      );
-    }
-    final nextMtime = (existing?.mtimeMs ?? expectedMtimeMs) + 1000;
-    final nextSize = utf8.encode(content).length;
-    final name = existing?.name ?? path.split('/').last;
-    filePreviews[path] = FsFilePreviewView(
+    return simulateFakeWriteFile(
+      filePreviews: filePreviews,
       path: path,
-      name: name,
-      sizeBytes: nextSize,
-      mtimeMs: nextMtime,
-      kind: 'text',
-      encoding: 'utf8',
       content: content,
-      truncated: false,
-    );
-    return FsFileWriteResultView(
-      path: path,
-      name: name,
-      sizeBytes: nextSize,
-      mtimeMs: nextMtime,
+      expectedMtimeMs: expectedMtimeMs,
+      force: force,
     );
   }
 

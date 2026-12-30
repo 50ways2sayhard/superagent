@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/external_editor_io.dart';
 import 'package:superagent_gui/features/file_browser/state/file_browser_cubit.dart';
 
 import 'support/fake_repositories.dart';
@@ -422,7 +423,7 @@ void main() {
       final fs = buildFs();
       final cubit = FileBrowserCubit(
         fsRepository: fs,
-        autoSaveDebounceDuration: const Duration(milliseconds: 20),
+        autoSaveDebounceDuration: Duration.zero,
       );
       addTearDown(cubit.close);
 
@@ -441,9 +442,85 @@ void main() {
       cubit.updateDraft('auto-saved draft');
       expect(cubit.state.isDirty, isTrue);
 
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await pumpEventQueue();
       expect(cubit.state.isDirty, isFalse);
       expect(fs.writeFileCalls.last.content, 'auto-saved draft');
+    });
+
+    test('saveDraft clears saving and handles errors when preview.path is canonicalized (symlink / macOS /private/var)', () async {
+      final fs = FakeWorkspaceFsRepository();
+      fs.fsListings['/var/app'] = const FsListingView(
+        path: '/var/app',
+        home: '/var',
+        parent: '/var',
+        entries: [
+          FsEntryView(
+            name: 'README.md',
+            path: '/var/app/README.md',
+            kind: 'file',
+            sizeBytes: 8,
+          ),
+        ],
+      );
+      // Server returns canonicalized realpath (/private/var/...) while UI selected /var/...
+      fs.filePreviews['/var/app/README.md'] = const FsFilePreviewView(
+        path: '/private/var/app/README.md',
+        name: 'README.md',
+        sizeBytes: 8,
+        mtimeMs: 1000,
+        kind: 'text',
+        encoding: 'utf8',
+        content: '# Hello\n',
+        truncated: false,
+      );
+      fs.filePreviews['/private/var/app/README.md'] =
+          fs.filePreviews['/var/app/README.md']!;
+
+      final cubit = FileBrowserCubit(fsRepository: fs);
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/var/app',
+        isAdmin: false,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/var/app'),
+        ],
+      );
+      await pumpEventQueue();
+      await cubit.loadPreview('/var/app/README.md');
+
+      expect(cubit.state.selectedFilePath, '/var/app/README.md');
+      expect(cubit.state.preview?.path, '/private/var/app/README.md');
+
+      cubit.enterEditMode();
+      cubit.updateDraft('# Canonicalized save\n');
+      final ok = await cubit.saveDraft();
+
+      expect(ok, isTrue);
+      expect(cubit.state.saving, isFalse);
+      expect(cubit.state.isDirty, isFalse);
+      expect(cubit.state.preview?.content, '# Canonicalized save\n');
+      expect(
+        cubit.state.listings['/var/app']?.entries.single.sizeBytes,
+        '# Canonicalized save\n'.length,
+      );
+
+      // Error path (409 conflict) must also clear saving and surface conflict.
+      cubit.updateDraft('# Another edit\n');
+      fs.filePreviews['/private/var/app/README.md'] = const FsFilePreviewView(
+        path: '/private/var/app/README.md',
+        name: 'README.md',
+        sizeBytes: 10,
+        mtimeMs: 9999,
+        kind: 'text',
+        encoding: 'utf8',
+        content: 'external!\n',
+        truncated: false,
+      );
+      final conflictOk = await cubit.saveDraft();
+      expect(conflictOk, isFalse);
+      expect(cubit.state.saving, isFalse);
+      expect(cubit.state.hasConflict, isTrue);
     });
 
     test('409 FILE_CONFLICT sets hasConflict and supports force overwrite or reloadFromDisk', () async {
@@ -492,13 +569,24 @@ void main() {
       expect(fs.writeFileCalls.last.force, isTrue);
       expect(fs.writeFileCalls.last.content, 'local conflicting change');
 
-      // Reload from disk refreshes preview and clears conflict/draft.
-      cubit.updateDraft('discardable');
+      // Reload from disk discards local edits and restores newer disk content.
+      cubit.updateDraft('discardable local edit');
+      fs.filePreviews['/repo/app/README.md'] = const FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        sizeBytes: 24,
+        mtimeMs: 12000,
+        kind: 'text',
+        encoding: 'utf8',
+        content: 'newer disk content v2\n',
+        truncated: false,
+      );
       final reloaded = await cubit.reloadFromDisk();
       expect(reloaded, isNotNull);
       expect(cubit.state.hasConflict, isFalse);
       expect(cubit.state.isDirty, isFalse);
-      expect(cubit.state.preview?.content, 'local conflicting change');
+      expect(cubit.state.isEditing, isFalse);
+      expect(cubit.state.preview?.content, 'newer disk content v2\n');
     });
 
     test(
@@ -589,6 +677,17 @@ void main() {
 
         await cubit.loadPreview('/repo/app/pic.png');
         expect(cubit.state.canEdit, isFalse);
+      },
+    );
+
+    test(
+      'buildLinuxRevealDbusArgs uses --print-reply and percent-encodes commas',
+      () {
+        final args = buildLinuxRevealDbusArgs('/tmp/dir,with/file,name.txt');
+        expect(args, contains('--print-reply'));
+        final uriArg = args.firstWhere((a) => a.startsWith('array:string:'));
+        expect(uriArg, isNot(contains(',')));
+        expect(uriArg, contains('%2C'));
       },
     );
   });

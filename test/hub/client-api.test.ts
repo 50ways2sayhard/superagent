@@ -2,11 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -1740,11 +1742,20 @@ test('fs/write writes UTF-8 text with mtime conflict guard, size limit, and proj
   mkdirSync(outsideDir, { recursive: true })
   const helloPath = join(projDir, 'hello.txt')
   writeFileSync(helloPath, 'hello v1\n')
+  chmodSync(helloPath, 0o640)
+  const initialStat = statSync(helloPath)
   writeFileSync(join(outsideDir, 'host.txt'), 'host v1\n')
   symlinkSync(join(outsideDir, 'host.txt'), join(projDir, 'escape.txt'))
 
   const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
   const h = await clientHub(t, { overrides: { projects } })
+
+  // GET /api/v1/fs/write is rejected with 405 Method Not Allowed (POST-only).
+  const getWrite = await fetch(`${h.url}/api/v1/fs/write`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${h.tokens.bob}` },
+  })
+  assert.equal(getWrite.status, 405)
 
   // Read initial mtimeMs.
   const initial = await h.call('/api/v1/fs/read', { path: helloPath }, h.tokens.bob)
@@ -1759,7 +1770,8 @@ test('fs/write writes UTF-8 text with mtime conflict guard, size limit, and proj
   )
   assert.equal(missingMtime.status, 400)
 
-  // Valid write with matching expectedMtimeMs succeeds and returns updated metadata.
+  // Valid write with matching expectedMtimeMs succeeds atomically (temp sibling + rename),
+  // preserves permissions, and leaves no temporary sibling files behind.
   const written = await h.call(
     '/api/v1/fs/write',
     { path: helloPath, content: 'hello 世界 v2\n', expectedMtimeMs: initialMtime },
@@ -1767,11 +1779,20 @@ test('fs/write writes UTF-8 text with mtime conflict guard, size limit, and proj
   )
   assert.equal(written.status, 200)
   assert.equal(written.body.name, 'hello.txt')
-  assert.equal(written.body.sizeBytes, Buffer.byteLength('hello 世界 v2\n', 'utf8'))
+  const expectedV2Size = Buffer.byteLength('hello 世界 v2\n', 'utf8')
+  assert.equal(written.body.sizeBytes, expectedV2Size)
   assert.equal(typeof written.body.mtimeMs, 'number')
   assert.equal(readFileSync(helloPath, 'utf8'), 'hello 世界 v2\n')
+  const afterStat = statSync(helloPath)
+  assert.notEqual(afterStat.ino, initialStat.ino, 'expected atomic rename to replace inode')
+  assert.equal(afterStat.mode & 0o777, 0o640, 'expected file permissions to be preserved')
+  assert.deepEqual(
+    readdirSync(projDir).filter((name) => name.includes('.superagent-tmp-')),
+    [],
+    'expected no leftover temp files after atomic write',
+  )
 
-  // Stale expectedMtimeMs returns HTTP 409 FILE_CONFLICT without overwriting disk.
+  // Stale expectedMtimeMs returns HTTP 409 FILE_CONFLICT with currentMtimeMs & currentSizeBytes without overwriting disk.
   const conflict = await h.call(
     '/api/v1/fs/write',
     { path: helloPath, content: 'stale overwrite\n', expectedMtimeMs: initialMtime - 5000 },
@@ -1780,6 +1801,7 @@ test('fs/write writes UTF-8 text with mtime conflict guard, size limit, and proj
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.code, 'FILE_CONFLICT')
   assert.equal(typeof conflict.body.currentMtimeMs, 'number')
+  assert.equal(conflict.body.currentSizeBytes, expectedV2Size)
   assert.equal(readFileSync(helloPath, 'utf8'), 'hello 世界 v2\n')
 
   // Explicit force: true overwrites despite stale expectedMtimeMs.

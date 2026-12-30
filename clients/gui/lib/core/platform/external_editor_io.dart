@@ -26,6 +26,35 @@ Future<bool> _tryStart(String executable, List<String> arguments) async {
   }
 }
 
+Future<bool> _tryRun(
+  String executable,
+  List<String> arguments, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  try {
+    final result = await Process.run(executable, arguments).timeout(timeout);
+    return result.exitCode == 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Builds `dbus-send` arguments for `org.freedesktop.FileManager1.ShowItems`,
+/// percent-encoding commas so `dbus-send` does not split `array:string:` paths.
+List<String> buildLinuxRevealDbusArgs(String target) {
+  final uri = Uri.file(target).toString().replaceAll(',', '%2C');
+  return [
+    '--session',
+    '--print-reply',
+    '--dest=org.freedesktop.FileManager1',
+    '--type=method_call',
+    '/org/freedesktop/FileManager1',
+    'org.freedesktop.FileManager1.ShowItems',
+    'array:string:$uri',
+    'string:',
+  ];
+}
+
 Future<bool> openPathInExternalEditor(String path) async {
   final target = path.trim();
   if (target.isEmpty || !isExternalEditorSupported) return false;
@@ -73,16 +102,7 @@ Future<bool> revealPathInFileManager(String path) async {
     return _tryStart('explorer', ['/select,$target']);
   }
   if (Platform.isLinux) {
-    final uri = Uri.file(target).toString();
-    final dbusOk = await _tryStart('dbus-send', [
-      '--session',
-      '--dest=org.freedesktop.FileManager1',
-      '--type=method_call',
-      '/org/freedesktop/FileManager1',
-      'org.freedesktop.FileManager1.ShowItems',
-      'array:string:$uri',
-      'string:',
-    ]);
+    final dbusOk = await _tryRun('dbus-send', buildLinuxRevealDbusArgs(target));
     if (dbusOk) return true;
     final parent = File(target).parent.path;
     return _tryStart('xdg-open', [parent]);

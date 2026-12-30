@@ -1,5 +1,17 @@
 // Directory/file listing, project file search, file preview, and guarded file writing for Hub.
-import { access, open, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import type { Stats } from 'node:fs'
+import {
+  access,
+  chmod,
+  lstat,
+  open,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  unlink,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
@@ -392,6 +404,30 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.gif': 'image/gif',
 }
 
+function resolveRequiredTarget(rawPath: string | undefined, home: string): string | FsBrowseError {
+  const raw = rawPath?.trim() ?? ''
+  if (!raw) return { status: 400, error: 'path is required' }
+  const target = resolveTarget(raw, home)
+  if (!target) return { status: 400, error: 'unsupported tilde path; use ~ or ~/...' }
+  return target
+}
+
+async function inspectCanonicalFile(
+  target: string,
+): Promise<{ st: Stats; realTarget: string } | FsBrowseError> {
+  try {
+    const realTarget = await realpath(target)
+    const st = await lstat(realTarget)
+    return { st, realTarget }
+  } catch (e) {
+    const code = errorCode(e)
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 400, error: 'file not found' }
+    if (code === 'EACCES' || code === 'EPERM')
+      return { status: 403, error: 'permission denied', code: 'PERMISSION_DENIED' }
+    return { status: 400, error: 'unable to inspect file' }
+  }
+}
+
 export async function readFilePreview(input: {
   path?: string
   maxBytes?: number
@@ -399,10 +435,8 @@ export async function readFilePreview(input: {
   allowHostPaths?: boolean
 }): Promise<FsFilePreview | FsBrowseError> {
   const home = homedir()
-  const raw = input.path?.trim() ?? ''
-  if (!raw) return { status: 400, error: 'path is required' }
-  const target = resolveTarget(raw, home)
-  if (!target) return { status: 400, error: 'unsupported tilde path; use ~ or ~/...' }
+  const target = resolveRequiredTarget(input.path, home)
+  if (typeof target !== 'string') return target
 
   const allowHostPaths = input.allowHostPaths ?? true
   let owning: ProjectRoot | undefined
@@ -423,18 +457,9 @@ export async function readFilePreview(input: {
     }
   }
 
-  let st
-  let realTarget: string
-  try {
-    st = await stat(target)
-    realTarget = await realpath(target)
-  } catch (e) {
-    const code = errorCode(e)
-    if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 400, error: 'file not found' }
-    if (code === 'EACCES' || code === 'EPERM')
-      return { status: 403, error: 'permission denied', code: 'PERMISSION_DENIED' }
-    return { status: 400, error: 'unable to inspect file' }
-  }
+  const inspected = await inspectCanonicalFile(target)
+  if ('error' in inspected) return inspected
+  const { st, realTarget } = inspected
 
   if (!allowHostPaths) {
     if (!owning || !isPathInside(realTarget, owning.dir)) {
@@ -537,10 +562,8 @@ export async function writeFileContent(input: {
   allowHostPaths?: boolean
 }): Promise<FsFileWriteResult | FsBrowseError> {
   const home = homedir()
-  const raw = input.path?.trim() ?? ''
-  if (!raw) return { status: 400, error: 'path is required' }
-  const target = resolveTarget(raw, home)
-  if (!target) return { status: 400, error: 'unsupported tilde path; use ~ or ~/...' }
+  const target = resolveRequiredTarget(input.path, home)
+  if (typeof target !== 'string') return target
 
   if (typeof input.content !== 'string') {
     return { status: 400, error: 'content must be a string' }
@@ -593,18 +616,9 @@ export async function writeFileContent(input: {
     return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
   }
 
-  let st
-  let realTarget: string
-  try {
-    st = await stat(target)
-    realTarget = await realpath(target)
-  } catch (e) {
-    const code = errorCode(e)
-    if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 400, error: 'file not found' }
-    if (code === 'EACCES' || code === 'EPERM')
-      return { status: 403, error: 'permission denied', code: 'PERMISSION_DENIED' }
-    return { status: 400, error: 'unable to inspect file' }
-  }
+  const inspected = await inspectCanonicalFile(target)
+  if ('error' in inspected) return inspected
+  const { st, realTarget } = inspected
 
   if (rawOwning && !isPathInside(realTarget, rawOwning.dir)) {
     return {
@@ -639,10 +653,49 @@ export async function writeFileContent(input: {
     }
   }
 
+  const name = realTarget.split(sep).pop() ?? realTarget
+  const mode = st.mode & 0o777
+  const tempPath = join(
+    dirname(realTarget),
+    `.${name}.superagent-tmp-${process.pid}-${randomBytes(6).toString('hex')}`,
+  )
+  let tempCreated = false
+
   try {
-    await writeFile(realTarget, buf)
-    const nextSt = await stat(realTarget)
-    const name = realTarget.split(sep).pop() ?? realTarget
+    const handle = await open(tempPath, 'wx', mode)
+    tempCreated = true
+    try {
+      await handle.writeFile(buf)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await chmod(tempPath, mode).catch(() => {})
+
+    // Re-verify canonical target and mtime immediately before atomic rename to tighten TOCTOU window.
+    const currentReal = await realpath(target)
+    const preRenameSt = await lstat(realTarget)
+    if (currentReal !== realTarget || !preRenameSt.isFile()) {
+      return { status: 400, error: 'file changed unexpectedly during write' }
+    }
+    const preRenameMtimeMs = Math.round(preRenameSt.mtimeMs)
+    if (
+      !force &&
+      expectedMtimeMs !== undefined &&
+      Math.round(expectedMtimeMs) !== preRenameMtimeMs
+    ) {
+      return {
+        status: 409,
+        error: 'file has been modified on disk since last read',
+        code: 'FILE_CONFLICT',
+        currentMtimeMs: preRenameMtimeMs,
+        currentSizeBytes: preRenameSt.size,
+      }
+    }
+
+    await rename(tempPath, realTarget)
+    tempCreated = false
+    const nextSt = await lstat(realTarget)
     return {
       path: realTarget,
       name,
@@ -655,6 +708,10 @@ export async function writeFileContent(input: {
       return { status: 403, error: 'permission denied', code: 'PERMISSION_DENIED' }
     }
     return { status: 400, error: 'unable to write file' }
+  } finally {
+    if (tempCreated) {
+      await unlink(tempPath).catch(() => {})
+    }
   }
 }
 

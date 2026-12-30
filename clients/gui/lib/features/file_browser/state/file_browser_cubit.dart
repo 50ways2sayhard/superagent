@@ -418,7 +418,8 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
     if (repo == null) return null;
     if (!force &&
         state.selectedFilePath == path &&
-        state.preview?.path == path) {
+        state.preview != null &&
+        state.previewError == null) {
       return state.preview;
     }
     _autoSaveDebounce?.cancel();
@@ -686,28 +687,35 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
   /// concurrent modifications with `expectedMtimeMs` unless [force] is true.
   Future<bool> saveDraft({bool force = false}) async {
     final repo = _repo;
+    final selectedPath = state.selectedFilePath;
     final preview = state.preview;
     final draft = state.draftContent;
     if (repo == null ||
         !state.isEditing ||
+        selectedPath == null ||
         preview == null ||
         draft == null ||
         state.saving) {
       return false;
     }
+    final previewPath = preview.path;
     _autoSaveDebounce?.cancel();
     _autoSaveDebounce = null;
     emit(state.copyWith(saving: true, clearSaveError: true));
     try {
       final result = await repo.writeFile(
-        path: preview.path,
+        path: previewPath,
         content: draft,
         expectedMtimeMs: preview.mtimeMs,
         force: force,
       );
-      if (isClosed || state.selectedFilePath != preview.path) return false;
+      if (isClosed ||
+          state.selectedFilePath != selectedPath ||
+          state.preview?.path != previewPath) {
+        return false;
+      }
       final updatedPreview = FsFilePreviewView(
-        path: result.path.isNotEmpty ? result.path : preview.path,
+        path: result.path.isNotEmpty ? result.path : previewPath,
         name: result.name.isNotEmpty ? result.name : preview.name,
         sizeBytes: result.sizeBytes,
         mtimeMs: result.mtimeMs,
@@ -717,11 +725,10 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
         content: draft,
         truncated: false,
       );
-      final updatedListings = _updateListingEntrySize(
-        state.listings,
+      final updatedListings = _updateListingEntrySize(state.listings, {
         updatedPreview.path,
-        result.sizeBytes,
-      );
+        selectedPath,
+      }, result.sizeBytes);
       emit(
         state.copyWith(
           preview: updatedPreview,
@@ -736,7 +743,11 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
       }
       return true;
     } catch (e) {
-      if (isClosed || state.selectedFilePath != preview.path) return false;
+      if (isClosed ||
+          state.selectedFilePath != selectedPath ||
+          state.preview?.path != previewPath) {
+        return false;
+      }
       if (e is SuperAgentApiException &&
           (e.status == 409 || e.details?['code'] == 'FILE_CONFLICT')) {
         emit(
@@ -744,7 +755,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
             saving: false,
             hasConflict: true,
             saveError: const FileBrowserError(
-              message: '文件已在外部被修改，请重新加载或覆盖保存',
+              message: '文件已在外部被修改，请重新加载或强制覆盖',
               retryable: false,
               code: 'FILE_CONFLICT',
             ),
@@ -767,7 +778,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
 
   Map<String, FsListingView> _updateListingEntrySize(
     Map<String, FsListingView> listings,
-    String filePath,
+    Set<String> filePaths,
     int sizeBytes,
   ) {
     var changed = false;
@@ -777,7 +788,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
       var listingChanged = false;
       final updatedEntries = <FsEntryView>[];
       for (final item in listing.entries) {
-        if (item.path == filePath && item.sizeBytes != sizeBytes) {
+        if (filePaths.contains(item.path) && item.sizeBytes != sizeBytes) {
           listingChanged = true;
           changed = true;
           updatedEntries.add(

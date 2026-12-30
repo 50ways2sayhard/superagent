@@ -9,6 +9,7 @@ import 'package:forui/forui.dart';
 
 import '../../../core/models/fs_models.dart';
 import '../../../core/models/governance_models.dart';
+import '../../../core/platform/directory_picker.dart';
 import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/shortcut_platform.dart';
 import '../../../core/platform/system_fonts.dart';
@@ -91,7 +92,22 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   final TextEditingController _editorController = TextEditingController();
   final FocusNode _editorFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
+  final ScrollController _gutterScrollController = ScrollController();
   String _lastSearchText = '';
+
+  void _syncGutterScroll() {
+    if (!_editorScrollController.hasClients ||
+        !_gutterScrollController.hasClients) {
+      return;
+    }
+    final target = _editorScrollController.offset.clamp(
+      _gutterScrollController.position.minScrollExtent,
+      _gutterScrollController.position.maxScrollExtent,
+    );
+    if ((_gutterScrollController.offset - target).abs() > 0.5) {
+      _gutterScrollController.jumpTo(target);
+    }
+  }
 
   bool get _hasSearchQuery => _searchController.text.trim().isNotEmpty;
 
@@ -112,6 +128,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   @override
   void initState() {
     super.initState();
+    _editorScrollController.addListener(_syncGutterScroll);
     _cubit = FileBrowserCubit(
       sessionPort: context.read<ConnectionBloc>(),
       autoSaveDebounceDuration:
@@ -143,14 +160,12 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         widget.tab.rootPath!.trim() != _cubit.state.currentDir;
     if (rootChanged && nextPreview == null) {
       final nextDir = widget.tab.rootPath!.trim();
-      _scrollRequestSeq++;
-      _mountedCodeLines.clear();
-      _clearSearchField();
-      _cubit.navigateTo(
-        nextDir,
-        fromRootSelector: true,
-        localProjects: _localProjects,
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _scrollRequestSeq++;
+        _mountedCodeLines.clear();
+        _navigateTo(nextDir, fromRootSelector: true);
+      });
       return;
     }
     final currentSelected = _cubit.state.selectedFilePath;
@@ -164,7 +179,13 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         setState(() => _markdownRendered = false);
       }
       if (nextPreview != currentSelected) {
-        _openPreview(nextPreview);
+        if (_cubit.state.isDirty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _openPreview(nextPreview);
+          });
+        } else {
+          _openPreview(nextPreview);
+        }
       } else {
         _scheduleScrollToHighlight();
       }
@@ -175,10 +196,12 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   void dispose() {
     _scrollRequestSeq++;
     _mountedCodeLines.clear();
+    _editorScrollController.removeListener(_syncGutterScroll);
     _searchController.dispose();
     _editorController.dispose();
     _editorFocusNode.dispose();
     _editorScrollController.dispose();
+    _gutterScrollController.dispose();
     _codeScrollController.dispose();
     unawaited(_cubit.close());
     super.dispose();
@@ -342,7 +365,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     final state = _cubit.state;
     if (!force &&
         state.selectedFilePath == path &&
-        state.preview?.path == path) {
+        state.preview != null &&
+        state.previewError == null) {
       if (state.narrowViewingSearch) {
         _cubit.exitNarrowSearch();
       }
@@ -483,6 +507,12 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   }
 
   bool get _isAdmin => widget.conn.user?.admin == true;
+
+  /// External editor / OS file manager launch only makes sense on desktop when
+  /// connected to a local loopback Hub whose paths match the local filesystem.
+  bool get _canLaunchLocalExternalApps =>
+      widget.externalEditor.isSupported &&
+      NativeDirectoryPicker.isLoopbackHubUrl(widget.conn.hubUrl);
 
   // ---------- build ----------
 
@@ -1099,7 +1129,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               ActionToastScope.maybeOf(context)?.showInfo('已复制文件名');
             },
           ),
-          if (widget.externalEditor.isSupported) ...[
+          if (_canLaunchLocalExternalApps &&
+              !(_cubit.state.selectedFilePath == entry.path &&
+                  _cubit.state.previewError?.isPolicyBlocked == true)) ...[
             FItem(
               key: Key(
                 'shell.fileBrowser.contextMenu.openInEditor.${entry.name}',
@@ -1390,36 +1422,40 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     final tokens = context.visualTokens;
     final isEditing = state.isEditing;
     final showExternalOpen =
-        widget.externalEditor.isSupported && !previewPolicyBlocked;
+        _canLaunchLocalExternalApps && !previewPolicyBlocked;
+    final splitEditToolbar = isEditing && showBackButton;
+    final editControls = <Widget>[
+      _buildAutoSaveToggle(theme, state),
+      const SizedBox(width: 4),
+      FButton(
+        key: const Key('shell.fileBrowser.cancelEdit'),
+        size: FButtonSizeVariant.xs,
+        variant: FButtonVariant.ghost,
+        onPress: state.saving ? null : _cancelEdit,
+        child: const Text('取消'),
+      ),
+      const SizedBox(width: 4),
+      FButton(
+        key: const Key('shell.fileBrowser.saveEdit'),
+        size: FButtonSizeVariant.xs,
+        onPress: (state.saving || !state.isDirty || state.hasConflict)
+            ? null
+            : () => unawaited(_saveEdit()),
+        child: state.saving
+            ? SizedBox(
+                width: 11,
+                height: 11,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.5,
+                  color: tokens.actionFg,
+                ),
+              )
+            : const Text('保存'),
+      ),
+    ];
     final headerActions = isEditing
         ? <Widget>[
-            _buildAutoSaveToggle(theme, state),
-            const SizedBox(width: 4),
-            FButton(
-              key: const Key('shell.fileBrowser.cancelEdit'),
-              size: FButtonSizeVariant.xs,
-              variant: FButtonVariant.ghost,
-              onPress: state.saving ? null : _cancelEdit,
-              child: const Text('取消'),
-            ),
-            const SizedBox(width: 4),
-            FButton(
-              key: const Key('shell.fileBrowser.saveEdit'),
-              size: FButtonSizeVariant.xs,
-              onPress: (state.saving || (!state.isDirty && !state.hasConflict))
-                  ? null
-                  : () => unawaited(_saveEdit()),
-              child: state.saving
-                  ? SizedBox(
-                      width: 11,
-                      height: 11,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.5,
-                        color: tokens.actionFg,
-                      ),
-                    )
-                  : const Text('保存'),
-            ),
+            if (!splitEditToolbar) ...editControls,
             if (showExternalOpen) ...[
               const SizedBox(width: 2),
               _iconButton(
@@ -1470,13 +1506,20 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                         projectName: _projectForPath(selectedFilePath)?.name,
                       ),
               ),
-            if (showExternalOpen)
+            if (showExternalOpen) ...[
               _iconButton(
                 key: const Key('shell.fileBrowser.openInEditor'),
                 semanticLabel: '在外部编辑器中打开',
                 icon: FLucideIcons.externalLink,
                 onTap: () => unawaited(_openInExternalEditor(selectedFilePath)),
               ),
+              _iconButton(
+                key: const Key('shell.fileBrowser.revealInFileManager'),
+                semanticLabel: _revealInFileManagerLabel(context),
+                icon: FLucideIcons.folderOpen,
+                onTap: () => unawaited(_revealInFileManager(selectedFilePath)),
+              ),
+            ],
             _buildOverflowMenu(selectedFilePath, preview, state),
           ];
 
@@ -1614,6 +1657,20 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             ],
           ),
         ),
+        if (splitEditToolbar)
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 6, 10, 6),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: tokens.hairline)),
+            ),
+            child: Row(
+              children: [
+                editControls.first,
+                const Spacer(),
+                ...editControls.skip(2),
+              ],
+            ),
+          ),
         if (isEditing && state.hasConflict)
           _buildConflictBanner(theme, state)
         else if (isEditing && state.saveError != null)
@@ -1640,28 +1697,33 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   Widget _buildAutoSaveToggle(FThemeData theme, FileBrowserState state) {
     final tokens = context.visualTokens;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          '自动保存',
-          style: theme.typography.body.xs.copyWith(
-            fontSize: 11,
-            color: tokens.textSecondary,
-          ),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _cubit.setAutoSave(!state.autoSaveEnabled),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ExcludeSemantics(
+              child: Text(
+                '自动保存',
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 11,
+                  color: tokens.textSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            FSwitch(
+              key: const Key('shell.fileBrowser.autoSaveToggle'),
+              semanticsLabel: '自动保存',
+              value: state.autoSaveEnabled,
+              onChange: _cubit.setAutoSave,
+            ),
+          ],
         ),
-        const SizedBox(width: 4),
-        Transform.scale(
-          scale: 0.72,
-          alignment: Alignment.centerLeft,
-          child: FSwitch(
-            key: const Key('shell.fileBrowser.autoSaveToggle'),
-            semanticsLabel: '自动保存',
-            value: state.autoSaveEnabled,
-            onChange: _cubit.setAutoSave,
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -1689,10 +1751,12 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                 color: tokens.dangerText,
               ),
               const SizedBox(width: 6),
-              Text(
-                '文件已在外部被修改，保存已中止以防覆盖。',
-                style: theme.typography.body.xs.copyWith(
-                  color: tokens.dangerText,
+              Flexible(
+                child: Text(
+                  '文件已在外部被修改，保存已中止以防覆盖。',
+                  style: theme.typography.body.xs.copyWith(
+                    color: tokens.dangerText,
+                  ),
                 ),
               ),
             ],
@@ -1717,7 +1781,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                 onPress: state.saving
                     ? null
                     : () => unawaited(_saveEdit(force: true)),
-                child: const Text('覆盖保存'),
+                child: const Text('强制覆盖'),
               ),
             ],
           ),
@@ -1778,12 +1842,16 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
-          if (_cubit.state.isDirty && !_cubit.state.saving) {
+          if (_cubit.state.isDirty &&
+              !_cubit.state.saving &&
+              !_cubit.state.hasConflict) {
             unawaited(_saveEdit());
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-          if (_cubit.state.isDirty && !_cubit.state.saving) {
+          if (_cubit.state.isDirty &&
+              !_cubit.state.saving &&
+              !_cubit.state.hasConflict) {
             unawaited(_saveEdit());
           }
         },
@@ -1810,15 +1878,16 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                       IgnorePointer(
                         child: Container(
                           width: gutterWidth,
-                          padding: const EdgeInsets.fromLTRB(4, 10, 8, 28),
                           decoration: BoxDecoration(
                             border: Border(
                               right: BorderSide(color: tokens.hairline),
                             ),
                           ),
                           child: SingleChildScrollView(
-                            controller: null,
+                            key: const Key('shell.fileBrowser.editorGutter'),
+                            controller: _gutterScrollController,
                             physics: const NeverScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(4, 10, 8, 28),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
@@ -1827,7 +1896,6 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                                     '$i',
                                     style: mono.copyWith(
                                       color: tokens.textTertiary,
-                                      fontSize: widget.layout.monoFontSize - 1,
                                     ),
                                   ),
                               ],
@@ -1965,8 +2033,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                     ActionToastScope.maybeOf(context)?.showInfo('已复制内容');
                   },
                 ),
-              if (widget.externalEditor.isSupported &&
-                  !previewPolicyBlocked) ...[
+              if (_canLaunchLocalExternalApps && !previewPolicyBlocked) ...[
                 FItem(
                   key: const Key('shell.fileBrowser.menu.openInEditor'),
                   prefix: const Icon(FLucideIcons.externalLink, size: 13),
@@ -2096,7 +2163,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             _infoRow(theme, '路径', preview.path),
             _infoRow(theme, '大小', formatFileSize(preview.sizeBytes)),
             if (preview.mime != null) _infoRow(theme, '类型', preview.mime!),
-            if (widget.externalEditor.isSupported) ...[
+            if (_canLaunchLocalExternalApps) ...[
               const SizedBox(height: 12),
               FButton(
                 key: const Key('shell.fileBrowser.binaryOpenInEditor'),
@@ -2625,33 +2692,37 @@ class _UnsavedChangesDialogBody extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 18),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              FButton(
-                key: const Key('shell.fileBrowser.unsavedDialog.cancel'),
-                size: FButtonSizeVariant.sm,
-                variant: FButtonVariant.ghost,
-                onPress: () => Navigator.of(context).pop(_UnsavedChoice.cancel),
-                child: const Text('继续编辑'),
-              ),
-              const SizedBox(width: 8),
-              FButton(
-                key: const Key('shell.fileBrowser.unsavedDialog.discard'),
-                size: FButtonSizeVariant.sm,
-                variant: FButtonVariant.outline,
-                onPress: () =>
-                    Navigator.of(context).pop(_UnsavedChoice.discard),
-                child: const Text('放弃更改'),
-              ),
-              const SizedBox(width: 8),
-              FButton(
-                key: const Key('shell.fileBrowser.unsavedDialog.save'),
-                size: FButtonSizeVariant.sm,
-                onPress: () => Navigator.of(context).pop(_UnsavedChoice.save),
-                child: const Text('保存并继续'),
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FButton(
+                  key: const Key('shell.fileBrowser.unsavedDialog.cancel'),
+                  size: FButtonSizeVariant.sm,
+                  variant: FButtonVariant.ghost,
+                  onPress: () =>
+                      Navigator.of(context).pop(_UnsavedChoice.cancel),
+                  child: const Text('继续编辑'),
+                ),
+                FButton(
+                  key: const Key('shell.fileBrowser.unsavedDialog.discard'),
+                  size: FButtonSizeVariant.sm,
+                  variant: FButtonVariant.outline,
+                  onPress: () =>
+                      Navigator.of(context).pop(_UnsavedChoice.discard),
+                  child: const Text('放弃更改'),
+                ),
+                FButton(
+                  key: const Key('shell.fileBrowser.unsavedDialog.save'),
+                  size: FButtonSizeVariant.sm,
+                  onPress: () => Navigator.of(context).pop(_UnsavedChoice.save),
+                  child: const Text('保存并继续'),
+                ),
+              ],
+            ),
           ),
         ],
       ),
