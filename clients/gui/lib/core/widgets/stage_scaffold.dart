@@ -33,6 +33,7 @@ class StageHeader extends StatelessWidget {
   final String Function(int count)? itemCountFormatter;
   final StageHeaderAction? secondaryAction;
   final StageHeaderAction? primaryAction;
+  final Widget? statusIndicator;
   final Widget? overflowMenu;
   final TextStyle? titleStyle;
   final int headingLevel;
@@ -46,6 +47,7 @@ class StageHeader extends StatelessWidget {
     this.itemCountFormatter,
     this.secondaryAction,
     this.primaryAction,
+    this.statusIndicator,
     this.overflowMenu,
     this.titleStyle,
     this.headingLevel = 2,
@@ -68,6 +70,7 @@ class StageHeader extends StatelessWidget {
         );
 
     final hasActions =
+        statusIndicator != null ||
         secondaryAction != null ||
         primaryAction != null ||
         overflowMenu != null;
@@ -100,6 +103,7 @@ class StageHeader extends StatelessWidget {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    ?statusIndicator,
                     if (secondaryAction != null)
                       FButton(
                         key: secondaryAction!.key,
@@ -135,6 +139,37 @@ class StageHeader extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// Compact inline busy indicator shown in a stage header or section bar while a
+/// stage-level mutation is in flight.
+class StageSavingIndicator extends StatelessWidget {
+  final String label;
+
+  const StageSavingIndicator({super.key, this.label = '正在保存…'});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const ExcludeSemantics(
+          child: SizedBox(
+            width: 12,
+            height: 12,
+            child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
+        ),
       ],
     );
   }

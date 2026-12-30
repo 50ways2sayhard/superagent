@@ -486,6 +486,7 @@ class PlanHooksPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final isMutating = context.select((PlansBloc b) => b.state.mutating);
     final hooks = plan.hooks;
     final targets = plan.targets;
     final runs = plan.hookRuns;
@@ -506,11 +507,17 @@ class PlanHooksPanel extends StatelessWidget {
           Expanded(
             child: Text(
               '生效$hookTabLabel（${hooks.length}）',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: theme.typography.body.xs.copyWith(
                 fontWeight: FontWeight.w700,
               ),
             ),
           ),
+          if (isMutating) ...[
+            const StageSavingIndicator(key: Key('plans.hooks.savingIndicator')),
+            const SizedBox(width: 6),
+          ],
           if (onOpenHooksSettings != null) ...[
             FButton(
               key: const Key('plans.hooks.openSettings'),
@@ -530,7 +537,7 @@ class PlanHooksPanel extends StatelessWidget {
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
               prefix: const Icon(FLucideIcons.plus, size: 12),
-              onPress: () => _addCustomHook(context),
+              onPress: isMutating ? null : () => _addCustomHook(context),
               child: const Text('新增'),
             ),
         ],
@@ -592,28 +599,36 @@ class PlanHooksPanel extends StatelessWidget {
                         ),
                       ),
                       FButton(
+                        key: Key('plans.hooks.toggle.${h.id}'),
                         variant: FButtonVariant.ghost,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => context.read<PlansBloc>().add(
-                          PlanHookSaved(
-                            planRef: plan.id,
-                            hookId: h.id,
-                            kind: h.sourceScope == 'plan'
-                                ? 'custom'
-                                : 'override',
-                            baseHookId: h.sourceScope == 'plan' ? null : h.id,
-                            enabled: !h.enabled,
-                          ),
-                        ),
+                        onPress: isMutating
+                            ? null
+                            : () => context.read<PlansBloc>().add(
+                                PlanHookSaved(
+                                  planRef: plan.id,
+                                  hookId: h.id,
+                                  kind: h.sourceScope == 'plan'
+                                      ? 'custom'
+                                      : 'override',
+                                  baseHookId: h.sourceScope == 'plan'
+                                      ? null
+                                      : h.id,
+                                  enabled: !h.enabled,
+                                ),
+                              ),
                         child: Text(h.enabled ? '禁用' : '启用'),
                       ),
                       if (h.sourceScope == 'plan' || h.overridden)
                         FButton(
+                          key: Key('plans.hooks.delete.${h.id}'),
                           variant: FButtonVariant.ghost,
                           size: FButtonSizeVariant.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => _confirmDeleteHook(context, h),
+                          onPress: isMutating
+                              ? null
+                              : () => _confirmDeleteHook(context, h),
                           child: Text(h.sourceScope == 'plan' ? '删除' : '恢复'),
                         ),
                     ],
@@ -645,7 +660,7 @@ class PlanHooksPanel extends StatelessWidget {
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
               prefix: const Icon(FLucideIcons.plus, size: 12),
-              onPress: () => _addTarget(context),
+              onPress: isMutating ? null : () => _addTarget(context),
               child: const Text('登记'),
             ),
         ],
@@ -720,10 +735,13 @@ class PlanHooksPanel extends StatelessWidget {
                       child: const Text('Diff'),
                     ),
                   FButton(
+                    key: Key('plans.targets.delete.${t.key}'),
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => _confirmDeleteTarget(context, t),
+                    onPress: isMutating
+                        ? null
+                        : () => _confirmDeleteTarget(context, t),
                     child: const Text('移除'),
                   ),
                 ],
@@ -783,12 +801,18 @@ class PlanHooksPanel extends StatelessWidget {
                     ),
                   if (run.canRetry)
                     FButton(
+                      key: Key('plans.hooks.run.${run.id}.retry'),
                       variant: FButtonVariant.ghost,
                       size: FButtonSizeVariant.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => context.read<PlansBloc>().add(
-                        PlanHookRunRetried(runId: run.id, planId: plan.id),
-                      ),
+                      onPress: isMutating
+                          ? null
+                          : () => context.read<PlansBloc>().add(
+                              PlanHookRunRetried(
+                                runId: run.id,
+                                planId: plan.id,
+                              ),
+                            ),
                       child: const Text('重试'),
                     ),
                 ],

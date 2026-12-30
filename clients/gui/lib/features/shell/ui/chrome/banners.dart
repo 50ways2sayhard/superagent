@@ -594,13 +594,26 @@ class PauseBanner extends StatelessWidget {
             variant: FButtonVariant.outline,
             size: FButtonSizeVariant.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: () {
-              onActionTriggered?.call();
-              context.read<ConnectionBloc>().add(
-                const ConnectionPauseToggled(),
-              );
-            },
-            child: const Text('恢复运行'),
+            prefix: conn.isTogglingPause
+                ? const ExcludeSemantics(
+                    child: SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: FCircularProgress(
+                        size: FCircularProgressSizeVariant.xs,
+                      ),
+                    ),
+                  )
+                : null,
+            onPress: conn.isTogglingPause
+                ? null
+                : () {
+                    onActionTriggered?.call();
+                    context.read<ConnectionBloc>().add(
+                      const ConnectionPauseToggled(),
+                    );
+                  },
+            child: Text(conn.isTogglingPause ? '恢复中…' : '恢复运行'),
           ),
       ],
     );

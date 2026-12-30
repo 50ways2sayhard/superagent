@@ -152,6 +152,7 @@ class _HooksStageState extends State<HooksStage> {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;
+    final isSaving = widget.gov.isSaving;
     final hooksSupported = widget.gov.hooksSupported;
     final parsedQuery = parseHookSearchQuery(_searchQuery);
     final hooks = widget.gov.hooks;
@@ -189,11 +190,16 @@ class _HooksStageState extends State<HooksStage> {
           title: lifecycleHooksLabel,
           itemCount: hooks.length,
           subtitle: '配置工作区默认生命周期规则（全局或项目默认），在计划验收通过或取消后自动执行清理脚本。',
+          statusIndicator: isSaving
+              ? const StageSavingIndicator(
+                  key: Key('shell.hooks.savingIndicator'),
+                )
+              : null,
           primaryAction: isAdmin && hooksSupported
               ? StageHeaderAction(
                   key: const Key('shell.hooks.createButton'),
                   label: '新建$hookTabLabel',
-                  onPress: () => _openEditor(),
+                  onPress: isSaving ? null : () => _openEditor(),
                 )
               : null,
         ),
@@ -399,31 +405,47 @@ class _HooksStageState extends State<HooksStage> {
                                       ),
                                     ),
                                     FButton(
+                                      key: Key(
+                                        'shell.hooks.card.${hook.id}.toggle',
+                                      ),
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
                                       mainAxisSize: MainAxisSize.min,
-                                      onPress: () =>
-                                          context.read<GovernanceBloc>().add(
-                                            GovernanceHookSaved(
-                                              hook: hook.copyWith(
-                                                enabled: !hook.enabled,
-                                              ),
-                                            ),
-                                          ),
+                                      onPress: isSaving
+                                          ? null
+                                          : () => context
+                                                .read<GovernanceBloc>()
+                                                .add(
+                                                  GovernanceHookSaved(
+                                                    hook: hook.copyWith(
+                                                      enabled: !hook.enabled,
+                                                    ),
+                                                  ),
+                                                ),
                                       child: Text(hook.enabled ? '停用' : '启用'),
                                     ),
                                     FButton(
+                                      key: Key(
+                                        'shell.hooks.card.${hook.id}.edit',
+                                      ),
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
                                       mainAxisSize: MainAxisSize.min,
-                                      onPress: () => _openEditor(hook),
+                                      onPress: isSaving
+                                          ? null
+                                          : () => _openEditor(hook),
                                       child: const Text('编辑'),
                                     ),
                                     FButton(
+                                      key: Key(
+                                        'shell.hooks.card.${hook.id}.delete',
+                                      ),
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
                                       mainAxisSize: MainAxisSize.min,
-                                      onPress: () => _confirmDelete(hook),
+                                      onPress: isSaving
+                                          ? null
+                                          : () => _confirmDelete(hook),
                                       child: Text(
                                         '删除',
                                         style: TextStyle(
@@ -574,12 +596,15 @@ class _HooksStageState extends State<HooksStage> {
                       ),
                     if (run.canRetry && isAdmin)
                       FButton(
+                        key: Key('shell.hooks.run.${run.id}.retry'),
                         variant: FButtonVariant.ghost,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => context.read<GovernanceBloc>().add(
-                          GovernanceHookRunRetried(run.id),
-                        ),
+                        onPress: isSaving
+                            ? null
+                            : () => context.read<GovernanceBloc>().add(
+                                GovernanceHookRunRetried(run.id),
+                              ),
                         child: const Text('重试'),
                       ),
                   ],

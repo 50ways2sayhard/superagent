@@ -1392,13 +1392,18 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   ) async {
     final client = _client;
     if (client == null) return;
+    emit(state.copyWith(mutating: true));
     try {
       await client.retryHookRun(event.runId);
+      if (isClosed || !identical(_client, client)) return;
+      emit(state.copyWith(mutating: false));
       final openId = event.planId ?? state.selectedPlanId;
       connection.emitLocalChange(
         HubChangeEvent(kind: 'hook_run', planId: openId),
       );
     } catch (e) {
+      if (isClosed || !identical(_client, client)) return;
+      emit(state.copyWith(mutating: false));
       _reportError(e, '重试 Hook 失败');
     }
   }

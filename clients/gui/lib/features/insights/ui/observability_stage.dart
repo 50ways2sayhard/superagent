@@ -568,12 +568,26 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     required bool isAdmin,
   }) {
     return [
-      SemanticHeading(
-        level: 2,
-        child: Text(
-          hubStatus == null ? '系统健康状态' : '系统健康状态 (${statusItems.length})',
-          style: theme.typography.body.sm.copyWith(fontWeight: FontWeight.w600),
-        ),
+      Wrap(
+        spacing: 10,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              hubStatus == null ? '系统健康状态' : '系统健康状态 (${statusItems.length})',
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (insights.isSaving)
+            const StageSavingIndicator(
+              key: Key('shell.observability.healthSavingIndicator'),
+              label: '正在处理…',
+            ),
+        ],
       ),
       const SizedBox(height: 8),
       if (insights.isLoading && hubStatus == null)
@@ -677,10 +691,23 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                         variant: FButtonVariant.outline,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => context.read<ConnectionBloc>().add(
-                          const ConnectionPauseToggled(),
-                        ),
-                        child: const Text('恢复运行'),
+                        prefix: conn.isTogglingPause
+                            ? const ExcludeSemantics(
+                                child: SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: FCircularProgress(
+                                    size: FCircularProgressSizeVariant.xs,
+                                  ),
+                                ),
+                              )
+                            : null,
+                        onPress: conn.isTogglingPause
+                            ? null
+                            : () => context.read<ConnectionBloc>().add(
+                                const ConnectionPauseToggled(),
+                              ),
+                        child: Text(conn.isTogglingPause ? '恢复中…' : '恢复运行'),
                       ),
                     ],
                     if (isAdmin && item.canRetryOrDismiss) ...[
@@ -690,12 +717,14 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                         variant: FButtonVariant.outline,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => context.read<InsightsBloc>().add(
-                          InsightsHealthItemRetried(
-                            kind: item.healthActionKind!,
-                            id: item.id!,
-                          ),
-                        ),
+                        onPress: insights.isSaving
+                            ? null
+                            : () => context.read<InsightsBloc>().add(
+                                InsightsHealthItemRetried(
+                                  kind: item.healthActionKind!,
+                                  id: item.id!,
+                                ),
+                              ),
                         child: const Text('重试'),
                       ),
                       const SizedBox(width: 4),
@@ -704,7 +733,9 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                         variant: FButtonVariant.ghost,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => _scheduleHealthDismiss(context, item),
+                        onPress: insights.isSaving
+                            ? null
+                            : () => _scheduleHealthDismiss(context, item),
                         child: const Text('忽略'),
                       ),
                     ],

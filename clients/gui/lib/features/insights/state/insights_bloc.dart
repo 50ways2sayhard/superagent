@@ -1735,6 +1735,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearMemorySaveError: true));
     try {
       await active.dismissMemoryPromotion(event.id);
       final memRes = await _refreshMemoriesAfterMutation(active);
@@ -1745,10 +1746,13 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
           standardKeys: memRes.standardKeys,
           memoryDetailCache: {...state.memoryDetailCache}..remove(event.id),
           memoryDetailErrors: {...state.memoryDetailErrors}..remove(event.id),
+          isSaving: false,
         ),
       );
+      _connection.clearError();
     } catch (e) {
       if (isClosed || !identical(_client, active)) return;
+      emit(state.copyWith(isSaving: false));
       _connection.reportError(formatHubError(e, fallbackPrefix: '忽略提炼建议失败'));
     }
   }
@@ -1858,10 +1862,15 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
     try {
       await active.retryHealthItem(kind: event.kind, id: event.id);
+      if (isClosed || !identical(_client, active)) return;
+      emit(state.copyWith(isSaving: false));
       _connection.requestHealthRefresh();
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
+      emit(state.copyWith(isSaving: false));
       _connection.reportError(formatHubError(e, fallbackPrefix: '重试异常项失败'));
     }
   }
@@ -1875,6 +1884,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     if (active == null) {
       emit(
         state.copyWith(
+          isSaving: false,
           saveError: '尚未连接到 Hub，无法忽略异常项',
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'health.dismiss',
@@ -1883,15 +1893,18 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
       );
       return;
     }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
     try {
       await active.dismissHealthItem(kind: event.kind, id: event.id);
-      if (isClosed || _client != active) return;
+      if (isClosed || !identical(_client, active)) return;
+      emit(state.copyWith(isSaving: false));
       _connection.requestHealthRefresh();
     } catch (e) {
-      if (isClosed || _client != active) return;
+      if (isClosed || !identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: '忽略异常项失败');
       emit(
         state.copyWith(
+          isSaving: false,
           saveError: msg,
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'health.dismiss',

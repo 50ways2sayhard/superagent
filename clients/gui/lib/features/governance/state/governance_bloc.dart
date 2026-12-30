@@ -1977,13 +1977,17 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
     try {
       await active.retryHookRun(event.runId);
       final runs = await _fetchHookRunsSafe(active);
-      emit(state.copyWith(hookRuns: runs));
+      if (isClosed || !identical(_client, active)) return;
+      emit(state.copyWith(hookRuns: runs, isSaving: false));
       _connection.clearError();
       _connection.emitLocalChange(const HubChangeEvent(kind: 'hook_run'));
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
+      emit(state.copyWith(isSaving: false));
       _reportError(e, '重试 Hook 失败');
     }
   }
