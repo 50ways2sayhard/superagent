@@ -143,6 +143,11 @@ class TicketDetailState extends Equatable {
   final bool globalDeliverablesHasMore;
   final bool loadingGlobalDeliverables;
   final String? globalDeliverablesError;
+  final String? deliverableSearchQuery;
+  final String? deliverableSearchProject;
+  final List<DeliverableView> deliverableSearchResults;
+  final bool searchingDeliverables;
+  final String? deliverableSearchError;
   final Map<int, String> deliverableBodies;
   final Map<int, int> deliverableBodyAt;
   final Set<int> loadingDeliverableBodyIds;
@@ -192,6 +197,11 @@ class TicketDetailState extends Equatable {
     this.globalDeliverablesHasMore = false,
     this.loadingGlobalDeliverables = false,
     this.globalDeliverablesError,
+    this.deliverableSearchQuery,
+    this.deliverableSearchProject,
+    this.deliverableSearchResults = const [],
+    this.searchingDeliverables = false,
+    this.deliverableSearchError,
     this.deliverableBodies = const {},
     this.deliverableBodyAt = const {},
     this.loadingDeliverableBodyIds = const {},
@@ -259,6 +269,14 @@ class TicketDetailState extends Equatable {
     bool? loadingGlobalDeliverables,
     String? globalDeliverablesError,
     bool clearGlobalDeliverablesError = false,
+    String? deliverableSearchQuery,
+    bool clearDeliverableSearchQuery = false,
+    String? deliverableSearchProject,
+    bool clearDeliverableSearchProject = false,
+    List<DeliverableView>? deliverableSearchResults,
+    bool? searchingDeliverables,
+    String? deliverableSearchError,
+    bool clearDeliverableSearchError = false,
     Map<int, String>? deliverableBodies,
     Map<int, int>? deliverableBodyAt,
     Set<int>? loadingDeliverableBodyIds,
@@ -315,6 +333,19 @@ class TicketDetailState extends Equatable {
       globalDeliverablesError: clearGlobalDeliverablesError
           ? null
           : (globalDeliverablesError ?? this.globalDeliverablesError),
+      deliverableSearchQuery: clearDeliverableSearchQuery
+          ? null
+          : (deliverableSearchQuery ?? this.deliverableSearchQuery),
+      deliverableSearchProject: clearDeliverableSearchProject
+          ? null
+          : (deliverableSearchProject ?? this.deliverableSearchProject),
+      deliverableSearchResults:
+          deliverableSearchResults ?? this.deliverableSearchResults,
+      searchingDeliverables:
+          searchingDeliverables ?? this.searchingDeliverables,
+      deliverableSearchError: clearDeliverableSearchError
+          ? null
+          : (deliverableSearchError ?? this.deliverableSearchError),
       deliverableBodies: deliverableBodies ?? this.deliverableBodies,
       deliverableBodyAt: deliverableBodyAt ?? this.deliverableBodyAt,
       loadingDeliverableBodyIds:
@@ -375,6 +406,11 @@ class TicketDetailState extends Equatable {
     globalDeliverablesHasMore,
     loadingGlobalDeliverables,
     globalDeliverablesError,
+    deliverableSearchQuery,
+    deliverableSearchProject,
+    deliverableSearchResults,
+    searchingDeliverables,
+    deliverableSearchError,
     deliverableBodies,
     deliverableBodyAt,
     loadingDeliverableBodyIds,
@@ -438,6 +474,46 @@ final class _GlobalDeliverablesInvalidated extends TicketDetailEvent {
 
   @override
   List<Object?> get props => [kind];
+}
+
+/// Schedules a debounced Hub full-text search for deliverables matching
+/// positive free-text [query] tokens (and optional [project] scope).
+final class DeliverableSearchChanged extends TicketDetailEvent {
+  final String query;
+  final String? project;
+  final bool immediate;
+  final bool force;
+
+  const DeliverableSearchChanged({
+    required this.query,
+    this.project,
+    this.immediate = false,
+    this.force = false,
+  });
+
+  @override
+  List<Object?> get props => [query, project, immediate, force];
+}
+
+/// Immediately clears any pending or active remote deliverable search state
+/// without issuing a Hub request.
+final class DeliverableSearchCleared extends TicketDetailEvent {
+  const DeliverableSearchCleared();
+}
+
+final class _DeliverableSearchExecuted extends TicketDetailEvent {
+  final String query;
+  final String? project;
+  final int seq;
+
+  const _DeliverableSearchExecuted({
+    required this.query,
+    required this.project,
+    required this.seq,
+  });
+
+  @override
+  List<Object?> get props => [query, project, seq];
 }
 
 /// Lazily fetches the full Markdown body for a single deliverable summary.
@@ -684,7 +760,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
 
   /// Relaxed catch-up interval used when the WebSocket is connected.
   final Duration? connectedPollInterval;
+
+  /// Debounce window before forwarding free-text deliverable queries to Hub.
+  final Duration deliverableSearchDebounceDuration;
   static const int globalDeliverablesLimit = 200;
+  static const int deliverableSearchLimit = 200;
   static const int _maxCachedTickets = 30;
   static const int _maxCachedDeliverableBodies = 30;
   static const Set<String> _deliverableChangeKinds = {
@@ -718,6 +798,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   int _globalDeliverablesLimit = globalDeliverablesLimit;
   int _globalDeliverablesFetchSeq = 0;
   bool _globalDeliverablesDirtyDuringFetch = false;
+  Timer? _deliverableSearchDebounce;
+  int _deliverableSearchSeq = 0;
   final Map<String, int> _inputsCursors = <String, int>{};
   late final HubSyncCoordinator _sync;
   late final StreamSubscription<TicketBoardState> _boardSub;
@@ -786,6 +868,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     required TicketBoardCubit board,
     this.pollInterval,
     this.connectedPollInterval,
+    this.deliverableSearchDebounceDuration = const Duration(milliseconds: 250),
   }) : _connection = connection,
        _board = board,
        super(const TicketDetailState()) {
@@ -793,6 +876,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketPanelClosed>(_onPanelClosed);
     on<GlobalDeliverablesRequested>(_onGlobalDeliverablesRequested);
     on<_GlobalDeliverablesInvalidated>(_onGlobalDeliverablesInvalidated);
+    on<DeliverableSearchChanged>(_onDeliverableSearchChanged);
+    on<DeliverableSearchCleared>(_onDeliverableSearchCleared);
+    on<_DeliverableSearchExecuted>(_onDeliverableSearchExecuted);
     on<DeliverableBodyRequested>(_onDeliverableBodyRequested);
     on<TicketStopRequested>(_onStopRequested);
     on<TicketRetryRequested>(_onRetryRequested);
@@ -1145,6 +1231,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         globalDeliverablesHasMore: state.globalDeliverablesHasMore,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
+        deliverableSearchQuery: state.deliverableSearchQuery,
+        deliverableSearchProject: state.deliverableSearchProject,
+        deliverableSearchResults: state.deliverableSearchResults,
+        searchingDeliverables: state.searchingDeliverables,
+        deliverableSearchError: state.deliverableSearchError,
         deliverableBodies: state.deliverableBodies,
         deliverableBodyAt: state.deliverableBodyAt,
         loadingDeliverableBodyIds: state.loadingDeliverableBodyIds,
@@ -1211,6 +1302,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         globalDeliverablesHasMore: state.globalDeliverablesHasMore,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
+        deliverableSearchQuery: state.deliverableSearchQuery,
+        deliverableSearchProject: state.deliverableSearchProject,
+        deliverableSearchResults: state.deliverableSearchResults,
+        searchingDeliverables: state.searchingDeliverables,
+        deliverableSearchError: state.deliverableSearchError,
         deliverableBodies: state.deliverableBodies,
         deliverableBodyAt: state.deliverableBodyAt,
         loadingDeliverableBodyIds: state.loadingDeliverableBodyIds,
@@ -1346,6 +1442,138 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         state.copyWith(
           loadingGlobalDeliverables: false,
           globalDeliverablesError: formatHubError(e, fallbackPrefix: '加载产物库失败'),
+        ),
+      );
+    }
+  }
+
+  void _onDeliverableSearchChanged(
+    DeliverableSearchChanged event,
+    Emitter<TicketDetailState> emit,
+  ) {
+    final normalizedQuery = event.query.trim();
+    final trimmedProject = event.project?.trim();
+    final normalizedProject =
+        (trimmedProject != null && trimmedProject.isNotEmpty)
+        ? trimmedProject
+        : null;
+
+    if (normalizedQuery.isEmpty) {
+      _clearDeliverableSearch(emit);
+      return;
+    }
+
+    if (!event.force &&
+        state.deliverableSearchQuery == normalizedQuery &&
+        state.deliverableSearchProject == normalizedProject &&
+        (state.searchingDeliverables || state.deliverableSearchError == null)) {
+      return;
+    }
+
+    _deliverableSearchDebounce?.cancel();
+    _deliverableSearchDebounce = null;
+    final seq = ++_deliverableSearchSeq;
+
+    emit(
+      state.copyWith(
+        deliverableSearchQuery: normalizedQuery,
+        deliverableSearchProject: normalizedProject,
+        clearDeliverableSearchProject: normalizedProject == null,
+        deliverableSearchResults: const [],
+        searchingDeliverables: true,
+        clearDeliverableSearchError: true,
+      ),
+    );
+
+    if (event.immediate || deliverableSearchDebounceDuration <= Duration.zero) {
+      add(
+        _DeliverableSearchExecuted(
+          query: normalizedQuery,
+          project: normalizedProject,
+          seq: seq,
+        ),
+      );
+      return;
+    }
+
+    _deliverableSearchDebounce = Timer(deliverableSearchDebounceDuration, () {
+      _deliverableSearchDebounce = null;
+      if (!isClosed && seq == _deliverableSearchSeq) {
+        add(
+          _DeliverableSearchExecuted(
+            query: normalizedQuery,
+            project: normalizedProject,
+            seq: seq,
+          ),
+        );
+      }
+    });
+  }
+
+  void _onDeliverableSearchCleared(
+    DeliverableSearchCleared event,
+    Emitter<TicketDetailState> emit,
+  ) {
+    _clearDeliverableSearch(emit);
+  }
+
+  void _clearDeliverableSearch(Emitter<TicketDetailState> emit) {
+    _deliverableSearchDebounce?.cancel();
+    _deliverableSearchDebounce = null;
+    _deliverableSearchSeq++;
+    if (state.deliverableSearchQuery == null &&
+        state.deliverableSearchProject == null &&
+        state.deliverableSearchResults.isEmpty &&
+        !state.searchingDeliverables &&
+        state.deliverableSearchError == null) {
+      return;
+    }
+    emit(
+      state.copyWith(
+        clearDeliverableSearchQuery: true,
+        clearDeliverableSearchProject: true,
+        deliverableSearchResults: const [],
+        searchingDeliverables: false,
+        clearDeliverableSearchError: true,
+      ),
+    );
+  }
+
+  Future<void> _onDeliverableSearchExecuted(
+    _DeliverableSearchExecuted event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    if (event.seq != _deliverableSearchSeq) return;
+    final active = _client;
+    if (active == null) {
+      emit(state.copyWith(searchingDeliverables: false));
+      return;
+    }
+    try {
+      final items = await active.deliverables(
+        query: event.query,
+        project: event.project,
+        limit: deliverableSearchLimit,
+        includeBody: false,
+      );
+      if (!identical(_client, active) || event.seq != _deliverableSearchSeq) {
+        return;
+      }
+      emit(
+        state.copyWith(
+          deliverableSearchResults: items,
+          searchingDeliverables: false,
+          clearDeliverableSearchError: true,
+        ),
+      );
+    } catch (e) {
+      if (!identical(_client, active) || event.seq != _deliverableSearchSeq) {
+        return;
+      }
+      emit(
+        state.copyWith(
+          searchingDeliverables: false,
+          deliverableSearchError: formatHubError(e, fallbackPrefix: '搜索产物正文失败'),
         ),
       );
     }
@@ -2145,6 +2373,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _globalDeliverablesLimit = globalDeliverablesLimit;
     _globalDeliverablesFetchSeq++;
     _globalDeliverablesDirtyDuringFetch = false;
+    _deliverableSearchDebounce?.cancel();
+    _deliverableSearchDebounce = null;
+    _deliverableSearchSeq++;
     _snapshotCache.clear();
     _inputsCursors.clear();
     emit(TicketDetailState(actionOutcomeNonce: state.actionOutcomeNonce));
@@ -2399,6 +2630,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
 
   @override
   Future<void> close() async {
+    _deliverableSearchDebounce?.cancel();
+    _deliverableSearchDebounce = null;
     _board.setPinnedTicketId(null);
     _snapshotCache.clear();
     _inputsCursors.clear();
