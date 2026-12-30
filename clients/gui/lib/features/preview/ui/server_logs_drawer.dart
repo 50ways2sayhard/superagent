@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -125,7 +126,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     return _paneHeight.clamp(ServerLogsDrawer.minPaneHeight, maxAllowed);
   }
 
-  void _handleDragUpdate(DragUpdateDetails details) {
+  void _adjustPaneHeight(double deltaHeight) {
     final maxAllowed =
         (widget.maxViewportHeight * ServerLogsDrawer.maxViewportFraction).clamp(
           ServerLogsDrawer.minPaneHeight,
@@ -134,11 +135,15 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
               : ServerLogsDrawer.minPaneHeight,
         );
     setState(() {
-      _paneHeight = (_paneHeight - details.delta.dy).clamp(
+      _paneHeight = (_paneHeight + deltaHeight).clamp(
         ServerLogsDrawer.minPaneHeight,
         maxAllowed,
       );
     });
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    _adjustPaneHeight(-details.delta.dy);
   }
 
   List<String> _availableServerNames() {
@@ -408,26 +413,47 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.open)
-            MouseRegion(
-              cursor: SystemMouseCursors.resizeRow,
-              child: GestureDetector(
-                key: const Key('preview.logs.resizeHandle'),
-                behavior: HitTestBehavior.opaque,
-                onVerticalDragUpdate: _handleDragUpdate,
+            FocusableInteractiveControl(
+              key: const Key('preview.logs.resizeHandle'),
+              onTap: null,
+              button: false,
+              semanticLabel: '调整服务日志高度',
+              mouseCursor: SystemMouseCursors.resizeRow,
+              borderRadius: BorderRadius.zero,
+              onVerticalDragUpdate: _handleDragUpdate,
+              shortcuts: const <ShortcutActivator, Intent>{
+                SingleActivator(LogicalKeyboardKey.arrowUp):
+                    _ResizeLogsPaneIntent(24),
+                SingleActivator(LogicalKeyboardKey.arrowDown):
+                    _ResizeLogsPaneIntent(-24),
+                SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
+                    _ResizeLogsPaneIntent(48),
+                SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
+                    _ResizeLogsPaneIntent(-48),
+              },
+              actions: <Type, Action<Intent>>{
+                _ResizeLogsPaneIntent: CallbackAction<_ResizeLogsPaneIntent>(
+                  onInvoke: (intent) {
+                    _adjustPaneHeight(intent.deltaHeight);
+                    return null;
+                  },
+                ),
+              },
+              builder: (ctx, hovered, focused) => Container(
+                height: AppVisualTokens.minTargetSize,
+                decoration: BoxDecoration(
+                  color: hovered || focused ? tokens.hover : tokens.softCard,
+                  border: Border(bottom: BorderSide(color: tokens.hairline)),
+                ),
+                alignment: Alignment.center,
                 child: Container(
-                  height: 10,
+                  width: 32,
+                  height: 3,
                   decoration: BoxDecoration(
-                    color: tokens.softCard,
-                    border: Border(bottom: BorderSide(color: tokens.hairline)),
-                  ),
-                  alignment: Alignment.center,
-                  child: Container(
-                    width: 32,
-                    height: 3,
-                    decoration: BoxDecoration(
-                      color: tokens.borderSubtle,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+                    color: hovered || focused
+                        ? tokens.textSecondary
+                        : tokens.borderSubtle,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
@@ -665,4 +691,10 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
       ),
     );
   }
+}
+
+class _ResizeLogsPaneIntent extends Intent {
+  final double deltaHeight;
+
+  const _ResizeLogsPaneIntent(this.deltaHeight);
 }
