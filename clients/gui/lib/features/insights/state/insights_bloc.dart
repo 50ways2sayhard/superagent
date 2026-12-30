@@ -40,6 +40,7 @@ class InsightsState extends Equatable {
   final String? debugDoctorError;
   final String? debugQueuesError;
   final String? debugJournalError;
+  final String? loadError;
   final bool isLoading;
   final bool hasLoaded;
   final bool isDecisionsLoading;
@@ -84,6 +85,7 @@ class InsightsState extends Equatable {
     this.debugDoctorError,
     this.debugQueuesError,
     this.debugJournalError,
+    this.loadError,
     this.isLoading = false,
     this.hasLoaded = false,
     this.isDecisionsLoading = false,
@@ -159,6 +161,8 @@ class InsightsState extends Equatable {
     bool clearDebugQueuesError = false,
     String? debugJournalError,
     bool clearDebugJournalError = false,
+    String? loadError,
+    bool clearLoadError = false,
     bool? isLoading,
     bool? hasLoaded,
     bool? isDecisionsLoading,
@@ -220,6 +224,7 @@ class InsightsState extends Equatable {
       debugJournalError: clearDebugJournalError
           ? null
           : (debugJournalError ?? this.debugJournalError),
+      loadError: clearLoadError ? null : (loadError ?? this.loadError),
       isLoading: isLoading ?? this.isLoading,
       hasLoaded: hasLoaded ?? this.hasLoaded,
       isDecisionsLoading: isDecisionsLoading ?? this.isDecisionsLoading,
@@ -276,6 +281,7 @@ class InsightsState extends Equatable {
     debugDoctorError,
     debugQueuesError,
     debugJournalError,
+    loadError,
     isLoading,
     hasLoaded,
     isDecisionsLoading,
@@ -459,6 +465,10 @@ final class InsightsSaveErrorCleared extends InsightsEvent {
   const InsightsSaveErrorCleared();
 }
 
+final class InsightsRefreshRequested extends InsightsEvent {
+  const InsightsRefreshRequested();
+}
+
 final class InsightsDebugRefreshed extends InsightsEvent {
   final String? queuesQueue;
   final String? queuesState;
@@ -609,6 +619,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   }) : _connection = connection,
        super(const InsightsState()) {
     on<_InsightsSynced>(_onSynced);
+    on<InsightsRefreshRequested>(_onRefreshRequested);
     on<_InsightsRemoteChanged>(_onRemoteChanged);
     on<_InsightsReset>(_onReset);
     on<InsightsDecisionsStageActivated>(_onDecisionsStageActivated);
@@ -668,6 +679,66 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         return const MemoriesResponse();
       }
       rethrow;
+    }
+  }
+
+  Future<({List<DecisionLogEntryView>? data, String? error})>
+  _fetchDecisionLogIsolated(InsightsRepository client) async {
+    try {
+      return (data: await client.decisionLog(), error: null);
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        return (data: const <DecisionLogEntryView>[], error: null);
+      }
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载定论列表失败'));
+    } catch (e) {
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载定论列表失败'));
+    }
+  }
+
+  Future<({UsageSummaryView? data, String? error})> _fetchUsageIsolated(
+    InsightsRepository client,
+  ) async {
+    try {
+      return (data: await client.usage(), error: null);
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        return (data: null, error: null);
+      }
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载用量统计失败'));
+    } catch (e) {
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载用量统计失败'));
+    }
+  }
+
+  Future<({MemoriesResponse? data, String? error})> _fetchMemoriesIsolated(
+    InsightsRepository client, {
+    bool pendingPromotionOnly = false,
+    bool includeArchived = false,
+    bool includeContent = false,
+  }) async {
+    try {
+      return (
+        data: await client.memories(
+          pendingPromotionOnly: pendingPromotionOnly,
+          includeArchived: includeArchived,
+          includeContent: includeContent,
+        ),
+        error: null,
+      );
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        return (data: const MemoriesResponse(), error: null);
+      }
+      return (
+        data: null,
+        error: formatHubError(e, fallbackPrefix: '加载记忆与定论失败'),
+      );
+    } catch (e) {
+      return (
+        data: null,
+        error: formatHubError(e, fallbackPrefix: '加载记忆与定论失败'),
+      );
     }
   }
 
@@ -782,10 +853,15 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     }
   }
 
-  Future<void> _onSynced(
-    _InsightsSynced event,
+  Future<void> _onSynced(_InsightsSynced event, Emitter<InsightsState> emit) =>
+      _syncInsights(emit);
+
+  Future<void> _onRefreshRequested(
+    InsightsRefreshRequested event,
     Emitter<InsightsState> emit,
-  ) async {
+  ) => _syncInsights(emit);
+
+  Future<void> _syncInsights(Emitter<InsightsState> emit) async {
     final active = _client;
     if (active == null) return;
     final isAdmin = _connection.currentSession.isAdmin;
@@ -804,6 +880,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     emit(
       state.copyWith(
         isLoading: true,
+        clearLoadError: true,
         isDecisionsLoading: loadDecisions ? true : state.isDecisionsLoading,
         isUsageLoading: loadUsage ? true : state.isUsageLoading,
         isDebugDoctorLoading: loadDoctor,
@@ -815,134 +892,129 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         clearMemorySearchResults: true,
       ),
     );
-    try {
-      final decisionsFuture = loadDecisions ? active.decisionLog() : null;
-      final memoriesFuture = loadDecisions
-          ? _fetchMemoriesSafe(
-              active,
-              includeArchived: true,
-              includeContent: false,
-            )
-          : _fetchMemoriesSafe(
-              active,
-              pendingPromotionOnly: true,
-              includeContent: false,
-            );
-      final usageFuture = loadUsage ? active.usage() : null;
-      final doctorFuture = loadDoctor
-          ? _fetchDebugDoctorIsolated(active)
-          : null;
-      final queuesFuture = loadDiagnostics
-          ? _fetchDebugQueuesIsolated(
-              active,
-              queue: state.debugQueuesQueue,
-              state: state.debugQueuesState,
-              limit: state.debugQueuesLimit,
-            )
-          : null;
-      final journalFuture = loadDiagnostics
-          ? _fetchDebugJournalIsolated(
-              active,
-              kindPrefix: state.debugJournalKindPrefix,
-              ticketId: state.debugJournalTicketId,
-              limit: state.debugJournalLimit,
-            )
-          : null;
+    final memoriesFuture = loadDecisions
+        ? _fetchMemoriesIsolated(
+            active,
+            includeArchived: true,
+            includeContent: false,
+          )
+        : _fetchMemoriesIsolated(
+            active,
+            pendingPromotionOnly: true,
+            includeContent: false,
+          );
+    final decisionsFuture = loadDecisions
+        ? _fetchDecisionLogIsolated(active)
+        : null;
+    final usageFuture = loadUsage ? _fetchUsageIsolated(active) : null;
+    final doctorFuture = loadDoctor ? _fetchDebugDoctorIsolated(active) : null;
+    final queuesFuture = loadDiagnostics
+        ? _fetchDebugQueuesIsolated(
+            active,
+            queue: state.debugQueuesQueue,
+            state: state.debugQueuesState,
+            limit: state.debugQueuesLimit,
+          )
+        : null;
+    final journalFuture = loadDiagnostics
+        ? _fetchDebugJournalIsolated(
+            active,
+            kindPrefix: state.debugJournalKindPrefix,
+            ticketId: state.debugJournalTicketId,
+            limit: state.debugJournalLimit,
+          )
+        : null;
 
-      final futures = <Future<Object?>>[
-        memoriesFuture,
-        ?decisionsFuture,
-        ?usageFuture,
-        ?doctorFuture,
-        ?queuesFuture,
-        ?journalFuture,
-      ];
-      final results = await Future.wait(futures);
-      if (isClosed || !identical(_client, active)) return;
+    final futures = <Future<Object?>>[
+      memoriesFuture,
+      ?decisionsFuture,
+      ?usageFuture,
+      ?doctorFuture,
+      ?queuesFuture,
+      ?journalFuture,
+    ];
+    final results = await Future.wait(futures);
+    if (isClosed || !identical(_client, active)) return;
 
-      var idx = 0;
-      final memRes = results[idx++] as MemoriesResponse;
-      final decisions = decisionsFuture != null
-          ? results[idx++] as List<DecisionLogEntryView>
-          : null;
-      final usage = usageFuture != null
-          ? results[idx++] as UsageSummaryView
-          : null;
-      final doctorRes = doctorFuture != null
-          ? results[idx++] as ({DebugDoctorView? data, String? error})
-          : null;
-      final queuesRes = queuesFuture != null
-          ? results[idx++] as ({DebugQueuesView? data, String? error})
-          : null;
-      final journalRes = journalFuture != null
-          ? results[idx++] as ({DebugJournalView? data, String? error})
-          : null;
+    var idx = 0;
+    final memRes = results[idx++] as ({MemoriesResponse? data, String? error});
+    final decisionsRes = decisionsFuture != null
+        ? results[idx++] as ({List<DecisionLogEntryView>? data, String? error})
+        : null;
+    final usageRes = usageFuture != null
+        ? results[idx++] as ({UsageSummaryView? data, String? error})
+        : null;
+    final doctorRes = doctorFuture != null
+        ? results[idx++] as ({DebugDoctorView? data, String? error})
+        : null;
+    final queuesRes = queuesFuture != null
+        ? results[idx++] as ({DebugQueuesView? data, String? error})
+        : null;
+    final journalRes = journalFuture != null
+        ? results[idx++] as ({DebugJournalView? data, String? error})
+        : null;
 
-      if (loadDecisions) {
-        _decisionsLoaded = true;
-        _decisionsStale = false;
-      }
-      if (loadUsage) {
-        _usageLoaded = true;
-        _usageStale = false;
-      }
-      if (loadDoctor) {
-        _doctorLoaded = true;
-        _doctorStale = false;
-      }
-      if (loadDiagnostics) {
-        _diagnosticsLoaded = true;
-        _diagnosticsStale = false;
-      }
+    final listLoadError = memRes.error ?? decisionsRes?.error;
+    if (loadDecisions && listLoadError == null) {
+      _decisionsLoaded = true;
+      _decisionsStale = false;
+    }
+    if (loadUsage && usageRes?.error == null) {
+      _usageLoaded = true;
+      _usageStale = false;
+    }
+    if (loadDoctor) {
+      _doctorLoaded = true;
+      _doctorStale = false;
+    }
+    if (loadDiagnostics) {
+      _diagnosticsLoaded = true;
+      _diagnosticsStale = false;
+    }
 
-      emit(
-        state.copyWith(
-          decisionLog: decisions,
-          memories: memRes.memories,
-          standardKeys: memRes.standardKeys,
-          usage: usage,
-          debugDoctor: doctorRes?.data,
-          clearDebugDoctor: !isAdmin || (loadDoctor && doctorRes?.data == null),
-          debugDoctorError: doctorRes?.error,
-          clearDebugDoctorError:
-              !isAdmin || (loadDoctor && doctorRes?.error == null),
-          debugQueues: queuesRes?.data,
-          clearDebugQueues:
-              !isAdmin || (loadDiagnostics && queuesRes?.data == null),
-          debugQueuesError: queuesRes?.error,
-          clearDebugQueuesError:
-              !isAdmin || (loadDiagnostics && queuesRes?.error == null),
-          debugJournal: journalRes?.data,
-          clearDebugJournal:
-              !isAdmin || (loadDiagnostics && journalRes?.data == null),
-          debugJournalError: journalRes?.error,
-          clearDebugJournalError:
-              !isAdmin || (loadDiagnostics && journalRes?.error == null),
-          isLoading: false,
-          hasLoaded: true,
-          isDecisionsLoading: false,
-          hasDecisionsLoaded: loadDecisions ? true : state.hasDecisionsLoaded,
-          isUsageLoading: false,
-          hasUsageLoaded: loadUsage ? true : state.hasUsageLoaded,
-          isDebugDoctorLoading: false,
-          isDebugQueuesLoading: false,
-          isDebugJournalLoading: false,
-        ),
-      );
-    } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
-      emit(
-        state.copyWith(
-          isLoading: false,
-          hasLoaded: true,
-          isDecisionsLoading: false,
-          isUsageLoading: false,
-          isDebugDoctorLoading: false,
-          isDebugQueuesLoading: false,
-          isDebugJournalLoading: false,
-        ),
-      );
-      _connection.reportError(formatHubError(e, fallbackPrefix: '加载记忆与用量失败'));
+    emit(
+      state.copyWith(
+        decisionLog: decisionsRes?.data,
+        memories: memRes.data?.memories,
+        standardKeys: memRes.data?.standardKeys,
+        usage: usageRes?.data,
+        loadError: listLoadError,
+        clearLoadError: listLoadError == null,
+        debugDoctor: doctorRes?.data,
+        clearDebugDoctor: !isAdmin || (loadDoctor && doctorRes?.data == null),
+        debugDoctorError: doctorRes?.error,
+        clearDebugDoctorError:
+            !isAdmin || (loadDoctor && doctorRes?.error == null),
+        debugQueues: queuesRes?.data,
+        clearDebugQueues:
+            !isAdmin || (loadDiagnostics && queuesRes?.data == null),
+        debugQueuesError: queuesRes?.error,
+        clearDebugQueuesError:
+            !isAdmin || (loadDiagnostics && queuesRes?.error == null),
+        debugJournal: journalRes?.data,
+        clearDebugJournal:
+            !isAdmin || (loadDiagnostics && journalRes?.data == null),
+        debugJournalError: journalRes?.error,
+        clearDebugJournalError:
+            !isAdmin || (loadDiagnostics && journalRes?.error == null),
+        isLoading: false,
+        hasLoaded: true,
+        isDecisionsLoading: false,
+        hasDecisionsLoaded: (loadDecisions && listLoadError == null)
+            ? true
+            : state.hasDecisionsLoaded,
+        isUsageLoading: false,
+        hasUsageLoaded: (loadUsage && usageRes?.error == null)
+            ? true
+            : state.hasUsageLoaded,
+        isDebugDoctorLoading: false,
+        isDebugQueuesLoading: false,
+        isDebugJournalLoading: false,
+      ),
+    );
+    final firstError = listLoadError ?? usageRes?.error;
+    if (firstError != null) {
+      _connection.reportError(firstError);
     }
   }
 
@@ -954,35 +1026,40 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     final active = _client;
     if (active == null) return;
     if (_decisionsLoaded && !_decisionsStale) return;
-    emit(state.copyWith(isDecisionsLoading: true));
-    try {
-      final results = await Future.wait([
-        active.decisionLog(),
-        _fetchMemoriesSafe(
-          active,
-          includeArchived: true,
-          includeContent: false,
-        ),
-      ]);
-      if (isClosed || !identical(_client, active)) return;
-      final decisions = results[0] as List<DecisionLogEntryView>;
-      final memRes = results[1] as MemoriesResponse;
+    emit(state.copyWith(isDecisionsLoading: true, clearLoadError: true));
+    final results = await Future.wait([
+      _fetchDecisionLogIsolated(active),
+      _fetchMemoriesIsolated(
+        active,
+        includeArchived: true,
+        includeContent: false,
+      ),
+    ]);
+    if (isClosed || !identical(_client, active)) return;
+    final decisionsRes =
+        results[0] as ({List<DecisionLogEntryView>? data, String? error});
+    final memRes = results[1] as ({MemoriesResponse? data, String? error});
+    final listLoadError = memRes.error ?? decisionsRes.error;
+    if (listLoadError == null) {
       _decisionsLoaded = true;
       _decisionsStale = false;
-      emit(
-        state.copyWith(
-          decisionLog: decisions,
-          memories: memRes.memories,
-          standardKeys: memRes.standardKeys,
-          isDecisionsLoading: false,
-          hasDecisionsLoaded: true,
-          hasLoaded: true,
-        ),
-      );
-    } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
-      emit(state.copyWith(isDecisionsLoading: false));
-      _connection.reportError(formatHubError(e, fallbackPrefix: '加载记忆与定论失败'));
+    }
+    emit(
+      state.copyWith(
+        decisionLog: decisionsRes.data,
+        memories: memRes.data?.memories,
+        standardKeys: memRes.data?.standardKeys,
+        loadError: listLoadError,
+        clearLoadError: listLoadError == null,
+        isDecisionsLoading: false,
+        hasDecisionsLoaded: listLoadError == null
+            ? true
+            : state.hasDecisionsLoaded,
+        hasLoaded: true,
+      ),
+    );
+    if (listLoadError != null) {
+      _connection.reportError(listLoadError);
     }
   }
 
@@ -1020,23 +1097,22 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
       case ObservabilitySubTab.overview:
         if (_usageLoaded && !_usageStale) return;
         emit(state.copyWith(isUsageLoading: true));
-        try {
-          final usage = await active.usage();
-          if (isClosed || !identical(_client, active)) return;
+        final usageRes = await _fetchUsageIsolated(active);
+        if (isClosed || !identical(_client, active)) return;
+        if (usageRes.error == null) {
           _usageLoaded = true;
           _usageStale = false;
           emit(
             state.copyWith(
-              usage: usage,
+              usage: usageRes.data,
               isUsageLoading: false,
               hasUsageLoaded: true,
               hasLoaded: true,
             ),
           );
-        } catch (e) {
-          if (isClosed || !identical(_client, active)) return;
+        } else {
           emit(state.copyWith(isUsageLoading: false));
-          _connection.reportError(formatHubError(e, fallbackPrefix: '加载用量失败'));
+          _connection.reportError(usageRes.error!);
         }
       case ObservabilitySubTab.health:
         if (!isAdmin || (_doctorLoaded && !_doctorStale)) return;
@@ -1396,52 +1472,68 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         _remoteReloadQueued = false;
         if (!_decisionsActive) {
           _decisionsStale = true;
-          final memRes = await _fetchMemoriesSafe(
+          final memRes = await _fetchMemoriesIsolated(
             active,
             pendingPromotionOnly: true,
             includeContent: false,
           );
           if (isClosed || !identical(_client, active)) return;
-          emit(
-            state.copyWith(
-              memories: memRes.memories,
-              standardKeys: memRes.standardKeys.isNotEmpty
-                  ? memRes.standardKeys
-                  : state.standardKeys,
-              memoryDetailCache: const {},
-              memoryDetailErrors: const {},
-            ),
-          );
+          final data = memRes.data;
+          if (data != null) {
+            emit(
+              state.copyWith(
+                memories: data.memories,
+                standardKeys: data.standardKeys.isNotEmpty
+                    ? data.standardKeys
+                    : state.standardKeys,
+                memoryDetailCache: const {},
+                memoryDetailErrors: const {},
+              ),
+            );
+          }
         } else {
           final searchTerms = state.memorySearchTerms;
           final results = await Future.wait([
-            active.decisionLog(),
-            _fetchMemoriesSafe(
+            _fetchDecisionLogIsolated(active),
+            _fetchMemoriesIsolated(
               active,
               includeArchived: true,
               includeContent: false,
             ),
             if (searchTerms.isNotEmpty)
-              _searchMemoriesOnHub(active, searchTerms),
+              _searchMemoriesOnHub(
+                active,
+                searchTerms,
+              ).then<List<MemoryEntryView>?>((v) => v, onError: (_) => null),
           ]);
           if (isClosed || !identical(_client, active)) return;
-          final decisions = results[0] as List<DecisionLogEntryView>;
-          final memRes = results[1] as MemoriesResponse;
+          final decisionsRes =
+              results[0] as ({List<DecisionLogEntryView>? data, String? error});
+          final memRes =
+              results[1] as ({MemoriesResponse? data, String? error});
           final searchResults = searchTerms.isNotEmpty
-              ? results[2] as List<MemoryEntryView>
+              ? results[2] as List<MemoryEntryView>?
               : null;
-          _decisionsLoaded = true;
-          _decisionsStale = false;
-          emit(
-            state.copyWith(
-              decisionLog: decisions,
-              memories: memRes.memories,
-              standardKeys: memRes.standardKeys,
-              memoryDetailCache: const {},
-              memoryDetailErrors: const {},
-              memorySearchResults: searchResults,
-            ),
-          );
+          final listLoadError = memRes.error ?? decisionsRes.error;
+          if (listLoadError == null) {
+            _decisionsLoaded = true;
+            _decisionsStale = false;
+          }
+          if (decisionsRes.data != null ||
+              memRes.data != null ||
+              searchResults != null) {
+            emit(
+              state.copyWith(
+                decisionLog: decisionsRes.data,
+                memories: memRes.data?.memories,
+                standardKeys: memRes.data?.standardKeys,
+                clearLoadError: listLoadError == null,
+                memoryDetailCache: memRes.data != null ? const {} : null,
+                memoryDetailErrors: memRes.data != null ? const {} : null,
+                memorySearchResults: searchResults,
+              ),
+            );
+          }
         }
       } while (_remoteReloadQueued && !isClosed && identical(_client, active));
     } catch (_) {

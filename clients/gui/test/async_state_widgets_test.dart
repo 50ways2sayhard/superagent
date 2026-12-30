@@ -936,6 +936,7 @@ void main() {
           ),
         ];
 
+        detailBloc.add(const TicketExecutionVisibilityChanged(true));
         detailBloc.add(const TicketPanelOpened('T-stream'));
         await _until(
           detailBloc,

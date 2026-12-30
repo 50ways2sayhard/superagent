@@ -128,9 +128,7 @@ class _PlansStageState extends State<PlansStage> {
     final filtered = plansState.filteredPlans(
       projectScope: widget.board.selectedProjectScope,
     );
-    final hasActiveFilter =
-        plansState.searchQuery.trim().isNotEmpty ||
-        plansState.statusFilter != 'all';
+    final hasActiveFilter = plansState.searchQuery.trim().isNotEmpty;
 
     Widget buildCreateMenu() => FPopoverMenu(
       menuAnchor: Alignment.bottomRight,
@@ -235,7 +233,7 @@ class _PlansStageState extends State<PlansStage> {
                       );
                     },
                     onQueryChanged: (q) => context.read<PlansBloc>().add(
-                      PlanFilterChanged(searchQuery: q, statusFilter: 'all'),
+                      PlanFilterChanged(searchQuery: q),
                     ),
                   ),
                 ),
@@ -247,65 +245,120 @@ class _PlansStageState extends State<PlansStage> {
           Expanded(
             child: plansState.loading && plansState.plans.isEmpty
                 ? const Center(child: AsyncLoadingIndicator(label: '正在加载计划…'))
+                : plansState.loadError != null && plansState.plans.isEmpty
+                ? ListView(
+                    controller: widget.scrollController,
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      AsyncErrorCard(
+                        key: const Key('plans.list.errorCard'),
+                        title: '加载计划列表失败',
+                        message: plansState.loadError!,
+                        retryLabel: '重试',
+                        retryButtonKey: const Key('plans.list.retry'),
+                        onRetry: () => context.read<PlansBloc>().add(
+                          const PlansRequested(),
+                        ),
+                      ),
+                    ],
+                  )
                 : filtered.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (hasActiveFilter)
-                          SearchResultStatus(
-                            message: '没有匹配当前筛选条件的计划',
-                            style: theme.typography.body.md.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          )
-                        else
-                          Text(
-                            '暂无计划',
-                            style: theme.typography.body.md.copyWith(
-                              fontWeight: FontWeight.w600,
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (plansState.loadError != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          child: AsyncErrorCard(
+                            key: const Key('plans.list.errorCard'),
+                            title: '加载计划列表失败',
+                            message: plansState.loadError!,
+                            inlineAction: true,
+                            retryLabel: '重试',
+                            retryButtonKey: const Key('plans.list.retry'),
+                            onRetry: () => context.read<PlansBloc>().add(
+                              const PlansRequested(),
                             ),
                           ),
-                        const SizedBox(height: 6),
-                        if (hasActiveFilter) ...[
-                          FButton(
-                            key: const Key('plans.clearFilters'),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
+                        ),
+                      Expanded(
+                        child: Center(
+                          child: Column(
                             mainAxisSize: MainAxisSize.min,
-                            onPress: () => context.read<PlansBloc>().add(
-                              const PlanFilterChanged(
-                                searchQuery: '',
-                                statusFilter: 'all',
-                              ),
-                            ),
-                            child: const Text('清除筛选'),
+                            children: [
+                              if (hasActiveFilter)
+                                SearchResultStatus(
+                                  message: '没有匹配当前筛选条件的计划',
+                                  style: theme.typography.body.md.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                )
+                              else
+                                Text(
+                                  '暂无计划',
+                                  style: theme.typography.body.md.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              const SizedBox(height: 6),
+                              if (hasActiveFilter) ...[
+                                FButton(
+                                  key: const Key('plans.clearFilters'),
+                                  variant: FButtonVariant.outline,
+                                  size: FButtonSizeVariant.xs,
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPress: () => context.read<PlansBloc>().add(
+                                    const PlanFilterChanged(searchQuery: ''),
+                                  ),
+                                  child: const Text('清除筛选'),
+                                ),
+                              ] else
+                                Text(
+                                  '可在主会话输入 /plan 让角色先产出计划，或点开右上角「+」菜单选择「新建计划」手动创建。',
+                                  style: theme.typography.body.xs.copyWith(
+                                    color: theme.colors.mutedForeground,
+                                  ),
+                                ),
+                            ],
                           ),
-                        ] else
-                          Text(
-                            '可在主会话输入 /plan 让角色先产出计划，或点开右上角「+」菜单选择「新建计划」手动创建。',
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
-                            ),
-                          ),
-                      ],
-                    ),
+                        ),
+                      ),
+                    ],
                   )
                 : ListView.separated(
                     controller: widget.scrollController,
                     padding: const EdgeInsets.all(16),
-                    itemCount: filtered.length,
+                    itemCount:
+                        filtered.length +
+                        (plansState.loadError != null ? 1 : 0),
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (ctx, i) => _PlanListCard(
-                      plan: filtered[i],
-                      roles: widget.gov.roles,
-                      pendingQuestions: plansState.pendingHumanQuestionsFor(
-                        filtered[i].id,
-                      ),
-                      onOpen: () => context.read<PlansBloc>().add(
-                        PlanSelected(filtered[i].id),
-                      ),
-                    ),
+                    itemBuilder: (ctx, i) {
+                      if (plansState.loadError != null && i == 0) {
+                        return AsyncErrorCard(
+                          key: const Key('plans.list.errorCard'),
+                          title: '加载计划列表失败',
+                          message: plansState.loadError!,
+                          inlineAction: true,
+                          retryLabel: '重试',
+                          retryButtonKey: const Key('plans.list.retry'),
+                          onRetry: () => context.read<PlansBloc>().add(
+                            const PlansRequested(),
+                          ),
+                        );
+                      }
+                      final plan =
+                          filtered[i - (plansState.loadError != null ? 1 : 0)];
+                      return _PlanListCard(
+                        plan: plan,
+                        roles: widget.gov.roles,
+                        pendingQuestions: plansState.pendingHumanQuestionsFor(
+                          plan.id,
+                        ),
+                        onOpen: () => context.read<PlansBloc>().add(
+                          PlanSelected(plan.id),
+                        ),
+                      );
+                    },
                   ),
           ),
         ],

@@ -1,3 +1,4 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -101,6 +102,8 @@ class TicketExecutionView extends StatefulWidget {
 
 class _TicketExecutionViewState extends State<TicketExecutionView> {
   final ScrollController _liveScrollController = ScrollController();
+  TicketDetailBloc? _detailBloc;
+  bool _reportedDiagnosticsVisible = false;
   _ExecutionViewMode _mode = _ExecutionViewMode.live;
   _ExecutionStepFilter _filter = _ExecutionStepFilter.all;
   String? _streamAssignmentId;
@@ -126,11 +129,32 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
     _rebuildAllCaches();
   }
 
+  void _syncDiagnosticsVisibility() {
+    final nextVisible = _mode == _ExecutionViewMode.diagnostics;
+    if (nextVisible == _reportedDiagnosticsVisible) return;
+    _reportedDiagnosticsVisible = nextVisible;
+    _detailBloc?.add(TicketDiagnosticsVisibilityChanged(nextVisible));
+  }
+
+  void _setMode(_ExecutionViewMode nextMode) {
+    if (_mode == nextMode) return;
+    setState(() => _mode = nextMode);
+    _syncDiagnosticsVisibility();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _detailBloc = context.read<TicketDetailBloc?>();
+    _syncDiagnosticsVisibility();
+  }
+
   @override
   void didUpdateWidget(covariant TicketExecutionView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.ticket.id != widget.ticket.id) {
       _mode = _ExecutionViewMode.live;
+      _syncDiagnosticsVisibility();
       _filter = _ExecutionStepFilter.all;
       _streamAssignmentId = null;
       _autoFollow = true;
@@ -295,6 +319,10 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
 
   @override
   void dispose() {
+    if (_reportedDiagnosticsVisible) {
+      _reportedDiagnosticsVisible = false;
+      _detailBloc?.add(const TicketDiagnosticsVisibilityChanged(false));
+    }
     _liveScrollController.removeListener(_handleScroll);
     _liveScrollController.dispose();
     super.dispose();
@@ -559,21 +587,19 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                     pillKey: const Key('shell.execution.mode.live'),
                     label: '实时流',
                     active: _mode == _ExecutionViewMode.live,
-                    onTap: () =>
-                        setState(() => _mode = _ExecutionViewMode.live),
+                    onTap: () => _setMode(_ExecutionViewMode.live),
                   ),
                   _ModePill(
                     pillKey: const Key('shell.execution.mode.raw'),
                     label: '原始输出',
                     active: _mode == _ExecutionViewMode.raw,
-                    onTap: () => setState(() => _mode = _ExecutionViewMode.raw),
+                    onTap: () => _setMode(_ExecutionViewMode.raw),
                   ),
                   _ModePill(
                     pillKey: const Key('shell.execution.mode.diagnostics'),
                     label: '诊断',
                     active: _mode == _ExecutionViewMode.diagnostics,
-                    onTap: () =>
-                        setState(() => _mode = _ExecutionViewMode.diagnostics),
+                    onTap: () => _setMode(_ExecutionViewMode.diagnostics),
                   ),
                 ],
               ),
@@ -935,10 +961,13 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
             FocusableInteractiveControl(
               key: Key('shell.execution.jumpRaw.$assignmentId'),
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              onTap: () => setState(() {
-                _streamAssignmentId = assignmentId;
-                _mode = _ExecutionViewMode.raw;
-              }),
+              onTap: () {
+                setState(() {
+                  _streamAssignmentId = assignmentId;
+                  _mode = _ExecutionViewMode.raw;
+                });
+                _syncDiagnosticsVisibility();
+              },
               child: Text(
                 '原始流 →',
                 style: theme.typography.body.xs.copyWith(

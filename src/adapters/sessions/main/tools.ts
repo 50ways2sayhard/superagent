@@ -7,7 +7,6 @@ import {
   defineTool,
   GenerationTask,
   hook,
-  LiveDoc,
   section,
   ToolTask,
 } from '@earendil-works/pi-durable'
@@ -17,6 +16,7 @@ import type { ContextSectionInput } from '../../../protocol/context.ts'
 import { checkDbAccessToolCall } from '../../../protocol/db-guard.ts'
 import type { PrefixWindowFreezer } from '../shared/prefix-freeze.ts'
 import { createRouterDispatchGuard } from '../shared/dispatch-guard.ts'
+import { createConversationTools } from '../shared/conversation-tools.ts'
 import { createNotifySessionTool } from '../shared/notify-tool.ts'
 import { HOOK_COMMAND_CONTRACT_PROMPT } from '../shared/hook-contract.ts'
 import { CONTROL_PROMPT_TEXT, CONTROL_TOOL_NAMES, createControlTools } from './control-tools.ts'
@@ -24,14 +24,11 @@ import {
   ASK_USER_QUESTION_DESCRIPTION,
   ASK_USER_QUESTION_GUIDANCE,
   askUserQuestionFields,
+  validateAskUserQuestion,
 } from '../shared/question-tool.ts'
 import {
-  detectDanglingQuestionContextReference,
+  createProseQuestionOnYield,
   detectProseHumanQuestion,
-  extractAssistantPlainText,
-  formatMissingContextRejection,
-  hasGuardNudgeOrToolInEntries,
-  PROSE_QUESTION_GUARD_MARKER,
   PROSE_QUESTION_GUARD_MESSAGES,
 } from '../shared/prose-question-guard.ts'
 import { SUFFICIENT_CONTEXT_FOR_BACKREF_CHARS } from '../../../protocol/questions.ts'
@@ -318,64 +315,15 @@ export function orchestratorExtension(engine: SessionEngine, hooks: Orchestrator
     }),
   })
 
-  const conversationSearch = defineTool({
-    name: 'conversation_search',
-    description:
-      "Full-text search across earlier conversation history visible to this trigger's actor (supports CJK exact phrases, English/ID tokens, `|` or `OR`, `relaxed: true` OR fallback, `since`/`until` timestamps, `speaker`, `scope`, and pagination).",
-    parameters: obj({
-      triggerId: str(),
-      query: str(),
-      scope: opt(str()),
-      since: opt(str()),
-      until: opt(str()),
-      speaker: opt(oneOf(['person', 'role', 'router'] as const)),
-      limit: opt(num()),
-      offset: opt(num()),
-      relaxed: opt(bool()),
-    }),
-    replay: 'safe',
-    execute: async (args) => ({
-      output: [
-        {
-          type: 'text',
-          text: JSON.stringify(
-            engine.searchConversation
-              ? engine.searchConversation(args)
-              : { ok: false, error: 'conversation_search unavailable' },
-            null,
-            2,
-          ),
-        },
-      ],
-    }),
-  })
-
-  const conversationRead = defineTool({
-    name: 'conversation_read',
-    description:
-      'Read a specific conversation entry by `id` with optional surrounding neighbors (`around`: 0-5) and UTF-16-safe chunking (`offset`, `maxChars`: 200-8000). Enforces the same actor visibility rules as conversation_search.',
-    parameters: obj({
-      triggerId: str(),
-      id: num(),
-      around: opt(num()),
-      offset: opt(num()),
-      maxChars: opt(num()),
-    }),
-    replay: 'safe',
-    execute: async (args) => ({
-      output: [
-        {
-          type: 'text',
-          text: JSON.stringify(
-            engine.readConversation
-              ? engine.readConversation(args)
-              : { ok: false, error: 'conversation_read unavailable' },
-            null,
-            2,
-          ),
-        },
-      ],
-    }),
+  const conversationTools = createConversationTools({
+    includeTriggerId: true,
+    includeScope: true,
+    searchConversation: engine?.searchConversation
+      ? (args) => engine.searchConversation!(args)
+      : undefined,
+    readConversation: engine?.readConversation
+      ? (args) => engine.readConversation!(args)
+      : undefined,
   })
 
   const reply = defineTool({
@@ -404,31 +352,22 @@ export function orchestratorExtension(engine: SessionEngine, hooks: Orchestrator
     }),
     replay: 'safe',
     execute: async (args) => {
-      if (
-        !repliedSubstantiveForTrigger.has(args.triggerId) &&
-        !danglingContextBlockedForTrigger.has(args.triggerId)
-      ) {
-        const dangling = detectDanglingQuestionContextReference(args)
-        if (dangling) {
+      const rejected = validateAskUserQuestion(args, {
+        skipDanglingCheck:
+          repliedSubstantiveForTrigger.has(args.triggerId) ||
+          danglingContextBlockedForTrigger.has(args.triggerId),
+        onDanglingBlocked: () => {
           danglingContextBlockedForTrigger.add(args.triggerId)
-          engine.recordGuardEvent?.('guard.question_missing_context', {
+        },
+        onMissingContextEvent: (kind, reason) => {
+          engine.recordGuardEvent?.(kind, {
             surface: 'router',
             triggerId: args.triggerId,
-            reason: 'dangling_reference',
+            reason,
           })
-          return {
-            output: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  ok: false,
-                  error: formatMissingContextRejection(dangling.matched),
-                }),
-              },
-            ],
-          }
-        }
-      }
+        },
+      })
+      if (rejected) return rejected
       const res = engine.askUserQuestion
         ? engine.askUserQuestion(args)
         : { ok: false as const, error: 'ask_user_question unavailable' }
@@ -792,8 +731,7 @@ export function orchestratorExtension(engine: SessionEngine, hooks: Orchestrator
       settleNoticeTool,
       notifySessionTool,
       readMessage,
-      conversationSearch,
-      conversationRead,
+      ...conversationTools,
       report,
       readReport,
       deliver,
@@ -922,52 +860,27 @@ export function orchestratorExtension(engine: SessionEngine, hooks: Orchestrator
         afterRun: () => {
           dispatchGuard.resetTurn()
         },
-        onYield: async (answer, api, context) => {
-          const text = extractAssistantPlainText(answer)
-          const hit = detectProseHumanQuestion(text)
-          if (!hit) return undefined
-          const live = await api.snapshot(LiveDoc, api.conversationId, context)
-          const first = live?.run?.first
-          const page = await api.entries(
-            { ...(first !== undefined ? { minEntryId: first } : {}), order: 'descending' },
-            50,
-            undefined,
-            context,
-          )
-          const { alreadyNudged, calledTerminalTool } = hasGuardNudgeOrToolInEntries(
-            page.items,
-            ROUTER_TERMINAL_TOOLS,
-          )
-          if (calledTerminalTool) return undefined
-          let candidateTriggerId: string | undefined
-          for (const entry of page.items) {
-            if (entry.kind === 'sa.candidate' && entry.data && typeof entry.data === 'object') {
-              const tid = (entry.data as { triggerId?: unknown }).triggerId
-              if (typeof tid === 'string' && engine.canAskStructuredQuestion?.(tid)) {
-                candidateTriggerId = tid
-                break
+        onYield: createProseQuestionOnYield<string>({
+          terminalToolNames: ROUTER_TERMINAL_TOOLS,
+          resolve: ({ entries }) => {
+            for (const entry of entries) {
+              if (entry.kind === 'sa.candidate' && entry.data && typeof entry.data === 'object') {
+                const tid = (entry.data as { triggerId?: unknown }).triggerId
+                if (typeof tid === 'string' && engine.canAskStructuredQuestion?.(tid)) {
+                  return { message: PROSE_QUESTION_GUARD_MESSAGES.router, context: tid }
+                }
               }
             }
-          }
-          if (!candidateTriggerId) return undefined
-          if (alreadyNudged) {
-            engine.recordGuardEvent?.('guard.prose_question_bypassed', {
+            return undefined
+          },
+          onEvent: (kind, { reason, context: candidateTriggerId }) => {
+            engine.recordGuardEvent?.(kind, {
               surface: 'router',
-              reason: hit.reason,
+              reason,
               triggerId: candidateTriggerId,
             })
-            return undefined
-          }
-          engine.recordGuardEvent?.('guard.prose_question_nudged', {
-            surface: 'router',
-            reason: hit.reason,
-            triggerId: candidateTriggerId,
-          })
-          return {
-            kind: 'continue',
-            continue: `${PROSE_QUESTION_GUARD_MARKER}\n${PROSE_QUESTION_GUARD_MESSAGES.router}`,
-          }
-        },
+          },
+        }),
       }),
     ],
   })

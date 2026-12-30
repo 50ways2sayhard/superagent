@@ -8,6 +8,7 @@ import { Runner } from '../../src/adapters/runner/runner.ts'
 import {
   bareMirrorDirFor,
   cleanupTicketWorktree,
+  copyWorktreeIncludes,
   prepareLocalWorkspace,
   worktreeBranchName,
   worktreeDirFor,
@@ -463,10 +464,9 @@ test('same-worktree callers wait for .worktreeinclude copies while distinct tick
     'README.md': 'base\n',
   })
 
-  // Create 800 gitignored files (~4 KB each) so include copying takes meaningfully longer than git worktree add.
-  const payload = 'x'.repeat(4096)
-  const totalDirs = 8
-  const filesPerDir = 100
+  const payload = 'x'.repeat(256)
+  const totalDirs = 4
+  const filesPerDir = 10
   for (let d = 0; d < totalDirs; d++) {
     const dir = join(repoDir, 'ignored', `d${d}`)
     mkdirSync(dir, { recursive: true })
@@ -482,7 +482,6 @@ test('same-worktree callers wait for .worktreeinclude copies while distinct tick
     isolation: 'worktree',
   }
 
-  // 1. Two concurrent callers for the same worktree must both observe all copied .worktreeinclude files before returning.
   const verifyAllIncludesCopied = (dir: string) => {
     for (let d = 0; d < totalDirs; d++) {
       for (let f = 0; f < filesPerDir; f++) {
@@ -495,55 +494,122 @@ test('same-worktree callers wait for .worktreeinclude copies while distinct tick
     }
   }
 
-  const sameA = prepareLocalWorkspace({ workRoot, shortName: 'same-ticket', workspace }).then(
-    (res) => {
-      verifyAllIncludesCopied(res.dir)
-      return res
+  const deferred = () => {
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+
+  // 1. Two concurrent callers for the same worktree must both wait until include copying finishes
+  //    and observe every copied .worktreeinclude file upon resolution.
+  const sameCopyEntered = deferred()
+  const allowSameCopyToFinish = deferred()
+  let sameCopyFinished = false
+  let sameASettledEarly = false
+  let sameBSettledEarly = false
+
+  const sameA = prepareLocalWorkspace({
+    workRoot,
+    shortName: 'same-ticket',
+    workspace,
+    copyIncludes: async (sourceRoot, worktreeDir) => {
+      sameCopyEntered.resolve()
+      await allowSameCopyToFinish.promise
+      const copied = await copyWorktreeIncludes(sourceRoot, worktreeDir)
+      sameCopyFinished = true
+      return copied
     },
-  )
-  const sameB = prepareLocalWorkspace({ workRoot, shortName: 'same-ticket', workspace }).then(
-    (res) => {
-      verifyAllIncludesCopied(res.dir)
-      return res
-    },
-  )
+  }).then((res) => {
+    if (!sameCopyFinished) sameASettledEarly = true
+    verifyAllIncludesCopied(res.dir)
+    return res
+  })
+
+  await sameCopyEntered.promise
+  const sameB = prepareLocalWorkspace({
+    workRoot,
+    shortName: 'same-ticket',
+    workspace,
+  }).then((res) => {
+    if (!sameCopyFinished) sameBSettledEarly = true
+    verifyAllIncludesCopied(res.dir)
+    return res
+  })
+
+  // Give sameB a chance to wrongly resolve while sameA's copy is still paused.
+  await new Promise((r) => setTimeout(r, 25))
+  assert.equal(sameASettledEarly, false, 'sameA must wait for copyIncludes to finish')
+  assert.equal(sameBSettledEarly, false, 'sameB must wait for sameA copyIncludes to finish')
+  allowSameCopyToFinish.resolve()
+
   const [resSameA, resSameB] = await Promise.all([sameA, sameB])
   assert.equal(resSameA.dir, resSameB.dir)
   assert.equal(resSameA.isolated, true)
   assert.equal(resSameB.isolated, true)
   assert.equal([resSameA.created, resSameB.created].filter(Boolean).length, 1)
 
-  // 2. Two distinct tickets on the same repo must not serialize include copying behind withRepoLock.
+  // 2. Two distinct tickets on the same repo must overlap include copying outside withRepoLock:
+  //    hold overlap-a inside copyIncludes until overlap-b finishes creating its own worktree.
+  //    If withRepoLock were still held during copyIncludes, overlap-b would block until timeout.
   const wtA = worktreeDirFor(workRoot, 'repo', 'overlap-a')
   const wtB = worktreeDirFor(workRoot, 'repo', 'overlap-b')
+  const aEnteredCopy = deferred()
+  const bFinishedWorktree = deferred()
   let aSettled = false
-  let bSettled = false
-  let overlappedWhileCopying = false
+  let bEnteredCopyWhileAPaused = false
 
-  const poll = setInterval(() => {
-    if (!aSettled && !bSettled && existsSync(join(wtA, '.git')) && existsSync(join(wtB, '.git'))) {
-      overlappedWhileCopying = true
-    }
-  }, 2)
+  const overlapA = prepareLocalWorkspace({
+    workRoot,
+    shortName: 'overlap-a',
+    workspace,
+    copyIncludes: async (sourceRoot, worktreeDir) => {
+      aEnteredCopy.resolve()
+      await bFinishedWorktree.promise
+      return copyWorktreeIncludes(sourceRoot, worktreeDir)
+    },
+  }).finally(() => {
+    aSettled = true
+  })
 
+  await aEnteredCopy.promise
+  assert.equal(existsSync(join(wtA, '.git')), true, 'expected wtA/.git before copyIncludes runs')
+
+  const overlapB = prepareLocalWorkspace({
+    workRoot,
+    shortName: 'overlap-b',
+    workspace,
+    copyIncludes: async (sourceRoot, worktreeDir) => {
+      bEnteredCopyWhileAPaused = !aSettled && existsSync(join(wtA, '.git'))
+      assert.equal(existsSync(join(wtB, '.git')), true)
+      bFinishedWorktree.resolve()
+      return copyWorktreeIncludes(sourceRoot, worktreeDir)
+    },
+  })
+
+  let timeout: NodeJS.Timeout | undefined
   try {
-    const [resA, resB] = await Promise.all([
-      prepareLocalWorkspace({ workRoot, shortName: 'overlap-a', workspace }).finally(() => {
-        aSettled = true
-      }),
-      prepareLocalWorkspace({ workRoot, shortName: 'overlap-b', workspace }).finally(() => {
-        bSettled = true
+    const [resA, resB] = await Promise.race([
+      Promise.all([overlapA, overlapB]),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          bFinishedWorktree.resolve()
+          reject(
+            new Error('overlap-b was blocked behind overlap-a copyIncludes (withRepoLock held?)'),
+          )
+        }, 5000)
       }),
     ])
     verifyAllIncludesCopied(resA.dir)
     verifyAllIncludesCopied(resB.dir)
     assert.equal(
-      overlappedWhileCopying,
+      bEnteredCopyWhileAPaused,
       true,
-      'expected both distinct worktrees to exist while .worktreeinclude copies overlapped',
+      'expected overlap-b to enter copyIncludes while overlap-a was still copying',
     )
   } finally {
-    clearInterval(poll)
+    if (timeout) clearTimeout(timeout)
   }
 })
 

@@ -289,12 +289,7 @@ List<QuickSearchItem> buildQuickSearchItems({
   final matchedPlans = plans
       .where((p) {
         if (trimmed.isEmpty) return true;
-        return matchesPlanSearchQuery(
-          parsedPlan,
-          p,
-          legacyStatusFilter: 'all',
-          nowMs: effectiveNowMs,
-        );
+        return matchesPlanSearchQuery(parsedPlan, p, nowMs: effectiveNowMs);
       })
       .take(limit);
   for (final p in matchedPlans) {

@@ -22,11 +22,16 @@ import {
 import type { StatusItem } from '../../hub/inspect/status.ts'
 import type { Rule } from '../../hub/shared/policy.ts'
 import {
-  DEBUG_ARCHIVE_FILES,
-  DEBUG_STATE_SECTIONS,
-  type DebugArchiveFileName,
-  type DebugStateSection,
-} from '../../hub/inspect/debug.ts'
+  parseDebugArchiveParams,
+  parseDebugAssignmentParams,
+  parseDebugBundleParams,
+  parseDebugJournalParams,
+  parseDebugQueuesParams,
+  parseDebugStateParams,
+  parseDebugTicketParams,
+  parseDebugTriggersParams,
+  parseOptionalInt,
+} from '../../hub/inspect/debug-params.ts'
 import {
   canGlobalDebug,
   canReadInitiator,
@@ -60,12 +65,6 @@ function canReadMemory(
   return canReadInitiator(user, memory.createdBy, { allowGlobalDebug: true })
 }
 
-function parseOptionalInt(raw: unknown): number | undefined {
-  if (raw === undefined || raw === null || raw === '') return undefined
-  const n = Number(raw)
-  return Number.isFinite(n) ? Math.floor(n) : undefined
-}
-
 export const diagnosticsRoutes: Record<string, RouteDef> = {
   why: {
     run: async (d, user, b) => {
@@ -88,7 +87,8 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
           : canReadWhyRef(d, user, ref, d.inspect.why(ref), { allowGlobalDebug: true })
         if (!allowed) return fail(403, 'forbidden')
       }
-      return d.inspect.trace(ref)
+      const sinceSeq = parseOptionalInt(b.sinceSeq)
+      return d.inspect.trace(ref, sinceSeq !== undefined ? { sinceSeq } : undefined)
     },
   },
   status: {
@@ -599,98 +599,43 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
     run: async (d, user, b) => {
       if (!canGlobalDebug(user))
         return fail(403, 'debug/journal requires admin or readonly_debug token')
-      const opts = {
-        ...(requireNonEmpty(b?.kind) ? { kind: requireNonEmpty(b.kind) } : {}),
-        ...(requireNonEmpty(b?.kindPrefix) ? { kindPrefix: requireNonEmpty(b.kindPrefix) } : {}),
-        ...(requireNonEmpty(b?.ticketId) ? { ticketId: requireNonEmpty(b.ticketId) } : {}),
-        ...(requireNonEmpty(b?.triggerId) ? { triggerId: requireNonEmpty(b.triggerId) } : {}),
-        ...(requireNonEmpty(b?.assignmentId)
-          ? { assignmentId: requireNonEmpty(b.assignmentId) }
-          : {}),
-        ...(parseOptionalInt(b?.sinceMs ?? b?.since) !== undefined
-          ? { sinceMs: parseOptionalInt(b?.sinceMs ?? b?.since) }
-          : {}),
-        ...(parseOptionalInt(b?.untilMs ?? b?.until) !== undefined
-          ? { untilMs: parseOptionalInt(b?.untilMs ?? b?.until) }
-          : {}),
-        ...(parseOptionalInt(b?.afterSeq ?? b?.after) !== undefined
-          ? { afterSeq: parseOptionalInt(b?.afterSeq ?? b?.after) }
-          : {}),
-        ...(parseOptionalInt(b?.limit) !== undefined ? { limit: parseOptionalInt(b?.limit) } : {}),
-      }
-      d.auditDebugQuery?.(user.login, 'debug/journal', opts)
-      return d.inspect.debugJournal(opts)
+      const parsed = parseDebugJournalParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      d.auditDebugQuery?.(user.login, 'debug/journal', { ...parsed.value })
+      return d.inspect.debugJournal(parsed.value)
     },
   },
   'debug/triggers': {
     run: async (d, user, b) => {
       if (!canGlobalDebug(user))
         return fail(403, 'debug/triggers requires admin or readonly_debug token')
-      const opts = {
-        ...(requireNonEmpty(b?.disposition) ? { disposition: requireNonEmpty(b.disposition) } : {}),
-        ...(requireNonEmpty(b?.source) ? { source: requireNonEmpty(b.source) } : {}),
-        ...(requireNonEmpty(b?.threadId) ? { threadId: requireNonEmpty(b.threadId) } : {}),
-        ...(parseOptionalInt(b?.sinceMs ?? b?.since) !== undefined
-          ? { sinceMs: parseOptionalInt(b?.sinceMs ?? b?.since) }
-          : {}),
-        ...(parseOptionalInt(b?.untilMs ?? b?.until) !== undefined
-          ? { untilMs: parseOptionalInt(b?.untilMs ?? b?.until) }
-          : {}),
-        ...(parseOptionalInt(b?.limit) !== undefined ? { limit: parseOptionalInt(b?.limit) } : {}),
-      }
-      d.auditDebugQuery?.(user.login, 'debug/triggers', opts)
-      return d.inspect.debugTriggers(opts)
+      const parsed = parseDebugTriggersParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      d.auditDebugQuery?.(user.login, 'debug/triggers', { ...parsed.value })
+      return d.inspect.debugTriggers(parsed.value)
     },
   },
   'debug/queues': {
     run: async (d, user, b) => {
       if (!canGlobalDebug(user))
         return fail(403, 'debug/queues requires admin or readonly_debug token')
-      const rawQueue = requireNonEmpty(b?.queue) ?? 'all'
-      if (rawQueue !== 'effect' && rawQueue !== 'outbox' && rawQueue !== 'all') {
-        return fail(400, 'queue must be one of: effect, outbox, all')
-      }
-      const rawState = requireNonEmpty(b?.state) ?? 'all'
-      if (
-        rawState !== 'pending' &&
-        rawState !== 'retrying' &&
-        rawState !== 'dead' &&
-        rawState !== 'all'
-      ) {
-        return fail(400, 'state must be one of: pending, retrying, dead, all')
-      }
-      const opts = {
-        queue: rawQueue as 'effect' | 'outbox' | 'all',
-        state: rawState as 'pending' | 'retrying' | 'dead' | 'all',
-        ...(requireNonEmpty(b?.kind) ? { kind: requireNonEmpty(b.kind) } : {}),
-        ...(requireNonEmpty(b?.ticketId) ? { ticketId: requireNonEmpty(b.ticketId) } : {}),
-        ...(parseOptionalInt(b?.limit) !== undefined ? { limit: parseOptionalInt(b?.limit) } : {}),
-      }
-      d.auditDebugQuery?.(user.login, 'debug/queues', opts)
-      return d.inspect.debugQueues(opts)
+      const parsed = parseDebugQueuesParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      d.auditDebugQuery?.(user.login, 'debug/queues', { ...parsed.value })
+      return d.inspect.debugQueues(parsed.value)
     },
   },
   'debug/ticket': {
     run: async (d, user, b) => {
-      const ticketId = requireNonEmpty(b?.ticketId ?? b?.id)
-      if (!ticketId) return fail(400, 'ticketId is required')
+      const parsed = parseDebugTicketParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      const { ticketId, opts } = parsed.value
       if (!canGlobalDebug(user)) {
         if (!canReadTicket(d, user, ticketId, { allowGlobalDebug: true })) {
           return fail(403, 'forbidden')
         }
       }
       if (!d.queries.ticketExists(ticketId)) return fail(404, `no such ticket ${ticketId}`)
-      const opts = {
-        ...(parseOptionalInt(b?.activityLimit) !== undefined
-          ? { activityLimit: parseOptionalInt(b?.activityLimit) }
-          : {}),
-        ...(parseOptionalInt(b?.reportLimit) !== undefined
-          ? { reportLimit: parseOptionalInt(b?.reportLimit) }
-          : {}),
-        ...(parseOptionalInt(b?.inputLimit) !== undefined
-          ? { inputLimit: parseOptionalInt(b?.inputLimit) }
-          : {}),
-      }
       const placement = d.queries.getTicketPlacement(ticketId)
       d.auditDebugQuery?.(user.login, 'debug/ticket', { ticketId })
       const view = d.inspect.debugTicket(ticketId, opts)
@@ -756,8 +701,9 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
   },
   'debug/assignment': {
     run: async (d, user, b) => {
-      const assignmentId = requireNonEmpty(b?.assignmentId ?? b?.id)
-      if (!assignmentId) return fail(400, 'assignmentId is required')
+      const parsed = parseDebugAssignmentParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      const { assignmentId } = parsed.value
       const view = d.inspect.debugAssignment(assignmentId)
       if (!canGlobalDebug(user)) {
         if (
@@ -812,12 +758,10 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
   },
   'debug/archive': {
     run: async (d, user, b) => {
-      const assignmentId = requireNonEmpty(b?.assignmentId ?? b?.id)
-      if (!assignmentId) return fail(400, 'assignmentId is required')
-      const file = (requireNonEmpty(b?.file) ?? 'stderr.log') as DebugArchiveFileName
-      if (!DEBUG_ARCHIVE_FILES.includes(file)) {
-        return fail(400, `file must be one of: ${DEBUG_ARCHIVE_FILES.join(', ')}`)
-      }
+      const parsed = parseDebugArchiveParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      const { assignmentId, opts } = parsed.value
+      const { file } = opts
       const assignment = d.inspect.debugAssignment(assignmentId)
       if (!canGlobalDebug(user)) {
         if (
@@ -843,18 +787,6 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
           restrictionReason: 'secret_data_class' as const,
         }
       }
-      const opts = {
-        file,
-        ...(parseOptionalInt(b?.tailLines ?? b?.tail) !== undefined
-          ? { tailLines: parseOptionalInt(b?.tailLines ?? b?.tail) }
-          : {}),
-        ...(parseOptionalInt(b?.offset) !== undefined
-          ? { offset: parseOptionalInt(b?.offset) }
-          : {}),
-        ...(parseOptionalInt(b?.limitBytes) !== undefined
-          ? { limitBytes: parseOptionalInt(b?.limitBytes) }
-          : {}),
-      }
       const res = await d.inspect.debugArchive(assignmentId, opts)
       if (!res.ok) return fail(res.status, res.error)
       return res
@@ -864,31 +796,18 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
     run: async (d, user, b) => {
       if (!canGlobalDebug(user))
         return fail(403, 'debug/state requires admin or readonly_debug token')
-      const section = requireNonEmpty(b?.section) as DebugStateSection | undefined
-      if (!section || !DEBUG_STATE_SECTIONS.includes(section)) {
-        return fail(400, `section must be one of: ${DEBUG_STATE_SECTIONS.join(', ')}`)
-      }
-      const opts = {
-        section,
-        ...(requireNonEmpty(b?.status) ? { status: requireNonEmpty(b.status) } : {}),
-        ...(parseOptionalInt(b?.limit) !== undefined ? { limit: parseOptionalInt(b?.limit) } : {}),
-      }
-      d.auditDebugQuery?.(user.login, 'debug/state', opts)
-      return d.inspect.debugState(opts)
+      const parsed = parseDebugStateParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      d.auditDebugQuery?.(user.login, 'debug/state', { ...parsed.value })
+      return d.inspect.debugState(parsed.value)
     },
   },
   'debug/bundle': {
     run: async (d, user, b) => {
-      const rawScope = requireNonEmpty(b?.scope)
-      const ref = requireNonEmpty(b?.ref ?? b?.ticketId)
-      const scope = (rawScope ?? (ref ? 'ticket' : 'hub')) as 'hub' | 'ticket' | 'plan'
-      if (scope !== 'hub' && scope !== 'ticket' && scope !== 'plan') {
-        return fail(400, 'scope must be one of: hub, ticket, plan')
-      }
-      const format = (requireNonEmpty(b?.format) ?? 'json') as 'json' | 'markdown'
-      if (format !== 'json' && format !== 'markdown') {
-        return fail(400, 'format must be one of: json, markdown')
-      }
+      const parsed = parseDebugBundleParams(b)
+      if (!parsed.ok) return fail(400, parsed.error)
+      const opts = parsed.value
+      const { scope, ref, format } = opts
       let secretTicket = false
       if (scope === 'ticket' && ref) {
         if (!canGlobalDebug(user)) {
@@ -900,14 +819,6 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
         secretTicket = isSecretDataClass(d.queries.getTicketPlacement(ref)?.dataClass)
       } else if (!canGlobalDebug(user)) {
         return fail(403, 'debug/bundle requires admin or readonly_debug token')
-      }
-      const opts = {
-        scope,
-        ...(ref ? { ref } : {}),
-        ...(parseOptionalInt(b?.sinceMs ?? b?.since) !== undefined
-          ? { sinceMs: parseOptionalInt(b?.sinceMs ?? b?.since) }
-          : {}),
-        format,
       }
       d.auditDebugQuery?.(user.login, 'debug/bundle', { scope, ...(ref ? { ref } : {}), format })
       const res = await d.inspect.debugBundle(opts)

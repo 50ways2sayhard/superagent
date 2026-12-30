@@ -226,15 +226,6 @@ export function listLatestPlacementWaitingDataByAssignments(
   return out
 }
 
-export function getLatestTicketEndedAt(db: Db, ticketId: string): number | undefined {
-  const row = db
-    .prepare(
-      "SELECT at FROM journal WHERE ticket_id = ? AND kind = 'ticket.ended' ORDER BY seq DESC LIMIT 1",
-    )
-    .get(ticketId) as { at: number } | undefined
-  return row?.at
-}
-
 export function listTicketAssignmentEndedData(db: Db, ticketId: string): Record<string, unknown>[] {
   const rows = db
     .prepare("SELECT data FROM journal WHERE ticket_id = ? AND kind = 'assignment.ended'")
@@ -274,10 +265,18 @@ export function listFeedbackLabels(db: Db, triggerId: string): FeedbackLabel[] {
   return rows.map((r) => r.label)
 }
 
-export function listJournalByTrigger(db: Db, triggerId: string): JournalEntryRecord[] {
-  const rows = db
-    .prepare('SELECT * FROM journal WHERE trigger_id = ? ORDER BY seq')
-    .all(triggerId) as unknown as FullJournalRow[]
+export function listJournalByTrigger(
+  db: Db,
+  triggerId: string,
+  opts?: { sinceSeq?: number },
+): JournalEntryRecord[] {
+  const rows = (opts?.sinceSeq !== undefined
+    ? db
+        .prepare('SELECT * FROM journal WHERE trigger_id = ? AND seq > ? ORDER BY seq')
+        .all(triggerId, opts.sinceSeq)
+    : db
+        .prepare('SELECT * FROM journal WHERE trigger_id = ? ORDER BY seq')
+        .all(triggerId)) as unknown as FullJournalRow[]
   return rows.map(mapFullJournalRow)
 }
 
@@ -305,14 +304,28 @@ export function getLatestAssignmentStartedJournal(
   return row ? mapFullJournalRow(row) : null
 }
 
-export function listTicketTimelineJournal(db: Db, ticketId: string): JournalEntryRecord[] {
-  const rows = db
-    .prepare(
-      `SELECT * FROM journal WHERE ticket_id = ?
-         OR trigger_id IN (SELECT trigger_id FROM decision WHERE ticket_id = ?)
-       ORDER BY seq`,
-    )
-    .all(ticketId, ticketId) as unknown as FullJournalRow[]
+export function listTicketTimelineJournal(
+  db: Db,
+  ticketId: string,
+  opts?: { sinceSeq?: number },
+): JournalEntryRecord[] {
+  const rows = (opts?.sinceSeq !== undefined
+    ? db
+        .prepare(
+          `SELECT * FROM journal
+             WHERE (ticket_id = ?
+                OR trigger_id IN (SELECT trigger_id FROM decision WHERE ticket_id = ?))
+               AND seq > ?
+             ORDER BY seq`,
+        )
+        .all(ticketId, ticketId, opts.sinceSeq)
+    : db
+        .prepare(
+          `SELECT * FROM journal WHERE ticket_id = ?
+               OR trigger_id IN (SELECT trigger_id FROM decision WHERE ticket_id = ?)
+             ORDER BY seq`,
+        )
+        .all(ticketId, ticketId)) as unknown as FullJournalRow[]
   return rows.map(mapFullJournalRow)
 }
 
@@ -460,11 +473,6 @@ export function getLatestCumulativeSessionCostUsd(db: Db, sessionRef: string): n
   return undefined
 }
 
-export function countJournalByKind(db: Db, kind: string): number {
-  return (db.prepare('SELECT COUNT(*) AS n FROM journal WHERE kind = ?').get(kind) as { n: number })
-    .n
-}
-
 export function countJournalByKinds(db: Db, kinds: readonly string[]): Record<string, number> {
   const out: Record<string, number> = {}
   const uniqueKinds: string[] = []
@@ -485,16 +493,6 @@ export function countJournalByKinds(db: Db, kinds: readonly string[]): Record<st
     out[row.kind] = row.n
   }
   return out
-}
-
-export function countAssignmentEndedErrors(db: Db): number {
-  return (
-    db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM journal WHERE kind = 'assignment.ended' AND json_extract(data, '$.outcome') = 'error'",
-      )
-      .get() as { n: number }
-  ).n
 }
 
 export function getMaxJournalAtForTicket(db: Db, ticketId: string): number | undefined {

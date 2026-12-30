@@ -1342,3 +1342,183 @@ test('metrics() strips $.images, runs one grouped journal-kind query, skips hub_
     db.close()
   }
 })
+
+test('trace() and /api/v1/trace support optional sinceSeq cursor filtering and preserve full trace when omitted', async () => {
+  const { diagnosticsRoutes } = await import('../../src/api/routes/diagnostics.ts')
+  const { hub } = setup()
+  try {
+    hub.receive(issueComment({ commentId: 20, body: '@superagent please fix this' }))
+    await hub.drain()
+    hub.receive(pullClosed({ number: 456 }))
+    await hub.drain()
+    const ticketId = hub.tickets()[0].id
+
+    const full = hub.trace(ticketId)
+    assert.ok(full.entries.length >= 5)
+
+    const midIdx = Math.floor(full.entries.length / 2)
+    const midSeq = full.entries[midIdx].seq
+    const delta = hub.trace(ticketId, { sinceSeq: midSeq })
+    assert.deepEqual(delta.entries, full.entries.slice(midIdx + 1))
+
+    const latestSeq = full.entries[full.entries.length - 1].seq
+    const empty = hub.trace(ticketId, { sinceSeq: latestSeq })
+    assert.deepEqual(empty.entries, [])
+
+    // Route handler /api/v1/trace forwards sinceSeq and preserves full trace when omitted
+    const admin = { login: 'admin', role: 'admin' as const, admin: true }
+    const routeFull = (await diagnosticsRoutes.trace.run(hub.apiDeps, admin, {
+      ref: ticketId,
+    })) as { entries: { seq: number }[] }
+    assert.deepEqual(
+      routeFull.entries.map((e) => e.seq),
+      full.entries.map((e) => e.seq),
+    )
+
+    const routeDelta = (await diagnosticsRoutes.trace.run(hub.apiDeps, admin, {
+      ref: ticketId,
+      sinceSeq: midSeq,
+    })) as { entries: { seq: number }[] }
+    assert.deepEqual(
+      routeDelta.entries.map((e) => e.seq),
+      full.entries.slice(midIdx + 1).map((e) => e.seq),
+    )
+
+    const routeEmpty = (await diagnosticsRoutes.trace.run(hub.apiDeps, admin, {
+      ref: ticketId,
+      sinceSeq: latestSeq,
+    })) as { entries: { seq: number }[] }
+    assert.deepEqual(routeEmpty.entries, [])
+  } finally {
+    await hub.close()
+  }
+})
+
+test('analyzeRunArchive incremental parsing matches full parse across partial UTF-8, incomplete lines, truncation, and inode replacement', async () => {
+  const { appendFileSync, mkdtempSync, renameSync, rmSync, truncateSync, writeFileSync } =
+    await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const { analyzeRunArchive, clearRunAnalysisCache } =
+    await import('../../src/hub/inspect/run-analysis.ts')
+
+  const dir = mkdtempSync(join(tmpdir(), 'sa-run-analysis-inc-'))
+  try {
+    clearRunAnalysisCache()
+    const streamPath = join(dir, 'stream.jsonl')
+    const summaryPath = join(dir, 'summary.json')
+
+    const line1 = JSON.stringify({
+      type: 'system',
+      timestamp: 1000,
+    })
+    const line2 = JSON.stringify({
+      type: 'assistant',
+      timestamp: 2000,
+      message: {
+        content: [
+          { type: 'thinking', thinking: 'analyzing' },
+          {
+            type: 'tool_use',
+            id: 'tu-utf8',
+            name: 'Read',
+            input: { file_path: 'src/中文路径.ts' },
+          },
+        ],
+      },
+    })
+    const line3 = JSON.stringify({
+      type: 'user',
+      timestamp: 2600,
+      message: {
+        content: [{ type: 'tool_result', tool_use_id: 'tu-utf8', is_error: true }],
+      },
+    })
+    const line4 = JSON.stringify({
+      type: 'assistant',
+      timestamp: 3100,
+      message: {
+        content: [
+          { type: 'tool_use', id: 'tu-sh', name: 'Bash', input: { command: 'npm test' } },
+          { type: 'text', text: 'done' },
+        ],
+      },
+    })
+
+    // Build full file bytes with CRLF on line1 and LF on others, and split mid-UTF-8 char on line2.
+    const line2Buf = Buffer.from(`${line2}\n`, 'utf8')
+    const utf8Start = line2Buf.indexOf(Buffer.from('中', 'utf8'))
+    assert.ok(utf8Start > 0)
+
+    // Poll 1: line1 with trailing '\r' (CRLF split across poll boundary)
+    writeFileSync(streamPath, Buffer.from(`${line1}\r`, 'utf8'))
+    await analyzeRunArchive(dir, 5000)
+
+    // Poll 2: '\n' completing line1 + first part of line2 ending mid-UTF-8 character (1 of 3 bytes)
+    appendFileSync(
+      streamPath,
+      Buffer.concat([Buffer.from('\n', 'utf8'), line2Buf.subarray(0, utf8Start + 1)]),
+    )
+    const p2 = (await analyzeRunArchive(dir, 5000))!
+    assert.ok(p2)
+
+    // Poll 3: rest of line2 WITHOUT trailing '\n' (valid complete JSON line without '\n')
+    const line2NoNl = Buffer.from(line2, 'utf8')
+    appendFileSync(streamPath, line2NoNl.subarray(utf8Start + 1))
+    const p3 = (await analyzeRunArchive(dir, 5000))!
+    assert.equal(p3.stepCount, 2)
+    assert.equal(p3.effects[0].target, 'src/中文路径.ts')
+    assert.equal(p3.effects[0].failed, undefined)
+
+    // Poll 4: '\n' terminating line2 (must NOT duplicate line2!) + partial line3
+    const line3Buf = Buffer.from(`${line3}\n`, 'utf8')
+    const halfLine3 = Math.floor(line3Buf.length / 2)
+    appendFileSync(
+      streamPath,
+      Buffer.concat([Buffer.from('\n', 'utf8'), line3Buf.subarray(0, halfLine3)]),
+    )
+    const p4 = (await analyzeRunArchive(dir, 5000))!
+    assert.equal(p4.stepCount, 2)
+
+    // Poll 5: remainder of line3 (marks tu-utf8 failed across poll boundary!) + full line4
+    appendFileSync(
+      streamPath,
+      Buffer.concat([line3Buf.subarray(halfLine3), Buffer.from(`${line4}\n`, 'utf8')]),
+    )
+    const incrementalFinal = (await analyzeRunArchive(dir, 5000))!
+
+    // Compare against a cold full-file parse from byte 0
+    clearRunAnalysisCache()
+    const fullFinal = (await analyzeRunArchive(dir, 5000))!
+    assert.deepEqual(incrementalFinal, fullFinal)
+    assert.equal(incrementalFinal.stepCount, 4)
+    assert.equal(incrementalFinal.steps[1].failed, true)
+    assert.equal(incrementalFinal.effects[0].failed, true)
+    assert.equal(incrementalFinal.effects[0].target, 'src/中文路径.ts')
+
+    // Re-populate cache, then test truncation fallback (size < cached.bytesRead)
+    truncateSync(streamPath, 0)
+    appendFileSync(streamPath, `${line4}\n`)
+    const afterTruncate = (await analyzeRunArchive(dir, 5000))!
+    assert.equal(afterTruncate.stepCount, 2)
+    assert.equal(afterTruncate.effects.length, 1)
+    assert.equal(afterTruncate.effects[0].kind, 'shell')
+
+    // Test inode replacement fallback (new file with DIFFERENT inode and LARGER size)
+    const replacementPath = join(dir, 'stream.jsonl.new')
+    const replacementContent = `${line4}\n${line4}\n${line4}\n`
+    writeFileSync(replacementPath, replacementContent)
+    renameSync(replacementPath, streamPath)
+    const afterReplace = (await analyzeRunArchive(dir, 5000))!
+    assert.equal(afterReplace.stepCount, 6)
+    assert.equal(afterReplace.effects.length, 1)
+    assert.equal(afterReplace.effects[0].count, 3)
+
+    // Test summary.json change fallback
+    writeFileSync(summaryPath, JSON.stringify({ startedAt: 500, durationMs: 7777 }))
+    const afterSummary = (await analyzeRunArchive(dir, 5000))!
+    assert.equal(afterSummary.timingBreakdown.totalMs, 7777)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

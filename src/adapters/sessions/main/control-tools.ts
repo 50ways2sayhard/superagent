@@ -6,6 +6,7 @@ import { defineTool } from '@earendil-works/pi-durable'
 import type { SessionEngine } from '../../../hub/session/types.ts'
 import { GIT_COMPARE_MODES, GIT_DIFF_SCOPES } from '../../../protocol/git-diff.ts'
 import { HOOK_COMMAND_CONTRACT_BRIEF } from '../shared/hook-contract.ts'
+import { jsonOut as sharedJsonOut } from '../shared/tool-output.ts'
 
 export const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set([
   'sa_projects',
@@ -45,9 +46,7 @@ const unavailable = () => ({
     },
   ],
 })
-const jsonOut = (value: unknown) => ({
-  output: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
-})
+const jsonOut = (value: unknown) => sharedJsonOut(value, true)
 
 export function createControlTools(engine: SessionEngine) {
   const saProjects = defineTool({

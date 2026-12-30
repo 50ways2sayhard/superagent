@@ -20,6 +20,7 @@ class PlansState extends Equatable {
   final PlanDetailView? detail;
   final bool loading;
   final bool hasLoaded;
+  final String? loadError;
   final bool loadingDetail;
   final String? detailError;
   final bool mutating;
@@ -28,8 +29,6 @@ class PlansState extends Equatable {
   final String? lastSaveAction;
   final String? lastSaveTargetId;
   final String? saveError;
-  final String
-  statusFilter; // all | pending_review | in_progress | completed | archived
   final String searchQuery;
   final PlanExportResult? lastExport;
   final List<ConversationItemView> planConversation;
@@ -51,6 +50,7 @@ class PlansState extends Equatable {
     this.detail,
     this.loading = false,
     this.hasLoaded = false,
+    this.loadError,
     this.loadingDetail = false,
     this.detailError,
     this.mutating = false,
@@ -59,7 +59,6 @@ class PlansState extends Equatable {
     this.lastSaveAction,
     this.lastSaveTargetId,
     this.saveError,
-    this.statusFilter = 'all',
     this.searchQuery = '',
     this.lastExport,
     this.planConversation = const [],
@@ -132,7 +131,6 @@ class PlansState extends Equatable {
       return matchesPlanSearchQuery(
         parsed,
         p,
-        legacyStatusFilter: statusFilter,
         pendingQuestions: pendingHumanQuestionCounts[p.id] ?? 0,
         nowMs: nowMs,
       );
@@ -202,6 +200,8 @@ class PlansState extends Equatable {
     bool clearDetail = false,
     bool? loading,
     bool? hasLoaded,
+    String? loadError,
+    bool clearLoadError = false,
     bool? loadingDetail,
     String? detailError,
     bool clearDetailError = false,
@@ -214,7 +214,6 @@ class PlansState extends Equatable {
     bool clearLastSaveTargetId = false,
     String? saveError,
     bool clearSaveError = false,
-    String? statusFilter,
     String? searchQuery,
     PlanExportResult? lastExport,
     bool clearLastExport = false,
@@ -242,6 +241,7 @@ class PlansState extends Equatable {
       detail: clearDetail ? null : (detail ?? this.detail),
       loading: loading ?? this.loading,
       hasLoaded: hasLoaded ?? this.hasLoaded,
+      loadError: clearLoadError ? null : (loadError ?? this.loadError),
       loadingDetail: loadingDetail ?? this.loadingDetail,
       detailError: clearDetailError ? null : (detailError ?? this.detailError),
       mutating: mutating ?? this.mutating,
@@ -254,7 +254,6 @@ class PlansState extends Equatable {
           ? null
           : (lastSaveTargetId ?? this.lastSaveTargetId),
       saveError: clearSaveError ? null : (saveError ?? this.saveError),
-      statusFilter: statusFilter ?? this.statusFilter,
       searchQuery: searchQuery ?? this.searchQuery,
       lastExport: clearLastExport ? null : (lastExport ?? this.lastExport),
       planConversation: clearConversation
@@ -287,6 +286,7 @@ class PlansState extends Equatable {
     detail,
     loading,
     hasLoaded,
+    loadError,
     loadingDetail,
     detailError,
     mutating,
@@ -295,7 +295,6 @@ class PlansState extends Equatable {
     lastSaveAction,
     lastSaveTargetId,
     saveError,
-    statusFilter,
     searchQuery,
     lastExport,
     planConversation,
@@ -343,11 +342,10 @@ class PlanSaveErrorCleared extends PlansEvent {
 }
 
 class PlanFilterChanged extends PlansEvent {
-  final String? statusFilter;
   final String? searchQuery;
-  const PlanFilterChanged({this.statusFilter, this.searchQuery});
+  const PlanFilterChanged({this.searchQuery});
   @override
-  List<Object?> get props => [statusFilter, searchQuery];
+  List<Object?> get props => [searchQuery];
 }
 
 class PlanCreated extends PlansEvent {
@@ -925,7 +923,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
           break;
         }
         final seq = _resetSeq;
-        emit(state.copyWith(loading: true));
+        emit(state.copyWith(loading: true, clearLoadError: true));
         final questionsFuture = _fetchPendingHumanQuestions(activeClient);
         try {
           final list = await activeClient.plans(
@@ -951,6 +949,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
                 plans: list,
                 loading: false,
                 hasLoaded: true,
+                clearLoadError: true,
                 deletedPlanIds: nextDeleted,
                 pendingHumanQuestionCounts: pendingCounts,
               ),
@@ -962,13 +961,15 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
             break;
           }
           if (seq == _resetSeq) {
-            emit(state.copyWith(loading: false));
             // Older hubs without plans endpoint degrade gracefully on 404/501.
             if (e is SuperAgentApiException &&
                 (e.status == 404 || e.status == 501)) {
+              emit(state.copyWith(loading: false, clearLoadError: true));
               break;
             }
-            _reportError(e, '加载计划列表失败');
+            final formatted = formatHubError(e, fallbackPrefix: '加载计划列表失败');
+            emit(state.copyWith(loading: false, loadError: formatted));
+            connection.reportError(formatted);
           }
         }
         final nextIncludeArchived = _queuedPlansIncludeArchived;
@@ -1057,12 +1058,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   }
 
   void _onFilterChanged(PlanFilterChanged event, Emitter<PlansState> emit) {
-    emit(
-      state.copyWith(
-        statusFilter: event.statusFilter ?? state.statusFilter,
-        searchQuery: event.searchQuery ?? state.searchQuery,
-      ),
-    );
+    emit(state.copyWith(searchQuery: event.searchQuery ?? state.searchQuery));
   }
 
   void _onSaveErrorCleared(

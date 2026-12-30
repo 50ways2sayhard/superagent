@@ -491,8 +491,9 @@ export async function prepareLocalWorkspace(opts: {
   workRoot: string
   shortName: string
   workspace: Extract<ProjectWorkspace, { kind: 'local' }>
+  copyIncludes?: (sourceRoot: string, worktreeDir: string) => Promise<string[]>
 }): Promise<PreparedWorkspace> {
-  const { workRoot, shortName, workspace: ws } = opts
+  const { workRoot, shortName, workspace: ws, copyIncludes = copyWorktreeIncludes } = opts
   const dir = expandHome(ws.path)
   if (!(await pathExists(dir))) {
     throw new Error(`project ${ws.name}: local directory not found: ${dir}`)
@@ -603,7 +604,7 @@ export async function prepareLocalWorkspace(opts: {
       }
     }
 
-    await copyWorktreeIncludes(repoRoot, worktreeRoot)
+    await copyIncludes(repoRoot, worktreeRoot)
     return {
       dir: await resolveResultDir(worktreeRoot),
       created: true,

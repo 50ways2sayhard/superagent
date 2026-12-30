@@ -1,6 +1,7 @@
 // Shared memory tools (`save_memory`, `read_memory`, `list_memories`) for Plan and Role sessions.
 import { bool, num, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
 import { defineTool, type ToolRegistration } from '@earendil-works/pi-durable'
+import { jsonOut } from './tool-output.ts'
 
 export type MemoryScopeKind = 'global' | 'project' | 'role' | 'plan' | 'worker'
 
@@ -30,15 +31,6 @@ export interface MemoryToolsOptions {
   includeArchived?: boolean
   descriptions?: { saveMemory?: string; readMemory?: string; listMemories?: string }
 }
-
-const jsonOut = (value: unknown, pretty = false) => ({
-  output: [
-    {
-      type: 'text' as const,
-      text: pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value),
-    },
-  ],
-})
 
 const DEFAULT_SAVE_MEMORY_DESCRIPTION =
   'Save a low-trust agent note memory (`key + abstract + content?`). Keys must be dot-namespaced lowercase (`git.*`, `verify.*`, `repo.*`, `workflow.*`, `env.*`), `abstract` <= 100 chars, optional `content` <= 2000 chars.'

@@ -96,7 +96,7 @@ export interface Inspector {
   decisions(): DecisionView[]
   decisionLog(filter?: { scope?: string; topic?: string }): DecisionLogEntry[]
   why(ref: string): WhyView
-  trace(ref: string): TraceView
+  trace(ref: string, opts?: { sinceSeq?: number }): TraceView
   run(assignmentId: string): TraceEntry | null
   status(): StatusView
   usage(ticketId?: string): UsageView
@@ -123,7 +123,7 @@ export function inspector(c: InspectCtx): Inspector {
     decisions: () => decisions(c),
     decisionLog: (filter) => listDecisionLog(c.db, filter),
     why: (ref) => why(c, ref),
-    trace: (ref) => trace(c, ref),
+    trace: (ref, opts) => trace(c, ref, opts),
     run: (assignmentId) => runEnded(c, assignmentId),
     status: () => status(c),
     usage: (ticketId) => usage(c, ticketId),

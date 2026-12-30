@@ -457,6 +457,29 @@ final class TicketPanelClosed extends TicketDetailEvent {
   const TicketPanelClosed();
 }
 
+/// Reports whether the ticket inspector's Execution tab (`InspectorTab.execution`)
+/// is currently visible so trace fetches are gated when hidden.
+final class TicketExecutionVisibilityChanged extends TicketDetailEvent {
+  final bool visible;
+
+  const TicketExecutionVisibilityChanged(this.visible);
+
+  @override
+  List<Object?> get props => [visible];
+}
+
+/// Reports whether the Execution view's Diagnostics mode
+/// (`_ExecutionViewMode.diagnostics`) is currently visible so run archive
+/// analysis fetches are gated when hidden.
+final class TicketDiagnosticsVisibilityChanged extends TicketDetailEvent {
+  final bool visible;
+
+  const TicketDiagnosticsVisibilityChanged(this.visible);
+
+  @override
+  List<Object?> get props => [visible];
+}
+
 /// Loads bounded deliverable summaries across tickets for the Deliverables Library / Quick Search.
 final class GlobalDeliverablesRequested extends TicketDetailEvent {
   final int? limit;
@@ -563,6 +586,10 @@ final class TicketRunDetailRequested extends TicketDetailEvent {
 }
 
 /// Incrementally pulls raw `stream.jsonl` and `stderr.log` entries for [assignmentId].
+///
+/// Gated by Execution/Diagnostics visibility (`_executionVisible || _diagnosticsVisible`)
+/// to stay consistent with trace polling and prevent background stream fetches
+/// when the Execution inspector is hidden.
 final class TicketRunStreamRequested extends TicketDetailEvent {
   final String assignmentId;
   final bool reset;
@@ -801,8 +828,30 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   Timer? _deliverableSearchDebounce;
   int _deliverableSearchSeq = 0;
   final Map<String, int> _inputsCursors = <String, int>{};
+  final Map<String, int> _traceCursors = <String, int>{};
+  final Set<String> _traceLoadedTickets = <String>{};
+  final Set<String> _traceStaleTickets = <String>{};
+  bool _executionVisible = false;
+  bool _diagnosticsVisible = false;
   late final HubSyncCoordinator _sync;
   late final StreamSubscription<TicketBoardState> _boardSub;
+
+  bool get _shouldFetchTrace => _executionVisible || _diagnosticsVisible;
+
+  bool _needsTraceFetch(String ticketId) =>
+      !_traceLoadedTickets.contains(ticketId) ||
+      _traceStaleTickets.contains(ticketId);
+
+  int? _incrementalTraceSinceSeq(
+    String ticketId,
+    List<TraceEntryView> current,
+  ) {
+    if (!_traceLoadedTickets.contains(ticketId)) return null;
+    final stateCursor = traceCursorFor(current);
+    final storedCursor = _traceCursors[ticketId] ?? 0;
+    final cursor = stateCursor > storedCursor ? stateCursor : storedCursor;
+    return cursor > 0 ? cursor : null;
+  }
 
   void _invalidateRunArchiveFetches() {
     _runArchiveEpoch++;
@@ -874,6 +923,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
        super(const TicketDetailState()) {
     on<TicketPanelOpened>(_onPanelOpened);
     on<TicketPanelClosed>(_onPanelClosed);
+    on<TicketExecutionVisibilityChanged>(_onExecutionVisibilityChanged);
+    on<TicketDiagnosticsVisibilityChanged>(_onDiagnosticsVisibilityChanged);
     on<GlobalDeliverablesRequested>(_onGlobalDeliverablesRequested);
     on<_GlobalDeliverablesInvalidated>(_onGlobalDeliverablesInvalidated);
     on<DeliverableSearchChanged>(_onDeliverableSearchChanged);
@@ -988,18 +1039,24 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       List<TicketInput> inputs,
       List<TicketActivity> activity,
       Map<String, dynamic>? assignee,
-      List<TraceEntryView> trace,
+      List<TraceEntryView>? trace,
       List<DeliverableView> deliverables,
       WhyExplanation? why,
       TicketCheckpointsSnapshot? checkpointsSnapshot,
     })
   >
-  _loadTicket(TicketRepository client, String ticketId) async {
+  _loadTicket(
+    TicketRepository client,
+    String ticketId, {
+    required bool includeTrace,
+  }) async {
     final results = await Future.wait<Object?>([
       client.messages(ticketId),
-      client
-          .trace(ticketId)
-          .then<List<TraceEntryView>?>((v) => v, onError: (_, _) => null),
+      includeTrace
+          ? client
+                .trace(ticketId)
+                .then<List<TraceEntryView>?>((v) => v, onError: (_, _) => null)
+          : Future<List<TraceEntryView>?>.value(null),
       client
           .why(ticketId)
           .then<WhyExplanation?>((v) => v, onError: (_, _) => null),
@@ -1011,7 +1068,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           .then<TicketCheckpointsSnapshot?>((v) => v, onError: (_, _) => null),
     ]);
     final conversation = results[0] as TicketConversation;
-    final trace = (results[1] as List<TraceEntryView>?) ?? const [];
+    final trace = results[1] as List<TraceEntryView>?;
     final why = results[2] as WhyExplanation?;
     final deliverables = (results[3] as List<DeliverableView>?) ?? const [];
     final checkpointsSnapshot = results[4] as TicketCheckpointsSnapshot?;
@@ -1035,6 +1092,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       _snapshotCache.remove(evictedId);
       if (evictedId != state.openTicketId) {
         _inputsCursors.remove(evictedId);
+        _traceCursors.remove(evictedId);
+        _traceLoadedTickets.remove(evictedId);
+        _traceStaleTickets.remove(evictedId);
       }
     }
   }
@@ -1114,8 +1174,13 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Map<String, dynamic>? assigneeHint,
   }) async {
     final needsSummaryHydration = _board.state.summaryById(ticketId) == null;
+    final includeTrace = _shouldFetchTrace;
     TicketSummary? hydratedSummary;
-    final loadedFuture = _loadTicket(client, ticketId);
+    final loadedFuture = _loadTicket(
+      client,
+      ticketId,
+      includeTrace: includeTrace,
+    );
     final summaryFuture = needsSummaryHydration
         ? client
               .tickets(ticketIds: [ticketId])
@@ -1133,6 +1198,22 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _board.mergeActivities(ticketId, loaded.activity, replace: true);
     final assignee = assigneeHint ?? loaded.assignee;
     final existingCached = _snapshotCache[ticketId];
+    final List<TraceEntryView> nextTrace;
+    if (loaded.trace != null) {
+      nextTrace = upsertTraceList(const [], loaded.trace!, replace: true);
+      _traceCursors[ticketId] = traceCursorFor(nextTrace);
+      _traceLoadedTickets.add(ticketId);
+      _traceStaleTickets.remove(ticketId);
+    } else {
+      nextTrace =
+          (state.openTicketId == ticketId
+              ? state.trace
+              : existingCached?.trace) ??
+          const <TraceEntryView>[];
+      if (!includeTrace) {
+        _traceStaleTickets.add(ticketId);
+      }
+    }
     final nextCheckpoints =
         loaded.checkpointsSnapshot?.checkpoints ??
         (state.openTicketId == ticketId
@@ -1158,7 +1239,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         inputs: loaded.inputs,
         activity: loaded.activity,
         assignee: assignee,
-        trace: loaded.trace,
+        trace: nextTrace,
         deliverables: loaded.deliverables,
         why: loaded.why,
         checkpoints: nextCheckpoints,
@@ -1168,10 +1249,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     );
     if (state.openTicketId != ticketId) return;
     final resolvedTicket = _board.state.byId(ticketId) ?? hydratedSummary;
-    final runArchiveAssignmentId = _findRunArchiveToFetch(
-      loaded.trace,
-      state.runDetails,
-    );
+    final runArchiveAssignmentId = _diagnosticsVisible
+        ? _findRunArchiveToFetch(nextTrace, state.runDetails)
+        : null;
     emit(
       state.copyWith(
         ticket: resolvedTicket,
@@ -1181,7 +1261,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         activity: loaded.activity,
         assignee: assignee,
         clearAssignee: assignee == null,
-        trace: loaded.trace,
+        trace: nextTrace,
         deliverables: loaded.deliverables,
         why: loaded.why,
         clearWhy: loaded.why == null,
@@ -1773,7 +1853,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     final ticketId = state.openTicketId;
-    if (active == null || ticketId == null) return;
+    if (active == null || ticketId == null || !_shouldFetchTrace) return;
     final id = event.assignmentId;
     final prev = event.reset ? null : state.runStreams[id];
     if (prev != null && prev.loading) return;
@@ -2361,6 +2441,108 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     }
   }
 
+  Future<List<TraceEntryView>> _fetchTraceNow(
+    TicketRepository client,
+    String ticketId,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final sinceSeq = _incrementalTraceSinceSeq(ticketId, state.trace);
+    try {
+      final fetched = await client.trace(ticketId, sinceSeq: sinceSeq);
+      if (isClosed ||
+          !identical(_client, client) ||
+          state.openTicketId != ticketId) {
+        return state.trace;
+      }
+      final nextTrace = sinceSeq != null
+          ? upsertTraceList(state.trace, fetched)
+          : upsertTraceList(const [], fetched, replace: true);
+      final nextCursor = math.max(
+        _traceCursors[ticketId] ?? 0,
+        traceCursorFor(nextTrace),
+      );
+      _traceCursors[ticketId] = nextCursor;
+      _traceLoadedTickets.add(ticketId);
+      _traceStaleTickets.remove(ticketId);
+      if (!identical(nextTrace, state.trace)) {
+        final nextState = state.copyWith(trace: nextTrace);
+        _cacheSnapshot(
+          ticketId,
+          _TicketDetailSnapshot(
+            messages: nextState.messages,
+            inputs: nextState.inputs,
+            activity: nextState.activity,
+            assignee: nextState.assignee,
+            trace: nextState.trace,
+            deliverables: nextState.deliverables,
+            why: nextState.why,
+            checkpoints: nextState.checkpoints,
+            checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
+            checkpointsHasUncommittedChanges:
+                nextState.checkpointsHasUncommittedChanges,
+          ),
+        );
+        emit(nextState);
+      }
+      return nextTrace;
+    } catch (_) {
+      return state.trace;
+    }
+  }
+
+  Future<void> _onExecutionVisibilityChanged(
+    TicketExecutionVisibilityChanged event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    _executionVisible = event.visible;
+    if (!event.visible) {
+      _diagnosticsVisible = false;
+      return;
+    }
+    final active = _client;
+    final ticketId = state.openTicketId;
+    if (active == null || ticketId == null) return;
+    if (!_needsTraceFetch(ticketId)) return;
+    final nextTrace = await _fetchTraceNow(active, ticketId, emit);
+    if (_diagnosticsVisible && state.openTicketId == ticketId) {
+      final runArchiveAssignmentId = _findRunArchiveToFetch(
+        nextTrace,
+        state.runDetails,
+      );
+      if (runArchiveAssignmentId != null) {
+        _fetchRunArchiveInBackground(active, ticketId, runArchiveAssignmentId);
+      }
+    }
+  }
+
+  Future<void> _onDiagnosticsVisibilityChanged(
+    TicketDiagnosticsVisibilityChanged event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    _diagnosticsVisible = event.visible;
+    if (!event.visible) return;
+    final active = _client;
+    final ticketId = state.openTicketId;
+    if (active == null || ticketId == null) return;
+    var currentTrace = state.trace;
+    if (_needsTraceFetch(ticketId)) {
+      currentTrace = await _fetchTraceNow(active, ticketId, emit);
+      if (isClosed ||
+          !identical(_client, active) ||
+          state.openTicketId != ticketId ||
+          !_diagnosticsVisible) {
+        return;
+      }
+    }
+    final runArchiveAssignmentId = _findRunArchiveToFetch(
+      currentTrace,
+      state.runDetails,
+    );
+    if (runArchiveAssignmentId != null) {
+      _fetchRunArchiveInBackground(active, ticketId, runArchiveAssignmentId);
+    }
+  }
+
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
     _invalidateRunArchiveFetches();
     _invalidateCheckpointDiffs();
@@ -2378,6 +2560,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _deliverableSearchSeq++;
     _snapshotCache.clear();
     _inputsCursors.clear();
+    _traceCursors.clear();
+    _traceLoadedTickets.clear();
+    _traceStaleTickets.clear();
     emit(TicketDetailState(actionOutcomeNonce: state.actionOutcomeNonce));
   }
 
@@ -2475,18 +2660,27 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             phaseChanged ||
             statusReasonChanged ||
             inputsAdvanced) {
+          final shouldFetchTrace = _shouldFetchTrace;
+          final traceSinceSeq = shouldFetchTrace
+              ? _incrementalTraceSinceSeq(ticketId, state.trace)
+              : null;
+          if (!shouldFetchTrace) {
+            _traceStaleTickets.add(ticketId);
+          }
           try {
             List<TraceEntryView>? nextTrace;
             TicketCheckpointsSnapshot? nextCheckpoints;
             if (snap.inputs == null) {
               final refreshResults = await Future.wait<Object?>([
                 active.messages(ticketId),
-                active
-                    .trace(ticketId)
-                    .then<List<TraceEntryView>?>(
-                      (v) => v,
-                      onError: (_, _) => null,
-                    ),
+                shouldFetchTrace
+                    ? active
+                          .trace(ticketId, sinceSeq: traceSinceSeq)
+                          .then<List<TraceEntryView>?>(
+                            (v) => v,
+                            onError: (_, _) => null,
+                          )
+                    : Future<List<TraceEntryView>?>.value(null),
                 active
                     .checkpoints(ticketId)
                     .then<TicketCheckpointsSnapshot?>(
@@ -2502,12 +2696,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
               nextCheckpoints = refreshResults[2] as TicketCheckpointsSnapshot?;
             } else {
               final refreshResults = await Future.wait<Object?>([
-                active
-                    .trace(ticketId)
-                    .then<List<TraceEntryView>?>(
-                      (v) => v,
-                      onError: (_, _) => null,
-                    ),
+                shouldFetchTrace
+                    ? active
+                          .trace(ticketId, sinceSeq: traceSinceSeq)
+                          .then<List<TraceEntryView>?>(
+                            (v) => v,
+                            onError: (_, _) => null,
+                          )
+                    : Future<List<TraceEntryView>?>.value(null),
                 active
                     .checkpoints(ticketId)
                     .then<TicketCheckpointsSnapshot?>(
@@ -2520,11 +2716,21 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
               nextCheckpoints = refreshResults[1] as TicketCheckpointsSnapshot?;
             }
             if (nextTrace != null) {
-              trace = nextTrace;
-              runArchiveAssignmentId = _findRunArchiveToFetch(
-                trace,
-                state.runDetails,
+              trace = traceSinceSeq != null
+                  ? upsertTraceList(state.trace, nextTrace)
+                  : upsertTraceList(const [], nextTrace, replace: true);
+              _traceCursors[ticketId] = math.max(
+                _traceCursors[ticketId] ?? 0,
+                traceCursorFor(trace),
               );
+              _traceLoadedTickets.add(ticketId);
+              _traceStaleTickets.remove(ticketId);
+              if (_diagnosticsVisible) {
+                runArchiveAssignmentId = _findRunArchiveToFetch(
+                  trace,
+                  state.runDetails,
+                );
+              }
             }
             if (nextCheckpoints != null) {
               checkpoints = nextCheckpoints.checkpoints;
@@ -2635,6 +2841,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _board.setPinnedTicketId(null);
     _snapshotCache.clear();
     _inputsCursors.clear();
+    _traceCursors.clear();
+    _traceLoadedTickets.clear();
+    _traceStaleTickets.clear();
     await _sync.dispose();
     await _boardSub.cancel();
     return super.close();
