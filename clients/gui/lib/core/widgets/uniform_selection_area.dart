@@ -421,19 +421,13 @@ class _QuoteBubble extends StatelessWidget {
           color: theme.colors.secondary,
           shape: RoundedRectangleBorder(
             side: BorderSide(color: context.visualTokens.borderSubtle),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
           ),
-          shadows: const [
-            BoxShadow(
-              color: Color(0x33000000),
-              blurRadius: 8,
-              offset: Offset(0, 2),
-            ),
-          ],
+          shadows: context.visualTokens.floatingShadow,
         ),
         child: InkWell(
           customBorder: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
           ),
           onTap: onQuote,
           child: Padding(

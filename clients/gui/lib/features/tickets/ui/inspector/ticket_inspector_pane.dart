@@ -121,7 +121,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: tokens.hover,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: Column(

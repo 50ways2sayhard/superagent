@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/dart_source_utils.dart';
+
 final Directory _libDir = Directory('lib');
 final Directory _testDir = Directory('test');
 
@@ -1198,5 +1200,247 @@ void main() {
       ),
       isEmpty,
     );
+  });
+
+  group('strict zero-exception design token compliance', () {
+    bool isThemeTokenDefinition(String rel) => rel.startsWith('core/theme/');
+    bool isFontDefinition(String rel) =>
+        rel == 'core/platform/system_fonts.dart';
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    List<String> scanPattern(String source, String rel, RegExp pattern) {
+      final cleaned = stripDartComments(source);
+      return [
+        for (final m in pattern.allMatches(cleaned))
+          '$rel:${lineOfOffset(cleaned, m.start)}',
+      ];
+    }
+
+    test('raw numeric BorderRadius.circular, Radius.circular, and Radius.elliptical are forbidden outside lib/core/theme/', () {
+      // Scans every `(Border)Radius.circular(...)` and `Radius.elliptical(...)`
+      // call with balanced-parenthesis argument extraction and flags any raw
+      // numeric literal (including nested ternaries and arithmetic such as
+      // `radiusSm - 1`), while ignoring digits inside identifiers like
+      // `AppVisualTokens.radius2xs` / `radius2xl`.
+      final radiusCallRe = RegExp(
+        r'\b(?:(?:Border)?Radius\.circular|Radius\.elliptical)\s*\(',
+      );
+      final rawNumberRe = RegExp(
+        r'(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_])',
+      );
+
+      List<String> scanRawRadius(String source, String rel) {
+        final cleaned = stripDartComments(source);
+        final hits = <String>[];
+        for (final m in radiusCallRe.allMatches(cleaned)) {
+          var i = m.end;
+          var depth = 1;
+          while (i < cleaned.length && depth > 0) {
+            final ch = cleaned[i];
+            if (ch == '(') {
+              depth++;
+            } else if (ch == ')') {
+              depth--;
+            }
+            i++;
+          }
+          final argSlice = cleaned.substring(
+            m.end,
+            depth == 0 ? i - 1 : cleaned.length,
+          );
+          if (rawNumberRe.hasMatch(argSlice)) {
+            hits.add('$rel:${lineOfOffset(cleaned, m.start)}');
+          }
+        }
+        return hits;
+      }
+
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isThemeTokenDefinition(rel)) continue;
+        violations.addAll(scanRawRadius(file.readAsStringSync(), rel));
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Use AppVisualTokens.radius* constants (or AppVisualTokens.innerRadius) '
+            'instead of raw numeric BorderRadius.circular(...), Radius.circular(...), '
+            'or Radius.elliptical(...) calls.',
+      );
+
+      expect(scanRawRadius('BorderRadius.circular(8)', 'a.dart'), ['a.dart:1']);
+      expect(scanRawRadius('const Radius.circular(6)', 'b.dart'), ['b.dart:1']);
+      expect(scanRawRadius('const Radius.elliptical(4, 6)', 'e.dart'), [
+        'e.dart:1',
+      ]);
+      expect(
+        scanRawRadius('BorderRadius.circular(a ? (b ? 6 : 8) : 10)', 'f.dart'),
+        ['f.dart:1'],
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.radiusSm - 1)',
+          'g.dart',
+        ),
+        ['g.dart:1'],
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.radius2xs) /* BorderRadius.circular(8) */',
+          'c.dart',
+        ),
+        isEmpty,
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.innerRadius(AppVisualTokens.radius2xl)) // Radius.circular(4)',
+          'd.dart',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('inline .withValues(alpha:) and .withOpacity() overrides are forbidden outside lib/core/theme/', () {
+      final inlineAlphaRe = RegExp(r'\.(?:withValues\s*\(|withOpacity\s*\()');
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isThemeTokenDefinition(rel)) continue;
+        violations.addAll(
+          scanPattern(file.readAsStringSync(), rel, inlineAlphaRe),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'DESIGN.md forbids inline .withValues(alpha: ...) / .withOpacity(...) '
+            'color overrides outside lib/core/theme/. Use semantic AppVisualTokens '
+            'surfaces, borders, scrims, or static accent helpers.',
+      );
+
+      expect(
+        scanPattern(
+          'tokens.hover.withValues(alpha: 0.5)',
+          'a.dart',
+          inlineAlphaRe,
+        ),
+        ['a.dart:1'],
+      );
+      expect(
+        scanPattern('tokens.hover.withOpacity(0.5)', 'b.dart', inlineAlphaRe),
+        ['b.dart:1'],
+      );
+      expect(
+        scanPattern(
+          'tokens.hoverSubtle // tokens.hover.withOpacity(0.5)',
+          'c.dart',
+          inlineAlphaRe,
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      'raw BoxShadow( definitions are forbidden outside lib/core/theme/',
+      () {
+        final rawShadowRe = RegExp(r'\bBoxShadow\s*\(');
+        final violations = <String>[];
+        for (final file in _dartFiles(_libDir)) {
+          final rel = _relToLib(file.path);
+          if (isThemeTokenDefinition(rel)) continue;
+          violations.addAll(
+            scanPattern(file.readAsStringSync(), rel, rawShadowRe),
+          );
+        }
+
+        expect(
+          violations,
+          isEmpty,
+          reason:
+              'Use AppVisualTokens elevation shadow tokens (floatingShadow, '
+              'popoverShadow, cardShadow, segmentShadow) instead of raw BoxShadow(...).',
+        );
+
+        expect(scanPattern('BoxShadow(blurRadius: 8)', 'a.dart', rawShadowRe), [
+          'a.dart:1',
+        ]);
+        expect(
+          scanPattern('boxShadow: tokens.popoverShadow', 'b.dart', rawShadowRe),
+          isEmpty,
+        );
+      },
+    );
+
+    test('raw non-transparent Colors.* references are forbidden outside lib/core/theme/', () {
+      final rawColorRe = RegExp(r'\bColors\.(?!transparent\b)[a-zA-Z0-9_]+');
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isThemeTokenDefinition(rel)) continue;
+        violations.addAll(
+          scanPattern(file.readAsStringSync(), rel, rawColorRe),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Use AppVisualTokens color tokens (or Colors.transparent) instead '
+            'of raw Colors.* overrides.',
+      );
+
+      expect(scanPattern('color: Colors.black', 'a.dart', rawColorRe), [
+        'a.dart:1',
+      ]);
+      expect(
+        scanPattern('color: Colors.transparent', 'b.dart', rawColorRe),
+        isEmpty,
+      );
+    });
+
+    test("literal 'monospace' fontFamily overrides are forbidden outside lib/core/platform/system_fonts.dart", () {
+      final literalMonoRe = RegExp(r'''['"]monospace['"]''');
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isFontDefinition(rel)) continue;
+        violations.addAll(
+          scanPattern(file.readAsStringSync(), rel, literalMonoRe),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            "Use buildMonoTextStyle() instead of hardcoding fontFamily: 'monospace' "
+            'so user monoFontFamily preferences and CJK fallbacks remain intact.',
+      );
+
+      expect(
+        scanPattern(
+          "TextStyle(fontFamily: 'monospace')",
+          'a.dart',
+          literalMonoRe,
+        ),
+        ['a.dart:1'],
+      );
+      expect(
+        scanPattern(
+          'buildMonoTextStyle(fontSize: 12)',
+          'b.dart',
+          literalMonoRe,
+        ),
+        isEmpty,
+      );
+    });
   });
 }

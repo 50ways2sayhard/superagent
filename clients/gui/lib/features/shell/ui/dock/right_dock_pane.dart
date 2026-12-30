@@ -77,7 +77,7 @@ class RightDockPane extends StatelessWidget {
               minHeight: AppVisualTokens.headerHeight,
             ),
             decoration: BoxDecoration(
-              color: context.visualTokens.canvas,
+              color: context.visualTokens.panel,
               border: Border(
                 bottom: BorderSide(color: context.visualTokens.hairline),
               ),

@@ -23,6 +23,7 @@ import 'plugin_entry_model.dart';
 import 'plugin_install_dialog.dart';
 import 'plugin_logs_dialog.dart';
 import 'watches_summary_card.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Paseo-inspired single-instance Plugins stage:
 /// unified list with clean on/off switches, overflow menu for install/sync/disable-all,
@@ -198,8 +199,8 @@ class _PluginsStageState extends State<PluginsStage> {
                         padding: const EdgeInsets.only(bottom: 3),
                         child: Text(
                           '• ${s.label} (${s.commandLine})',
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
                             color: tokens.textPrimary,
                           ),
                         ),
@@ -216,8 +217,8 @@ class _PluginsStageState extends State<PluginsStage> {
                     for (final m in missingInstallable)
                       Text(
                         '缺少依赖：${m.command} → ${m.installCommand}',
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
+                        style: buildMonoTextStyle(
+                          base: theme.typography.body.xs,
                           color: tokens.statusWarning,
                         ),
                       ),

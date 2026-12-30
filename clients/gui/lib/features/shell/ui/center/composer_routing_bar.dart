@@ -150,7 +150,7 @@ class ComposerRoutingBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
           color: tokens.hover,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -262,7 +262,7 @@ class _RouteTriggerPill extends StatelessWidget {
     final role = explicit == null
         ? null
         : roles.where((r) => r.name == explicit).firstOrNull;
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusFull);
     final label = role != null ? '分配角色：${role.name}' : '自动分配角色';
     return FocusableInteractiveControl(
       onTap: onTap,
@@ -273,7 +273,7 @@ class _RouteTriggerPill extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 30),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
-          color: hovered ? tokens.hover : tokens.hover.withValues(alpha: 0.0),
+          color: hovered ? tokens.hover : Colors.transparent,
           borderRadius: radius,
           border: explicit != null
               ? Border.all(color: tokens.borderSubtle)
