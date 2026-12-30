@@ -153,6 +153,7 @@ class _HooksStageState extends State<HooksStage> {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;
+    final isSaving = widget.gov.isSaving;
     final hooksSupported = widget.gov.hooksSupported;
     final parsedQuery = parseHookSearchQuery(_searchQuery);
     final hooks = widget.gov.hooks;
@@ -190,11 +191,16 @@ class _HooksStageState extends State<HooksStage> {
           title: lifecycleHooksLabel,
           itemCount: hooks.length,
           subtitle: '配置工作区默认生命周期规则（全局或项目默认），在计划验收通过或取消后自动执行清理脚本。',
+          statusIndicator: isSaving
+              ? const StageSavingIndicator(
+                  key: Key('shell.hooks.savingIndicator'),
+                )
+              : null,
           primaryAction: isAdmin && hooksSupported
               ? StageHeaderAction(
                   key: const Key('shell.hooks.createButton'),
                   label: '新建$hookTabLabel',
-                  onPress: () => _openEditor(),
+                  onPress: isSaving ? null : () => _openEditor(),
                 )
               : null,
         ),
@@ -434,15 +440,18 @@ class _HooksStageState extends State<HooksStage> {
                                           icon: hook.enabled
                                               ? FLucideIcons.circlePause
                                               : FLucideIcons.circlePlay,
-                                          onPress: () => context
-                                              .read<GovernanceBloc>()
-                                              .add(
-                                                GovernanceHookSaved(
-                                                  hook: hook.copyWith(
-                                                    enabled: !hook.enabled,
-                                                  ),
-                                                ),
-                                              ),
+                                          onPress: isSaving
+                                              ? null
+                                              : () => context
+                                                    .read<GovernanceBloc>()
+                                                    .add(
+                                                      GovernanceHookSaved(
+                                                        hook: hook.copyWith(
+                                                          enabled:
+                                                              !hook.enabled,
+                                                        ),
+                                                      ),
+                                                    ),
                                         ),
                                         CompactActionItem(
                                           key: Key(
@@ -450,7 +459,9 @@ class _HooksStageState extends State<HooksStage> {
                                           ),
                                           label: '编辑',
                                           icon: FLucideIcons.pencil,
-                                          onPress: () => _openEditor(hook),
+                                          onPress: isSaving
+                                              ? null
+                                              : () => _openEditor(hook),
                                         ),
                                         CompactActionItem(
                                           key: Key(
@@ -459,7 +470,9 @@ class _HooksStageState extends State<HooksStage> {
                                           label: '删除',
                                           icon: FLucideIcons.trash2,
                                           destructive: true,
-                                          onPress: () => _confirmDelete(hook),
+                                          onPress: isSaving
+                                              ? null
+                                              : () => _confirmDelete(hook),
                                         ),
                                       ]
                                     : const [],
@@ -533,6 +546,7 @@ class _HooksStageState extends State<HooksStage> {
               context,
               run: run,
               isAdmin: isAdmin,
+              isSaving: isSaving,
               theme: theme,
               tokens: tokens,
             ),
@@ -544,6 +558,7 @@ class _HooksStageState extends State<HooksStage> {
     BuildContext context, {
     required HookRunView run,
     required bool isAdmin,
+    required bool isSaving,
     required FThemeData theme,
     required AppVisualTokens tokens,
   }) {
@@ -560,9 +575,11 @@ class _HooksStageState extends State<HooksStage> {
           key: Key('shell.hooks.run.${run.id}.retry'),
           label: '重试',
           icon: FLucideIcons.rotateCcw,
-          onPress: () => context.read<GovernanceBloc>().add(
-            GovernanceHookRunRetried(run.id),
-          ),
+          onPress: isSaving
+              ? null
+              : () => context.read<GovernanceBloc>().add(
+                  GovernanceHookRunRetried(run.id),
+                ),
         ),
     ];
     return Padding(

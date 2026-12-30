@@ -568,12 +568,26 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     required bool isAdmin,
   }) {
     return [
-      SemanticHeading(
-        level: 2,
-        child: Text(
-          hubStatus == null ? '系统健康状态' : '系统健康状态 (${statusItems.length})',
-          style: theme.typography.body.sm.copyWith(fontWeight: FontWeight.w600),
-        ),
+      Wrap(
+        spacing: 10,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              hubStatus == null ? '系统健康状态' : '系统健康状态 (${statusItems.length})',
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (insights.isSaving)
+            const StageSavingIndicator(
+              key: Key('shell.observability.healthSavingIndicator'),
+              label: '正在处理…',
+            ),
+        ],
       ),
       const SizedBox(height: 8),
       if (insights.isLoading && hubStatus == null)
@@ -624,6 +638,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           _buildHealthAnomalyCard(
             context,
             item: item,
+            conn: conn,
+            insights: insights,
             theme: theme,
             isAdmin: isAdmin,
           ),
@@ -712,6 +728,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
   Widget _buildHealthAnomalyCard(
     BuildContext context, {
     required HubStatusItem item,
+    required HubConnectionState conn,
+    required InsightsState insights,
     required FThemeData theme,
     required bool isAdmin,
   }) {
@@ -727,12 +745,15 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
       if (isAdmin && item.kind == 'hub_paused')
         CompactActionItem(
           key: const Key('shell.health.resumeHub'),
-          label: '恢复运行',
+          label: conn.isTogglingPause ? '恢复中…' : '恢复运行',
           icon: FLucideIcons.play,
+          isBusy: conn.isTogglingPause,
           variant: FButtonVariant.outline,
-          onPress: () => context.read<ConnectionBloc>().add(
-            const ConnectionPauseToggled(),
-          ),
+          onPress: conn.isTogglingPause
+              ? null
+              : () => context.read<ConnectionBloc>().add(
+                  const ConnectionPauseToggled(),
+                ),
         ),
       if (isAdmin && item.canRetryOrDismiss) ...[
         CompactActionItem(
@@ -740,19 +761,23 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           label: '重试',
           icon: FLucideIcons.rotateCcw,
           variant: FButtonVariant.outline,
-          onPress: () => context.read<InsightsBloc>().add(
-            InsightsHealthItemRetried(
-              kind: item.healthActionKind!,
-              id: item.id!,
-            ),
-          ),
+          onPress: insights.isSaving
+              ? null
+              : () => context.read<InsightsBloc>().add(
+                  InsightsHealthItemRetried(
+                    kind: item.healthActionKind!,
+                    id: item.id!,
+                  ),
+                ),
         ),
         CompactActionItem(
           key: Key('shell.health.dismiss.${item.id}'),
           label: '忽略',
           icon: FLucideIcons.eyeOff,
           variant: FButtonVariant.ghost,
-          onPress: () => _scheduleHealthDismiss(context, item),
+          onPress: insights.isSaving
+              ? null
+              : () => _scheduleHealthDismiss(context, item),
         ),
       ],
     ];

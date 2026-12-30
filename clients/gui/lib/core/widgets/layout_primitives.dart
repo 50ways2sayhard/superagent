@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_icon_button.dart';
+import 'async_state_widgets.dart';
 import 'focusable_interactive_control.dart';
 
 export 'min_target_box.dart';
@@ -398,6 +399,7 @@ class CompactActionItem {
   final String label;
   final IconData? icon;
   final bool showIconInline;
+  final bool isBusy;
   final VoidCallback? onPress;
   final FButtonVariant variant;
   final bool destructive;
@@ -407,12 +409,13 @@ class CompactActionItem {
     required this.label,
     this.icon,
     this.showIconInline = false,
+    this.isBusy = false,
     required this.onPress,
     this.variant = FButtonVariant.ghost,
     this.destructive = false,
   });
 
-  bool get enabled => onPress != null;
+  bool get enabled => !isBusy && onPress != null;
 }
 
 /// Responsive action cluster that switches between inline [FButton] controls
@@ -460,10 +463,12 @@ class CompactActionCluster extends StatelessWidget {
       variant: item.variant,
       size: FButtonSizeVariant.xs,
       mainAxisSize: MainAxisSize.min,
-      prefix: item.showIconInline && item.icon != null
-          ? Icon(item.icon, size: 12)
-          : null,
-      onPress: item.onPress,
+      prefix: item.isBusy
+          ? const ButtonLoadingSpinner(dimension: 12)
+          : (item.showIconInline && item.icon != null
+                ? Icon(item.icon, size: 12)
+                : null),
+      onPress: item.enabled ? item.onPress : null,
       child: Text(
         item.label,
         style: item.destructive && item.enabled
@@ -496,9 +501,11 @@ class CompactActionCluster extends StatelessWidget {
           ? FItemVariant.destructive
           : FItemVariant.primary,
       enabled: item.enabled,
-      prefix: item.icon != null ? Icon(item.icon, size: 14) : null,
+      prefix: item.isBusy
+          ? const ButtonLoadingSpinner(dimension: 12)
+          : (item.icon != null ? Icon(item.icon, size: 14) : null),
       title: Text(item.label),
-      onPress: item.onPress != null
+      onPress: item.enabled
           ? () {
               controller.hide();
               item.onPress!();
