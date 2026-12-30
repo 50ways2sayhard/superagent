@@ -3,6 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { upgradeRawWs, upgradeWs, type RawWsPeer } from '../protocol/ws.ts'
+import { createExternalIssuesService } from '../adapters/issues/service.ts'
 import { cliSource } from '../adapters/sources/cli.ts'
 import { guiSource } from '../adapters/sources/gui.ts'
 import { conversationRoutes } from './routes/conversation.ts'
@@ -78,6 +79,8 @@ const GET_ROUTES = new Set([
   'fs/git-refs',
   'fs/diff',
   'workspace/github-repos',
+  'issues/list',
+  'issues/detail',
   'plans',
   'plans/detail',
   'plans/activity',
@@ -160,9 +163,15 @@ export const ROUTES: Record<string, RouteDef> = {
 export function createClientApi(deps: ClientApiDeps, opts?: ClientApiOptions): ClientApiHandlers {
   deps.ensureClientSource?.((deliver) => cliSource({ deliver }))
   deps.ensureClientSource?.((deliver) => guiSource({ deliver }))
-  const resolvedDeps: ClientApiDeps = opts?.terminal
-    ? Object.assign(Object.create(deps), { terminal: opts.terminal })
-    : deps
+  const overrides: Partial<ClientApiDeps> = {}
+  if (opts?.terminal) overrides.terminal = opts.terminal
+  if (opts?.externalIssues) {
+    overrides.externalIssues = opts.externalIssues
+  } else if (!deps.externalIssues) {
+    overrides.externalIssues = createExternalIssuesService()
+  }
+  const resolvedDeps: ClientApiDeps =
+    Object.keys(overrides).length > 0 ? Object.assign(Object.create(deps), overrides) : deps
   return {
     clientApi: clientApi(resolvedDeps),
     clientWs: clientWs(resolvedDeps),

@@ -307,12 +307,119 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<name>',
         description: 'Target a specific role for the task',
       },
+      issue: {
+        type: 'string',
+        valueHint: '<ref>',
+        description:
+          'Attach an external GitHub or Linear issue (e.g. ENG-142, owner/repo#418, or issue URL)',
+      },
+      backlog: {
+        type: 'boolean',
+        default: false,
+        description: 'Add the task to the Backlog instead of launching it immediately',
+      },
     },
     examples: [
       'superagent ask "fix the failing tests" --wait',
       'superagent ask "add health endpoint" --scope backend --wait --timeout 10m',
+      'superagent ask --issue ENG-142 "focus on mobile Safari"',
       'superagent ask "prioritize release blockers" --main-session --wait',
       'superagent ask "split step S2 into two tasks" --plan 12 --wait',
+    ],
+  },
+  issue: {
+    summary: 'Browse and start tasks from external GitHub and Linear issues',
+    group: 'advanced',
+    args: '<list|start>',
+    defaultSubcommand: 'list',
+    options: {
+      source: {
+        type: 'string',
+        valueHint: '<all|github|linear>',
+        group: 'Filters',
+        description: 'Filter by issue provider (all, github, or linear; default: all)',
+      },
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Filters',
+        description: 'Filter by bound project name or ID',
+      },
+      search: {
+        type: 'string',
+        valueHint: '<text>',
+        group: 'Filters',
+        description: 'Filter issues by keyword, ID, or label',
+      },
+      refresh: {
+        type: 'boolean',
+        default: false,
+        group: 'Filters',
+        description: 'Bypass short-lived Hub cache and fetch fresh issues from providers',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Filters',
+        description: 'Maximum number of issues to return per provider',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<project>',
+        group: 'Launch',
+        description: 'Target project scope for the created task',
+      },
+      role: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Launch',
+        description: 'Target a specific role for the created task',
+      },
+      backlog: {
+        type: 'boolean',
+        default: false,
+        group: 'Launch',
+        description: 'Add the created task to Backlog instead of launching immediately',
+      },
+      wait: {
+        type: 'boolean',
+        default: false,
+        group: 'Launch',
+        description: 'Stream replies and wait until the created ticket finishes or asks a question',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        group: 'Launch',
+        description: 'Maximum wait duration when --wait is set (e.g. 5m, 3600; default: 3600)',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List open GitHub and Linear issues for bound projects (default)',
+        optionNames: ['source', 'project', 'search', 'refresh', 'limit'],
+        examples: [
+          'superagent issue list',
+          'superagent issue list --source github --project web --search auth',
+          'superagent issue list --refresh --json',
+        ],
+      },
+      start: {
+        summary: 'Fetch an external issue and create a linked SuperAgent task',
+        args: '<issue-ref> [instructions...]',
+        optionNames: ['project', 'scope', 'role', 'backlog', 'wait', 'timeout'],
+        examples: [
+          'superagent issue start ENG-142',
+          'superagent issue start owner/repo#418 --scope backend --role engineer --wait',
+          'superagent issue start https://github.com/org/repo/issues/418 --backlog',
+        ],
+      },
+    },
+    examples: [
+      'superagent issue list --source linear',
+      'superagent issue start ENG-142 --wait',
+      'superagent issue start owner/repo#418 --backlog',
     ],
   },
   ticket: {
@@ -2740,6 +2847,10 @@ export interface Opts {
   priority?: string
   visibility?: string
   hook?: string
+  // external issues
+  issue?: string
+  refresh: boolean
+  backlog: boolean
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -2890,6 +3001,9 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         priority: typeof v.priority === 'string' ? v.priority : undefined,
         visibility: typeof v.visibility === 'string' ? v.visibility : undefined,
         hook: typeof v.hook === 'string' ? v.hook : undefined,
+        issue: typeof v.issue === 'string' ? v.issue : undefined,
+        refresh: Boolean(v.refresh),
+        backlog: Boolean(v.backlog),
       },
     }
   } catch (e) {

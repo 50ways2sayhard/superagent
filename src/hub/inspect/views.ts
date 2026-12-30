@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { ActivityView, Assignee, Report } from '../../protocol/assignment.ts'
+import { parseExternalIssueRef, type ExternalIssueRef } from '../../protocol/external-issues.ts'
 import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
 import type { FollowedThread } from '../engine/context.ts'
 import {
@@ -107,6 +108,7 @@ export interface TicketView {
   project?: string
   source?: string
   role?: string
+  externalIssue?: ExternalIssueRef
   // The worker Profile that actually started this Ticket's latest run, and what it was doing
   // (§8.4). A Role may have several workers; this is the one Placement picked and the Runner ran.
   worker?: { profile: string; agent: string; kind: 'work' | 'review' }
@@ -247,6 +249,7 @@ interface ParsedTicketPlacement {
   project?: string
   role?: string
   roleUnplaced?: string
+  externalIssue?: unknown
   parentTicketId?: string
   branchedFromCheckpointId?: string
 }
@@ -543,6 +546,7 @@ function ticketRowToView(
     ? activeSnoozes.get(`ticket:${r.id}`)
     : activeSnoozeUntil(c.db, c.now(), 'ticket', r.id)
   const actSummary = activityMap?.get(r.id)
+  const externalIssue = parseExternalIssueRef(placement?.externalIssue)
   const todoCounts = preloaded?.todoCounts
     ? preloaded.todoCounts.get(r.id)
     : countTicketTodos(c.db, r.id)
@@ -555,6 +559,7 @@ function ticketRowToView(
     ...(effectiveProjectName ? { project: effectiveProjectName } : {}),
     ...(placement?.source ? { source: placement.source } : {}),
     ...(placement?.role ? { role: placement.role } : {}),
+    ...(externalIssue ? { externalIssue } : {}),
     ...(worker ? { worker } : {}),
     phase,
     ...(statusReason ? { statusReason } : {}),

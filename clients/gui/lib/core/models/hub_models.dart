@@ -1,5 +1,6 @@
 export 'connection_models.dart';
 export 'conversation_models.dart';
+export 'external_issue_models.dart';
 export 'fs_models.dart';
 export 'governance_models.dart';
 export 'hook_models.dart';

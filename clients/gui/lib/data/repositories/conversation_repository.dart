@@ -23,6 +23,15 @@ abstract interface class ConversationRepository {
     String? to,
     List<ImageAttachmentView>? images,
   });
+  Future<AskResult> createTaskFromIssue({
+    required String text,
+    required String requestId,
+    required ExternalIssueRef externalIssue,
+    String? scope,
+    String? role,
+    List<String>? dependsOn,
+    String? startMode,
+  });
   Future<ControlProposalCardMeta> confirmProposal(String proposalId);
   Future<ControlProposalCardMeta> cancelProposal(String proposalId);
   Future<QuestionCardMeta> answerQuestion({
@@ -82,6 +91,25 @@ class TransportConversationRepository implements ConversationRepository {
     fork: fork,
     to: to,
     images: images,
+  );
+
+  @override
+  Future<AskResult> createTaskFromIssue({
+    required String text,
+    required String requestId,
+    required ExternalIssueRef externalIssue,
+    String? scope,
+    String? role,
+    List<String>? dependsOn,
+    String? startMode,
+  }) => _transport.createTaskFromIssue(
+    text: text,
+    requestId: requestId,
+    externalIssue: externalIssue,
+    scope: scope,
+    role: role,
+    dependsOn: dependsOn,
+    startMode: startMode,
   );
 
   @override

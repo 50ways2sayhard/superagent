@@ -365,6 +365,7 @@ class ShellLayoutState extends Equatable {
   final bool osNotificationsEnabled;
   final bool dockBadgeEnabled;
   final MainSessionMessageJumpRequest? pendingMainSessionJump;
+  final bool externalIssuesDrawerOpen;
 
   static const double defaultLeftSidebarWidth = 240.0;
   static const double mediumLeftSidebarWidth = 248.0;
@@ -401,6 +402,7 @@ class ShellLayoutState extends Equatable {
     this.osNotificationsEnabled = true,
     this.dockBadgeEnabled = true,
     this.pendingMainSessionJump,
+    this.externalIssuesDrawerOpen = false,
   });
 
   bool get darkMode => darkModeOverride ?? false;
@@ -442,6 +444,7 @@ class ShellLayoutState extends Equatable {
     bool? dockBadgeEnabled,
     MainSessionMessageJumpRequest? pendingMainSessionJump,
     bool clearPendingMainSessionJump = false,
+    bool? externalIssuesDrawerOpen,
   }) {
     return ShellLayoutState(
       section: section ?? this.section,
@@ -484,6 +487,8 @@ class ShellLayoutState extends Equatable {
       pendingMainSessionJump: clearPendingMainSessionJump
           ? null
           : (pendingMainSessionJump ?? this.pendingMainSessionJump),
+      externalIssuesDrawerOpen:
+          externalIssuesDrawerOpen ?? this.externalIssuesDrawerOpen,
     );
   }
 
@@ -513,6 +518,7 @@ class ShellLayoutState extends Equatable {
     osNotificationsEnabled,
     dockBadgeEnabled,
     pendingMainSessionJump,
+    externalIssuesDrawerOpen,
   ];
 }
 
@@ -737,6 +743,25 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
       closeMobileDrawer();
     } else {
       openMobileDrawer();
+    }
+  }
+
+  void openExternalIssuesDrawer() {
+    emit(
+      state.copyWith(section: NavSection.work, externalIssuesDrawerOpen: true),
+    );
+  }
+
+  void closeExternalIssuesDrawer() {
+    if (!state.externalIssuesDrawerOpen) return;
+    emit(state.copyWith(externalIssuesDrawerOpen: false));
+  }
+
+  void toggleExternalIssuesDrawer() {
+    if (state.externalIssuesDrawerOpen) {
+      closeExternalIssuesDrawer();
+    } else {
+      openExternalIssuesDrawer();
     }
   }
 

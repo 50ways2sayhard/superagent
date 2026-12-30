@@ -1,6 +1,7 @@
 // Pure project configuration validation & lookup helpers (zero DB / mention dependencies).
 import { randomBytes } from 'node:crypto'
 import type { ProjectWorkspace } from '../protocol/assignment.ts'
+import { normalizeGithubRepoSlug, normalizeLinearTeamKey } from '../protocol/external-issues.ts'
 import type { ProjectConfig, RoleConfig } from './defaults.ts'
 
 const PROJECT_KINDS = new Set<string>(['local', 'git'])
@@ -89,6 +90,26 @@ export function validateProjects(
       typeof raw.description === 'string' && raw.description.trim()
         ? raw.description.trim()
         : undefined
+    const rawGithubRepo = typeof raw.githubRepo === 'string' ? raw.githubRepo.trim() : ''
+    let githubRepo: string | undefined
+    if (rawGithubRepo) {
+      githubRepo = normalizeGithubRepoSlug(rawGithubRepo)
+      if (!githubRepo) {
+        throw new Error(
+          `project ${name}: githubRepo must be a valid owner/repo slug (got "${rawGithubRepo}")`,
+        )
+      }
+    }
+    const rawLinearTeamKey = typeof raw.linearTeamKey === 'string' ? raw.linearTeamKey.trim() : ''
+    let linearTeamKey: string | undefined
+    if (rawLinearTeamKey) {
+      linearTeamKey = normalizeLinearTeamKey(rawLinearTeamKey)
+      if (!linearTeamKey) {
+        throw new Error(
+          `project ${name}: linearTeamKey must be a valid team key like ENG (got "${rawLinearTeamKey}")`,
+        )
+      }
+    }
 
     if (kind === 'local') {
       if (!path) throw new Error(`project ${name}: local project needs path`)
@@ -111,6 +132,8 @@ export function validateProjects(
       ...(baseBranch ? { baseBranch } : {}),
       ...(ownerRole ? { ownerRole } : {}),
       ...(description ? { description } : {}),
+      ...(githubRepo ? { githubRepo } : {}),
+      ...(linearTeamKey ? { linearTeamKey } : {}),
     }
   })
 }

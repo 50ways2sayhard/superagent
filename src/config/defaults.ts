@@ -77,6 +77,8 @@ export interface ProjectConfig {
   baseBranch?: string
   ownerRole?: string
   description?: string
+  githubRepo?: string
+  linearTeamKey?: string
 }
 
 export interface Settings {

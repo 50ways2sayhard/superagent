@@ -1,5 +1,11 @@
 // Workspace browsing (`fs/*`) and terminal session management routes.
 import {
+  externalIssueMatchKey,
+  type ExternalIssueItem,
+  type ExternalIssueLinkedTicket,
+  type ExternalIssueProvider,
+} from '../../protocol/external-issues.ts'
+import {
   commitGitChanges,
   createPr,
   getGitFileDiff,
@@ -17,7 +23,58 @@ import {
   stageGitFiles,
   unstageGitFiles,
 } from '../fs-browse.ts'
-import { fail, type ClientApiDeps, type RouteDef } from './types.ts'
+import { canGlobalDebug, fail, type ClientApiDeps, type RouteDef } from './types.ts'
+
+function buildLinkedTicketsIndex(
+  d: ClientApiDeps,
+  user: Parameters<typeof canGlobalDebug>[0],
+): {
+  byKey: Map<string, ExternalIssueLinkedTicket[]>
+  byUrl: Map<string, ExternalIssueLinkedTicket[]>
+} {
+  const tickets = d.inspect.tickets({
+    ...(canGlobalDebug(user) ? {} : { initiator: user.login }),
+    includeArchived: false,
+  })
+  const byKey = new Map<string, ExternalIssueLinkedTicket[]>()
+  const byUrl = new Map<string, ExternalIssueLinkedTicket[]>()
+  for (const t of tickets) {
+    if (!t.externalIssue) continue
+    const entry: ExternalIssueLinkedTicket = {
+      ticketId: t.id,
+      shortName: t.shortName,
+      phase: t.phase,
+      ...(t.title ? { title: t.title } : {}),
+    }
+    const key = externalIssueMatchKey(t.externalIssue)
+    const keyList = byKey.get(key) ?? []
+    keyList.push(entry)
+    byKey.set(key, keyList)
+
+    const urlKey = t.externalIssue.url.trim().toLowerCase()
+    const urlList = byUrl.get(urlKey) ?? []
+    urlList.push(entry)
+    byUrl.set(urlKey, urlList)
+  }
+  return { byKey, byUrl }
+}
+
+function attachLinkedTickets(
+  issue: ExternalIssueItem,
+  index: ReturnType<typeof buildLinkedTicketsIndex>,
+): ExternalIssueItem {
+  const matched = new Map<string, ExternalIssueLinkedTicket>()
+  const byUrl = index.byUrl.get(issue.url.trim().toLowerCase()) ?? []
+  for (const t of byUrl) matched.set(t.ticketId, t)
+  // For GitHub issues, prefer URL match so `#12` in repo A does not collide with `#12` in repo B;
+  // fall back to provider+identifier match when no URL collision is possible (e.g. Linear `ENG-142`).
+  if (issue.provider === 'linear' || !issue.repo) {
+    const byKey = index.byKey.get(externalIssueMatchKey(issue)) ?? []
+    for (const t of byKey) matched.set(t.ticketId, t)
+  }
+  if (matched.size === 0) return issue
+  return { ...issue, linkedTickets: [...matched.values()] }
+}
 
 function resolveExtraDiffRoots(
   d: ClientApiDeps,
@@ -339,6 +396,69 @@ export const workspaceRoutes: Record<string, RouteDef> = {
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
         : out
+    },
+  },
+  'issues/list': {
+    run: async (d, user, b) => {
+      const rawSource = typeof b?.source === 'string' ? b.source.trim().toLowerCase() : 'all'
+      if (rawSource !== 'all' && rawSource !== 'github' && rawSource !== 'linear') {
+        return fail(400, 'source must be all, github, or linear')
+      }
+      let limit: number | undefined
+      const rawLimit = typeof b?.limit === 'string' ? b.limit.trim() : b?.limit
+      if (rawLimit !== undefined && rawLimit !== '') {
+        const parsed =
+          typeof rawLimit === 'number'
+            ? rawLimit
+            : typeof rawLimit === 'string' && /^\d+$/.test(rawLimit)
+              ? Number(rawLimit)
+              : NaN
+        if (!Number.isSafeInteger(parsed) || parsed < 1) {
+          return fail(400, 'limit must be a positive integer')
+        }
+        limit = parsed
+      }
+      const refresh = b?.refresh === true || b?.refresh === 'true' || b?.refresh === '1'
+      if (!d.externalIssues) return fail(501, 'external_issues_unavailable')
+      const result = await d.externalIssues.list({
+        projects: d.projects ?? [],
+        source: rawSource as 'all' | ExternalIssueProvider,
+        project: typeof b?.project === 'string' ? b.project : undefined,
+        query: typeof b?.query === 'string' ? b.query : undefined,
+        limit,
+        refresh,
+      })
+      const linkedIndex = buildLinkedTicketsIndex(d, user)
+      return {
+        ...result,
+        issues: result.issues.map((issue) => attachLinkedTickets(issue, linkedIndex)),
+      }
+    },
+  },
+  'issues/detail': {
+    run: async (d, user, b) => {
+      const ref = typeof b?.ref === 'string' ? b.ref.trim() : ''
+      if (!ref) return fail(400, 'ref is required')
+      const rawSource = typeof b?.source === 'string' ? b.source.trim().toLowerCase() : ''
+      if (rawSource && rawSource !== 'github' && rawSource !== 'linear') {
+        return fail(400, 'source must be github or linear')
+      }
+      const refresh = b?.refresh === true || b?.refresh === 'true' || b?.refresh === '1'
+      if (!d.externalIssues) return fail(501, 'external_issues_unavailable')
+      const out = await d.externalIssues.get({
+        projects: d.projects ?? [],
+        ref,
+        source: rawSource ? (rawSource as ExternalIssueProvider) : undefined,
+        project: typeof b?.project === 'string' ? b.project : undefined,
+        refresh,
+        allowUnbound: user.admin,
+      })
+      if (!out.ok) return fail(out.status, out.error)
+      const linkedIndex = buildLinkedTicketsIndex(d, user)
+      return {
+        issue: attachLinkedTickets(out.issue, linkedIndex),
+        fromCache: out.fromCache,
+      }
     },
   },
 }

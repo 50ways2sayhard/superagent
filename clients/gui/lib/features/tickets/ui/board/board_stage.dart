@@ -45,6 +45,7 @@ import '../../../../core/widgets/uniform_selection_area.dart';
 import '../shared/ticket_actions.dart';
 import 'board_create_task_dialog.dart';
 import 'deliverables_library_view.dart';
+import 'external_issues_drawer.dart';
 import 'work_attention_widgets.dart';
 
 /// Unified Work stage (`看板` / `列表` / `计划` / `依赖拓扑`) with shared project
@@ -1050,323 +1051,371 @@ class _BoardStageState extends State<BoardStage> {
       ),
     };
 
+    final externalIssuesOpen = context.select<ShellLayoutCubit?, bool>(
+      (c) => c?.state.externalIssuesDrawerOpen ?? false,
+    );
+
     return ColoredBox(
       color: tokens.panel,
-      child: Column(
-        key: const Key('shell.boardStage'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Stack(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              color: tokens.panel,
-              border: Border(bottom: BorderSide(color: tokens.hairline)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+          Column(
+            key: const Key('shell.boardStage'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  border: Border(bottom: BorderSide(color: tokens.hairline)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: SegmentedPillControl<String>(
-                        items: const [
-                          SegmentedPillItem<String>(
-                            value: 'kanban',
-                            label: '看板',
-                            key: Key('shell.board.view.kanban'),
-                          ),
-                          SegmentedPillItem<String>(
-                            value: 'list',
-                            label: '列表',
-                            key: Key('shell.board.view.list'),
-                          ),
-                          SegmentedPillItem<String>(
-                            value: 'plans',
-                            label: '计划',
-                            key: Key('shell.board.view.plans'),
-                          ),
-                          SegmentedPillItem<String>(
-                            value: 'deps',
-                            label: '依赖拓扑',
-                            key: Key('shell.board.view.deps'),
-                          ),
-                          SegmentedPillItem<String>(
-                            value: 'artifacts',
-                            label: '产物库',
-                            key: Key('shell.board.view.artifacts'),
-                          ),
-                        ],
-                        selected: viewMode,
-                        onSelected: (mode) {
-                          if (mode != 'kanban' &&
-                              board.selectedTicketIds.isNotEmpty) {
-                            context
-                                .read<TicketBoardCubit>()
-                                .clearTicketSelection();
-                          }
-                          context.read<ShellLayoutCubit>().setBoardViewMode(
-                            mode,
-                          );
-                        },
-                      ),
-                    ),
                     Wrap(
                       spacing: 8,
-                      runSpacing: 6,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        if (viewMode != 'plans')
-                          Semantics(
-                            container: true,
-                            child: FPopover(
-                              popoverBuilder: (popoverCtx, controller) =>
-                                  Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: SizedBox(
-                                      width: 220,
-                                      child: FCheckbox(
-                                        key: const Key(
-                                          'shell.board.toggleTokens',
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: SegmentedPillControl<String>(
+                            items: const [
+                              SegmentedPillItem<String>(
+                                value: 'kanban',
+                                label: '看板',
+                                key: Key('shell.board.view.kanban'),
+                              ),
+                              SegmentedPillItem<String>(
+                                value: 'list',
+                                label: '列表',
+                                key: Key('shell.board.view.list'),
+                              ),
+                              SegmentedPillItem<String>(
+                                value: 'plans',
+                                label: '计划',
+                                key: Key('shell.board.view.plans'),
+                              ),
+                              SegmentedPillItem<String>(
+                                value: 'deps',
+                                label: '依赖拓扑',
+                                key: Key('shell.board.view.deps'),
+                              ),
+                              SegmentedPillItem<String>(
+                                value: 'artifacts',
+                                label: '产物库',
+                                key: Key('shell.board.view.artifacts'),
+                              ),
+                            ],
+                            selected: viewMode,
+                            onSelected: (mode) {
+                              if (mode != 'kanban' &&
+                                  board.selectedTicketIds.isNotEmpty) {
+                                context
+                                    .read<TicketBoardCubit>()
+                                    .clearTicketSelection();
+                              }
+                              context.read<ShellLayoutCubit>().setBoardViewMode(
+                                mode,
+                              );
+                            },
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (viewMode != 'plans')
+                              Semantics(
+                                container: true,
+                                child: FPopover(
+                                  popoverBuilder: (popoverCtx, controller) =>
+                                      Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: SizedBox(
+                                          width: 220,
+                                          child: FCheckbox(
+                                            key: const Key(
+                                              'shell.board.toggleTokens',
+                                            ),
+                                            label: const Text('显示 Token 与成本用量'),
+                                            value: showTokens,
+                                            onChange: (v) {
+                                              context
+                                                  .read<ShellLayoutCubit>()
+                                                  .setBoardShowTokens(v);
+                                            },
+                                          ),
                                         ),
-                                        label: const Text('显示 Token 与成本用量'),
-                                        value: showTokens,
-                                        onChange: (v) {
-                                          context
-                                              .read<ShellLayoutCubit>()
-                                              .setBoardShowTokens(v);
-                                        },
                                       ),
-                                    ),
-                                  ),
-                              builder: (btnCtx, controller, _) =>
-                                  _BoardActionPill(
-                                    key: const Key(
-                                      'shell.board.viewOptionsButton',
-                                    ),
-                                    icon: FLucideIcons.slidersHorizontal,
-                                    label: '视图',
-                                    active: showTokens,
-                                    onTap: controller.toggle,
-                                  ),
+                                  builder: (btnCtx, controller, _) =>
+                                      _BoardActionPill(
+                                        key: const Key(
+                                          'shell.board.viewOptionsButton',
+                                        ),
+                                        icon: FLucideIcons.slidersHorizontal,
+                                        label: '视图',
+                                        active: showTokens,
+                                        onTap: controller.toggle,
+                                      ),
+                                ),
+                              ),
+                            _BoardActionPill(
+                              key: const Key('shell.board.importIssueButton'),
+                              icon: FLucideIcons.inbox,
+                              label: '导入 Issue',
+                              active: externalIssuesOpen,
+                              onTap: () => context
+                                  .read<ShellLayoutCubit>()
+                                  .openExternalIssuesDrawer(),
                             ),
-                          ),
-                        _BoardPrimaryButton(
-                          key: const Key('shell.board.createTaskButton'),
-                          icon: FLucideIcons.plus,
-                          label: '新建任务',
-                          onTap: () => showBoardCreateTaskDialog(
-                            context,
-                            gov: gov,
-                            existingTickets: board.tickets,
-                          ),
+                            _BoardPrimaryButton(
+                              key: const Key('shell.board.createTaskButton'),
+                              icon: FLucideIcons.plus,
+                              label: '新建任务',
+                              onTap: () => showBoardCreateTaskDialog(
+                                context,
+                                gov: gov,
+                                existingTickets: board.tickets,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
+                    if (viewMode != 'plans' && viewMode != 'artifacts') ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: StructuredSearchBar(
+                              query: board.searchQuery,
+                              schema: kTicketSearchSchema,
+                              facets: buildTicketSearchFacets(board.tickets),
+                              fieldKey: const Key('shell.board.searchField'),
+                              clearButtonKey: const Key(
+                                'shell.board.clearSearchButton',
+                              ),
+                              filterToggleKey: const Key(
+                                'shell.board.filterToggle',
+                              ),
+                              suggestionsKey: const Key(
+                                'shell.board.suggestions',
+                              ),
+                              activeFiltersKey: const Key(
+                                'shell.board.activeFilters',
+                              ),
+                              suggestionKeyPrefix: 'shell.board.suggestion',
+                              chipKeyPrefix: 'shell.board.chip',
+                              focusNode: widget.searchFocusNode,
+                              hint: '搜索任务，或输入 status: project: role:…',
+                              suggestionLeadingBuilder:
+                                  (ctx, item, highlighted) {
+                                    if (item.kind ==
+                                            StructuredSuggestionKind.value &&
+                                        item.qualifierKey == 'role') {
+                                      return RoleAvatar(
+                                        roleName: item.insertText,
+                                        avatar: gov.avatarForRole(
+                                          item.insertText,
+                                        ),
+                                        size: 16,
+                                      );
+                                    }
+                                    return Icon(
+                                      defaultStructuredQualifierIcon(
+                                        item.qualifierKey,
+                                      ),
+                                      size: 13.5,
+                                      color: item.negated
+                                          ? ctx.visualTokens.dangerText
+                                          : (highlighted
+                                                ? ctx.theme.colors.primary
+                                                : ctx
+                                                      .visualTokens
+                                                      .textSecondary),
+                                    );
+                                  },
+                              onQueryChanged: (q) =>
+                                  _onSearchChanged(context, q),
+                            ),
+                          ),
+                          if (board.searchQuery.isNotEmpty)
+                            SearchResultStatus(
+                              message:
+                                  '匹配 ${filtered.length} / ${board.tickets.length}',
+                              child: FBadge(
+                                key: const Key('shell.board.searchChip'),
+                                variant: FBadgeVariant.secondary,
+                                child: Text(
+                                  '匹配 ${filtered.length} / ${board.tickets.length}',
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
-                if (viewMode != 'plans' && viewMode != 'artifacts') ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 460),
-                        child: StructuredSearchBar(
-                          query: board.searchQuery,
-                          schema: kTicketSearchSchema,
-                          facets: buildTicketSearchFacets(board.tickets),
-                          fieldKey: const Key('shell.board.searchField'),
-                          clearButtonKey: const Key(
-                            'shell.board.clearSearchButton',
-                          ),
-                          filterToggleKey: const Key(
-                            'shell.board.filterToggle',
-                          ),
-                          suggestionsKey: const Key('shell.board.suggestions'),
-                          activeFiltersKey: const Key(
-                            'shell.board.activeFilters',
-                          ),
-                          suggestionKeyPrefix: 'shell.board.suggestion',
-                          chipKeyPrefix: 'shell.board.chip',
-                          focusNode: widget.searchFocusNode,
-                          hint: '搜索任务，或输入 status: project: role:…',
-                          suggestionLeadingBuilder: (ctx, item, highlighted) {
-                            if (item.kind == StructuredSuggestionKind.value &&
-                                item.qualifierKey == 'role') {
-                              return RoleAvatar(
-                                roleName: item.insertText,
-                                avatar: gov.avatarForRole(item.insertText),
-                                size: 16,
-                              );
-                            }
-                            return Icon(
-                              defaultStructuredQualifierIcon(item.qualifierKey),
-                              size: 13.5,
-                              color: item.negated
-                                  ? ctx.visualTokens.dangerText
-                                  : (highlighted
-                                        ? ctx.theme.colors.primary
-                                        : ctx.visualTokens.textSecondary),
-                            );
-                          },
-                          onQueryChanged: (q) => _onSearchChanged(context, q),
-                        ),
-                      ),
-                      if (board.searchQuery.isNotEmpty)
-                        SearchResultStatus(
-                          message:
-                              '匹配 ${filtered.length} / ${board.tickets.length}',
-                          child: FBadge(
-                            key: const Key('shell.board.searchChip'),
-                            variant: FBadgeVariant.secondary,
-                            child: Text(
-                              '匹配 ${filtered.length} / ${board.tickets.length}',
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (!isPlansOrArtifacts)
-            WorkAttentionOverflowBanners(
-              hiddenSearchAttentionCount: hiddenSearchAttentionCount,
-              hiddenOtherProjectAttentionCount:
-                  hiddenOtherProjectAttentionCount,
-              onClearSearch: () => _onSearchChanged(context, ''),
-              onClearProjectScope: () =>
-                  context.read<TicketBoardCubit>().projectScopeChanged(null),
-            )
-          else if ((board.selectedProjectScope?.trim().isNotEmpty ?? false) ||
-              board.searchQuery.trim().isNotEmpty)
-            Builder(
-              builder: (overflowCtx) {
-                final overflowPlans = widget.plans != null
-                    ? (
-                        plans: widget.plans!.plans,
-                        deletedPlanIds: widget.plans!.deletedPlanIds,
-                        pendingHumanQuestionCounts:
-                            widget.plans!.pendingHumanQuestionCounts,
-                      )
-                    : overflowCtx.select((PlansBloc? b) {
-                        if (b == null) return null;
-                        return (
-                          plans: b.state.plans,
-                          deletedPlanIds: b.state.deletedPlanIds,
-                          pendingHumanQuestionCounts:
-                              b.state.pendingHumanQuestionCounts,
-                        );
-                      });
-                final overflowConversation = widget.session != null
-                    ? widget.session!.conversationItems
-                    : overflowCtx.select((MainSessionBloc? b) {
-                        if (b == null) {
-                          return const _BoardAttentionConversationSlice([]);
-                        }
-                        return _BoardAttentionConversationSlice.from(
-                          b.state.conversationItems,
-                        );
-                      }).items;
-                final nowMs = DateTime.now().millisecondsSinceEpoch;
-                final plansList = overflowPlans?.plans ?? const <PlanSummary>[];
-                final deletedPlanIds =
-                    overflowPlans?.deletedPlanIds ?? const <int>{};
-                final pendingHumanQuestionCounts =
-                    overflowPlans?.pendingHumanQuestionCounts ??
-                    const <int, int>{};
-                final mergedPlanQuestions = effectivePendingPlanQuestionCounts(
-                  pendingPlanHumanQuestionCounts: pendingHumanQuestionCounts,
-                  conversationItems: overflowConversation,
-                  nowMs: nowMs,
-                );
-                final hasActiveScope =
-                    board.selectedProjectScope?.trim().isNotEmpty ?? false;
-                final hasActiveSearch = board.searchQuery.trim().isNotEmpty;
-                var overflowSearchCount = 0;
-                if (hasActiveSearch) {
-                  final parsedQuery = board.parsedSearchQuery;
-                  final trimmedScope = board.selectedProjectScope?.trim();
-                  final filteredAttentionPlans = plansList
-                      .where(
-                        (p) =>
-                            planNeedsPersonAttention(
-                              p,
-                              deletedPlanIds: deletedPlanIds,
-                              pendingPlanHumanQuestionCounts:
-                                  mergedPlanQuestions,
-                            ) &&
-                            _planMatchesWorkFilters(
-                              p,
-                              parsedQuery: parsedQuery,
-                              trimmedScope: trimmedScope,
-                              nowMs: nowMs,
-                            ),
-                      )
-                      .toList();
-                  overflowSearchCount = hiddenAttentionBySearch(
-                    board.tickets,
-                    board.filteredTickets,
-                    allPlans: plansList,
-                    filteredPlans: filteredAttentionPlans,
-                    deletedPlanIds: deletedPlanIds,
-                    pendingPlanHumanQuestionCounts: mergedPlanQuestions,
-                    conversationItems: overflowConversation,
-                    projectScope: board.selectedProjectScope,
-                    nowMs: nowMs,
-                  );
-                }
-                final overflowOtherProjectCount = hasActiveScope
-                    ? computeAttentionSummary(
-                        tickets: board.tickets,
-                        plans: plansList,
-                        conversationItems: overflowConversation,
-                        deletedPlanIds: deletedPlanIds,
-                        pendingPlanHumanQuestionCounts: mergedPlanQuestions,
-                        nowMs: nowMs,
-                      ).hiddenInOtherProjects(board.selectedProjectScope)
-                    : 0;
-                return WorkAttentionOverflowBanners(
-                  hiddenSearchAttentionCount: overflowSearchCount,
-                  hiddenOtherProjectAttentionCount: overflowOtherProjectCount,
-                  onClearSearch: () => _onSearchChanged(overflowCtx, ''),
-                  onClearProjectScope: () => overflowCtx
+              ),
+              if (!isPlansOrArtifacts)
+                WorkAttentionOverflowBanners(
+                  hiddenSearchAttentionCount: hiddenSearchAttentionCount,
+                  hiddenOtherProjectAttentionCount:
+                      hiddenOtherProjectAttentionCount,
+                  onClearSearch: () => _onSearchChanged(context, ''),
+                  onClearProjectScope: () => context
                       .read<TicketBoardCubit>()
                       .projectScopeChanged(null),
-                );
-              },
-            ),
-          if (isKanban && board.selectedTicketIds.isNotEmpty)
-            _BulkTriageActionBar(
-              selectedCount: board.selectedTicketIds.length,
-              busy: _bulkActionInProgress,
-              canSnooze: snoozeableSelectedIds.isNotEmpty,
-              onSnooze: (duration) => _runBulkAction(
-                context,
-                actionLabel: '暂缓',
-                targetIds: snoozeableSelectedIds,
-                action: (ids) =>
-                    context.read<TicketBoardCubit>().bulkSnoozeTickets(
-                      ids,
-                      snoozedUntil: DateTime.now()
-                          .add(duration)
-                          .millisecondsSinceEpoch,
-                    ),
+                )
+              else if ((board.selectedProjectScope?.trim().isNotEmpty ??
+                      false) ||
+                  board.searchQuery.trim().isNotEmpty)
+                Builder(
+                  builder: (overflowCtx) {
+                    final overflowPlans = widget.plans != null
+                        ? (
+                            plans: widget.plans!.plans,
+                            deletedPlanIds: widget.plans!.deletedPlanIds,
+                            pendingHumanQuestionCounts:
+                                widget.plans!.pendingHumanQuestionCounts,
+                          )
+                        : overflowCtx.select((PlansBloc? b) {
+                            if (b == null) return null;
+                            return (
+                              plans: b.state.plans,
+                              deletedPlanIds: b.state.deletedPlanIds,
+                              pendingHumanQuestionCounts:
+                                  b.state.pendingHumanQuestionCounts,
+                            );
+                          });
+                    final overflowConversation = widget.session != null
+                        ? widget.session!.conversationItems
+                        : overflowCtx.select((MainSessionBloc? b) {
+                            if (b == null) {
+                              return const _BoardAttentionConversationSlice([]);
+                            }
+                            return _BoardAttentionConversationSlice.from(
+                              b.state.conversationItems,
+                            );
+                          }).items;
+                    final nowMs = DateTime.now().millisecondsSinceEpoch;
+                    final plansList =
+                        overflowPlans?.plans ?? const <PlanSummary>[];
+                    final deletedPlanIds =
+                        overflowPlans?.deletedPlanIds ?? const <int>{};
+                    final pendingHumanQuestionCounts =
+                        overflowPlans?.pendingHumanQuestionCounts ??
+                        const <int, int>{};
+                    final mergedPlanQuestions =
+                        effectivePendingPlanQuestionCounts(
+                          pendingPlanHumanQuestionCounts:
+                              pendingHumanQuestionCounts,
+                          conversationItems: overflowConversation,
+                          nowMs: nowMs,
+                        );
+                    final hasActiveScope =
+                        board.selectedProjectScope?.trim().isNotEmpty ?? false;
+                    final hasActiveSearch = board.searchQuery.trim().isNotEmpty;
+                    var overflowSearchCount = 0;
+                    if (hasActiveSearch) {
+                      final parsedQuery = board.parsedSearchQuery;
+                      final trimmedScope = board.selectedProjectScope?.trim();
+                      final filteredAttentionPlans = plansList
+                          .where(
+                            (p) =>
+                                planNeedsPersonAttention(
+                                  p,
+                                  deletedPlanIds: deletedPlanIds,
+                                  pendingPlanHumanQuestionCounts:
+                                      mergedPlanQuestions,
+                                ) &&
+                                _planMatchesWorkFilters(
+                                  p,
+                                  parsedQuery: parsedQuery,
+                                  trimmedScope: trimmedScope,
+                                  nowMs: nowMs,
+                                ),
+                          )
+                          .toList();
+                      overflowSearchCount = hiddenAttentionBySearch(
+                        board.tickets,
+                        board.filteredTickets,
+                        allPlans: plansList,
+                        filteredPlans: filteredAttentionPlans,
+                        deletedPlanIds: deletedPlanIds,
+                        pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+                        conversationItems: overflowConversation,
+                        projectScope: board.selectedProjectScope,
+                        nowMs: nowMs,
+                      );
+                    }
+                    final overflowOtherProjectCount = hasActiveScope
+                        ? computeAttentionSummary(
+                            tickets: board.tickets,
+                            plans: plansList,
+                            conversationItems: overflowConversation,
+                            deletedPlanIds: deletedPlanIds,
+                            pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+                            nowMs: nowMs,
+                          ).hiddenInOtherProjects(board.selectedProjectScope)
+                        : 0;
+                    return WorkAttentionOverflowBanners(
+                      hiddenSearchAttentionCount: overflowSearchCount,
+                      hiddenOtherProjectAttentionCount:
+                          overflowOtherProjectCount,
+                      onClearSearch: () => _onSearchChanged(overflowCtx, ''),
+                      onClearProjectScope: () => overflowCtx
+                          .read<TicketBoardCubit>()
+                          .projectScopeChanged(null),
+                    );
+                  },
+                ),
+              if (isKanban && board.selectedTicketIds.isNotEmpty)
+                _BulkTriageActionBar(
+                  selectedCount: board.selectedTicketIds.length,
+                  busy: _bulkActionInProgress,
+                  canSnooze: snoozeableSelectedIds.isNotEmpty,
+                  onSnooze: (duration) => _runBulkAction(
+                    context,
+                    actionLabel: '暂缓',
+                    targetIds: snoozeableSelectedIds,
+                    action: (ids) =>
+                        context.read<TicketBoardCubit>().bulkSnoozeTickets(
+                          ids,
+                          snoozedUntil: DateTime.now()
+                              .add(duration)
+                              .millisecondsSinceEpoch,
+                        ),
+                  ),
+                  onClose: () => _bulkCloseSelected(context),
+                  onArchive: () => _bulkArchiveSelected(context),
+                  onClear: () =>
+                      context.read<TicketBoardCubit>().clearTicketSelection(),
+                ),
+              Expanded(child: buildMasterBody()),
+            ],
+          ),
+          if (externalIssuesOpen)
+            Positioned.fill(
+              child: ExternalIssuesDrawerOverlay(
+                gov: gov,
+                onClose: () => context
+                    .read<ShellLayoutCubit>()
+                    .closeExternalIssuesDrawer(),
+                onJumpToTicket: (ticketId) =>
+                    openLinkedTicketInDock(context, ticketId),
               ),
-              onClose: () => _bulkCloseSelected(context),
-              onArchive: () => _bulkArchiveSelected(context),
-              onClear: () =>
-                  context.read<TicketBoardCubit>().clearTicketSelection(),
             ),
-          Expanded(child: buildMasterBody()),
         ],
       ),
     );
@@ -1747,14 +1796,48 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                             ),
                           ),
                         ),
-                        if (ticket.worker != null) ...[
+                        if (ticket.worker != null ||
+                            ticket.externalIssue != null) ...[
                           const SizedBox(height: 7),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TicketWorkerChip(
-                              key: Key('shell.board.worker.${ticket.id}'),
-                              worker: ticket.worker!,
-                            ),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (ticket.worker != null)
+                                TicketWorkerChip(
+                                  key: Key('shell.board.worker.${ticket.id}'),
+                                  worker: ticket.worker!,
+                                ),
+                              if (ticket.externalIssue != null)
+                                Container(
+                                  key: Key(
+                                    'shell.board.externalIssue.${ticket.id}',
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: ticket.externalIssue!.isLinear
+                                        ? tokens.statusInfoSurface
+                                        : tokens.softCard,
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radius2xs,
+                                    ),
+                                    border: Border.all(
+                                      color: tokens.borderSubtle,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${ticket.externalIssue!.isLinear ? 'L' : 'G'} ${ticket.externalIssue!.identifier}',
+                                    style: monoMeta.copyWith(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ],
                         const SizedBox(height: 9),

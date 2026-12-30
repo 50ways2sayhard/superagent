@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 
+import 'external_issue_models.dart';
 import 'image_attachment.dart';
 
 enum TicketPhase {
@@ -137,6 +138,7 @@ class TicketSummary extends Equatable {
   final int? createdAt;
   final int? updatedAt;
   final int? snoozedUntil;
+  final ExternalIssueRef? externalIssue;
   final int openTodoCount;
   final int totalTodoCount;
 
@@ -173,6 +175,7 @@ class TicketSummary extends Equatable {
     this.createdAt,
     this.updatedAt,
     this.snoozedUntil,
+    this.externalIssue,
     this.openTodoCount = 0,
     this.totalTodoCount = 0,
   }) : title = title ?? shortName;
@@ -278,6 +281,7 @@ class TicketSummary extends Equatable {
       snoozedUntil: clearSnoozedUntil
           ? null
           : (snoozedUntil ?? this.snoozedUntil),
+      externalIssue: externalIssue,
       openTodoCount: openTodoCount ?? this.openTodoCount,
       totalTodoCount: totalTodoCount ?? this.totalTodoCount,
     );
@@ -314,6 +318,7 @@ class TicketSummary extends Equatable {
     final usageRaw = json['usageSummary'] as Map<String, dynamic>?;
     final latestActivityRaw = json['latestActivity'] as Map<String, dynamic>?;
     final workerRaw = json['worker'] as Map<String, dynamic>?;
+    final externalIssueRaw = json['externalIssue'] as Map<String, dynamic>?;
     final id = json['id'] as String? ?? '';
     final shortName = json['shortName'] as String? ?? '';
     final title = json['title'] as String?;
@@ -365,6 +370,9 @@ class TicketSummary extends Equatable {
       createdAt: (json['createdAt'] as num?)?.toInt(),
       updatedAt: (json['updatedAt'] as num?)?.toInt(),
       snoozedUntil: (json['snoozedUntil'] as num?)?.toInt(),
+      externalIssue: externalIssueRaw != null
+          ? ExternalIssueRef.fromJson(externalIssueRaw)
+          : null,
       openTodoCount: (json['openTodoCount'] as num?)?.toInt() ?? 0,
       totalTodoCount: (json['totalTodoCount'] as num?)?.toInt() ?? 0,
     );
@@ -404,6 +412,7 @@ class TicketSummary extends Equatable {
     createdAt,
     updatedAt,
     snoozedUntil,
+    externalIssue,
     openTodoCount,
     totalTodoCount,
   ];

@@ -1536,6 +1536,13 @@ class _ShellShortcutsScopeState extends State<_ShellShortcutsScope> {
         control: true,
         shift: true,
       ): widget.onToggleShortcutsHelp,
+      const SingleActivator(LogicalKeyboardKey.keyN, meta: true, shift: true):
+          cubit.toggleExternalIssuesDrawer,
+      const SingleActivator(
+        LogicalKeyboardKey.keyN,
+        control: true,
+        shift: true,
+      ): cubit.toggleExternalIssuesDrawer,
       for (var i = 0; i < primaryNavSections.length; i++)
         SingleActivator(
           LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),

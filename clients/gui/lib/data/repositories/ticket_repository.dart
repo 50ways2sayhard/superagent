@@ -23,6 +23,19 @@ abstract interface class TicketRepository {
     required String requestId,
     String? scope,
   });
+  Future<ExternalIssueListResult> listExternalIssues({
+    String source = 'all',
+    String? project,
+    String? query,
+    int? limit,
+    bool refresh = false,
+  });
+  Future<ExternalIssueItem> getExternalIssue({
+    required String ref,
+    String? source,
+    String? project,
+    bool refresh = false,
+  });
   Future<AskResult> reply({
     required String ticketId,
     required String text,
@@ -163,6 +176,34 @@ class TransportTicketRepository implements TicketRepository {
     required String requestId,
     String? scope,
   }) => _transport.ask(text: text, requestId: requestId, scope: scope);
+
+  @override
+  Future<ExternalIssueListResult> listExternalIssues({
+    String source = 'all',
+    String? project,
+    String? query,
+    int? limit,
+    bool refresh = false,
+  }) => _transport.listExternalIssues(
+    source: source,
+    project: project,
+    query: query,
+    limit: limit,
+    refresh: refresh,
+  );
+
+  @override
+  Future<ExternalIssueItem> getExternalIssue({
+    required String ref,
+    String? source,
+    String? project,
+    bool refresh = false,
+  }) => _transport.getExternalIssue(
+    ref: ref,
+    source: source,
+    project: project,
+    refresh: refresh,
+  );
 
   @override
   Future<AskResult> reply({

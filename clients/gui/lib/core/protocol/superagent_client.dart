@@ -79,6 +79,28 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? to,
     List<ImageAttachmentView>? images,
   });
+  Future<AskResult> createTaskFromIssue({
+    required String text,
+    required String requestId,
+    required ExternalIssueRef externalIssue,
+    String? scope,
+    String? role,
+    List<String>? dependsOn,
+    String? startMode,
+  });
+  Future<ExternalIssueListResult> listExternalIssues({
+    String source = 'all',
+    String? project,
+    String? query,
+    int? limit,
+    bool refresh = false,
+  });
+  Future<ExternalIssueItem> getExternalIssue({
+    required String ref,
+    String? source,
+    String? project,
+    bool refresh = false,
+  });
   Future<TicketSummary?> updateTicketDeps({
     required String ticketId,
     required List<String> dependsOn,
@@ -1215,6 +1237,73 @@ class SuperAgentClient implements SuperAgentTransport {
         'images': images.map((img) => img.toJson()).toList(),
     });
     return AskResult.fromJson(data);
+  }
+
+  @override
+  Future<AskResult> createTaskFromIssue({
+    required String text,
+    required String requestId,
+    required ExternalIssueRef externalIssue,
+    String? scope,
+    String? role,
+    List<String>? dependsOn,
+    String? startMode,
+  }) async {
+    final data = await call('instruct', {
+      'text': text,
+      'requestId': requestId,
+      if (scope != null && scope.trim().isNotEmpty) 'scope': scope.trim(),
+      if (role != null && role.trim().isNotEmpty) 'role': role.trim(),
+      if (dependsOn != null && dependsOn.isNotEmpty) 'dependsOn': dependsOn,
+      if (startMode != null && startMode.trim().isNotEmpty)
+        'startMode': startMode.trim(),
+      'clientSessionId': clientSessionId,
+      'externalIssue': externalIssue.toJson(),
+    });
+    return AskResult.fromJson(data);
+  }
+
+  @override
+  Future<ExternalIssueListResult> listExternalIssues({
+    String source = 'all',
+    String? project,
+    String? query,
+    int? limit,
+    bool refresh = false,
+  }) async {
+    final data = await call('issues/list', {
+      'source': source,
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'limit': ?limit,
+      if (refresh) 'refresh': true,
+    });
+    return ExternalIssueListResult.fromJson(data);
+  }
+
+  @override
+  Future<ExternalIssueItem> getExternalIssue({
+    required String ref,
+    String? source,
+    String? project,
+    bool refresh = false,
+  }) async {
+    final data = await call('issues/detail', {
+      'ref': ref.trim(),
+      if (source != null && source.trim().isNotEmpty) 'source': source.trim(),
+      if (project != null && project.trim().isNotEmpty)
+        'project': project.trim(),
+      if (refresh) 'refresh': true,
+    });
+    final raw = data['issue'];
+    if (raw is! Map<String, dynamic>) {
+      throw const SuperAgentApiException(
+        502,
+        'External issue detail missing in response',
+      );
+    }
+    return ExternalIssueItem.fromJson(raw);
   }
 
   @override

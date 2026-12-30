@@ -2,6 +2,7 @@
 // client authenticates to the Hub, so the actor is a verified login, not a claim (§1 principle 2).
 import type { Source } from '../../domain/source.ts'
 import type { ChannelAddress, Translation } from '../../domain/trigger.ts'
+import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { AttachedFile } from '../../hub/shared/files.ts'
 import type { ImageAttachment } from '../../hub/shared/images.ts'
 
@@ -18,6 +19,7 @@ export interface CliEvent {
   role?: string
   dependsOn?: string[]
   startMode?: 'immediate' | 'backlog'
+  externalIssue?: ExternalIssueRef
   // reply only: the thread the Ticket started on.
   thread?: string
   to?: string
@@ -62,6 +64,7 @@ export function cliSource(opts: CliSourceOptions): Source<CliEvent> {
             ...(e.role ? { role: e.role } : {}),
             ...(e.dependsOn?.length ? { dependsOn: e.dependsOn } : {}),
             ...(e.startMode ? { startMode: e.startMode } : {}),
+            ...(e.externalIssue ? { externalIssue: e.externalIssue } : {}),
             ...(e.to ? { to: e.to } : {}),
             ...(e.files?.length ? { files: e.files } : {}),
             ...(e.images?.length ? { images: e.images } : {}),
