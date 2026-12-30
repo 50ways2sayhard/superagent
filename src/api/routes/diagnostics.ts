@@ -298,6 +298,10 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
       const pendingPromotionOnly =
         b?.pendingPromotionOnly === true || b?.pendingPromotionOnly === 'true'
       const includeArchived = b?.includeArchived === true || b?.includeArchived === 'true'
+      const includeContent =
+        b?.includeContent === undefined
+          ? true
+          : !(b.includeContent === false || b.includeContent === 'false')
       const limit = b?.limit !== undefined && b?.limit !== '' ? Number(b.limit) : undefined
       const globalRead = canGlobalDebug(user)
       const memories = d.listMemories({
@@ -310,6 +314,7 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
         ...(query ? { query } : {}),
         ...(pendingPromotionOnly ? { pendingPromotionOnly } : {}),
         ...(includeArchived ? { includeArchived } : {}),
+        ...(!includeContent ? { includeContent: false } : {}),
         ...(!globalRead ? { ownerLogin: user.login } : {}),
         ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
       })

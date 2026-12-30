@@ -24,6 +24,11 @@ Future<void> showMemoryEditorDialog(
 }) async {
   final insightsBloc = context.read<InsightsBloc>();
   insightsBloc.add(const InsightsMemorySaveErrorCleared());
+  if (memory != null &&
+      memory.hasContent &&
+      !insightsBloc.state.isMemoryDetailLoaded(memory)) {
+    insightsBloc.add(InsightsMemoryDetailRequested(memory.id));
+  }
 
   await showGuardedAuthoringDialog<void>(
     context,
@@ -180,13 +185,15 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
   late String _scopeKind;
   late String _horizon;
   late String _trust;
+  late bool _waitingForDetail;
+  bool _hydratingContent = false;
   late final String _initialScopeKind;
   late final String _initialHorizon;
   late final String _initialTrust;
   late final String _initialScopeId;
   late final String _initialKey;
   late final String _initialAbstract;
-  late final String _initialContent;
+  late String _initialContent;
   String? _formError;
 
   bool get _isDirty =>
@@ -211,11 +218,13 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
         ? 'long'
         : (m.scopeKind == 'plan' ? 'short' : m.horizon);
     _trust = m?.trust ?? 'confirmed';
+    _waitingForDetail =
+        m != null && m.hasContent && !widget.insights.isMemoryDetailLoaded(m);
     if (m != null) {
       _scopeIdCtrl.text = m.scopeId;
       _keyCtrl.text = m.key;
       _abstractCtrl.text = m.abstractText;
-      _contentCtrl.text = m.content ?? '';
+      _contentCtrl.text = widget.insights.resolvedMemoryContent(m) ?? '';
     }
     _initialScopeKind = _scopeKind;
     _initialHorizon = _horizon;
@@ -230,8 +239,27 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
     _contentCtrl.addListener(_onFieldChanged);
   }
 
+  @override
+  void didUpdateWidget(covariant _MemoryEditorForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final m = widget.memory;
+    if (m != null &&
+        _waitingForDetail &&
+        widget.insights.isMemoryDetailLoaded(m)) {
+      final hydrated = widget.insights.resolvedMemoryContent(m) ?? '';
+      _waitingForDetail = false;
+      _initialContent = hydrated;
+      _hydratingContent = true;
+      try {
+        _contentCtrl.text = hydrated;
+      } finally {
+        _hydratingContent = false;
+      }
+    }
+  }
+
   void _onFieldChanged() {
-    if (!mounted) return;
+    if (!mounted || _hydratingContent) return;
     setState(() {});
     _notifyDirty();
   }
@@ -373,6 +401,15 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
     final typedKey = _keyCtrl.text.trim();
     final selectedStandardKey =
         insights.standardKeys.any((sk) => sk.key == typedKey) ? typedKey : '';
+    final detailError = widget.memory != null
+        ? insights.memoryDetailErrors[widget.memory!.id]
+        : null;
+    final isDetailLoading =
+        widget.memory != null &&
+        (_waitingForDetail ||
+            insights.loadingMemoryDetailIds.contains(widget.memory!.id)) &&
+        detailError == null;
+    final detailBlocked = isDetailLoading || detailError != null;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -573,10 +610,13 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
         FTextField.multiline(
           key: const Key('shell.memories.contentField'),
           control: FTextFieldControl.managed(controller: _contentCtrl),
+          enabled: !detailBlocked,
           label: const Text('详细背景 / 例外条件（可选）'),
-          hint: '需要补充设备 UDID、分支例外或复验步骤细节时填写…',
+          hint: isDetailLoading ? '正在加载详细内容…' : '需要补充设备 UDID、分支例外或复验步骤细节时填写…',
           description: Text(
-            '≤2000 字符，Agent 需要时按需读取',
+            isDetailLoading
+                ? '正在从 Hub 拉取完整正文，加载完成后即可编辑保存'
+                : '≤2000 字符，Agent 需要时按需读取',
             style: theme.typography.body.xs.copyWith(
               color: theme.colors.mutedForeground,
             ),
@@ -584,6 +624,30 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
           minLines: 2,
           maxLines: 4,
         ),
+        if (detailError != null && widget.memory != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: FormErrorBanner(
+                  message: detailError,
+                  messageKey: const Key('shell.memories.detailError'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FButton(
+                key: const Key('shell.memories.retryDetailButton'),
+                variant: FButtonVariant.outline,
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => context.read<InsightsBloc>().add(
+                  InsightsMemoryDetailRequested(widget.memory!.id),
+                ),
+                child: const Text('重试加载'),
+              ),
+            ],
+          ),
+        ],
 
         if (conflictHints.isNotEmpty) ...[
           const SizedBox(height: 10),
@@ -637,9 +701,13 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
               key: const Key('shell.memories.saveButton'),
               size: FButtonSizeVariant.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.isBusy ? null : _submit,
+              onPress: (widget.isBusy || detailBlocked) ? null : _submit,
               child: Text(
-                widget.isBusy ? '保存中…' : (isEditing ? '保存修改' : '保存记忆'),
+                widget.isBusy
+                    ? '保存中…'
+                    : isDetailLoading
+                    ? '加载正文中…'
+                    : (isEditing ? '保存修改' : '保存记忆'),
               ),
             ),
           ],

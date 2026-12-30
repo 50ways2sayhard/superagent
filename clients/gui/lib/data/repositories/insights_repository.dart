@@ -33,8 +33,10 @@ abstract interface class InsightsRepository {
     String? query,
     bool pendingPromotionOnly = false,
     bool includeArchived = false,
+    bool includeContent = true,
     int? limit,
   });
+  Future<MemoryEntryView> memoryDetail(int id);
   Future<MemoryEntryView> saveMemory({
     int? id,
     String? horizon,
@@ -132,6 +134,7 @@ class TransportInsightsRepository implements InsightsRepository {
     String? query,
     bool pendingPromotionOnly = false,
     bool includeArchived = false,
+    bool includeContent = true,
     int? limit,
   }) => _transport.memories(
     scopeKind: scopeKind,
@@ -143,8 +146,12 @@ class TransportInsightsRepository implements InsightsRepository {
     query: query,
     pendingPromotionOnly: pendingPromotionOnly,
     includeArchived: includeArchived,
+    includeContent: includeContent,
     limit: limit,
   );
+
+  @override
+  Future<MemoryEntryView> memoryDetail(int id) => _transport.memoryDetail(id);
 
   @override
   Future<MemoryEntryView> saveMemory({

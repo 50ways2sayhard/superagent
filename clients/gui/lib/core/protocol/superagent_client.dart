@@ -504,8 +504,10 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? query,
     bool pendingPromotionOnly = false,
     bool includeArchived = false,
+    bool includeContent = true,
     int? limit,
   });
+  Future<MemoryEntryView> memoryDetail(int id);
   Future<MemoryEntryView> saveMemory({
     int? id,
     String? horizon,
@@ -2429,6 +2431,7 @@ class SuperAgentClient implements SuperAgentTransport {
     String? query,
     bool pendingPromotionOnly = false,
     bool includeArchived = false,
+    bool includeContent = true,
     int? limit,
   }) async {
     final data = await call('memories', {
@@ -2445,6 +2448,7 @@ class SuperAgentClient implements SuperAgentTransport {
       if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
       if (pendingPromotionOnly) 'pendingPromotionOnly': true,
       if (includeArchived) 'includeArchived': true,
+      if (!includeContent) 'includeContent': false,
       'limit': ?limit,
     });
     final rawMemories = data['memories'] as List<dynamic>? ?? const [];
@@ -2459,6 +2463,19 @@ class SuperAgentClient implements SuperAgentTransport {
           .map(MemoryStandardKeyInfo.fromJson)
           .toList(),
     );
+  }
+
+  @override
+  Future<MemoryEntryView> memoryDetail(int id) async {
+    final data = await call('memories/detail', {'id': id});
+    final raw = data['memory'];
+    if (raw is! Map<String, dynamic>) {
+      throw const SuperAgentApiException(
+        500,
+        'invalid memories/detail response',
+      );
+    }
+    return MemoryEntryView.fromJson(raw);
   }
 
   @override

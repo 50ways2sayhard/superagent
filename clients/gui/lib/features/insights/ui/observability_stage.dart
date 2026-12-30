@@ -19,8 +19,7 @@ import '../../connect/state/connection_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/insights_bloc.dart';
 
-/// Workflow sub-tabs within [ObservabilityStage].
-enum ObservabilitySubTab { overview, health, diagnostics }
+export '../state/insights_bloc.dart' show ObservabilitySubTab;
 
 const _journalFilterOptions = <(String label, String prefix)>[
   ('全部', ''),
@@ -76,11 +75,22 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
   final Set<({String kind, int id})> _committedDismissals = {};
   VoidCallback? _activeUndoToastDismiss;
   InsightsBloc? _insightsBloc;
+  bool _activated = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _insightsBloc = context.read<InsightsBloc>();
+    final bloc = context.read<InsightsBloc>();
+    _insightsBloc = bloc;
+    if (!_activated) {
+      _activated = true;
+      final isAdmin = widget.conn.user?.admin == true;
+      final effectiveTab =
+          (!isAdmin && _activeTab == ObservabilitySubTab.diagnostics)
+          ? ObservabilitySubTab.overview
+          : _activeTab;
+      bloc.add(InsightsObservabilityTabActivated(effectiveTab));
+    }
   }
 
   ({String kind, int id})? _parseHealthTargetId(String? targetId) {
@@ -150,6 +160,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         InsightsHealthItemDismissed(kind: entry.key.kind, id: entry.key.id),
       );
     }
+    activeBloc?.add(const InsightsObservabilityStageDeactivated());
     super.dispose();
   }
 
@@ -240,6 +251,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     setState(() {
       _activeTab = next;
     });
+    context.read<InsightsBloc>().add(InsightsObservabilityTabActivated(next));
     if (widget.scrollController.hasClients &&
         widget.scrollController.offset > 0) {
       widget.scrollController.jumpTo(0);
@@ -285,7 +297,9 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         : 0;
     final anomalyCount = visibleStatusItems.length + doctorAnomalies;
 
-    final showKpiSkeleton = insights.isLoading && !insights.hasLoaded;
+    final showKpiSkeleton =
+        (insights.isLoading && !insights.hasLoaded) ||
+        (insights.isUsageLoading && !insights.hasUsageLoaded);
     final sortedTickets = [...usage.tickets]
       ..sort((a, b) => b.costUsd.compareTo(a.costUsd));
     final visibleTickets = _showAllTickets
