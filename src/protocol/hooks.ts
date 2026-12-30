@@ -160,7 +160,7 @@ export interface HookRunView {
   projectId?: string
   project?: string
   command: string
-  cwd: string
+  cwd?: string
   timeoutMs: number
   visibility: HookVisibility
   status: HookRunStatus

@@ -60,7 +60,7 @@ function parseHookConfigInput(raw: any): HookConfig {
 
 export const hooksRoutes: Record<string, RouteDef> = {
   hooks: {
-    run: async (d, _u, b) => {
+    run: async (d, user, b) => {
       if (!d.listHooks) return fail(501, 'hooks are not enabled on this hub')
       const projectId = requireNonEmpty(b?.projectId)
       const project = requireNonEmpty(b?.project)
@@ -68,6 +68,7 @@ export const hooksRoutes: Record<string, RouteDef> = {
         hooks: d.listHooks({
           ...(projectId ? { projectId } : {}),
           ...(project ? { project } : {}),
+          by: user,
         }),
         configurable: Boolean(d.hooksConfigurable),
       }
@@ -151,7 +152,14 @@ export const hooksRoutes: Record<string, RouteDef> = {
         by: user,
       })
       return res.ok
-        ? { runId: res.runId, logPath: res.logPath, content: res.content, truncated: res.truncated }
+        ? {
+            runId: res.runId,
+            ...(user.admin && user.scope !== 'readonly_debug' && res.logPath !== undefined
+              ? { logPath: res.logPath }
+              : {}),
+            content: res.content,
+            truncated: res.truncated,
+          }
         : fail(res.status, res.error)
     },
   },

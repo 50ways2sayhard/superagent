@@ -282,6 +282,7 @@ interface HookRunDbRow {
 }
 
 export interface HookRunRecord extends HookRunView {
+  cwd: string
   context?: HookContextPayload
 }
 
