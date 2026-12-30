@@ -302,6 +302,12 @@ import {
   listHookRuns as listHookRunsRepo,
 } from './repos/hooks.ts'
 import {
+  sanitizeHookConfigForRead,
+  sanitizeHookRunForRead,
+  sanitizeHookRunLogForRead,
+  shouldRedactHookRead,
+} from './inspect/hooks.ts'
+import {
   acceptPlan,
   archivePlan,
   backfillPlanProjectIds,
@@ -830,7 +836,11 @@ export interface Hub extends Inspector {
       approvedPlanHookIds?: string[]
     },
   ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  listHooks(opts?: { projectId?: string; project?: string }): HookConfig[]
+  listHooks(opts?: {
+    projectId?: string
+    project?: string
+    by?: { login: string; admin: boolean; scope?: UserScope }
+  }): HookConfig[]
   saveHook(by: string, hook: HookConfig, opts?: { renameFrom?: string }): HookConfig[]
   deleteHook(by: string, id: string): HookConfig[]
   listHookRuns(filter?: {
@@ -846,7 +856,7 @@ export interface Hub extends Inspector {
     runId: string,
     opts?: { tailBytes?: number; by?: { login: string; admin: boolean; scope?: UserScope } },
   ): Promise<
-    | { ok: true; runId: string; logPath: string; content: string; truncated: boolean }
+    | { ok: true; runId: string; logPath?: string; content: string; truncated: boolean }
     | { ok: false; status: number; error: string }
   >
   retryHookRun(
@@ -3476,10 +3486,23 @@ export function openHub(opts: HubOptions): Hub {
   const uiActions = createUiActionBroker(now)
   const proposals = createProposalStore(c)
 
-  const listHooksFn = (hOpts?: { projectId?: string; project?: string }): HookConfig[] => {
+  const listHooksFn = (hOpts?: {
+    projectId?: string
+    project?: string
+    by?: { login: string; admin: boolean; scope?: UserScope }
+  }): HookConfig[] => {
     const all = c.lifecycleHooks ?? []
-    if (!hOpts?.projectId && !hOpts?.project)
-      return all.map((h) => ({ ...h, action: { ...h.action }, on: [...h.on] }))
+    const redact = shouldRedactHookRead(hOpts?.by)
+    const formatHook = (h: HookConfig): HookConfig =>
+      redact
+        ? sanitizeHookConfigForRead(h)
+        : {
+            ...h,
+            action: { ...h.action },
+            on: [...h.on],
+            ...(h.vars ? { vars: { ...h.vars } } : {}),
+          }
+    if (!hOpts?.projectId && !hOpts?.project) return all.map(formatHook)
     const matched = findProjectByRef(c.projects, { id: hOpts.projectId, name: hOpts.project })
     return all
       .filter((h) => {
@@ -3490,7 +3513,7 @@ export function openHub(opts: HubOptions): Hub {
         if (hOpts.project && h.project === hOpts.project) return true
         return false
       })
-      .map((h) => ({ ...h, action: { ...h.action }, on: [...h.on] }))
+      .map(formatHook)
   }
 
   const saveHookFn = (
@@ -3535,7 +3558,7 @@ export function openHub(opts: HubOptions): Hub {
   }): HookRunView[] => {
     const initiator =
       filter?.by && !isGlobalDebugCaller(filter.by) ? filter.by.login : filter?.initiator
-    return listHookRunsRepo(c.db, {
+    const runs = listHookRunsRepo(c.db, {
       ...(filter?.planId !== undefined ? { planId: filter.planId } : {}),
       ...(filter?.hookId ? { hookId: filter.hookId } : {}),
       ...(filter?.projectId ? { projectId: filter.projectId } : {}),
@@ -3543,13 +3566,14 @@ export function openHub(opts: HubOptions): Hub {
       ...(initiator !== undefined ? { initiator } : {}),
       ...(filter?.limit !== undefined ? { limit: filter.limit } : {}),
     })
+    return shouldRedactHookRead(filter?.by) ? runs.map(sanitizeHookRunForRead) : runs
   }
 
   const readHookRunLogFn = async (
     runId: string,
     lOpts?: { tailBytes?: number; by?: { login: string; admin: boolean; scope?: UserScope } },
   ): Promise<
-    | { ok: true; runId: string; logPath: string; content: string; truncated: boolean }
+    | { ok: true; runId: string; logPath?: string; content: string; truncated: boolean }
     | { ok: false; status: number; error: string }
   > => {
     const rec = getHookRunById(c.db, runId)
@@ -3568,6 +3592,17 @@ export function openHub(opts: HubOptions): Hub {
       return { ok: false, status: 501, error: 'hook runner is not configured on this hub' }
     const out = await c.hookRunner.readLog(rec.logPath, lOpts)
     if (!out.ok) return { ok: false, status: 404, error: out.error }
+    if (shouldRedactHookRead(lOpts?.by)) {
+      return {
+        ok: true,
+        ...sanitizeHookRunLogForRead({
+          runId: rec.id,
+          logPath: rec.logPath,
+          content: out.content,
+          truncated: out.truncated,
+        }),
+      }
+    }
     return {
       ok: true,
       runId: rec.id,

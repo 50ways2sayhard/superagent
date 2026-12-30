@@ -71,7 +71,7 @@ export interface SharedHubDeps {
   deleteCronJob?(by: string, jobName: string): CronJobStatusView[]
   runCronJobNow?(by: string, jobName: string): { triggerId: string; job: string }
   hooksConfigurable?: boolean
-  listHooks?(opts?: { projectId?: string; project?: string }): HookConfig[]
+  listHooks?(opts?: { projectId?: string; project?: string; by?: ReadAuthzCaller }): HookConfig[]
   saveHook?(by: string, hook: HookConfig, opts?: { renameFrom?: string }): HookConfig[]
   deleteHook?(by: string, id: string): HookConfig[]
   listHookRuns?(filter?: {
@@ -87,7 +87,7 @@ export interface SharedHubDeps {
     runId: string,
     opts?: { tailBytes?: number; by?: ReadAuthzCaller },
   ): Promise<
-    | { ok: true; runId: string; logPath: string; content: string; truncated: boolean }
+    | { ok: true; runId: string; logPath?: string; content: string; truncated: boolean }
     | { ok: false; status: number; error: string }
   >
   retryHookRun?(

@@ -3555,6 +3555,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           ? deps.listHooks({
               ...(projectId ? { projectId } : {}),
               ...(projectName ? { project: projectName } : {}),
+              by: { login: auth.caller.login, admin: auth.caller.admin },
             })
           : [...(c.lifecycleHooks ?? [])]
         const hooks = args.scope ? list.filter((h) => h.scope === args.scope) : list

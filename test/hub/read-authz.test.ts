@@ -1206,3 +1206,321 @@ test('listMemoryRecords SQL ownerLogin filter avoids >=200 truncation, honors li
     db.close()
   }
 })
+
+test('hooks read endpoints redact secrets and omit host paths for non-admin and readonly_debug over HTTP and WS', async (t) => {
+  const hookLogsDir = tempDir('sa-hook-redact-logs-')
+  const projDir = tempDir('sa-hook-redact-proj-')
+  const hookRunner = new ShellHookRunner({ hooksDir: hookLogsDir })
+
+  const INERT_VAR_TOKEN = 'inert-var-token-9876543210'
+  const INERT_VAR_MARKER = 'inert-var-marker-value'
+  const INERT_CMD_TOKEN = 'inert-cmd-token-1234567890'
+  const INERT_QUERY_KEY = 'inert-query-key-abcdef1234'
+  const INERT_LOG_TOKEN = 'inert-log-token-1234567890'
+  const INERT_ERR_KEY = 'sk-inertErrorKey1234567890'
+
+  const h = await clientHub(t, {
+    overrides: {
+      allowlist: ['alice', 'bob'],
+      hookRunner,
+      hooks: [
+        {
+          id: 'host-cwd-hook',
+          name: 'Host CWD Hook',
+          enabled: true,
+          scope: 'global',
+          on: ['plan.completed'],
+          priority: 100,
+          action: {
+            type: 'command',
+            command: `curl -H "Authorization: Bearer ${INERT_CMD_TOKEN}" "https://example.test/hook?api_key=${INERT_QUERY_KEY}"`,
+            cwd: projDir,
+            timeoutMs: 5_000,
+          },
+          visibility: 'summary',
+          vars: {
+            API_TOKEN: INERT_VAR_TOKEN,
+            CUSTOM_MARKER: INERT_VAR_MARKER,
+          },
+        },
+        {
+          id: 'symbolic-project-hook',
+          name: 'Symbolic Project Hook',
+          enabled: true,
+          scope: 'global',
+          on: ['plan.completed'],
+          priority: 101,
+          action: {
+            type: 'command',
+            command: 'echo project-ok',
+            cwd: 'project',
+            timeoutMs: 5_000,
+          },
+          visibility: 'summary',
+        },
+        {
+          id: 'symbolic-hubdir-hook',
+          name: 'Symbolic Hub Dir Hook',
+          enabled: true,
+          scope: 'global',
+          on: ['plan.cancelled'],
+          priority: 102,
+          action: {
+            type: 'command',
+            command: 'echo hubdir-ok',
+            cwd: 'hub_dir',
+            timeoutMs: 5_000,
+          },
+          visibility: 'summary',
+        },
+      ],
+    },
+  })
+
+  const aliceToken = h.tokens.alice
+  const bobToken = h.tokens.bob
+  const readonlyToken = h.hub.users.add('readonly-hook-observer', { scope: 'readonly_debug' })
+
+  const alicePlanRes = await h.call(
+    '/api/v1/plans/create',
+    { title: 'Alice Hook Plan' },
+    aliceToken,
+  )
+  assert.equal(alicePlanRes.status, 200)
+  const alicePlanId = alicePlanRes.body.plan.id as number
+
+  const bobPlanRes = await h.call('/api/v1/plans/create', { title: 'Bob Hook Plan' }, bobToken)
+  assert.equal(bobPlanRes.status, 200)
+  const bobPlanId = bobPlanRes.body.plan.id as number
+
+  const aliceRunId = 'hr_redact_alice_1'
+  const bobRunId = 'hr_redact_bob_1'
+  const aliceLogPath = join(hookLogsDir, 'alice-secret.log')
+  const bobLogPath = join(hookLogsDir, 'bob-secret.log')
+  const aliceContextPath = join(hookLogsDir, 'alice-secret.context.json')
+  const bobContextPath = join(hookLogsDir, 'bob-secret.context.json')
+  writeFileSync(aliceLogPath, `Authorization: Bearer ${INERT_LOG_TOKEN}\nalice diagnostic ok\n`)
+  writeFileSync(bobLogPath, `Authorization: Bearer ${INERT_LOG_TOKEN}\nbob diagnostic ok\n`)
+  writeFileSync(aliceContextPath, '{}')
+  writeFileSync(bobContextPath, '{}')
+
+  const rawDb = openStore(h.dbPath)
+  try {
+    const now = Date.now()
+    for (const [runId, planId, triggeredBy, logPath, contextPath] of [
+      [aliceRunId, alicePlanId, 'alice', aliceLogPath, aliceContextPath],
+      [bobRunId, bobPlanId, 'bob', bobLogPath, bobContextPath],
+    ] as const) {
+      insertHookRun(rawDb, {
+        id: runId,
+        hookId: 'host-cwd-hook',
+        hookName: 'Host CWD Hook',
+        sourceScope: 'global',
+        event: 'plan.completed',
+        entityId: String(planId),
+        planId,
+        command: `curl -H "Authorization: Bearer ${INERT_CMD_TOKEN}" https://example.test`,
+        cwd: projDir,
+        timeoutMs: 5_000,
+        visibility: 'summary',
+        status: 'pending',
+        triggeredBy,
+        createdAt: now,
+      })
+      finishHookRun(rawDb, runId, {
+        status: 'failed',
+        exitCode: 1,
+        durationMs: 25,
+        summary: `Authorization: Bearer ${INERT_LOG_TOKEN}`,
+        error: `upstream failed with ${INERT_ERR_KEY}`,
+        logPath,
+        contextPath,
+        finishedAt: now + 25,
+      })
+      rawDb
+        .prepare('UPDATE hook_run SET artifacts_json = ? WHERE id = ?')
+        .run(JSON.stringify([{ apiToken: INERT_VAR_TOKEN, note: 'safe-note' }]), runId)
+    }
+  } finally {
+    rawDb.close()
+  }
+
+  const callGet = async (path: string, token: string) => {
+    const res = await fetch(`${h.url}${path}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    return { status: res.status, body: (await res.json()) as any }
+  }
+
+  const openWsRpc = async (token: string) => {
+    const ws = new WebSocket(
+      `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(token)}`,
+    )
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve()
+      ws.onerror = reject
+    })
+    t.after(() => ws.close())
+    let seq = 0
+    return (op: string, body: unknown = {}) =>
+      new Promise<any>((resolve) => {
+        const id = `ws_${++seq}`
+        const onMsg = (ev: MessageEvent) => {
+          const msg = JSON.parse(String(ev.data))
+          if (msg.id === id) {
+            ws.removeEventListener('message', onMsg)
+            resolve(msg)
+          }
+        }
+        ws.addEventListener('message', onMsg)
+        ws.send(JSON.stringify({ id, op, body }))
+      })
+  }
+
+  const assertSanitizedHooksPayload = (payload: any, label: string) => {
+    const serialized = JSON.stringify(payload)
+    assert.equal(serialized.includes(INERT_VAR_TOKEN), false, `${label}: leaked INERT_VAR_TOKEN`)
+    assert.equal(serialized.includes(INERT_VAR_MARKER), false, `${label}: leaked INERT_VAR_MARKER`)
+    assert.equal(serialized.includes(INERT_CMD_TOKEN), false, `${label}: leaked INERT_CMD_TOKEN`)
+    assert.equal(serialized.includes(INERT_QUERY_KEY), false, `${label}: leaked INERT_QUERY_KEY`)
+    assert.equal(serialized.includes(projDir), false, `${label}: leaked projDir`)
+
+    const hostHook = (payload.hooks as any[]).find((hk) => hk.id === 'host-cwd-hook')
+    assert.ok(hostHook, `${label}: host-cwd-hook present`)
+    assert.deepEqual(hostHook.vars, {
+      API_TOKEN: '[REDACTED]',
+      CUSTOM_MARKER: '[REDACTED]',
+    })
+    assert.match(hostHook.action.command, /Bearer \[REDACTED\]/)
+    assert.match(hostHook.action.command, /api_key=\[REDACTED\]/)
+    assert.equal('cwd' in hostHook.action, false, `${label}: raw host action.cwd must be omitted`)
+
+    const projHook = (payload.hooks as any[]).find((hk) => hk.id === 'symbolic-project-hook')
+    assert.equal(projHook?.action?.cwd, 'project', `${label}: symbolic project cwd preserved`)
+    const hubDirHook = (payload.hooks as any[]).find((hk) => hk.id === 'symbolic-hubdir-hook')
+    assert.equal(hubDirHook?.action?.cwd, 'hub_dir', `${label}: symbolic hub_dir cwd preserved`)
+  }
+
+  const assertSanitizedRunsPayload = (payload: any, expectedRunIds: string[], label: string) => {
+    const serialized = JSON.stringify(payload)
+    assert.equal(serialized.includes(INERT_LOG_TOKEN), false, `${label}: leaked INERT_LOG_TOKEN`)
+    assert.equal(serialized.includes(INERT_CMD_TOKEN), false, `${label}: leaked INERT_CMD_TOKEN`)
+    assert.equal(serialized.includes(INERT_ERR_KEY), false, `${label}: leaked INERT_ERR_KEY`)
+    assert.equal(serialized.includes(INERT_VAR_TOKEN), false, `${label}: leaked INERT_VAR_TOKEN`)
+    assert.equal(serialized.includes(projDir), false, `${label}: leaked projDir`)
+    assert.equal(serialized.includes(aliceLogPath), false, `${label}: leaked aliceLogPath`)
+    assert.equal(serialized.includes(bobLogPath), false, `${label}: leaked bobLogPath`)
+    assert.equal(serialized.includes(aliceContextPath), false, `${label}: leaked aliceContextPath`)
+    assert.equal(serialized.includes(bobContextPath), false, `${label}: leaked bobContextPath`)
+
+    const runs = payload.runs as any[]
+    assert.deepEqual(
+      runs.map((r) => r.id).sort(),
+      [...expectedRunIds].sort(),
+      `${label}: expected run IDs`,
+    )
+    for (const run of runs) {
+      assert.equal('logPath' in run, false, `${label}: logPath omitted`)
+      assert.equal('contextPath' in run, false, `${label}: contextPath omitted`)
+      assert.equal('cwd' in run, false, `${label}: raw host cwd omitted`)
+      assert.match(run.command, /Bearer \[REDACTED\]/)
+      assert.match(run.summary, /Bearer \[REDACTED\]/)
+      assert.match(run.error, /\[REDACTED_KEY\]/)
+      assert.deepEqual(run.artifacts, [{ apiToken: '[REDACTED]', note: 'safe-note' }])
+    }
+  }
+
+  // 1. Standard non-admin (bob) over HTTP GET.
+  const bobHooksHttp = await callGet('/api/v1/hooks', bobToken)
+  assert.equal(bobHooksHttp.status, 200)
+  assertSanitizedHooksPayload(bobHooksHttp.body, 'bob HTTP hooks')
+
+  const bobRunsHttp = await callGet('/api/v1/hooks/runs', bobToken)
+  assert.equal(bobRunsHttp.status, 200)
+  assertSanitizedRunsPayload(bobRunsHttp.body, [bobRunId], 'bob HTTP hooks/runs')
+
+  const bobOwnLogHttp = await callGet(`/api/v1/hooks/run-log?runId=${bobRunId}`, bobToken)
+  assert.equal(bobOwnLogHttp.status, 200)
+  assert.equal(bobOwnLogHttp.body.content.includes(INERT_LOG_TOKEN), false)
+  assert.match(bobOwnLogHttp.body.content, /Authorization: Bearer \[REDACTED\]/)
+  assert.match(bobOwnLogHttp.body.content, /bob diagnostic ok/)
+  assert.equal('logPath' in bobOwnLogHttp.body, false)
+
+  // Ownership check remains enforced for standard non-admin callers.
+  const bobOtherLogHttp = await callGet(`/api/v1/hooks/run-log?runId=${aliceRunId}`, bobToken)
+  assert.equal(bobOtherLogHttp.status, 403)
+
+  // 2. readonly_debug caller over HTTP GET.
+  const roHooksHttp = await callGet('/api/v1/hooks', readonlyToken)
+  assert.equal(roHooksHttp.status, 200)
+  assertSanitizedHooksPayload(roHooksHttp.body, 'readonly_debug HTTP hooks')
+
+  const roRunsHttp = await callGet('/api/v1/hooks/runs', readonlyToken)
+  assert.equal(roRunsHttp.status, 200)
+  assertSanitizedRunsPayload(roRunsHttp.body, [aliceRunId, bobRunId], 'readonly_debug HTTP runs')
+
+  const roLogHttp = await callGet(`/api/v1/hooks/run-log?runId=${aliceRunId}`, readonlyToken)
+  assert.equal(roLogHttp.status, 200)
+  assert.equal(roLogHttp.body.content.includes(INERT_LOG_TOKEN), false)
+  assert.match(roLogHttp.body.content, /Authorization: Bearer \[REDACTED\]/)
+  assert.match(roLogHttp.body.content, /alice diagnostic ok/)
+  assert.equal('logPath' in roLogHttp.body, false)
+
+  // 3. WebSocket /api/v1/ws RPC enforces identical sanitization for non-admin and readonly_debug.
+  const bobWs = await openWsRpc(bobToken)
+  const bobHooksWs = await bobWs('hooks')
+  assert.equal(bobHooksWs.ok, true)
+  assertSanitizedHooksPayload(bobHooksWs.data, 'bob WS hooks')
+
+  const bobRunsWs = await bobWs('hooks/runs')
+  assert.equal(bobRunsWs.ok, true)
+  assertSanitizedRunsPayload(bobRunsWs.data, [bobRunId], 'bob WS hooks/runs')
+
+  const bobLogWs = await bobWs('hooks/run-log', { runId: bobRunId })
+  assert.equal(bobLogWs.ok, true)
+  assert.equal(bobLogWs.data.content.includes(INERT_LOG_TOKEN), false)
+  assert.match(bobLogWs.data.content, /Authorization: Bearer \[REDACTED\]/)
+  assert.equal('logPath' in bobLogWs.data, false)
+
+  const roWs = await openWsRpc(readonlyToken)
+  const roHooksWs = await roWs('hooks')
+  assert.equal(roHooksWs.ok, true)
+  assertSanitizedHooksPayload(roHooksWs.data, 'readonly_debug WS hooks')
+
+  const roRunsWs = await roWs('hooks/runs')
+  assert.equal(roRunsWs.ok, true)
+  assertSanitizedRunsPayload(roRunsWs.data, [aliceRunId, bobRunId], 'readonly_debug WS hooks/runs')
+
+  const roLogWs = await roWs('hooks/run-log', { runId: aliceRunId })
+  assert.equal(roLogWs.ok, true)
+  assert.equal(roLogWs.data.content.includes(INERT_LOG_TOKEN), false)
+  assert.match(roLogWs.data.content, /Authorization: Bearer \[REDACTED\]/)
+  assert.equal('logPath' in roLogWs.data, false)
+
+  // 4. Admin (alice) retains full unredacted visibility for hook management and debugging.
+  const adminHooksHttp = await callGet('/api/v1/hooks', aliceToken)
+  assert.equal(adminHooksHttp.status, 200)
+  const adminHostHook = (adminHooksHttp.body.hooks as any[]).find((hk) => hk.id === 'host-cwd-hook')
+  assert.deepEqual(adminHostHook.vars, {
+    API_TOKEN: INERT_VAR_TOKEN,
+    CUSTOM_MARKER: INERT_VAR_MARKER,
+  })
+  assert.equal(adminHostHook.action.cwd, projDir)
+  assert.equal(adminHostHook.action.command.includes(INERT_CMD_TOKEN), true)
+
+  const adminRunsHttp = await callGet('/api/v1/hooks/runs', aliceToken)
+  assert.equal(adminRunsHttp.status, 200)
+  const adminAliceRun = (adminRunsHttp.body.runs as any[]).find((r) => r.id === aliceRunId)
+  assert.equal(adminAliceRun.cwd, projDir)
+  assert.equal(adminAliceRun.logPath, aliceLogPath)
+  assert.equal(adminAliceRun.contextPath, aliceContextPath)
+  assert.equal(adminAliceRun.command.includes(INERT_CMD_TOKEN), true)
+  assert.equal(adminAliceRun.summary.includes(INERT_LOG_TOKEN), true)
+  assert.equal(adminAliceRun.error.includes(INERT_ERR_KEY), true)
+
+  const adminLogHttp = await callGet(`/api/v1/hooks/run-log?runId=${aliceRunId}`, aliceToken)
+  assert.equal(adminLogHttp.status, 200)
+  assert.equal(adminLogHttp.body.logPath, aliceLogPath)
+  assert.equal(adminLogHttp.body.content.includes(INERT_LOG_TOKEN), true)
+})
