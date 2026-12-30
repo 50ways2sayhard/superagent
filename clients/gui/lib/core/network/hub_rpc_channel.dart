@@ -22,6 +22,7 @@ abstract interface class HubRpcChannel {
   Stream<bool> get webSocketConnectedChanges;
   Stream<UiActionEvent> get uiActions;
   Stream<HubChangeEvent> get hubChanges;
+  Stream<PreviewLogStreamEvent> get previewLogStream;
 
   Future<void> connectWebSocket();
 

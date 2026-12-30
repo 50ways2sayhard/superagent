@@ -27,6 +27,8 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Stream<UiActionEvent> get uiActions;
   @override
   Stream<HubChangeEvent> get hubChanges;
+  @override
+  Stream<PreviewLogStreamEvent> get previewLogStream;
 
   @override
   Future<void> connectWebSocket();
@@ -663,6 +665,8 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     int? afterSeq,
     int? limit,
   });
+  Future<bool> previewSubscribeLogs({String? project, String? path});
+  Future<void> previewUnsubscribeLogs();
   Future<PreviewVerifyResultView> previewVerify({
     String? project,
     String? path,
@@ -693,6 +697,8 @@ class SuperAgentClient implements SuperAgentTransport {
       StreamController<UiActionEvent>.broadcast();
   final StreamController<HubChangeEvent> _hubChangesController =
       StreamController<HubChangeEvent>.broadcast();
+  final StreamController<PreviewLogStreamEvent> _previewLogsController =
+      StreamController<PreviewLogStreamEvent>.broadcast();
   final StreamController<WebSocketConnectionState> _wsStateController =
       StreamController<WebSocketConnectionState>.broadcast();
   final StreamController<bool> _wsConnectedController =
@@ -703,6 +709,10 @@ class SuperAgentClient implements SuperAgentTransport {
 
   @override
   Stream<HubChangeEvent> get hubChanges => _hubChangesController.stream;
+
+  @override
+  Stream<PreviewLogStreamEvent> get previewLogStream =>
+      _previewLogsController.stream;
 
   @override
   WebSocketConnectionState get webSocketState => _wsState;
@@ -906,6 +916,12 @@ class SuperAgentClient implements SuperAgentTransport {
     if (decoded['event'] == 'hub.changed') {
       if (!_hubChangesController.isClosed) {
         _hubChangesController.add(HubChangeEvent.fromJson(decoded));
+      }
+      return;
+    }
+    if (decoded['event'] == 'preview.log') {
+      if (!_previewLogsController.isClosed) {
+        _previewLogsController.add(PreviewLogStreamEvent.fromJson(decoded));
       }
       return;
     }
@@ -3316,6 +3332,35 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+    if (!isWebSocketConnected) return false;
+    try {
+      final data = await _callWs(
+        'preview/logs/subscribe',
+        _previewWorkspaceArgs(project: project, path: path),
+      );
+      return data['subscribed'] == true;
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501 || e.status == 503) {
+        return false;
+      }
+      rethrow;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> previewUnsubscribeLogs() async {
+    if (!isWebSocketConnected) return;
+    try {
+      await _callWs('preview/logs/unsubscribe', const {});
+    } catch (_) {
+      // Non-fatal cleanup.
+    }
+  }
+
+  @override
   Future<PreviewVerifyResultView> previewVerify({
     String? project,
     String? path,
@@ -3349,6 +3394,9 @@ class SuperAgentClient implements SuperAgentTransport {
     }
     if (!_hubChangesController.isClosed) {
       await _hubChangesController.close();
+    }
+    if (!_previewLogsController.isClosed) {
+      await _previewLogsController.close();
     }
     if (!_wsConnectedController.isClosed) {
       await _wsConnectedController.close();

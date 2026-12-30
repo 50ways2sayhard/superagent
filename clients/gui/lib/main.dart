@@ -7,6 +7,7 @@ import 'app/app.dart';
 import 'core/config/app_defaults.dart';
 import 'core/local_hub/local_hub_supervisor.dart';
 import 'core/storage/connection_storage.dart';
+import 'core/timezone/iana_timezone.dart';
 import 'features/connect/state/connection_bloc.dart';
 import 'features/main_session/state/main_session_bloc.dart';
 import 'features/tickets/state/ticket_board_cubit.dart';
@@ -28,6 +29,7 @@ SemanticsHandle? ensureWebSemanticsIfNeeded({bool isWeb = kIsWeb}) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ensureTimezoneDatabaseInitialized();
   _webSemanticsHandle ??= ensureWebSemanticsIfNeeded();
   final prefs = await SharedPreferences.getInstance();
   final storage = ConnectionStorage(prefs);
