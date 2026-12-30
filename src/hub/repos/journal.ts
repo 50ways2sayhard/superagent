@@ -274,10 +274,18 @@ export function listFeedbackLabels(db: Db, triggerId: string): FeedbackLabel[] {
   return rows.map((r) => r.label)
 }
 
-export function listJournalByTrigger(db: Db, triggerId: string): JournalEntryRecord[] {
-  const rows = db
-    .prepare('SELECT * FROM journal WHERE trigger_id = ? ORDER BY seq')
-    .all(triggerId) as unknown as FullJournalRow[]
+export function listJournalByTrigger(
+  db: Db,
+  triggerId: string,
+  opts?: { sinceSeq?: number },
+): JournalEntryRecord[] {
+  const rows = (opts?.sinceSeq !== undefined
+    ? db
+        .prepare('SELECT * FROM journal WHERE trigger_id = ? AND seq > ? ORDER BY seq')
+        .all(triggerId, opts.sinceSeq)
+    : db
+        .prepare('SELECT * FROM journal WHERE trigger_id = ? ORDER BY seq')
+        .all(triggerId)) as unknown as FullJournalRow[]
   return rows.map(mapFullJournalRow)
 }
 
@@ -305,14 +313,28 @@ export function getLatestAssignmentStartedJournal(
   return row ? mapFullJournalRow(row) : null
 }
 
-export function listTicketTimelineJournal(db: Db, ticketId: string): JournalEntryRecord[] {
-  const rows = db
-    .prepare(
-      `SELECT * FROM journal WHERE ticket_id = ?
-         OR trigger_id IN (SELECT trigger_id FROM decision WHERE ticket_id = ?)
-       ORDER BY seq`,
-    )
-    .all(ticketId, ticketId) as unknown as FullJournalRow[]
+export function listTicketTimelineJournal(
+  db: Db,
+  ticketId: string,
+  opts?: { sinceSeq?: number },
+): JournalEntryRecord[] {
+  const rows = (opts?.sinceSeq !== undefined
+    ? db
+        .prepare(
+          `SELECT * FROM journal
+             WHERE (ticket_id = ?
+                OR trigger_id IN (SELECT trigger_id FROM decision WHERE ticket_id = ?))
+               AND seq > ?
+             ORDER BY seq`,
+        )
+        .all(ticketId, ticketId, opts.sinceSeq)
+    : db
+        .prepare(
+          `SELECT * FROM journal WHERE ticket_id = ?
+               OR trigger_id IN (SELECT trigger_id FROM decision WHERE ticket_id = ?)
+             ORDER BY seq`,
+        )
+        .all(ticketId, ticketId)) as unknown as FullJournalRow[]
   return rows.map(mapFullJournalRow)
 }
 

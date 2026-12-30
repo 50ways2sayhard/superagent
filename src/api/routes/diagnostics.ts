@@ -88,7 +88,8 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
           : canReadWhyRef(d, user, ref, d.inspect.why(ref), { allowGlobalDebug: true })
         if (!allowed) return fail(403, 'forbidden')
       }
-      return d.inspect.trace(ref)
+      const sinceSeq = parseOptionalInt(b.sinceSeq)
+      return d.inspect.trace(ref, sinceSeq !== undefined ? { sinceSeq } : undefined)
     },
   },
   status: {

@@ -514,6 +514,8 @@ void main() {
       ];
       final (:conn, :board, :detail) = await _setupConnected(transport);
 
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-101'));
       final loadedState = await detail.stream.firstWhere(
         (s) => s.openTicketId == 'T-101' && !s.isLoading,
@@ -544,6 +546,8 @@ void main() {
       final transport = _TicketDetailTestTransport();
       final (:conn, :board, :detail) = await _setupConnected(transport);
 
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-101'));
       await detail.stream.firstWhere(
         (s) => s.openTicketId == 'T-101' && !s.isLoading,
@@ -557,7 +561,7 @@ void main() {
       ];
       transport.ticketTraces['T-101'] = const [
         TraceEntryView(
-          seq: 2,
+          seq: 3,
           at: 6000,
           kind: 'assignment.started',
           assignmentId: 'A-poll-1',
@@ -575,7 +579,7 @@ void main() {
       expect(detail.state.runDetails.containsKey('A-poll-1'), isFalse);
 
       const detailEntry = TraceEntryView(
-        seq: 2,
+        seq: 3,
         at: 6000,
         kind: 'assignment.started',
         assignmentId: 'A-poll-1',
@@ -604,6 +608,8 @@ void main() {
       ];
       final (:conn, :board, :detail) = await _setupConnected(transport);
 
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-101'));
       await detail.stream.firstWhere(
         (s) => s.openTicketId == 'T-101' && !s.isLoading,
@@ -651,6 +657,8 @@ void main() {
       ];
       final (:conn, :board, :detail) = await _setupConnected(transport);
 
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-101'));
       await detail.stream.firstWhere(
         (s) => s.openTicketId == 'T-101' && !s.isLoading,
@@ -740,6 +748,8 @@ void main() {
       transport.ticketTraces['T-102'] = const [];
       final (:conn, :board, :detail) = await _setupConnected(transport);
 
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-101'));
       await detail.stream.firstWhere(
         (s) => s.openTicketId == 'T-101' && !s.isLoading,
@@ -801,6 +811,8 @@ void main() {
       ];
       final (:conn, :board, :detail) = await _setupConnected(transport);
 
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-101'));
       await detail.stream.firstWhere(
         (s) => s.openTicketId == 'T-101' && !s.isLoading,
@@ -840,6 +852,133 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
       expect(detail.state.runDetails['A-manual-1'], manualEntry);
+    });
+
+    test('hidden Conversation tab issues zero trace and zero runArchive requests on open and active polls, then fetches immediately on tab switch with sinceSeq cursor', () async {
+      final transport = _TicketDetailTestTransport();
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'ticket.created',
+          ticketId: 'T-101',
+          data: {},
+        ),
+        TraceEntryView(
+          seq: 2,
+          at: 1500,
+          kind: 'assignment.started',
+          ticketId: 'T-101',
+          assignmentId: 'A-gated-1',
+          data: {},
+        ),
+      ];
+      transport.runArchives['A-gated-1'] = const TraceEntryView(
+        seq: 2,
+        at: 1500,
+        kind: 'assignment.started',
+        assignmentId: 'A-gated-1',
+        running: true,
+        data: {'status': 'running'},
+      );
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      // 1. Open ticket while on Conversation tab (default visibility = false).
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(transport.calls.where((c) => c.startsWith('trace:')), isEmpty);
+      expect(transport.runArchiveCalls, isEmpty);
+
+      // 2. Active poll while still on Conversation tab -> still zero trace & zero runArchive.
+      transport.ticketMessages['T-101'] = [
+        ...(transport.ticketMessages['T-101'] ?? const []),
+        const TicketMessage(id: 501, body: 'update 1', at: 2000),
+      ];
+      final poll1 = Completer<void>();
+      detail.add(TicketDetailPolled(poll1));
+      await poll1.future;
+      expect(transport.calls.where((c) => c.startsWith('trace:')), isEmpty);
+      expect(transport.runArchiveCalls, isEmpty);
+
+      // 3. Switch to Execution tab -> immediately fetches trace (full), still zero runArchive.
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      await detail.stream.firstWhere((s) => s.trace.length == 2);
+      expect(transport.calls.where((c) => c.startsWith('trace:')).toList(), [
+        'trace:T-101',
+      ]);
+      expect(transport.runArchiveCalls, isEmpty);
+
+      // 4. Active poll on Execution tab (live mode) -> fetches trace with sinceSeq=2 and appends new entry; still zero runArchive.
+      transport.ticketTraces['T-101'] = [
+        ...transport.ticketTraces['T-101']!,
+        const TraceEntryView(
+          seq: 5,
+          at: 3000,
+          kind: 'assignment.progress',
+          ticketId: 'T-101',
+          assignmentId: 'A-gated-1',
+          data: {},
+        ),
+      ];
+      transport.ticketMessages['T-101'] = [
+        ...(transport.ticketMessages['T-101'] ?? const []),
+        const TicketMessage(id: 502, body: 'update 2', at: 3000),
+      ];
+      final poll2 = Completer<void>();
+      detail.add(TicketDetailPolled(poll2));
+      await poll2.future;
+      expect(transport.calls.where((c) => c.startsWith('trace:')).toList(), [
+        'trace:T-101',
+        'trace:T-101:sinceSeq=2',
+      ]);
+      expect(detail.state.trace.map((e) => e.seq).toList(), [1, 2, 5]);
+      expect(transport.runArchiveCalls, isEmpty);
+
+      // 5. Switch to Diagnostics mode -> immediately fetches runArchive.
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
+      await detail.stream.firstWhere(
+        (s) => s.runDetails.containsKey('A-gated-1'),
+      );
+      expect(transport.runArchiveCalls, ['A-gated-1']);
+
+      // 6. Switch back to Conversation tab -> active poll skips both trace and runArchive.
+      detail.add(const TicketDiagnosticsVisibilityChanged(false));
+      detail.add(const TicketExecutionVisibilityChanged(false));
+      transport.ticketTraces['T-101'] = [
+        ...transport.ticketTraces['T-101']!,
+        const TraceEntryView(
+          seq: 8,
+          at: 4000,
+          kind: 'assignment.ended',
+          ticketId: 'T-101',
+          assignmentId: 'A-gated-1',
+          data: {'status': 'ready'},
+        ),
+      ];
+      transport.ticketMessages['T-101'] = [
+        ...(transport.ticketMessages['T-101'] ?? const []),
+        const TicketMessage(id: 503, body: 'update 3', at: 4000),
+      ];
+      final poll3 = Completer<void>();
+      detail.add(TicketDetailPolled(poll3));
+      await poll3.future;
+      expect(transport.calls.where((c) => c.startsWith('trace:')).toList(), [
+        'trace:T-101',
+        'trace:T-101:sinceSeq=2',
+      ]);
+      expect(transport.runArchiveCalls, ['A-gated-1']);
+
+      // 7. Re-enter Execution tab -> immediately catches up via sinceSeq=5.
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      await detail.stream.firstWhere((s) => s.trace.length == 4);
+      expect(transport.calls.where((c) => c.startsWith('trace:')).toList(), [
+        'trace:T-101',
+        'trace:T-101:sinceSeq=2',
+        'trace:T-101:sinceSeq=5',
+      ]);
+      expect(detail.state.trace.map((e) => e.seq).toList(), [1, 2, 5, 8]);
     });
 
     test('_onArchiveRequested does not overwrite state.ticket when user switches tickets or closes inspector while tickets(ticketIds:) is in flight', () async {

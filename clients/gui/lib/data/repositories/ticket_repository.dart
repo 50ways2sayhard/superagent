@@ -67,7 +67,7 @@ abstract interface class TicketRepository {
     required String label,
     String? note,
   });
-  Future<List<TraceEntryView>> trace(String ref);
+  Future<List<TraceEntryView>> trace(String ref, {int? sinceSeq});
   Future<WhyExplanation> why(String ref);
   Future<TraceEntryView> runArchive(String assignmentId);
   Future<RunStreamChunk> runStream(
@@ -233,7 +233,8 @@ class TransportTicketRepository implements TicketRepository {
   }) => _transport.addFeedback(ref: ref, label: label, note: note);
 
   @override
-  Future<List<TraceEntryView>> trace(String ref) => _transport.trace(ref);
+  Future<List<TraceEntryView>> trace(String ref, {int? sinceSeq}) =>
+      _transport.trace(ref, sinceSeq: sinceSeq);
 
   @override
   Future<WhyExplanation> why(String ref) => _transport.why(ref);

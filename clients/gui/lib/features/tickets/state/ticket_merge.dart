@@ -148,3 +148,41 @@ List<TicketInput> upsertInputList(
   final merged = byId.values.toList()..sort((a, b) => a.at.compareTo(b.at));
   return List<TicketInput>.unmodifiable(merged);
 }
+
+/// Highest numeric `seq` present in [trace], or 0.
+int traceCursorFor(List<TraceEntryView> trace) {
+  var maxSeq = 0;
+  for (final entry in trace) {
+    if (entry.seq > maxSeq) {
+      maxSeq = entry.seq;
+    }
+  }
+  return maxSeq;
+}
+
+/// Merges [incoming] trace entries by `seq` into [existing], returning an
+/// unmodifiable list sorted by `seq` (or [existing] unchanged when nothing differs).
+List<TraceEntryView> upsertTraceList(
+  List<TraceEntryView> existing,
+  List<TraceEntryView> incoming, {
+  bool replace = false,
+}) {
+  if (incoming.isEmpty && !replace) return existing;
+  final base = replace ? const <TraceEntryView>[] : existing;
+  final bySeq = <int, TraceEntryView>{for (final item in base) item.seq: item};
+  for (final item in incoming) {
+    bySeq[item.seq] = item;
+  }
+  final merged = bySeq.values.toList()..sort((a, b) => a.seq.compareTo(b.seq));
+  if (existing.length == merged.length) {
+    var same = true;
+    for (var i = 0; i < existing.length; i++) {
+      if (existing[i] != merged[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return existing;
+  }
+  return List<TraceEntryView>.unmodifiable(merged);
+}

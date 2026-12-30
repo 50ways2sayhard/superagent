@@ -285,7 +285,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     required String label,
     String? note,
   });
-  Future<List<TraceEntryView>> trace(String ref);
+  Future<List<TraceEntryView>> trace(String ref, {int? sinceSeq});
   Future<WhyExplanation> why(String ref);
   Future<TraceEntryView> runArchive(String assignmentId);
   Future<RunStreamChunk> runStream(
@@ -1795,8 +1795,8 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<List<TraceEntryView>> trace(String ref) async {
-    final data = await call('trace', {'ref': ref});
+  Future<List<TraceEntryView>> trace(String ref, {int? sinceSeq}) async {
+    final data = await call('trace', {'ref': ref, 'sinceSeq': ?sinceSeq});
     final list = data['entries'] as List<dynamic>? ?? const [];
     return list
         .whereType<Map<String, dynamic>>()

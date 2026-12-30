@@ -2124,28 +2124,31 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
-  Future<List<TraceEntryView>> trace(String ref) async {
-    calls.add('trace:$ref');
-    if (ticketTraces.containsKey(ref)) {
-      return List<TraceEntryView>.of(ticketTraces[ref]!);
-    }
-    return [
-      TraceEntryView(
-        seq: 1,
-        at: 1000,
-        kind: 'ticket.created',
-        ticketId: ref,
-        data: const {'shortName': 'fix-claude-usage'},
-      ),
-      TraceEntryView(
-        seq: 2,
-        at: 2000,
-        kind: 'assignment.ended',
-        ticketId: ref,
-        assignmentId: 'A-1',
-        data: const {'durationMs': 4200, 'costUsd': 0.04},
-      ),
-    ];
+  Future<List<TraceEntryView>> trace(String ref, {int? sinceSeq}) async {
+    calls.add(
+      sinceSeq == null ? 'trace:$ref' : 'trace:$ref:sinceSeq=$sinceSeq',
+    );
+    final all = ticketTraces.containsKey(ref)
+        ? List<TraceEntryView>.of(ticketTraces[ref]!)
+        : [
+            TraceEntryView(
+              seq: 1,
+              at: 1000,
+              kind: 'ticket.created',
+              ticketId: ref,
+              data: const {'shortName': 'fix-claude-usage'},
+            ),
+            TraceEntryView(
+              seq: 2,
+              at: 2000,
+              kind: 'assignment.ended',
+              ticketId: ref,
+              assignmentId: 'A-1',
+              data: const {'durationMs': 4200, 'costUsd': 0.04},
+            ),
+          ];
+    if (sinceSeq == null) return all;
+    return all.where((e) => e.seq > sinceSeq).toList();
   }
 
   @override

@@ -2219,6 +2219,8 @@ void main() {
       await _until(gov, (s) => s.roles.isNotEmpty && !s.isLoading);
       expect(gov.state.defaultRole, 'coder');
 
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-fail'));
       await _until(
         detail,
@@ -2563,7 +2565,9 @@ void main() {
       await _until(conn, (s) => s.isConnected);
       await board.refresh();
 
-      // Opening a running ticket auto-loads run archive for assignment.started.
+      // Opening a running ticket with Diagnostics visible auto-loads run archive for assignment.started.
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
       detail.add(const TicketPanelOpened('T-live'));
       await _until(detail, (s) => s.runDetails.containsKey('A-live'));
       expect(detail.state.runDetails['A-live']?.running, isTrue);

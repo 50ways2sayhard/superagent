@@ -28,9 +28,9 @@ export interface TraceView {
 }
 
 // ref: a Ticket id, a Trigger id, or the event's link.
-export function trace(c: InspectCtx, ref: string): TraceView {
+export function trace(c: InspectCtx, ref: string, opts?: { sinceSeq?: number }): TraceView {
   if (ticketExists(c.db, ref)) {
-    return { ref, ticketId: ref, entries: listTicketTimelineJournal(c.db, ref) }
+    return { ref, ticketId: ref, entries: listTicketTimelineJournal(c.db, ref, opts) }
   }
 
   const w = why(c, ref)
@@ -39,10 +39,10 @@ export function trace(c: InspectCtx, ref: string): TraceView {
       ref,
       ticketId: w.ticketId,
       triggerId: w.triggerId,
-      entries: listTicketTimelineJournal(c.db, w.ticketId),
+      entries: listTicketTimelineJournal(c.db, w.ticketId, opts),
     }
   if (!w.triggerId) return { ref, entries: [] }
-  return { ref, triggerId: w.triggerId, entries: listJournalByTrigger(c.db, w.triggerId) }
+  return { ref, triggerId: w.triggerId, entries: listJournalByTrigger(c.db, w.triggerId, opts) }
 }
 
 // The journal entry that closed one Assignment (or started it when still running), carrying its archive path (§17.3).
