@@ -87,7 +87,7 @@ npm run format:ts                             # 仅格式化 JS/TS（oxfmt src c
 npm run format:ts:check                       # 仅检查 JS/TS 格式（oxfmt --check src clients/cli plugins scripts test）
 npm run typecheck                             # tsc --noEmit 严格类型检查
 npm run lint                                  # oxlint 静态检查（覆盖 src / clients/cli / plugins / scripts / test，含 import/no-cycle）
-npm test                                      # 全量测试（node --test，含黄金 JSON 契约、package-lock.json 与 clients/gui/pubspec.lock 一致性及 https://pub.dev 源校验）
+npm test                                      # 全量测试（node --test，含黄金 JSON 契约、package-lock.json 与 clients/gui/pubspec.lock 一致性及 https://pub.dev 源校验、.fvmrc 与 CI/Release 工作流 Flutter SDK 联动校验）
 npm install --package-lock-only               # 修改 package.json 依赖后同步更新 package-lock.json
 npm run verify                                # 双端全量校验（format:check + typecheck + lint + test + gui:analyze + gui:test；自动按 FLUTTER_BIN → fvm → ~/fvm/versions/3.47.9/bin/flutter → flutter 解析，干净检出时自动补跑 pub get --enforce-lockfile）
 node --test test/hub/hub.test.ts              # 运行单个测试文件
@@ -119,14 +119,14 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 对 `master` 的每次 `pull_request` 和 `push` 都会并行运行以下两个检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
 
 - **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`
-- **`gui-verify`**（`ubuntu-latest`，Flutter `3.47.9` / Dart `^3.13.7`，工作目录 `clients/gui`）：`flutter pub get --enforce-lockfile` → `dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub` → `flutter test --no-pub` → `flutter build web --release --no-pub`（并校验 `build/web/index.html` 与 `build/web/main.dart.js`；本地复现可运行 `npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`）
+- **`gui-verify`**（`ubuntu-latest`，通过根目录 `working-directory: .` 步骤从 `.fvmrc` 动态读取 Flutter 版本 / Dart `^3.13.7`，默认工作目录 `clients/gui`）：`flutter pub get --enforce-lockfile` → `dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub` → `flutter test --no-pub` → `flutter build web --release --no-pub`（并校验 `build/web/index.html` 与 `build/web/main.dart.js`；本地复现可运行 `npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`）
 
 ### 发布流水线与本地 Release 校验（[`.github/workflows/release.yml`](.github/workflows/release.yml)）
 
 推送符合严格 SemVer 的版本标签（`v*.*.*`）会自动触发发布流水线；手动触发 `workflow_dispatch` 会执行完整干跑校验与打包并在 `package-checksums` 上传产物后结束、跳过 `publish`（默认只读 `contents: read`，仅标签触发的 `publish` 作业持有 `contents: write`、`id-token: write` 与 `attestations: write`）：
 
-1. **`verify`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`，运行 `npm ci` → `npm run gui:pub-get -- --enforce-lockfile` → `npm run verify`。
-2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：使用 `.fvmrc` 锁定的 Flutter `3.47.9`，先执行 `flutter pub get --enforce-lockfile` 锁定依赖，注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
+1. **`verify`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`，从 `.fvmrc` 动态读取并输出 `flutter_version`，运行 `npm ci` → `npm run gui:pub-get -- --enforce-lockfile` → `npm run verify`。
+2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：复用 `verify` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version`（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号），先执行 `flutter pub get --enforce-lockfile` 锁定依赖，注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
 3. **`package-checksums`**（`ubuntu-latest`，继承只读 `contents: read`）：在标签触发与 `workflow_dispatch` 干跑中均运行，汇总产物生成并自检 `SHA256SUMS.txt`，上传 `release-checksums-<tag>` 产物。
 4. **`publish`**（`ubuntu-latest`，仅在 `should_publish == 'true'` 的标签触发时运行，独占 `contents: write`、`id-token: write` 与 `attestations: write`）：重新下载产物与 `SHA256SUMS.txt` 并再次执行 `sha256sum -c SHA256SUMS.txt` 校验，随后调用 `actions/attest-build-provenance` 生成 SLSA 构建溯源证明并发布 GitHub Release（附带自动生成的发布说明）。
 

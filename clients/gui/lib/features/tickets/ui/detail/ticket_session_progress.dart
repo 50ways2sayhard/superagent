@@ -474,15 +474,14 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
             borderRadius: BorderRadius.circular(6),
             expanded: expanded,
             onTap: () => setState(() => _expanded = !expanded),
-            builder: (context, hovered, _) => DecoratedBox(
+            builder: (context, hovered, _) => AnimatedContainer(
+              duration: FocusableInteractiveControl.transitionDuration(context),
               decoration: BoxDecoration(
                 color: hovered ? tokens.hover : Colors.transparent,
                 borderRadius: BorderRadius.circular(6),
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: liveRow,
-              ),
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: liveRow,
             ),
           )
         else
