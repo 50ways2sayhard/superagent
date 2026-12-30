@@ -86,6 +86,7 @@ class GitDiffTab extends StatefulWidget {
 }
 
 class _ActiveCommentAnchor {
+  final String targetId;
   final String filePath;
   final int flatIndex;
   final int startLine;
@@ -95,6 +96,7 @@ class _ActiveCommentAnchor {
   final String codeSnippet;
 
   const _ActiveCommentAnchor({
+    required this.targetId,
     required this.filePath,
     required this.flatIndex,
     required this.startLine,
@@ -296,6 +298,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _editingCardDrafts.clear();
   }
 
+  void _resetFileEditStateIfNeeded() {
+    if (_editingAnchor != null || _editingCardDrafts.isNotEmpty) {
+      setState(_clearFileEditState);
+    }
+  }
+
   void _handleCardEditingChanged(
     String commentId,
     bool editing,
@@ -311,6 +319,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
   bool _hasEditingCard(GitDiffState state) => _editingCardDrafts.keys.any(
     (id) => state.reviewComments.any((c) => c.id == id),
   );
+
+  void _clearDiffViewCachesIfEmpty(GitDiffState state) {
+    if (state.hunks.isEmpty && !state.diffLoading) {
+      _clearDiffViewCaches();
+    }
+  }
 
   void _clearDiffViewCaches() {
     _highlightCache.clear();
@@ -369,6 +383,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final prevTargets = oldWidget.tab.diffTargets;
     final targetsChanged = nextTargets != prevTargets;
     if (nextTargets.isNotEmpty && (targetsChanged || seqChanged)) {
+      _clearFileEditState();
       unawaited(
         _cubit.applyTargets(
           nextTargets,
@@ -383,6 +398,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         nextRoot.isNotEmpty &&
         (nextRoot != oldWidget.tab.rootPath?.trim() || seqChanged) &&
         nextRoot != _cubit.state.rootPath) {
+      _clearFileEditState();
       unawaited(_cubit.setRootPath(nextRoot));
     }
   }
@@ -475,9 +491,20 @@ class _GitDiffTabState extends State<GitDiffTab> {
       }
     }
 
+    final activeTargetId = state.activeEntry?.id ?? '';
+    final existing = _editingAnchor;
+    final sameAnchor =
+        existing != null &&
+        existing.targetId == activeTargetId &&
+        existing.filePath == filePath &&
+        existing.flatIndex == line.flatIndex &&
+        existing.side == side;
     setState(() {
-      _editorDraftText = '';
+      if (!sameAnchor) {
+        _editorDraftText = '';
+      }
       _editingAnchor = _ActiveCommentAnchor(
+        targetId: activeTargetId,
         filePath: filePath,
         flatIndex: line.flatIndex,
         startLine: startLine,
@@ -807,8 +834,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
             placeholder: '选择目标分支',
             currentValue: currentTarget,
             entry: activeEntry,
-            onSelected: (ref) =>
-                unawaited(_cubit.updateActiveCompare(targetRef: ref)),
+            onSelected: (ref) {
+              _resetFileEditStateIfNeeded();
+              unawaited(_cubit.updateActiveCompare(targetRef: ref));
+            },
           ),
           Icon(FLucideIcons.arrowLeft, size: 13, color: tokens.textTertiary),
           _buildRefPickerButton(
@@ -818,15 +847,20 @@ class _GitDiffTabState extends State<GitDiffTab> {
             placeholder: 'HEAD',
             currentValue: currentSource,
             entry: activeEntry,
-            onSelected: (ref) =>
-                unawaited(_cubit.updateActiveCompare(sourceRef: ref)),
+            onSelected: (ref) {
+              _resetFileEditStateIfNeeded();
+              unawaited(_cubit.updateActiveCompare(sourceRef: ref));
+            },
           ),
           AppIconButton(
             key: const Key('shell.gitDiff.swapRefsButton'),
             semanticLabel: '交换源分支和目标分支',
             variant: FButtonVariant.ghost,
             size: FButtonSizeVariant.xs,
-            onPress: () => unawaited(_cubit.swapCompareRefs()),
+            onPress: () {
+              _resetFileEditStateIfNeeded();
+              unawaited(_cubit.swapCompareRefs());
+            },
             child: const Icon(FLucideIcons.arrowLeftRight, size: 13),
           ),
           Container(
@@ -844,21 +878,31 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   key: const Key('shell.gitDiff.compareMode.threeDot'),
                   label: '... 三点',
                   active: activeEntry.compareMode == GitCompareMode.threeDot,
-                  onTap: () => unawaited(
-                    _cubit.updateActiveCompare(
-                      compareMode: GitCompareMode.threeDot,
-                    ),
-                  ),
+                  onTap: () {
+                    if (activeEntry.compareMode != GitCompareMode.threeDot) {
+                      _resetFileEditStateIfNeeded();
+                    }
+                    unawaited(
+                      _cubit.updateActiveCompare(
+                        compareMode: GitCompareMode.threeDot,
+                      ),
+                    );
+                  },
                 ),
                 _ModeSegmentButton(
                   key: const Key('shell.gitDiff.compareMode.twoDot'),
                   label: '.. 两点',
                   active: activeEntry.compareMode == GitCompareMode.twoDot,
-                  onTap: () => unawaited(
-                    _cubit.updateActiveCompare(
-                      compareMode: GitCompareMode.twoDot,
-                    ),
-                  ),
+                  onTap: () {
+                    if (activeEntry.compareMode != GitCompareMode.twoDot) {
+                      _resetFileEditStateIfNeeded();
+                    }
+                    unawaited(
+                      _cubit.updateActiveCompare(
+                        compareMode: GitCompareMode.twoDot,
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -1101,6 +1145,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           title: Text('全部变更 (${presets.length} 个仓库)'),
                           onPress: () {
                             controller.hide();
+                            _resetFileEditStateIfNeeded();
                             unawaited(_cubit.applyTargets(presets));
                           },
                         ),
@@ -1114,6 +1159,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                               : Text(presets[i].repoPath),
                           onPress: () {
                             controller.hide();
+                            _resetFileEditStateIfNeeded();
                             unawaited(_cubit.applyTargets([presets[i]]));
                           },
                         ),
@@ -1134,6 +1180,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           subtitle: Text(t.path),
                           onPress: () {
                             controller.hide();
+                            _resetFileEditStateIfNeeded();
                             unawaited(_cubit.setRootPath(t.path));
                           },
                         ),
@@ -1160,6 +1207,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             controller.hide();
                             final path = p.path?.trim();
                             if (path != null && path.isNotEmpty) {
+                              _resetFileEditStateIfNeeded();
                               unawaited(_cubit.setRootPath(path));
                             }
                           },
@@ -1183,6 +1231,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             initialPath: state.rootPath,
                           );
                           if (picked != null && picked.trim().isNotEmpty) {
+                            if (mounted) _resetFileEditStateIfNeeded();
                             await _cubit.setRootPath(picked.trim());
                           }
                         },
@@ -1197,6 +1246,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             initialPath: state.rootPath,
                           );
                           if (picked != null && picked.trim().isNotEmpty) {
+                            if (mounted) _resetFileEditStateIfNeeded();
                             await _cubit.addTarget(
                               GitDiffTarget(
                                 repoPath: picked.trim(),
@@ -1407,6 +1457,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }) {
     final root = state.rootPath;
     if (root == null || root.isEmpty) {
+      _clearDiffViewCachesIfEmpty(state);
       return const _DiffEmptyState(
         key: Key('shell.gitDiff.noProject'),
         icon: FLucideIcons.folderGit2,
@@ -1429,6 +1480,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
       final statusError = state.statusError;
       if (statusError != null && state.status == null) {
+        _clearDiffViewCachesIfEmpty(state);
         return _DiffEmptyState(
           key: const Key('shell.gitDiff.error'),
           icon: FLucideIcons.triangleAlert,
@@ -1441,10 +1493,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
       final status = state.status;
       if (status == null) {
+        _clearDiffViewCachesIfEmpty(state);
         return const SizedBox.shrink();
       }
 
       if (!status.isGitRepo) {
+        _clearDiffViewCachesIfEmpty(state);
         return const _DiffEmptyState(
           key: Key('shell.gitDiff.notGitRepo'),
           icon: FLucideIcons.folderGit2,
@@ -1454,6 +1508,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       }
 
       if (status.files.isEmpty) {
+        _clearDiffViewCachesIfEmpty(state);
         final subtitle = state.scope == GitDiffScope.compare
             ? '指定分支对比没有差异。'
             : state.scope == GitDiffScope.base
@@ -1599,7 +1654,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     active: active,
                     commentCount: fileCommentCount,
                     onTap: () {
-                      setState(_clearFileEditState);
+                      if (!active) {
+                        setState(_clearFileEditState);
+                      }
                       unawaited(
                         _cubit.selectFile(file.path, targetId: activeEntryId),
                       );
@@ -1716,7 +1773,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     semanticLabel: '移出仓库 ${entry.target.displayName}',
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
-                    onPress: () => unawaited(_cubit.removeTarget(entry.id)),
+                    onPress: () {
+                      _resetFileEditStateIfNeeded();
+                      unawaited(_cubit.removeTarget(entry.id));
+                    },
                     child: Icon(
                       FLucideIcons.x,
                       size: 11,
@@ -1798,7 +1858,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         .commentsForFile(file.path, targetKey: entry.id)
                         .length,
                     onTap: () {
-                      setState(_clearFileEditState);
+                      if (!(isActiveRepo && file.path == selectedPath)) {
+                        setState(_clearFileEditState);
+                      }
                       unawaited(
                         _cubit.selectFile(file.path, targetId: entry.id),
                       );
@@ -2340,9 +2402,15 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     // Hoist loop-invariant nullable anchor fields before the loop to avoid
     // Dart 3.13.7 AOT LICM speculative null dereference.
-    final anchorFlatIndex =
-        activeAnchor != null && activeAnchor.filePath == filePath
-        ? activeAnchor.flatIndex
+    final matchingAnchor =
+        activeAnchor != null &&
+            activeAnchor.targetId == activeTargetId &&
+            activeAnchor.filePath == filePath
+        ? activeAnchor
+        : null;
+    final anchorFlatIndex = matchingAnchor?.flatIndex ?? -1;
+    final anchorKeyValue = matchingAnchor != null
+        ? _commentEditorKeyValue(activeTargetId, matchingAnchor)
         : null;
     final items = <_UnifiedDiffItem>[];
     final indexByKey = <String, int>{};
@@ -2368,10 +2436,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
             }
           }
         }
-        if (anchorFlatIndex == line.flatIndex && activeAnchor != null) {
-          indexByKey[_commentEditorKeyValue(activeTargetId, activeAnchor)] =
-              items.length;
-          items.add(_UnifiedCommentEditorItem(activeAnchor));
+        if (matchingAnchor != null &&
+            anchorKeyValue != null &&
+            anchorFlatIndex == line.flatIndex) {
+          indexByKey[anchorKeyValue] = items.length;
+          items.add(_UnifiedCommentEditorItem(matchingAnchor));
         }
       }
     }
@@ -2400,9 +2469,15 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     // Hoist loop-invariant nullable anchor fields before the loop to avoid
     // Dart 3.13.7 AOT LICM speculative null dereference.
-    final anchorFlatIndex =
-        activeAnchor != null && activeAnchor.filePath == filePath
-        ? activeAnchor.flatIndex
+    final matchingAnchor =
+        activeAnchor != null &&
+            activeAnchor.targetId == activeTargetId &&
+            activeAnchor.filePath == filePath
+        ? activeAnchor
+        : null;
+    final anchorFlatIndex = matchingAnchor?.flatIndex ?? -1;
+    final anchorKeyValue = matchingAnchor != null
+        ? _commentEditorKeyValue(activeTargetId, matchingAnchor)
         : null;
     final splitRowsByHunk = state.splitRowsByHunk;
     final items = <_SplitDiffItem>[];
@@ -2448,17 +2523,18 @@ class _GitDiffTabState extends State<GitDiffTab> {
         }
 
         final matchesLeft =
-            anchorFlatIndex != null &&
+            anchorFlatIndex >= 0 &&
             left != null &&
             anchorFlatIndex == left.flatIndex;
         final matchesRight =
-            anchorFlatIndex != null &&
+            anchorFlatIndex >= 0 &&
             right != null &&
             anchorFlatIndex == right.flatIndex;
-        if ((matchesLeft || matchesRight) && activeAnchor != null) {
-          indexByKey[_commentEditorKeyValue(activeTargetId, activeAnchor)] =
-              items.length;
-          items.add(_SplitCommentEditorItem(activeAnchor));
+        if ((matchesLeft || matchesRight) &&
+            matchingAnchor != null &&
+            anchorKeyValue != null) {
+          indexByKey[anchorKeyValue] = items.length;
+          items.add(_SplitCommentEditorItem(matchingAnchor));
         }
       }
     }

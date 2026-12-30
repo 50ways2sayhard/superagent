@@ -329,6 +329,18 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
   }
 
   @override
+  void didUpdateWidget(covariant InlineReviewCommentEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialText != oldWidget.initialText &&
+        widget.initialText != _controller.text) {
+      _controller.value = TextEditingValue(
+        text: widget.initialText,
+        selection: TextSelection.collapsed(offset: widget.initialText.length),
+      );
+    }
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();

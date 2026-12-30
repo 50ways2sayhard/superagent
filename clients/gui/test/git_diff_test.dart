@@ -2907,21 +2907,22 @@ index 1111111..2222222 100644
         await tester.pumpAndSettle();
         expect(highlightCalls, equals(callsAfterInitial));
 
-        // Split-mode hover isolation: hovering a split cell toggles gutter '+'
-        // button without triggering extra syntax highlight calls.
+        // Split-mode hover isolation: hovering an unselected split cell shows
+        // its gutter '+' button on enter and hides it on exit without
+        // triggering extra syntax highlight calls.
         final splitScroll = find.byKey(const Key('shell.gitDiff.splitScroll'));
         expect(splitScroll, findsOneWidget);
-        final splitRect = tester.getRect(splitScroll);
-        // Move over the first code row (below the hunk header) on the right half
-        final splitRowPos = Offset(
-          splitRect.left + splitRect.width * 0.75,
-          splitRect.top + 48,
-        );
-        await gesture.moveTo(splitRowPos);
+        const splitAddKey = Key('shell.gitDiff.splitAddComment.R.3');
+        expect(find.byKey(splitAddKey), findsNothing);
+        final splitLine3 = find.textContaining('isWidened');
+        expect(splitLine3, findsOneWidget);
+        await gesture.moveTo(tester.getCenter(splitLine3));
         await tester.pump();
+        expect(find.byKey(splitAddKey), findsOneWidget);
         expect(highlightCalls, equals(callsAfterInitial));
         await gesture.moveTo(const Offset(1, 1));
         await tester.pump();
+        expect(find.byKey(splitAddKey), findsNothing);
         expect(highlightCalls, equals(callsAfterInitial));
       },
     );
@@ -3001,10 +3002,22 @@ index 1111111..2222222 100644
       cache.spansFor('a');
       expect(calls, 7);
 
+      // Language change invalidates cache
+      cache.sync(
+        hunks: hunksA,
+        language: 'python',
+        baseStyle: style16,
+        palette: darkPalette,
+        highlighter: stubHighlight,
+      );
+      expect(cache.length, 0);
+      cache.spansFor('a');
+      expect(calls, 8);
+
       // Hunks identity change invalidates cache
       cache.sync(
         hunks: hunksB,
-        language: 'dart',
+        language: 'python',
         baseStyle: style16,
         palette: darkPalette,
         highlighter: stubHighlight,
@@ -3554,6 +3567,437 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         }
         expect(linesBuilt, equals(linesBuiltBeforeInteractions));
         expect(highlightCalls, equals(highlightCallsBeforeInteractions));
+      },
+    );
+
+    testWidgets(
+      'clicking already-selected file preserves editing card draft and re-tapping + on same line preserves editor draft',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = buildLargeDiffFake(diffText: _sampleDiff);
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 700,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-same-file-tap',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Add a saved comment and enter edit mode on its card.
+        final cubit = BlocProvider.of<GitDiffCubit>(
+          tester.element(find.byKey(const Key('shell.gitDiff.root'))),
+        );
+        cubit.addReviewComment(
+          filePath: 'lib/large_file.dart',
+          startLine: 15,
+          side: 'new',
+          codeSnippet: '+  final String activeTabId;',
+          body: 'Initial comment body',
+        );
+        final comment = cubit.state.reviewComments.single;
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(Key('shell.gitDiff.commentEdit.${comment.id}')),
+        );
+        await tester.pumpAndSettle();
+
+        final cardField = find.byKey(
+          Key('shell.gitDiff.commentEditField.${comment.id}'),
+        );
+        expect(cardField, findsOneWidget);
+        await tester.enterText(
+          cardField,
+          'Unsaved card edit after same-file tap',
+        );
+        await tester.pump();
+
+        // Re-click the already-selected file in the sidebar.
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.file.lib/large_file.dart')),
+        );
+        await tester.pumpAndSettle();
+
+        // Toggle Unified -> Split -> Unified; the unsaved card edit must survive.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Unsaved card edit after same-file tap'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.unified')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Unsaved card edit after same-file tap'),
+          findsOneWidget,
+        );
+
+        // Open comment editor on line 2, type draft text, and re-tap '+' on the
+        // same line; the typed draft text must remain synced across mode toggle.
+        final line2 = find.byKey(const Key('shell.gitDiff.line.2'));
+        await tester.tap(line2);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+
+        final editorField = find.descendant(
+          of: find.byKey(const Key('shell.gitDiff.commentEditor')),
+          matching: find.byType(TextField),
+        );
+        expect(editorField, findsOneWidget);
+        await tester.enterText(editorField, 'Draft kept on same-line re-tap');
+        await tester.pump();
+
+        // Re-tap '+' on line 2.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+
+        // Toggle to split mode and verify the draft text did not vanish.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
+        await tester.pumpAndSettle();
+        expect(find.text('Draft kept on same-line re-tap'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'switching repos or compare refs clears _editingAnchor and _editorDraftText without leaking across same relative filePath',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const repoAPath = '/Users/alice/Documents/projects/repo-a';
+        const repoBPath = '/Users/alice/Documents/projects/repo-b';
+        const repoAView = ProjectView(
+          name: 'repo-a',
+          kind: 'local',
+          path: repoAPath,
+        );
+        const repoBView = ProjectView(
+          name: 'repo-b',
+          kind: 'local',
+          path: repoBPath,
+        );
+
+        const diffA = '''diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,2 @@
+-Old line in repo A
++New line in repo A
+ context
+''';
+        const diffB = '''diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,2 @@
+-Old line in repo B
++New line in repo B
+ context
+''';
+        const diffCompareSwapped = '''diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,2 @@
+-Swapped old line
++Swapped new line
+ context
+''';
+
+        final fake = FakeTransport(initialProjects: [repoAView, repoBView]);
+        fake.gitStatuses[repoAPath] = const GitStatusView(
+          isGitRepo: true,
+          repoRoot: repoAPath,
+          branch: 'feat/a',
+          baseRef: 'main',
+          files: [
+            GitChangedFileView(
+              path: 'README.md',
+              absolutePath: '$repoAPath/README.md',
+              status: 'M',
+              added: 1,
+              removed: 1,
+              unstaged: true,
+            ),
+          ],
+          totalAdded: 1,
+          totalRemoved: 1,
+          workingTreeDirty: true,
+        );
+        fake.gitStatuses['$repoAPath:compare:feat/a:main:three_dot'] =
+            const GitStatusView(
+              isGitRepo: true,
+              repoRoot: repoAPath,
+              branch: 'feat/a',
+              baseRef: 'main',
+              scope: 'compare',
+              sourceRef: 'feat/a',
+              targetRef: 'main',
+              compareMode: 'three_dot',
+              files: [
+                GitChangedFileView(
+                  path: 'README.md',
+                  absolutePath: '$repoAPath/README.md',
+                  status: 'M',
+                  added: 1,
+                  removed: 1,
+                ),
+              ],
+              totalAdded: 1,
+              totalRemoved: 1,
+            );
+        fake.gitStatuses['$repoAPath:compare:main:feat/a:three_dot'] =
+            const GitStatusView(
+              isGitRepo: true,
+              repoRoot: repoAPath,
+              branch: 'feat/a',
+              baseRef: 'main',
+              scope: 'compare',
+              sourceRef: 'main',
+              targetRef: 'feat/a',
+              compareMode: 'three_dot',
+              files: [
+                GitChangedFileView(
+                  path: 'README.md',
+                  absolutePath: '$repoAPath/README.md',
+                  status: 'M',
+                  added: 1,
+                  removed: 1,
+                ),
+              ],
+              totalAdded: 1,
+              totalRemoved: 1,
+            );
+        fake.gitStatuses[repoBPath] = const GitStatusView(
+          isGitRepo: true,
+          repoRoot: repoBPath,
+          branch: 'feat/b',
+          baseRef: 'main',
+          files: [
+            GitChangedFileView(
+              path: 'README.md',
+              absolutePath: '$repoBPath/README.md',
+              status: 'M',
+              added: 1,
+              removed: 1,
+              unstaged: true,
+            ),
+          ],
+          totalAdded: 1,
+          totalRemoved: 1,
+          workingTreeDirty: true,
+        );
+        fake.gitDiffs['$repoAPath:README.md'] = const GitFileDiffView(
+          repoRoot: repoAPath,
+          filePath: 'README.md',
+          absolutePath: '$repoAPath/README.md',
+          scope: 'working',
+          status: 'M',
+          diff: diffA,
+          added: 1,
+          removed: 1,
+        );
+        fake.gitDiffs['$repoAPath:README.md:compare'] = const GitFileDiffView(
+          repoRoot: repoAPath,
+          filePath: 'README.md',
+          absolutePath: '$repoAPath/README.md',
+          scope: 'compare',
+          status: 'M',
+          diff: diffCompareSwapped,
+          added: 1,
+          removed: 1,
+        );
+        fake.gitDiffs['$repoBPath:README.md'] = const GitFileDiffView(
+          repoRoot: repoBPath,
+          filePath: 'README.md',
+          absolutePath: '$repoBPath/README.md',
+          scope: 'working',
+          status: 'M',
+          diff: diffB,
+          added: 1,
+          removed: 1,
+        );
+        fake.gitRefsMap[repoAPath] = const GitRefsView(
+          isGitRepo: true,
+          repoRoot: repoAPath,
+          currentBranch: 'feat/a',
+          defaultBaseRef: 'main',
+          localBranches: ['main', 'feat/a'],
+        );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        Widget buildHarness(RightPanelTab tab) {
+          return BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 700,
+                    child: GitDiffTab(
+                      tab: tab,
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(
+                        projects: [repoAView, repoBView],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(
+          buildHarness(
+            const RightPanelTab(
+              id: 'diff-repo-switch',
+              kind: RightPanelTabKind.diff,
+              rootPath: repoAPath,
+              projectName: 'repo-a',
+              ordinal: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open comment editor on README.md line 1 in repo A and type a draft.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.1')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.1')));
+        await tester.pumpAndSettle();
+
+        final editorFieldA = find.descendant(
+          of: find.byKey(const Key('shell.gitDiff.commentEditor')),
+          matching: find.byType(TextField),
+        );
+        expect(editorFieldA, findsOneWidget);
+        await tester.enterText(editorFieldA, 'Repo A secret draft');
+        await tester.pump();
+
+        // Switch to repo B (also touching README.md) via repo selector menu.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.repoSelector')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.project.repo-b')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.gitDiff.commentEditor')),
+          findsNothing,
+        );
+        expect(find.text('Repo A secret draft'), findsNothing);
+
+        // Now switch to branch-compare mode via didUpdateWidget with explicit
+        // target, open an editor on README.md, and swap compare refs.
+        await tester.pumpWidget(
+          buildHarness(
+            const RightPanelTab(
+              id: 'diff-repo-switch',
+              kind: RightPanelTabKind.diff,
+              rootPath: repoAPath,
+              projectName: 'repo-a',
+              ordinal: 1,
+              openSeq: 2,
+              diffTargets: [
+                GitDiffTarget(
+                  repoPath: repoAPath,
+                  scope: 'compare',
+                  sourceRef: 'feat/a',
+                  targetRef: 'main',
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.1')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.1')));
+        await tester.pumpAndSettle();
+
+        final editorFieldCompare = find.descendant(
+          of: find.byKey(const Key('shell.gitDiff.commentEditor')),
+          matching: find.byType(TextField),
+        );
+        expect(editorFieldCompare, findsOneWidget);
+        await tester.enterText(editorFieldCompare, 'Compare ref draft');
+        await tester.pump();
+
+        // Swap compare refs -> must clear editor anchor and draft text.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.swapRefsButton')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.gitDiff.commentEditor')),
+          findsNothing,
+        );
+        expect(find.text('Compare ref draft'), findsNothing);
       },
     );
   });
