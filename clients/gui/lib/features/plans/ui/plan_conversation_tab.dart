@@ -28,6 +28,7 @@ import '../../conversation/ui/conversation_bubble.dart';
 import '../../conversation/ui/conversation_pane.dart';
 import '../../conversation/state/conversation_timeline.dart';
 import '../../tickets/ui/detail/ticket_session_progress.dart';
+import '../../../core/platform/system_fonts.dart';
 
 enum _PlanToolFamily { command, read, edit, tool }
 
@@ -541,32 +542,35 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                 : const DefaultAgentAvatar(size: kConversationAvatarSize),
             speaker: speakerLabel,
             metaItems: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 11,
-                    height: 11,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.6,
-                      color: tokens.textSecondary,
+              LiveStatusRegion(
+                label: statusLabel,
+                kind: LiveStatusKind.status,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: FCircularProgress(
+                        size: FCircularProgressSizeVariant.xs,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Shimmer(
-                      child: Text(
-                        statusLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: tokens.textSecondary,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Shimmer(
+                        child: Text(
+                          statusLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: tokens.textSecondary,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -778,7 +782,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
             child: CompactInteractiveChip(
               key: Key('plans.detail.conversation.ticketChip.${item.id}'),
               onTap: () => _openTicket(context, ticketId),
-              borderRadius: BorderRadius.circular(5),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
               semanticLabel: matchedStep != null
                   ? '${matchedStep.stepKey} · ${matchedStep.title}'
                   : ticketId,
@@ -786,7 +790,9 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                 decoration: BoxDecoration(
                   color: hovered ? tokens.hover : Colors.transparent,
-                  borderRadius: BorderRadius.circular(5),
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radius2xs,
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1241,8 +1247,8 @@ class _PlanTurnSummaryBlock extends StatelessWidget {
         if (isTool && target.isNotEmpty) ...[
           Text(
             name,
-            style: theme.typography.body.xs.copyWith(
-              fontFamily: 'monospace',
+            style: buildMonoTextStyle(
+              base: theme.typography.body.xs,
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
               color: tokens.textSecondary,
@@ -1254,8 +1260,8 @@ class _PlanTurnSummaryBlock extends StatelessWidget {
               target,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.typography.body.xs.copyWith(
-                fontFamily: 'monospace',
+              style: buildMonoTextStyle(
+                base: theme.typography.body.xs,
                 fontSize: 11,
                 color: tokens.textTertiary,
               ),
@@ -1267,11 +1273,16 @@ class _PlanTurnSummaryBlock extends StatelessWidget {
               trimmed,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.typography.body.xs.copyWith(
-                fontFamily: isTool ? 'monospace' : null,
-                fontSize: 11.5,
-                color: tokens.textSecondary,
-              ),
+              style: isTool
+                  ? buildMonoTextStyle(
+                      base: theme.typography.body.xs,
+                      fontSize: 11.5,
+                      color: tokens.textSecondary,
+                    )
+                  : theme.typography.body.xs.copyWith(
+                      fontSize: 11.5,
+                      color: tokens.textSecondary,
+                    ),
             ),
           ),
       ],

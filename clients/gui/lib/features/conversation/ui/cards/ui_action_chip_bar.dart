@@ -49,7 +49,7 @@ class UiActionChipBar extends StatelessWidget {
               );
             },
             semanticLabel: links[i].label,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
@@ -61,7 +61,7 @@ class UiActionChipBar extends StatelessWidget {
                       ? tokens.statusSuccessBorder
                       : tokens.borderSubtle,
                 ),
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,

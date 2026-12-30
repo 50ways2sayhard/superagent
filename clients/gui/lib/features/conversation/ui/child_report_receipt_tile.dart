@@ -248,7 +248,9 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                         semanticLabel: widget.stepTitle?.isNotEmpty == true
                             ? '打开工单 · ${widget.stepTitle}'
                             : '查看工单详情',
-                        borderRadius: BorderRadius.circular(5),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                         padding: const EdgeInsets.all(3),
                         onPress: widget.onOpenTicket,
                         child: Icon(

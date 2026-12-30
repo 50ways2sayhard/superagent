@@ -2,6 +2,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -158,8 +159,8 @@ class ServerLogsDrawer extends StatelessWidget {
                           padding: const EdgeInsets.only(bottom: 3),
                           child: Text.rich(
                             TextSpan(
-                              style: TextStyle(
-                                fontFamily: monoFontFamily ?? 'monospace',
+                              style: buildMonoTextStyle(
+                                fontFamilyOverride: monoFontFamily,
                                 fontSize: monoFontSize.clamp(10.0, 13.0),
                                 height: 1.4,
                                 color: isErr

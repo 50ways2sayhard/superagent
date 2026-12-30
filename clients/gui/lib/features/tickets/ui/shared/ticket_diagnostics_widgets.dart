@@ -11,6 +11,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/run_timing_bar.dart';
 import '../../state/ticket_detail_bloc.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Shared routing explanation card rendering outcome, reason, and note.
 class TicketRoutingWhyCard extends StatelessWidget {
@@ -122,7 +123,9 @@ class TicketRunAnalysisPanel extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: eff.failed ? tokens.dangerSurface : tokens.hover,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
                     border: Border.all(
                       color: eff.failed
                           ? tokens.alertBorder
@@ -131,8 +134,8 @@ class TicketRunAnalysisPanel extends StatelessWidget {
                   ),
                   child: Text(
                     '${eff.kind}: ${eff.target}${eff.count > 1 ? ' ×${eff.count}' : ''}${eff.failed ? ' [失败]' : ''}',
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       fontSize: 10.5,
                       color: eff.failed ? failedColor : theme.colors.foreground,
                     ),
@@ -174,8 +177,8 @@ class TicketRunAnalysisPanel extends StatelessWidget {
                       padding: EdgeInsets.only(bottom: stepBottomSpacing),
                       child: Text(
                         '${step.index}. [${step.kind}] ${step.label}${step.failed ? ' (失败)' : ''}',
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
+                        style: buildMonoTextStyle(
+                          base: theme.typography.body.xs,
                           fontSize: 10.5,
                           color: step.failed
                               ? theme.colors.destructive
@@ -239,8 +242,8 @@ class TicketRawJsonDisclosure extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: SelectableText(
               const JsonEncoder.withIndent('  ').convert(data),
-              style: theme.typography.body.xs.copyWith(
-                fontFamily: 'monospace',
+              style: buildMonoTextStyle(
+                base: theme.typography.body.xs,
                 fontSize: fontSize,
               ),
             ),

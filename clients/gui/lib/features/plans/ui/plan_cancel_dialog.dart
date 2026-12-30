@@ -181,7 +181,9 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: tokens.canvas,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
                           border: Border.all(color: tokens.borderSubtle),
                         ),
                         child: FCheckbox(

@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/timezone/iana_timezone.dart';
 import '../../../../core/ui_labels.dart';
@@ -888,8 +889,8 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                           padding: const EdgeInsets.only(bottom: 3),
                           child: Text(
                             '${i + 1}. ${formatZonedPreviewDateTime(preview.runs[i], location: useJobTimezone ? jobLocation : null)}',
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
                               color: tokens.textPrimary,
                             ),
                           ),

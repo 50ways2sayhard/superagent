@@ -198,11 +198,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
 
   /// Horizontal padding framing the centered reading column, matching the
   /// `compact` / `medium` / `expanded` spacing scale from DESIGN.md.
-  double get _readingColumnPadding => switch (widget.sizeClass) {
-    WindowSizeClass.compact => 14,
-    WindowSizeClass.medium => 20,
-    WindowSizeClass.expanded => 24,
-  };
+  double get _readingColumnPadding =>
+      ConversationScrollFrame.horizontalMarginFor(widget.sizeClass);
 
   Widget _centeredReadingColumn(Widget child) {
     return Align(

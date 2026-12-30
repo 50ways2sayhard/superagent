@@ -597,7 +597,7 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: tokens.card,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Column(

@@ -233,7 +233,10 @@ class _QuestionContextBlockState extends State<QuestionContextBlock>
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: [bgColor.withValues(alpha: 0.0), bgColor],
+                            colors: [
+                              AppVisualTokens.transparentOf(bgColor),
+                              bgColor,
+                            ],
                           ),
                         ),
                       ),
@@ -254,7 +257,7 @@ class _QuestionContextBlockState extends State<QuestionContextBlock>
       margin: const EdgeInsets.only(top: 10),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.hairline),
       ),
       clipBehavior: Clip.antiAlias,
