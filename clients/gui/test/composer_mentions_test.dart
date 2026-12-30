@@ -618,7 +618,7 @@ void main() {
   group('Unified slash autocomplete & session actions', () {
     const sampleSkills = [
       LocalSkillSummaryView(
-        name: 'code-review',
+        name: 'diff-audit',
         version: 'v1',
         bind: 'match',
         description: 'Audit diff for bugs, regressions, and test gaps',
@@ -675,11 +675,13 @@ void main() {
         '/compact',
         '/rewind',
         '/code-review',
+        '/diff-audit',
         '/release-notes',
         '/local/tdd',
       ]);
       expect(all[0].kind, ComposerMentionKind.slashCommand);
-      expect(all[3].kind, ComposerMentionKind.skill);
+      expect(all[3].kind, ComposerMentionKind.slashCommand);
+      expect(all[4].kind, ComposerMentionKind.skill);
 
       // Prefix match ranks before name substring match before description match.
       final rankedSkills = buildSlashMentionCandidates('/re', [
@@ -689,7 +691,7 @@ void main() {
           description: 'Review security regressions',
         ),
         const LocalSkillSummaryView(
-          name: 'code-review',
+          name: 'pr-review',
           version: 'v1',
           description: 'Audit diff',
         ),
@@ -703,7 +705,13 @@ void main() {
         rankedSkills
             .map((c) => c.tokenToInsert(allProjects: const []))
             .toList(),
-        ['/rewind', '/release-notes', '/code-review', '/audit-auth'],
+        [
+          '/rewind',
+          '/code-review',
+          '/release-notes',
+          '/pr-review',
+          '/audit-auth',
+        ],
       );
     });
 
@@ -726,18 +734,18 @@ void main() {
       expect(parsedSkill.body, 'write unit test');
 
       final ctx = extractComposerContextMentions(
-        text: '/code-review check middleware',
+        text: '/diff-audit check middleware',
         projects: const [],
         roles: const [],
         skills: sampleSkills,
       );
       expect(ctx.slashCommand, isNull);
-      expect(ctx.skills, ['code-review']);
+      expect(ctx.skills, ['diff-audit']);
       expect(
         removeMentionTokenFromText(
-          '/code-review check middleware',
+          '/diff-audit check middleware',
           kind: ComposerMentionKind.skill,
-          target: 'code-review',
+          target: 'diff-audit',
         ),
         'check middleware',
       );
@@ -902,7 +910,13 @@ void main() {
         );
         expect(
           find.byKey(
-            const Key('shell.composer.mentionOption.skill.code-review'),
+            const Key('shell.composer.mentionOption.slash.code-review'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const Key('shell.composer.mentionOption.skill.diff-audit'),
           ),
           findsOneWidget,
         );
@@ -915,12 +929,12 @@ void main() {
         expect(find.text('内置命令'), findsOneWidget);
         expect(find.text('本地技能'), findsOneWidget);
 
-        // Filter by /rev -> narrows to /code-review.
-        await tester.enterText(composerField, '/rev');
+        // Filter by /aud -> narrows to /diff-audit.
+        await tester.enterText(composerField, '/aud');
         await tester.pumpAndSettle();
         expect(
           find.byKey(
-            const Key('shell.composer.mentionOption.skill.code-review'),
+            const Key('shell.composer.mentionOption.skill.diff-audit'),
           ),
           findsOneWidget,
         );
@@ -929,16 +943,16 @@ void main() {
           findsNothing,
         );
 
-        // Selecting candidate inserts /code-review and renders removable skill chip.
+        // Selecting candidate inserts /diff-audit and renders removable skill chip.
         await tester.tap(
           find.byKey(
-            const Key('shell.composer.mentionOption.skill.code-review'),
+            const Key('shell.composer.mentionOption.skill.diff-audit'),
           ),
         );
         await tester.pumpAndSettle();
-        expect(composerController.textController.text, '/code-review ');
+        expect(composerController.textController.text, '/diff-audit ');
         expect(
-          find.byKey(const Key('shell.composer.chip.skill.code-review')),
+          find.byKey(const Key('shell.composer.chip.skill.diff-audit')),
           findsOneWidget,
         );
 
@@ -1213,7 +1227,7 @@ void main() {
         final fake = _SlashComposerTransport(
           initialSkills: sampleSkills,
           initialSkillFiles: const {
-            'code-review:SKILL.md': '---\nname: code-review\n---\nAudit diff for bugs and missing tests.',
+            'diff-audit:SKILL.md': '---\nname: diff-audit\n---\nAudit diff for bugs and missing tests.',
           },
         );
         final connBloc = ConnectionBloc(
@@ -1281,44 +1295,44 @@ void main() {
         final composerField = find.byKey(const Key('shell.composerField'));
         await tester.enterText(
           composerField,
-          '/code-review check auth middleware',
+          '/diff-audit check auth middleware',
         );
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pumpAndSettle();
 
-        expect(fake.calls, contains('skills/file:code-review:SKILL.md'));
+        expect(fake.calls, contains('skills/file:diff-audit:SKILL.md'));
         expect(fake.dispatchedTexts, hasLength(1));
         expect(
           fake.dispatchedTexts.single,
-          'check auth middleware\n\n---\n[Skill: code-review]\nAudit diff for bugs and missing tests.',
+          'check auth middleware\n\n---\n[Skill: diff-audit]\nAudit diff for bugs and missing tests.',
         );
         expect(composerController.textController.text, isEmpty);
 
-        // On send failure, composer restores raw `/code-review ...` (not SKILL.md)
+        // On send failure, composer restores raw `/diff-audit ...` (not SKILL.md)
         // and rolls back the failed prompt from history.
         fake.instructError = const SuperAgentApiException(500, 'hub offline');
-        await tester.enterText(composerField, '/code-review failed send');
+        await tester.enterText(composerField, '/diff-audit failed send');
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pumpAndSettle();
 
         expect(
           composerController.textController.text,
-          '/code-review failed send',
+          '/diff-audit failed send',
         );
         expect(
           composerController.promptHistoryFor(
             composerController.currentSessionId,
           ),
-          isNot(contains('/code-review failed send')),
+          isNot(contains('/diff-audit failed send')),
         );
         expect(
           composerController.promptHistoryFor(
             composerController.currentSessionId,
           ),
-          contains('/code-review check auth middleware'),
+          contains('/diff-audit check auth middleware'),
         );
       },
     );
@@ -1387,7 +1401,13 @@ void main() {
         // Local skills propagated through NavSection.work govSlice -> BoardStage -> PlanConversationTab.
         expect(
           find.byKey(
-            const Key('shell.composer.mentionOption.skill.code-review'),
+            const Key('shell.composer.mentionOption.skill.diff-audit'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const Key('shell.composer.mentionOption.slash.code-review'),
           ),
           findsOneWidget,
         );

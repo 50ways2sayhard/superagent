@@ -7,7 +7,10 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/async_state_widgets.dart';
+import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../adapter/preview_webview_adapter.dart';
 import '../state/preview_cubit.dart';
@@ -17,7 +20,7 @@ import 'server_logs_drawer.dart';
 
 /// Right Dock Preview tab (`预览`) with slim browser toolbar, loopback URL bar,
 /// viewport presets, Dev Servers popover, Auto-verify toggle + Verified badge,
-/// embedded webview viewport, and collapsible Server Logs drawer.
+/// embedded webview viewport, and drag-resizable Server Logs split pane.
 class PreviewTab extends StatelessWidget {
   final String tabId;
   final String? rootPath;
@@ -119,11 +122,15 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     final cubit = context.read<PreviewCubit>();
     final detection = await cubit.detectServers();
     if (!mounted || detection == null) return;
-    final confirmed = await showDetectServersConfirmDialog(
+    final outcome = await showDetectServersConfirmDialog(
       context,
       detection: detection,
     );
-    if (!mounted || !confirmed) return;
+    if (!mounted || outcome == DetectServersDialogOutcome.cancel) return;
+    if (outcome == DetectServersDialogOutcome.createEmptyAndOpen) {
+      await _handleCreateLaunchJson();
+      return;
+    }
     final saved = await cubit.saveConfig(
       detection.suggestedConfig,
       confirmed: true,
@@ -135,6 +142,22 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     }
   }
 
+  Future<void> _handleCreateLaunchJson() async {
+    final cubit = context.read<PreviewCubit>();
+    final saved = await cubit.saveConfig(
+      const LaunchConfigView(version: 1, autoVerify: true, servers: []),
+      confirmed: true,
+    );
+    if (!mounted || !saved) return;
+    ActionToastScope.maybeOf(context)?.showInfo('已创建 .superagent/launch.json');
+    final configPath = cubit.state.workspace?.configPath;
+    if (configPath != null &&
+        configPath.isNotEmpty &&
+        widget.onOpenFile != null) {
+      widget.onOpenFile!(configPath, projectName: cubit.state.projectName);
+    }
+  }
+
   Future<void> _handleStartServer(PreviewServerStateView server) async {
     final cubit = context.read<PreviewCubit>();
     var confirmed = server.approved;
@@ -143,6 +166,164 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       if (!mounted || !confirmed) return;
     }
     await cubit.startServer(server.name, confirmed: confirmed);
+  }
+
+  Widget _buildErrorBanner(
+    BuildContext context,
+    PreviewFailure failure,
+    PreviewCubit cubit,
+  ) {
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      child: ErrorCallout.custom(
+        key: const Key('preview.errorBanner'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        borderRadius: AppVisualTokens.radiusSm,
+        child: Row(
+          children: [
+            Icon(FLucideIcons.circleAlert, size: 16, color: tokens.dangerText),
+            const SizedBox(width: 8),
+            Expanded(
+              child: LiveStatusRegion(
+                label: failure.message,
+                kind: LiveStatusKind.alert,
+                child: Text(
+                  failure.message,
+                  style: theme.typography.body.xs.copyWith(
+                    color: tokens.dangerText,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+            if (failure.retryable) ...[
+              const SizedBox(width: 8),
+              FButton(
+                key: const Key('preview.errorBanner.retry'),
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => cubit.retryLastFailure(),
+                child: const Text('重试'),
+              ),
+            ],
+            const SizedBox(width: 4),
+            AppIconButton.compact(
+              key: const Key('preview.errorBanner.dismiss'),
+              semanticLabel: '关闭错误提示',
+              tooltip: '关闭',
+              onPress: cubit.dismissFailure,
+              child: Icon(FLucideIcons.x, size: 13, color: tokens.dangerText),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUnconfiguredPrompt(BuildContext context) {
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+    return Container(
+      key: const Key('preview.unconfiguredView'),
+      color: tokens.canvas,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Icon(
+                FLucideIcons.folderSearch,
+                size: 20,
+                color: tokens.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '尚未绑定本地工作区',
+              textAlign: TextAlign.center,
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '请在工作台选择或关联一个本地项目以启用开发服务检测与日志流；也可直接在上方地址栏输入本地回环地址（如 http://localhost:3000）进行手动预览。',
+              textAlign: TextAlign.center,
+              style: theme.typography.body.xs.copyWith(
+                color: tokens.textSecondary,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildViewportBody(
+    BuildContext context,
+    PreviewState state,
+    PreviewCubit cubit,
+  ) {
+    final tokens = context.visualTokens;
+    final ver = state.verification;
+
+    if (state.isLoading && state.workspace == null) {
+      return Container(
+        color: tokens.canvas,
+        alignment: Alignment.center,
+        child: const AsyncLoadingIndicator(
+          key: Key('preview.loadingIndicator'),
+          label: '正在加载预览工作区…',
+          showLabel: true,
+        ),
+      );
+    }
+
+    if (state.isUnconfigured && state.mountMode == PreviewMountMode.fallback) {
+      return _buildUnconfiguredPrompt(context);
+    }
+
+    final webView = buildPreviewWebView(
+      url: state.currentUrl,
+      reloadSeq: state.reloadSeq,
+      screenshotDataUrl: ver.screenshotDataUrl,
+      mountMode: state.mountMode,
+      isRunning: state.mountMode == PreviewMountMode.managedServer,
+      onControllerCreated: (c) => _webViewController = c,
+      onUrlChanged: cubit.syncUrlFromWebView,
+    );
+
+    if (state.viewport.maxWidth == null) {
+      return webView;
+    }
+
+    return Container(
+      width: state.viewport.maxWidth,
+      margin: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        color: tokens.canvas,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        border: Border.all(color: tokens.borderSubtle),
+        boxShadow: tokens.cardShadow,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: webView,
+    );
   }
 
   @override
@@ -162,9 +343,13 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       },
       builder: (context, state) {
         final cubit = context.read<PreviewCubit>();
-        final activeServer = state.activeServer;
-        final isRunning = activeServer?.isRunning ?? false;
         final ver = state.verification;
+        final autoVerifyBusy = state.isActionBusy(
+          PreviewCubit.actionAutoVerify,
+        );
+        final verifyBusy = state.isActionBusy(PreviewCubit.actionVerify);
+        final detectBusy = state.isActionBusy(PreviewCubit.actionDetect);
+        final canConfigure = !state.isUnconfigured && state.workspace != null;
 
         return Column(
           key: const Key('preview.tab.root'),
@@ -234,6 +419,32 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                           ),
                         ),
                       ),
+                      if (state.mountMode ==
+                          PreviewMountMode.manualLoopback) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          key: const Key('preview.toolbar.manualLoopbackBadge'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.softCard,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Text(
+                            '手动回环',
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(width: 6),
                       // Viewport presets
                       Container(
@@ -315,7 +526,8 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                 ),
                                 semanticsLabel: previewAutoVerifyLabel,
                                 value: state.autoVerify,
-                                enabled: isAdmin && !state.busy,
+                                enabled:
+                                    isAdmin && canConfigure && !autoVerifyBusy,
                                 onChange: (value) => cubit.setAutoVerify(value),
                               ),
                             ),
@@ -323,13 +535,13 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                           const SizedBox(width: 6),
                           FocusableInteractiveControl(
                             button: true,
-                            enabled: isAdmin && !state.busy,
+                            enabled: isAdmin && canConfigure && !autoVerifyBusy,
                             semanticLabel: previewAutoVerifyLabel,
                             checked: state.autoVerify,
                             borderRadius: BorderRadius.circular(
                               AppVisualTokens.radiusXs,
                             ),
-                            onTap: isAdmin && !state.busy
+                            onTap: isAdmin && canConfigure && !autoVerifyBusy
                                 ? () => cubit.setAutoVerify(!state.autoVerify)
                                 : null,
                             child: Padding(
@@ -418,12 +630,18 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                           if (isAdmin) ...[
                             AppIconButton.compact(
                               key: const Key('preview.toolbar.verifyNow'),
-                              semanticLabel: '立即验证当前页面',
-                              tooltip: '立即截图验证',
-                              onPress: state.busy
+                              semanticLabel: verifyBusy ? '正在截图验证' : '立即验证当前页面',
+                              tooltip: verifyBusy ? '正在截图验证…' : '立即截图验证',
+                              onPress: (!canConfigure || verifyBusy)
                                   ? null
                                   : () => cubit.verifyNow(),
-                              child: const Icon(FLucideIcons.camera, size: 13),
+                              child: verifyBusy
+                                  ? const SizedBox(
+                                      width: 12,
+                                      height: 12,
+                                      child: FCircularProgress(),
+                                    )
+                                  : const Icon(FLucideIcons.camera, size: 13),
                             ),
                             const SizedBox(width: 6),
                           ],
@@ -432,8 +650,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                             runningCount: state.runningServerCount,
                             hasConfig: state.workspace?.hasConfig ?? false,
                             isAdmin: isAdmin,
-                            busy: state.busy,
-                            onSelectServer: (s) => cubit.navigateToUrl(s.url),
+                            canConfigure: canConfigure,
+                            busyActions: state.busyActions,
+                            onSelectServer: cubit.selectServer,
                             onStartServer: _handleStartServer,
                             onStopServer: (s) => cubit.stopServer(s.name),
                             onRestartServer: (s) => cubit.restartServer(s.name),
@@ -447,6 +666,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                     projectName: state.projectName,
                                   )
                                 : null,
+                            onCreateLaunchJson: isAdmin && canConfigure
+                                ? _handleCreateLaunchJson
+                                : null,
                           ),
                         ],
                       ),
@@ -456,30 +678,14 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
               ),
             ),
 
-            // Error banner if any
-            if (state.error != null && state.error!.isNotEmpty)
-              Container(
-                key: const Key('preview.errorBanner'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.dangerSurface,
-                  border: Border(
-                    bottom: BorderSide(color: tokens.alertDivider),
-                  ),
-                ),
-                child: Text(
-                  state.error!,
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.dangerText,
-                  ),
-                ),
-              ),
+            // Recoverable error callout banner
+            if (state.failure != null)
+              _buildErrorBanner(context, state.failure!, cubit),
 
             // First-time setup banner when no .superagent/launch.json exists
-            if (state.workspace != null && !state.workspace!.hasConfig)
+            if (state.isReady &&
+                state.workspace != null &&
+                !state.workspace!.hasConfig)
               Container(
                 key: const Key('preview.emptyConfigBanner'),
                 padding: const EdgeInsets.symmetric(
@@ -514,62 +720,47 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                         key: const Key('preview.emptyConfig.detectButton'),
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: state.busy ? null : _handleDetectServers,
-                        child: const Text('检测开发服务'),
+                        onPress: detectBusy ? null : _handleDetectServers,
+                        child: Text(detectBusy ? '检测中…' : '检测开发服务'),
                       ),
                     ],
                   ],
                 ),
               ),
 
-            // Main preview viewport canvas
+            // Split pane: Preview viewport canvas + drag-resizable Server Logs
             Expanded(
-              child: Container(
-                color: tokens.panel,
-                alignment: Alignment.topCenter,
-                child: state.viewport.maxWidth == null
-                    ? buildPreviewWebView(
-                        url: state.currentUrl,
-                        reloadSeq: state.reloadSeq,
-                        screenshotDataUrl: ver.screenshotDataUrl,
-                        isRunning: isRunning,
-                        onControllerCreated: (c) => _webViewController = c,
-                        onUrlChanged: cubit.syncUrlFromWebView,
-                      )
-                    : Container(
-                        width: state.viewport.maxWidth,
-                        margin: const EdgeInsets.symmetric(vertical: 12),
-                        decoration: BoxDecoration(
-                          color: tokens.canvas,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusMd,
-                          ),
-                          border: Border.all(color: tokens.borderSubtle),
-                          boxShadow: tokens.cardShadow,
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: buildPreviewWebView(
-                          url: state.currentUrl,
-                          reloadSeq: state.reloadSeq,
-                          screenshotDataUrl: ver.screenshotDataUrl,
-                          isRunning: isRunning,
-                          onControllerCreated: (c) => _webViewController = c,
-                          onUrlChanged: cubit.syncUrlFromWebView,
-                        ),
+              child: LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Container(
+                        color: tokens.panel,
+                        alignment: Alignment.topCenter,
+                        child: _buildViewportBody(context, state, cubit),
                       ),
+                    ),
+                    ServerLogsDrawer(
+                      open: state.logsOpen,
+                      logs: state.logs,
+                      filteredLogs: state.filteredLogs,
+                      serverNames: state.servers.map((s) => s.name).toList(),
+                      serverFilter: state.logServerFilter,
+                      streamFilters: state.logStreamFilters,
+                      transportMode: state.logTransportMode,
+                      runningCount: state.runningServerCount,
+                      maxViewportHeight: constraints.maxHeight,
+                      monoFontFamily: widget.monoFontFamily,
+                      monoFontSize: widget.monoFontSize,
+                      onToggle: cubit.toggleLogsDrawer,
+                      onClear: cubit.clearLogsLocal,
+                      onServerFilterChanged: cubit.setLogServerFilter,
+                      onToggleStreamFilter: cubit.toggleLogStreamFilter,
+                    ),
+                  ],
+                ),
               ),
-            ),
-
-            // Collapsible Server Logs drawer
-            ServerLogsDrawer(
-              open: state.logsOpen,
-              logs: state.logs,
-              serverFilter: state.logServerFilter,
-              runningCount: state.runningServerCount,
-              monoFontFamily: widget.monoFontFamily,
-              monoFontSize: widget.monoFontSize,
-              onToggle: cubit.toggleLogsDrawer,
-              onClear: cubit.clearLogsLocal,
             ),
           ],
         );

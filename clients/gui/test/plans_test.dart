@@ -3511,6 +3511,7 @@ void main() {
         ),
         '请补充压测指标',
       );
+      await tester.pump();
       await tester.tap(
         find.descendant(
           of: find.byKey(const Key('plans.detail.conversation.composer')),
@@ -4116,6 +4117,7 @@ void main() {
         ),
         '好，继续验证吧',
       );
+      await tester.pump();
       await tester.tap(
         find.descendant(
           of: find.byKey(const Key('plans.detail.conversation.composer')),

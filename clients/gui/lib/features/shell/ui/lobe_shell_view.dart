@@ -248,7 +248,29 @@ class _LobeShellViewState extends State<LobeShellView> {
   }) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return false;
-    final isCiFix = kind == DiffPromptKind.ciFixRequest;
+    String toastMessage(String planLabel, String ticketLabel, bool workbench) {
+      return switch (kind) {
+        DiffPromptKind.ciFixRequest =>
+          workbench
+              ? '已将 CI 修复请求插入工作台输入框'
+              : (planLabel.isNotEmpty
+                    ? '已发送 CI 修复请求到计划「$planLabel」'
+                    : '已发送 CI 修复请求到任务 $ticketLabel'),
+        DiffPromptKind.aiReviewRequest =>
+          workbench
+              ? '已将 AI 代码评审请求插入工作台输入框'
+              : (planLabel.isNotEmpty
+                    ? '已发送 AI 代码评审请求到计划「$planLabel」'
+                    : '已发送 AI 代码评审请求到任务 $ticketLabel'),
+        DiffPromptKind.reviewBatch =>
+          workbench
+              ? '已将评审意见插入工作台输入框'
+              : (planLabel.isNotEmpty
+                    ? '已发送评审意见到计划「$planLabel」'
+                    : '已发送评审意见到任务 $ticketLabel'),
+      };
+    }
+
     final ticket = toastContext.read<TicketDetailBloc?>()?.state.ticket;
     final mainSession = toastContext.read<MainSessionBloc?>();
     final plansBloc = toastContext.read<PlansBloc?>();
@@ -281,10 +303,10 @@ class _LobeShellViewState extends State<LobeShellView> {
               project: target.planProject,
             ),
           );
-          final planLabel = target.planTitle ?? target.planSlug;
-          ActionToastScope.maybeOf(toastContext)?.showInfo(
-            isCiFix ? '已发送 CI 修复请求到计划「$planLabel」' : '已发送评审意见到计划「$planLabel」',
-          );
+          final planLabel =
+              target.planTitle ?? target.planSlug ?? '${target.planId}';
+          ActionToastScope.maybeOf(toastContext)
+              ?.showInfo(toastMessage(planLabel, '', false));
           return true;
         }
       case DiffReviewTargetKind.ticket:
@@ -295,10 +317,9 @@ class _LobeShellViewState extends State<LobeShellView> {
               text: trimmed,
             ),
           );
-          final ticketLabel = target.ticketLabel ?? target.ticketId;
-          ActionToastScope.maybeOf(toastContext)?.showInfo(
-            isCiFix ? '已发送 CI 修复请求到任务 $ticketLabel' : '已发送评审意见到任务 $ticketLabel',
-          );
+          final ticketLabel = target.ticketLabel ?? target.ticketId!;
+          ActionToastScope.maybeOf(toastContext)
+              ?.showInfo(toastMessage('', ticketLabel, false));
           return true;
         }
       case DiffReviewTargetKind.workbench:
@@ -310,7 +331,7 @@ class _LobeShellViewState extends State<LobeShellView> {
     }
     _composerController.insertPlainBlockAtCaret(trimmed);
     ActionToastScope.maybeOf(toastContext)
-        ?.showInfo(isCiFix ? '已将 CI 修复请求插入工作台输入框' : '已将评审意见插入工作台输入框');
+        ?.showInfo(toastMessage('', '', true));
     return true;
   }
 
@@ -655,7 +676,8 @@ class _LobeShellViewState extends State<LobeShellView> {
                   });
                 }
                 _lastShowSidebar = viewport.showSidebar;
-                _lastSidebarVisuallyOpen = viewport.sidebarOpen;
+                _lastSidebarVisuallyOpen =
+                    viewport.sidebarOpen || viewport.sidebarAsOverlay;
                 final toastStartInset =
                     sizeClass != WindowSizeClass.compact && viewport.showSidebar
                     ? viewport.sidebarWidth + 1.0
@@ -900,220 +922,263 @@ class _LobeShellViewState extends State<LobeShellView> {
           },
         ),
       ),
-      child: FocusTraversalGroup(
-        policy: OrderedTraversalPolicy(),
-        child: Stack(
-          key: sizeClass == WindowSizeClass.expanded
-              ? const Key('shell.expandedLayout')
-              : const Key('shell.mediumLayout'),
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (viewport.showSidebar)
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(1),
-                    child: DividedSidebarSlot(
-                      open: viewport.sidebarOpen,
-                      expandedWidth: sizeClass == WindowSizeClass.medium
-                          ? viewport.sidebarWidth.clamp(
-                              ShellLayoutState.minLeftSidebarWidth,
-                              260.0,
-                            )
-                          : layout.leftSidebarWidth,
-                      railWidth: ShellLayoutState.foldedLeftSidebarWidth,
-                      onAnimatingChanged: _handleSidebarAnimatingChanged,
-                      builder: (ctx, metrics) => LeftSidebarPane(
+      child: ModalOverlayShell(
+        active: viewport.sidebarAsOverlay && !hasOverlay,
+        debugLabel: 'shell.mediumSidebarOverlay',
+        scrimKey: const Key('shell.mediumSidebarScrim'),
+        scrimColor: tokens.scrim,
+        fallbackRestoreFocusNode: _foldButtonFocusNode,
+        onDismiss: () =>
+            context.read<ShellLayoutCubit>().clearSidebarAutoFoldOverride(),
+        overlayBuilder: (context, wrapFocusTrap) => PositionedDirectional(
+          top: 0,
+          bottom: 0,
+          start: 0,
+          width: ShellLayoutState.mediumLeftSidebarWidth,
+          child: wrapFocusTrap(
+            DecoratedBox(
+              key: const Key('shell.mediumSidebarOverlay'),
+              decoration: BoxDecoration(
+                color: tokens.canvas,
+                border: BorderDirectional(
+                  end: BorderSide(color: tokens.hairline),
+                ),
+              ),
+              child: LeftSidebarPane(
+                sizeClass: WindowSizeClass.medium,
+                metrics: DividedSidebarMetrics.open(
+                  expandedWidth: ShellLayoutState.mediumLeftSidebarWidth,
+                ),
+                foldButtonFocusNode: _foldButtonFocusNode,
+                onSelectItem: () => context
+                    .read<ShellLayoutCubit>()
+                    .clearSidebarAutoFoldOverride(),
+                onToggleFold: () => context
+                    .read<ShellLayoutCubit>()
+                    .toggleLeftSidebar(currentlyVisuallyOpen: true),
+              ),
+            ),
+          ),
+        ),
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Stack(
+            key: sizeClass == WindowSizeClass.expanded
+                ? const Key('shell.expandedLayout')
+                : const Key('shell.mediumLayout'),
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (viewport.showSidebar && viewport.sidebarAsOverlay)
+                    const SizedBox(
+                      width: ShellLayoutState.foldedLeftSidebarWidth + 1.0,
+                    )
+                  else if (viewport.showSidebar)
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(1),
+                      child: DividedSidebarSlot(
+                        open: viewport.sidebarOpen,
+                        expandedWidth: sizeClass == WindowSizeClass.medium
+                            ? ShellLayoutState.mediumLeftSidebarWidth
+                            : layout.leftSidebarWidth,
+                        railWidth: ShellLayoutState.foldedLeftSidebarWidth,
+                        onAnimatingChanged: _handleSidebarAnimatingChanged,
+                        builder: (ctx, metrics) => LeftSidebarPane(
+                          sizeClass: sizeClass,
+                          metrics: metrics,
+                          foldButtonFocusNode: _foldButtonFocusNode,
+                          onToggleFold: () =>
+                              ctx.read<ShellLayoutCubit>().toggleLeftSidebar(
+                                currentlyVisuallyOpen:
+                                    viewport.sidebarOpen ||
+                                    viewport.sidebarAsOverlay,
+                              ),
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    key: const ValueKey<String>('shell.centerStageExpanded'),
+                    child: FocusTraversalOrder(
+                      order: const NumericFocusOrder(3),
+                      child: CenterStagePane(
                         sizeClass: sizeClass,
-                        metrics: metrics,
-                        foldButtonFocusNode: _foldButtonFocusNode,
-                        onToggleFold: () =>
-                            ctx.read<ShellLayoutCubit>().toggleLeftSidebar(
-                              currentlyVisuallyOpen: viewport.sidebarOpen,
-                            ),
+                        composerController: _composerController,
+                        frozenBodyWidth:
+                            (_sidebarAnimating || _rightDockAnimating)
+                            ? viewport.centerWidth
+                            : null,
+                        searchFocusNode: _searchFocusNode,
+                        mobileDrawerButtonFocusNode:
+                            _mobileDrawerButtonFocusNode,
+                        mainContentFocusNode: _mainContentFocusNode,
+                        onOpenQuickSearch: () => _openQuickSearch(context),
+                        onBottomComposerHeightChanged:
+                            _handleCenterComposerHeightChanged,
                       ),
                     ),
                   ),
-                Expanded(
-                  key: const ValueKey<String>('shell.centerStageExpanded'),
+                  if (!viewport.rightDockAsOverlay)
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(5),
+                      child: AnimatedRightDockSlot(
+                        open: viewport.rightDockVisible,
+                        width: viewport.rightDockWidth,
+                        wide: layout.rightInspectorWide,
+                        onAnimatingChanged: _handleRightDockAnimatingChanged,
+                        child: RightDockPane(
+                          sizeClass: sizeClass,
+                          onInsertFileMention: _insertFileMention,
+                          onQuoteFromFile: _quoteFromFile,
+                          onSendReviewBatch: (
+                            message, {
+                            kind = DiffPromptKind.reviewBatch,
+                          }) => _sendReviewBatch(context, message, kind: kind),
+                          onTerminalFocusChanged: (focused) {
+                            if (_terminalFocused != focused && mounted) {
+                              setState(() => _terminalFocused = focused);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (sizeClass == WindowSizeClass.expanded &&
+                  !hasOverlay &&
+                  viewport.showSidebar &&
+                  viewport.sidebarOpen &&
+                  !_sidebarAnimating)
+                PositionedDirectional(
+                  top: AppVisualTokens.headerHeight,
+                  bottom: 0,
+                  start:
+                      viewport.sidebarWidth +
+                      0.5 -
+                      AppVisualTokens.minTargetSize / 2,
+                  width: AppVisualTokens.minTargetSize,
                   child: FocusTraversalOrder(
-                    order: const NumericFocusOrder(3),
-                    child: CenterStagePane(
-                      sizeClass: sizeClass,
-                      composerController: _composerController,
-                      frozenBodyWidth:
-                          (_sidebarAnimating || _rightDockAnimating)
-                          ? viewport.centerWidth
-                          : null,
-                      searchFocusNode: _searchFocusNode,
-                      mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
-                      mainContentFocusNode: _mainContentFocusNode,
-                      onOpenQuickSearch: () => _openQuickSearch(context),
-                      onBottomComposerHeightChanged:
-                          _handleCenterComposerHeightChanged,
+                    order: const NumericFocusOrder(2),
+                    child: _PaneResizeHandle(
+                      handleKey: const Key('shell.leftResizeHandle'),
+                      menuKeyPrefix: 'shell.leftResizeHandle',
+                      semanticLabel: '调整左侧栏宽度',
+                      currentWidth: layout.leftSidebarWidth,
+                      minWidth: ShellLayoutState.minLeftSidebarWidth,
+                      maxWidth: ShellLayoutState.maxLeftSidebarWidth,
+                      defaultWidth: ShellLayoutState.defaultLeftSidebarWidth,
+                      menuAnchor: AlignmentDirectional.centerStart,
+                      childAnchor: AlignmentDirectional.centerEnd,
+                      onDragDelta: (dx) {
+                        final delta = isRtl ? -dx : dx;
+                        final cubit = context.read<ShellLayoutCubit>();
+                        cubit.setLeftSidebarWidth(
+                          cubit.state.leftSidebarWidth + delta,
+                          persist: false,
+                        );
+                      },
+                      onDragEnd: () {
+                        context
+                            .read<ShellLayoutCubit>()
+                            .persistLeftSidebarWidth();
+                      },
+                      onKeyboardDelta: (dx) {
+                        final delta = isRtl ? -dx : dx;
+                        final cubit = context.read<ShellLayoutCubit>();
+                        cubit.setLeftSidebarWidth(
+                          cubit.state.leftSidebarWidth + delta,
+                        );
+                      },
+                      onStepWidth: (delta) {
+                        final cubit = context.read<ShellLayoutCubit>();
+                        cubit.setLeftSidebarWidth(
+                          cubit.state.leftSidebarWidth + delta,
+                        );
+                      },
+                      onResetWidth: () {
+                        context.read<ShellLayoutCubit>().setLeftSidebarWidth(
+                          ShellLayoutState.defaultLeftSidebarWidth,
+                        );
+                      },
                     ),
                   ),
                 ),
-                if (!viewport.rightDockAsOverlay)
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(5),
-                    child: AnimatedRightDockSlot(
-                      open: viewport.rightDockVisible,
-                      width: viewport.rightDockWidth,
-                      wide: layout.rightInspectorWide,
-                      onAnimatingChanged: _handleRightDockAnimatingChanged,
-                      child: RightDockPane(
-                        sizeClass: sizeClass,
-                        onInsertFileMention: _insertFileMention,
-                        onQuoteFromFile: _quoteFromFile,
-                        onSendReviewBatch: (
-                          message, {
-                          kind = DiffPromptKind.reviewBatch,
-                        }) => _sendReviewBatch(context, message, kind: kind),
-                        onTerminalFocusChanged: (focused) {
-                          if (_terminalFocused != focused && mounted) {
-                            setState(() => _terminalFocused = focused);
-                          }
-                        },
-                      ),
+              if (sizeClass == WindowSizeClass.expanded &&
+                  !hasOverlay &&
+                  viewport.rightDockVisible &&
+                  !viewport.rightDockAsOverlay &&
+                  !_rightDockAnimating)
+                PositionedDirectional(
+                  top: AppVisualTokens.headerHeight,
+                  bottom: 0,
+                  end:
+                      viewport.rightDockWidth +
+                      0.5 -
+                      AppVisualTokens.minTargetSize / 2,
+                  width: AppVisualTokens.minTargetSize,
+                  child: FocusTraversalOrder(
+                    order: const NumericFocusOrder(4),
+                    child: _PaneResizeHandle(
+                      handleKey: const Key('shell.rightResizeHandle'),
+                      menuKeyPrefix: 'shell.rightResizeHandle',
+                      semanticLabel: '调整右侧面板宽度',
+                      currentWidth: viewport.rightDockWidth,
+                      minWidth: ShellLayoutState.minRightInspectorWidth,
+                      maxWidth: ShellLayoutState.maxRightInspectorWidth,
+                      defaultWidth: ShellLayoutState.defaultRightInspectorWidth,
+                      menuAnchor: AlignmentDirectional.centerEnd,
+                      childAnchor: AlignmentDirectional.centerStart,
+                      onDragDelta: (dx) {
+                        final delta = isRtl ? -dx : dx;
+                        final cubit = context.read<ShellLayoutCubit>();
+                        final current = cubit.state.rightInspectorWide
+                            ? viewport.rightDockWidth
+                            : cubit.state.rightInspectorWidth;
+                        cubit.setRightInspectorWidth(
+                          current - delta,
+                          persist: false,
+                        );
+                      },
+                      onDragEnd: () {
+                        context
+                            .read<ShellLayoutCubit>()
+                            .persistRightInspectorWidth();
+                      },
+                      onKeyboardDelta: (dx) {
+                        final delta = isRtl ? -dx : dx;
+                        final cubit = context.read<ShellLayoutCubit>();
+                        final current = cubit.state.rightInspectorWide
+                            ? viewport.rightDockWidth
+                            : cubit.state.rightInspectorWidth;
+                        cubit.setRightInspectorWidth(current - delta);
+                      },
+                      onStepWidth: (delta) {
+                        final cubit = context.read<ShellLayoutCubit>();
+                        final current = cubit.state.rightInspectorWide
+                            ? viewport.rightDockWidth
+                            : cubit.state.rightInspectorWidth;
+                        cubit.setRightInspectorWidth(current + delta);
+                      },
+                      onResetWidth: () {
+                        context.read<ShellLayoutCubit>().setRightInspectorWidth(
+                          ShellLayoutState.defaultRightInspectorWidth,
+                        );
+                      },
                     ),
                   ),
-              ],
-            ),
-            if (sizeClass == WindowSizeClass.expanded &&
-                !hasOverlay &&
-                viewport.showSidebar &&
-                viewport.sidebarOpen &&
-                !_sidebarAnimating)
+                ),
               PositionedDirectional(
-                top: AppVisualTokens.headerHeight,
-                bottom: 0,
-                start:
-                    viewport.sidebarWidth +
-                    0.5 -
-                    AppVisualTokens.minTargetSize / 2,
-                width: AppVisualTokens.minTargetSize,
+                top: 8,
+                start: isMacOsDesktopChrome
+                    ? AppVisualTokens.macOsTrafficLightsInset + 8
+                    : 12,
                 child: FocusTraversalOrder(
-                  order: const NumericFocusOrder(2),
-                  child: _PaneResizeHandle(
-                    handleKey: const Key('shell.leftResizeHandle'),
-                    menuKeyPrefix: 'shell.leftResizeHandle',
-                    semanticLabel: '调整左侧栏宽度',
-                    currentWidth: layout.leftSidebarWidth,
-                    minWidth: ShellLayoutState.minLeftSidebarWidth,
-                    maxWidth: ShellLayoutState.maxLeftSidebarWidth,
-                    defaultWidth: ShellLayoutState.defaultLeftSidebarWidth,
-                    menuAnchor: AlignmentDirectional.centerStart,
-                    childAnchor: AlignmentDirectional.centerEnd,
-                    onDragDelta: (dx) {
-                      final delta = isRtl ? -dx : dx;
-                      final cubit = context.read<ShellLayoutCubit>();
-                      cubit.setLeftSidebarWidth(
-                        cubit.state.leftSidebarWidth + delta,
-                        persist: false,
-                      );
-                    },
-                    onDragEnd: () {
-                      context
-                          .read<ShellLayoutCubit>()
-                          .persistLeftSidebarWidth();
-                    },
-                    onKeyboardDelta: (dx) {
-                      final delta = isRtl ? -dx : dx;
-                      final cubit = context.read<ShellLayoutCubit>();
-                      cubit.setLeftSidebarWidth(
-                        cubit.state.leftSidebarWidth + delta,
-                      );
-                    },
-                    onStepWidth: (delta) {
-                      final cubit = context.read<ShellLayoutCubit>();
-                      cubit.setLeftSidebarWidth(
-                        cubit.state.leftSidebarWidth + delta,
-                      );
-                    },
-                    onResetWidth: () {
-                      context.read<ShellLayoutCubit>().setLeftSidebarWidth(
-                        ShellLayoutState.defaultLeftSidebarWidth,
-                      );
-                    },
-                  ),
+                  order: const NumericFocusOrder(0),
+                  child: _SkipToMainLink(onActivate: _focusMainContent),
                 ),
               ),
-            if (sizeClass == WindowSizeClass.expanded &&
-                !hasOverlay &&
-                viewport.rightDockVisible &&
-                !viewport.rightDockAsOverlay &&
-                !_rightDockAnimating)
-              PositionedDirectional(
-                top: AppVisualTokens.headerHeight,
-                bottom: 0,
-                end:
-                    viewport.rightDockWidth +
-                    0.5 -
-                    AppVisualTokens.minTargetSize / 2,
-                width: AppVisualTokens.minTargetSize,
-                child: FocusTraversalOrder(
-                  order: const NumericFocusOrder(4),
-                  child: _PaneResizeHandle(
-                    handleKey: const Key('shell.rightResizeHandle'),
-                    menuKeyPrefix: 'shell.rightResizeHandle',
-                    semanticLabel: '调整右侧面板宽度',
-                    currentWidth: viewport.rightDockWidth,
-                    minWidth: ShellLayoutState.minRightInspectorWidth,
-                    maxWidth: ShellLayoutState.maxRightInspectorWidth,
-                    defaultWidth: ShellLayoutState.defaultRightInspectorWidth,
-                    menuAnchor: AlignmentDirectional.centerEnd,
-                    childAnchor: AlignmentDirectional.centerStart,
-                    onDragDelta: (dx) {
-                      final delta = isRtl ? -dx : dx;
-                      final cubit = context.read<ShellLayoutCubit>();
-                      final current = cubit.state.rightInspectorWide
-                          ? viewport.rightDockWidth
-                          : cubit.state.rightInspectorWidth;
-                      cubit.setRightInspectorWidth(
-                        current - delta,
-                        persist: false,
-                      );
-                    },
-                    onDragEnd: () {
-                      context
-                          .read<ShellLayoutCubit>()
-                          .persistRightInspectorWidth();
-                    },
-                    onKeyboardDelta: (dx) {
-                      final delta = isRtl ? -dx : dx;
-                      final cubit = context.read<ShellLayoutCubit>();
-                      final current = cubit.state.rightInspectorWide
-                          ? viewport.rightDockWidth
-                          : cubit.state.rightInspectorWidth;
-                      cubit.setRightInspectorWidth(current - delta);
-                    },
-                    onStepWidth: (delta) {
-                      final cubit = context.read<ShellLayoutCubit>();
-                      final current = cubit.state.rightInspectorWide
-                          ? viewport.rightDockWidth
-                          : cubit.state.rightInspectorWidth;
-                      cubit.setRightInspectorWidth(current + delta);
-                    },
-                    onResetWidth: () {
-                      context.read<ShellLayoutCubit>().setRightInspectorWidth(
-                        ShellLayoutState.defaultRightInspectorWidth,
-                      );
-                    },
-                  ),
-                ),
-              ),
-            PositionedDirectional(
-              top: 8,
-              start: isMacOsDesktopChrome
-                  ? AppVisualTokens.macOsTrafficLightsInset + 8
-                  : 12,
-              child: FocusTraversalOrder(
-                order: const NumericFocusOrder(0),
-                child: _SkipToMainLink(onActivate: _focusMainContent),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1552,7 +1617,7 @@ class _CompactBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
+    final tokens = context.visualTokens;
     final tickets = context.select((TicketBoardCubit c) => c.state.tickets);
     final plansSlice = context.select(
       (PlansBloc b) => (
@@ -1574,8 +1639,11 @@ class _CompactBottomNav extends StatelessWidget {
     final currentIndex = switch (section) {
       NavSection.workbench => 0,
       NavSection.work => 1,
-      _ when section.isSettings => 2,
-      _ => -1,
+      NavSection.cron => 2,
+      NavSection.decisions => 3,
+      NavSection.observability => 4,
+      _ when section.isSettings => 4,
+      _ => 4,
     };
     return Semantics(
       role: SemanticsRole.navigation,
@@ -1586,6 +1654,10 @@ class _CompactBottomNav extends StatelessWidget {
         key: const Key('shell.bottomNavigationBar'),
         index: currentIndex,
         onChange: (idx) {
+          if (idx == 4) {
+            context.read<ShellLayoutCubit>().openMobileDrawer();
+            return;
+          }
           if (idx == currentIndex) return;
           unawaited(() async {
             final proceed = await confirmDiscardBeforeGovernanceNavigation(
@@ -1599,7 +1671,9 @@ class _CompactBottomNav extends StatelessWidget {
               case 1:
                 cubit.openWork();
               case 2:
-                cubit.openSettings();
+                cubit.selectSection(NavSection.cron);
+              case 3:
+                cubit.selectSection(NavSection.decisions);
             }
           }());
         },
@@ -1620,7 +1694,7 @@ class _CompactBottomNav extends StatelessWidget {
                         vertical: 1,
                       ),
                       decoration: BoxDecoration(
-                        color: theme.colors.destructive,
+                        color: tokens.dangerBadgeBg,
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusFull,
                         ),
@@ -1629,7 +1703,7 @@ class _CompactBottomNav extends StatelessWidget {
                       child: Text(
                         needsPersonCount > 99 ? '99+' : '$needsPersonCount',
                         style: TextStyle(
-                          color: theme.colors.destructiveForeground,
+                          color: tokens.dangerBadgeFg,
                           fontSize: 9,
                           fontWeight: FontWeight.w700,
                           height: 1.1,
@@ -1646,9 +1720,17 @@ class _CompactBottomNav extends StatelessWidget {
             icon: const Icon(FLucideIcons.kanban),
             label: Text(NavSection.work.label),
           ),
+          FBottomNavigationBarItem(
+            icon: const Icon(FLucideIcons.clock),
+            label: Text(NavSection.cron.label),
+          ),
+          FBottomNavigationBarItem(
+            icon: const Icon(FLucideIcons.brain),
+            label: Text(NavSection.decisions.label),
+          ),
           const FBottomNavigationBarItem(
-            icon: Icon(FLucideIcons.settings),
-            label: Text('设置'),
+            icon: Icon(FLucideIcons.ellipsis),
+            label: Text('更多'),
           ),
         ],
       ),
