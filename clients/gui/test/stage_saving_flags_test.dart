@@ -1319,10 +1319,10 @@ void main() {
         final indicatorKey = const Key('plans.hooks.savingIndicator');
         final settingsKey = const Key('plans.hooks.openSettings');
         final addHookKey = const Key('plans.hooks.addButton');
-        final toggleHookKey = const Key('plans.hooks.toggle.plan-clean');
-        final deleteHookKey = const Key('plans.hooks.delete.plan-clean');
+        final toggleHookKey = const Key('plans.hooks.item.plan-clean.toggle');
+        final deleteHookKey = const Key('plans.hooks.item.plan-clean.delete');
         final addTargetKey = const Key('plans.targets.addButton');
-        final deleteTargetKey = const Key('plans.targets.delete.ext-repo');
+        final deleteTargetKey = const Key('plans.targets.ext-repo.remove');
         final retryRunKey = const Key('plans.hooks.run.hr_1.retry');
 
         expect(find.byKey(indicatorKey), findsNothing);

@@ -567,42 +567,43 @@ class PlanHooksPanel extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Wrap(
-                          spacing: 4,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              h.name,
-                              style: theme.typography.body.xs.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            FBadge(
-                              variant: FBadgeVariant.secondary,
-                              child: Text(h.sourceScopeLabel),
-                            ),
-                            if (h.overridden)
-                              FBadge(
-                                variant: FBadgeVariant.outline,
-                                child: const Text('已覆写'),
-                              ),
-                            if (h.requiresApproval)
-                              FBadge(
-                                variant: FBadgeVariant.destructive,
-                                child: const Text('待审批'),
-                              ),
-                          ],
+                  CompactActionCluster(
+                    collapseBelowWidth: 360,
+                    overflowButtonKey: Key('plans.hooks.item.${h.id}.moreMenu'),
+                    leading: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          h.name,
+                          style: theme.typography.body.xs.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                      FButton(
-                        key: Key('plans.hooks.toggle.${h.id}'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
+                        FBadge(
+                          variant: FBadgeVariant.secondary,
+                          child: Text(h.sourceScopeLabel),
+                        ),
+                        if (h.overridden)
+                          FBadge(
+                            variant: FBadgeVariant.outline,
+                            child: const Text('已覆写'),
+                          ),
+                        if (h.requiresApproval)
+                          FBadge(
+                            variant: FBadgeVariant.destructive,
+                            child: const Text('待审批'),
+                          ),
+                      ],
+                    ),
+                    secondaryActions: [
+                      CompactActionItem(
+                        key: Key('plans.hooks.item.${h.id}.toggle'),
+                        label: h.enabled ? '禁用' : '启用',
+                        icon: h.enabled
+                            ? FLucideIcons.circlePause
+                            : FLucideIcons.circlePlay,
                         onPress: isMutating
                             ? null
                             : () => context.read<PlansBloc>().add(
@@ -618,18 +619,18 @@ class PlanHooksPanel extends StatelessWidget {
                                   enabled: !h.enabled,
                                 ),
                               ),
-                        child: Text(h.enabled ? '禁用' : '启用'),
                       ),
                       if (h.sourceScope == 'plan' || h.overridden)
-                        FButton(
-                          key: Key('plans.hooks.delete.${h.id}'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
+                        CompactActionItem(
+                          key: Key('plans.hooks.item.${h.id}.delete'),
+                          label: h.sourceScope == 'plan' ? '删除' : '恢复',
+                          icon: h.sourceScope == 'plan'
+                              ? FLucideIcons.trash2
+                              : FLucideIcons.rotateCcw,
+                          destructive: h.sourceScope == 'plan',
                           onPress: isMutating
                               ? null
                               : () => _confirmDeleteHook(context, h),
-                          child: Text(h.sourceScope == 'plan' ? '删除' : '恢复'),
                         ),
                     ],
                   ),
@@ -684,35 +685,34 @@ class PlanHooksPanel extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: tokens.borderSubtle),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${t.key} · ${t.kindLabel}',
-                          style: theme.typography.body.xs.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          t.path,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
-                            color: theme.colors.mutedForeground,
-                          ),
-                        ),
-                      ],
+              child: CompactActionCluster(
+                collapseBelowWidth: 360,
+                overflowButtonKey: Key('plans.targets.${t.key}.moreMenu'),
+                leading: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${t.key} · ${t.kindLabel}',
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
+                    Text(
+                      t.path,
+                      style: theme.typography.body.xs.copyWith(
+                        fontFamily: 'monospace',
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
+                  ],
+                ),
+                secondaryActions: [
                   if (t.kind == 'workspace' && t.path.trim().isNotEmpty)
-                    FButton(
+                    CompactActionItem(
                       key: Key('plans.targets.${t.key}.openDiff'),
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.fileDiff, size: 12),
+                      label: 'Diff',
+                      icon: FLucideIcons.fileDiff,
+                      showIconInline: true,
                       onPress: () {
                         final width = MediaQuery.sizeOf(context).width;
                         UiActionCoordinator.dispatch(
@@ -732,17 +732,15 @@ class PlanHooksPanel extends StatelessWidget {
                           sizeClass: WindowSizeClass.fromWidth(width),
                         );
                       },
-                      child: const Text('Diff'),
                     ),
-                  FButton(
-                    key: Key('plans.targets.delete.${t.key}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
+                  CompactActionItem(
+                    key: Key('plans.targets.${t.key}.remove'),
+                    label: '移除',
+                    icon: FLucideIcons.trash2,
+                    destructive: true,
                     onPress: isMutating
                         ? null
                         : () => _confirmDeleteTarget(context, t),
-                    child: const Text('移除'),
                   ),
                 ],
               ),
@@ -773,38 +771,43 @@ class PlanHooksPanel extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: tokens.borderSubtle),
               ),
-              child: Row(
-                children: [
-                  FBadge(
-                    variant: run.status == 'failed' || run.status == 'timed_out'
-                        ? FBadgeVariant.destructive
-                        : run.status == 'succeeded'
-                        ? FBadgeVariant.secondary
-                        : FBadgeVariant.outline,
-                    child: Text(run.statusLabel),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '${run.hookName}${run.durationMs != null ? ' · ${(run.durationMs! / 1000).toStringAsFixed(1)}s' : ''}',
-                      style: theme.typography.body.xs,
-                      overflow: TextOverflow.ellipsis,
+              child: CompactActionCluster(
+                collapseBelowWidth: 360,
+                overflowButtonKey: Key('plans.hooks.run.${run.id}.moreMenu'),
+                leading: Row(
+                  children: [
+                    FBadge(
+                      variant:
+                          run.status == 'failed' || run.status == 'timed_out'
+                          ? FBadgeVariant.destructive
+                          : run.status == 'succeeded'
+                          ? FBadgeVariant.secondary
+                          : FBadgeVariant.outline,
+                      child: Text(run.statusLabel),
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${run.hookName}${run.durationMs != null ? ' · ${(run.durationMs! / 1000).toStringAsFixed(1)}s' : ''}',
+                        style: theme.typography.body.xs,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                secondaryActions: [
                   if (run.logPath != null)
-                    FButton(
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
+                    CompactActionItem(
+                      key: Key('plans.hooks.run.${run.id}.log'),
+                      label: '日志',
+                      icon: FLucideIcons.fileText,
                       onPress: () => _showLog(context, run),
-                      child: const Text('日志'),
                     ),
                   if (run.canRetry)
-                    FButton(
+                    CompactActionItem(
                       key: Key('plans.hooks.run.${run.id}.retry'),
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
+                      label: '重试',
+                      icon: FLucideIcons.rotateCcw,
                       onPress: isMutating
                           ? null
                           : () => context.read<PlansBloc>().add(
@@ -813,7 +816,6 @@ class PlanHooksPanel extends StatelessWidget {
                                 planId: plan.id,
                               ),
                             ),
-                      child: const Text('重试'),
                     ),
                 ],
               ),

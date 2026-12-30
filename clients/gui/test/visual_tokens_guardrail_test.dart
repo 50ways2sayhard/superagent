@@ -36,6 +36,8 @@ const List<String> _migratedFeatureFiles = [
   'lib/features/tickets/ui/detail/worker_stream_tab.dart',
   'lib/features/connect/ui/connect_view.dart',
   'lib/features/governance/ui/executors/executors_section.dart',
+  'lib/core/widgets/dock_guardrails.dart',
+  'lib/core/widgets/dock_toolbar.dart',
   'lib/core/widgets/error_callout.dart',
   'lib/core/widgets/markdown_message_body.dart',
   'lib/core/widgets/run_timing_bar.dart',

@@ -635,100 +635,13 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         )
       else
         for (final item in statusItems)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: FCard(
-              key: Key('shell.health.item.${item.id ?? item.kind}'),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      FLucideIcons.triangleAlert,
-                      size: 16,
-                      color: theme.colors.destructive,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            healthKindLabel(item.kind),
-                            style: theme.typography.body.sm.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (item.title != null || item.ticketId != null)
-                            Text(
-                              '关联工单：${item.title ?? item.ticketId}${item.title != null && item.ticketId != null ? ' (${item.ticketId})' : ''}',
-                              style: theme.typography.body.xs.copyWith(
-                                color: theme.colors.mutedForeground,
-                              ),
-                            ),
-                          if (item.reason != null || item.error != null)
-                            Text(
-                              item.error ?? item.reason!,
-                              style: theme.typography.body.xs,
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (item.ticketId != null)
-                      FButton(
-                        key: Key('shell.health.jump.${item.ticketId}'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: () => _openTicket(context, item.ticketId!),
-                        child: const Text('查看工单 →'),
-                      ),
-                    if (isAdmin && item.kind == 'hub_paused') ...[
-                      const SizedBox(width: 6),
-                      InlineBusyButton(
-                        buttonKey: const Key('shell.health.resumeHub'),
-                        isBusy: conn.isTogglingPause,
-                        idleLabel: '恢复运行',
-                        busyLabel: '恢复中…',
-                        onPress: () => context.read<ConnectionBloc>().add(
-                          const ConnectionPauseToggled(),
-                        ),
-                      ),
-                    ],
-                    if (isAdmin && item.canRetryOrDismiss) ...[
-                      const SizedBox(width: 6),
-                      FButton(
-                        key: Key('shell.health.retry.${item.id}'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: insights.isSaving
-                            ? null
-                            : () => context.read<InsightsBloc>().add(
-                                InsightsHealthItemRetried(
-                                  kind: item.healthActionKind!,
-                                  id: item.id!,
-                                ),
-                              ),
-                        child: const Text('重试'),
-                      ),
-                      const SizedBox(width: 4),
-                      FButton(
-                        key: Key('shell.health.dismiss.${item.id}'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: insights.isSaving
-                            ? null
-                            : () => _scheduleHealthDismiss(context, item),
-                        child: const Text('忽略'),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+          _buildHealthAnomalyCard(
+            context,
+            item: item,
+            conn: conn,
+            insights: insights,
+            theme: theme,
+            isAdmin: isAdmin,
           ),
       if (isAdmin) ...[
         const SizedBox(height: 20),
@@ -810,6 +723,122 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         ),
       ],
     ];
+  }
+
+  Widget _buildHealthAnomalyCard(
+    BuildContext context, {
+    required HubStatusItem item,
+    required HubConnectionState conn,
+    required InsightsState insights,
+    required FThemeData theme,
+    required bool isAdmin,
+  }) {
+    final actions = <CompactActionItem>[
+      if (item.ticketId != null)
+        CompactActionItem(
+          key: Key('shell.health.jump.${item.ticketId}'),
+          label: '查看工单 →',
+          icon: FLucideIcons.arrowUpRight,
+          variant: FButtonVariant.ghost,
+          onPress: () => _openTicket(context, item.ticketId!),
+        ),
+      if (isAdmin && item.kind == 'hub_paused')
+        CompactActionItem(
+          key: const Key('shell.health.resumeHub'),
+          label: conn.isTogglingPause ? '恢复中…' : '恢复运行',
+          icon: FLucideIcons.play,
+          isBusy: conn.isTogglingPause,
+          variant: FButtonVariant.outline,
+          onPress: conn.isTogglingPause
+              ? null
+              : () => context.read<ConnectionBloc>().add(
+                  const ConnectionPauseToggled(),
+                ),
+        ),
+      if (isAdmin && item.canRetryOrDismiss) ...[
+        CompactActionItem(
+          key: Key('shell.health.retry.${item.id}'),
+          label: '重试',
+          icon: FLucideIcons.rotateCcw,
+          variant: FButtonVariant.outline,
+          onPress: insights.isSaving
+              ? null
+              : () => context.read<InsightsBloc>().add(
+                  InsightsHealthItemRetried(
+                    kind: item.healthActionKind!,
+                    id: item.id!,
+                  ),
+                ),
+        ),
+        CompactActionItem(
+          key: Key('shell.health.dismiss.${item.id}'),
+          label: '忽略',
+          icon: FLucideIcons.eyeOff,
+          variant: FButtonVariant.ghost,
+          onPress: insights.isSaving
+              ? null
+              : () => _scheduleHealthDismiss(context, item),
+        ),
+      ],
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: FCard(
+        key: Key('shell.health.item.${item.id ?? item.kind}'),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: CompactActionCluster(
+            collapseBelowWidth: 540,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            actionSpacing: 6,
+            overflowButtonKey: Key(
+              'shell.health.item.${item.id ?? item.kind}.moreMenu',
+            ),
+            leading: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  FLucideIcons.triangleAlert,
+                  size: 16,
+                  color: theme.colors.destructive,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        healthKindLabel(item.kind),
+                        style: theme.typography.body.sm.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (item.title != null || item.ticketId != null)
+                        Text(
+                          '关联工单：${item.title ?? item.ticketId}${item.title != null && item.ticketId != null ? ' (${item.ticketId})' : ''}',
+                          style: theme.typography.body.xs.copyWith(
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      if (item.reason != null || item.error != null)
+                        Text(
+                          item.error ?? item.reason!,
+                          style: theme.typography.body.xs,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            primaryAction: actions.isNotEmpty ? actions.first : null,
+            secondaryActions: actions.length > 1
+                ? actions.sublist(1)
+                : const [],
+          ),
+        ),
+      ),
+    );
   }
 
   List<Widget> _buildDiagnosticsTab({
