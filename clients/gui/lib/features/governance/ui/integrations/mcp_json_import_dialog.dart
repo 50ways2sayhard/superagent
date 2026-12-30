@@ -72,6 +72,7 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
   final TextEditingController _jsonCtrl = TextEditingController();
   Timer? _debounceTimer;
   int _previewSeq = 0;
+  String _lastTrimmedJson = '';
 
   String _conflictMode = 'skip';
   bool _isPreviewing = false;
@@ -89,8 +90,10 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
   }
 
   void _onJsonChanged(String raw) {
-    _debounceTimer?.cancel();
     final trimmed = raw.trim();
+    if (trimmed == _lastTrimmedJson) return;
+    _lastTrimmedJson = trimmed;
+    _debounceTimer?.cancel();
     if (trimmed.isEmpty) {
       _previewSeq++;
       setState(() {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -431,6 +433,130 @@ void main() {
       expect(submitBtn().onPress, isNotNull);
       expect(
         find.byKey(const Key('shell.mcps.importJson.row.beta')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'focus and selection changes without text edits neither cancel in-flight preview nor trigger duplicate RPCs',
+    (tester) async {
+      final ctx = await pumpMcpStage(tester, isAdmin: true);
+
+      var previewCalls = 0;
+      final previewCompleter = Completer<McpJsonImportResultView>();
+      ctx.fake.onImportMcpJson =
+          ({
+            required String json,
+            required bool dryRun,
+            required String conflictMode,
+            List<String>? selectedIds,
+          }) {
+            if (dryRun) {
+              previewCalls++;
+              return previewCompleter.future;
+            }
+            return Future.value(
+              const McpJsonImportResultView(
+                ok: true,
+                dryRun: false,
+                conflictMode: 'skip',
+                valid: true,
+                summary: McpJsonImportSummaryView(
+                  total: 1,
+                  valid: 1,
+                  imported: 1,
+                ),
+                entries: [],
+              ),
+            );
+          };
+
+      await tester.tap(find.byKey(const Key('shell.mcps.importJsonButton')));
+      await tester.pumpAndSettle();
+
+      final inputFinder = find.byKey(const Key('shell.mcps.importJson.input'));
+      await tester.enterText(
+        inputFinder,
+        '{"servers":{"alpha":{"command":"npx","args":["-y","alpha"]}}}',
+      );
+
+      // Wait for the 220ms debounce to fire the preview RPC.
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(previewCalls, 1);
+      expect(find.text('预览（解析中…）'), findsOneWidget);
+
+      // While preview is in-flight, move selection and blur/refocus without
+      // changing text; in-flight preview must not be cancelled or duplicated.
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: inputFinder, matching: find.byType(EditableText)),
+      );
+      editable.controller.selection = const TextSelection(
+        baseOffset: 2,
+        extentOffset: 9,
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const Key('shell.mcps.importJson.previewTitle')),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(previewCalls, 1);
+      expect(find.text('预览（解析中…）'), findsOneWidget);
+
+      // Complete the original in-flight preview and verify it renders cleanly.
+      previewCompleter.complete(
+        const McpJsonImportResultView(
+          ok: true,
+          dryRun: true,
+          conflictMode: 'skip',
+          valid: true,
+          summary: McpJsonImportSummaryView(total: 1, valid: 1, toCreate: 1),
+          entries: [
+            McpJsonImportEntryView(
+              sourceKey: 'alpha',
+              id: 'alpha',
+              name: 'alpha',
+              transport: 'stdio',
+              endpoint: 'npx -y alpha',
+              action: 'create',
+              status: 'preview',
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      FButton submitBtn() => tester.widget<FButton>(
+        find.byKey(const Key('shell.mcps.importJson.submit')),
+      );
+      expect(
+        find.byKey(const Key('shell.mcps.importJson.row.alpha')),
+        findsOneWidget,
+      );
+      expect(submitBtn().onPress, isNotNull);
+
+      // After preview completes, focus/cursor/selection updates without text
+      // changes must not trigger another preview RPC or disable submit.
+      await tester.tap(inputFinder);
+      await tester.pump();
+      editable.controller.selection = const TextSelection.collapsed(offset: 5);
+      await tester.pump();
+      editable.controller.selection = const TextSelection(
+        baseOffset: 1,
+        extentOffset: 12,
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const Key('shell.mcps.importJson.previewTitle')),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(previewCalls, 1);
+      expect(submitBtn().onPress, isNotNull);
+      expect(
+        find.byKey(const Key('shell.mcps.importJson.row.alpha')),
         findsOneWidget,
       );
     },
