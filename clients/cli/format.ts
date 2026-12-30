@@ -74,7 +74,16 @@ export function print(v: unknown): number {
   return 0
 }
 
-export function notFound(ref: string): number {
+export function notFound(ref: string, json = false): number {
+  if (json) {
+    print({
+      ok: false,
+      code: 'not_found',
+      ref,
+      error: `nothing found for ${ref}`,
+    })
+    return 1
+  }
   console.error(`nothing found for ${ref}`)
   return 1
 }

@@ -210,16 +210,27 @@ export async function whoami(api: Client, o: Opts): Promise<number> {
 }
 
 export async function pause(api: Client, o: Opts): Promise<number> {
-  if (process.stdin.isTTY && !o.yes && !o.force) {
-    const rl = createInterface({ input: process.stdin, output: process.stderr })
-    try {
-      const answer = await rl.question('Pause hub execution for all users? [y/N] ')
-      if (!/^y(es)?$/i.test(answer.trim())) {
-        console.log('cancelled')
-        return 1
+  if (!o.yes && !o.force) {
+    if (o.json) {
+      print({
+        ok: false,
+        code: 'confirmation_required',
+        confirmationRequired: true,
+        error: 'pause requires confirmation in --json mode; re-run with --yes',
+      })
+      return 1
+    }
+    if (process.stdin.isTTY) {
+      const rl = createInterface({ input: process.stdin, output: process.stderr })
+      try {
+        const answer = await rl.question('Pause hub execution for all users? [y/N] ')
+        if (!/^y(es)?$/i.test(answer.trim())) {
+          console.log('cancelled')
+          return 1
+        }
+      } finally {
+        rl.close()
       }
-    } finally {
-      rl.close()
     }
   }
   await api.call('pause', { reason: o.reason })
