@@ -2023,6 +2023,288 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final removedCount = diff?.removed ?? file?.removed ?? 0;
     final canUnstage = file != null && file.staged && !file.unstaged;
 
+    Widget buildFileHeader({int selectedCount = 0}) => DockToolbar(
+      key: const Key('shell.gitDiff.fileHeader'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      leadingBuilder: (context, isCompact) => Row(
+        children: [
+          if (!isWide) ...[
+            AppIconButton.compact(
+              key: const Key('shell.gitDiff.narrowBackButton'),
+              semanticLabel: '返回变更文件列表',
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              onPress: () => setState(() => _narrowShowingDiff = false),
+              child: const Icon(FLucideIcons.arrowLeft, size: 14),
+            ),
+            const SizedBox(width: 4),
+          ],
+          Expanded(
+            child: AppTooltip(
+              message: file?.path ?? displayPath,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      displayPath,
+                      style: _monoStyle(
+                        context,
+                        fontSize: 12,
+                        color: tokens.textPrimary,
+                      ).copyWith(fontWeight: FontWeight.w500),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '+$addedCount',
+                    style: _monoStyle(
+                      context,
+                      fontSize: 11,
+                      color: tokens.diffAddedMarker,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '-$removedCount',
+                    style: _monoStyle(
+                      context,
+                      fontSize: 11,
+                      color: tokens.diffRemovedMarker,
+                    ),
+                  ),
+                  if (!isCompact && diff?.truncated == true) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      key: const Key('shell.gitDiff.truncatedBadge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.statusWarningSurface,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: tokens.statusWarningBorder),
+                      ),
+                      child: Text(
+                        '已截断 (512 KiB)',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10,
+                          color: tokens.statusWarning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      trailingBuilder: isWide
+          ? (context, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (canMutate &&
+                    state.scope == GitDiffScope.working &&
+                    file != null) ...[
+                  AppTooltip(
+                    message: canUnstage ? '取消暂存文件' : '暂存文件',
+                    excludeFromSemantics: true,
+                    child: FocusableInteractiveControl(
+                      key: const Key('shell.gitDiff.stageFileButton'),
+                      semanticLabel: canUnstage ? '取消暂存文件' : '暂存文件',
+                      onTap: state.mutationBusy
+                          ? null
+                          : () {
+                              if (canUnstage) {
+                                unawaited(
+                                  _cubit.unstageFiles(filePaths: [file.path]),
+                                );
+                              } else {
+                                unawaited(
+                                  _cubit.stageFiles(filePaths: [file.path]),
+                                );
+                              }
+                            },
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.canvas,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
+                          border: Border.all(color: tokens.borderSubtle),
+                        ),
+                        child: Text(
+                          canUnstage ? '取消暂存' : '暂存',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  AppIconButton(
+                    key: const Key('shell.gitDiff.revertFileButton'),
+                    semanticLabel: '撤回文件修改',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: state.mutationBusy
+                        ? null
+                        : () => unawaited(_handleRevertFile(file.path)),
+                    child: Icon(
+                      FLucideIcons.undo2,
+                      size: 13,
+                      color: tokens.dangerText,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                if (widget.onQuoteFromFile != null &&
+                    diff != null &&
+                    !diff.binary &&
+                    state.hunks.isNotEmpty)
+                  BlocSelector<GitDiffCubit, GitDiffState, int>(
+                    selector: (s) => s.selectedLineCount,
+                    builder: (context, selectedCount) {
+                      final hasSelection = selectedCount > 0;
+                      return FocusableInteractiveControl(
+                        key: const Key('shell.gitDiff.quoteToChatButton'),
+                        semanticLabel: hasSelection
+                            ? '引用已选 $selectedCount 行到对话'
+                            : '引用到对话',
+                        onTap: () => _quoteSelectedOrActiveDiff(_cubit.state),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: hasSelection ? tokens.active : tokens.canvas,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                FLucideIcons.quote,
+                                size: 13,
+                                color: tokens.textPrimary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                hasSelection ? '引用 ($selectedCount)' : '引用到对话',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                if (widget.externalEditor.isSupported &&
+                    fullPath != null &&
+                    fullPath.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  AppIconButton(
+                    key: const Key('shell.gitDiff.fileOpenInIdeButton'),
+                    semanticLabel: '在 IDE 中打开文件',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: () => _openInIde(fullPath),
+                    child: const Icon(FLucideIcons.externalLink, size: 14),
+                  ),
+                ],
+              ],
+            )
+          : null,
+      overflowActions: isWide
+          ? const []
+          : [
+              if (widget.externalEditor.isSupported &&
+                  fullPath != null &&
+                  fullPath.isNotEmpty)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.fileOpenInIdeButton'),
+                  icon: FLucideIcons.externalLink,
+                  label: '在 IDE 中打开',
+                  semanticLabel: '在 IDE 中打开文件',
+                  onPress: () => _openInIde(fullPath),
+                ),
+              if (canMutate &&
+                  state.scope == GitDiffScope.working &&
+                  file != null)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.stageFileButton'),
+                  icon: canUnstage
+                      ? FLucideIcons.circleMinus
+                      : FLucideIcons.circleCheck,
+                  label: canUnstage ? '取消暂存' : '暂存当前文件',
+                  semanticLabel: canUnstage ? '取消暂存文件' : '暂存文件',
+                  onPress: state.mutationBusy
+                      ? null
+                      : () {
+                          if (canUnstage) {
+                            unawaited(
+                              _cubit.unstageFiles(filePaths: [file.path]),
+                            );
+                          } else {
+                            unawaited(
+                              _cubit.stageFiles(filePaths: [file.path]),
+                            );
+                          }
+                        },
+                ),
+              if (widget.onQuoteFromFile != null &&
+                  diff != null &&
+                  !diff.binary &&
+                  state.hunks.isNotEmpty)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.quoteToChatButton'),
+                  icon: FLucideIcons.quote,
+                  label: selectedCount > 0 ? '引用 ($selectedCount)' : '引用到对话',
+                  semanticLabel: selectedCount > 0
+                      ? '引用已选 $selectedCount 行到对话'
+                      : '引用到对话',
+                  onPress: () => _quoteSelectedOrActiveDiff(_cubit.state),
+                ),
+              if (canMutate &&
+                  state.scope == GitDiffScope.working &&
+                  file != null)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.revertFileButton'),
+                  icon: FLucideIcons.undo2,
+                  label: '撤回文件修改',
+                  semanticLabel: '撤回文件修改',
+                  destructive: true,
+                  onPress: state.mutationBusy
+                      ? null
+                      : () => unawaited(_handleRevertFile(file.path)),
+                ),
+            ],
+      overflowButtonKey: const Key('shell.gitDiff.fileHeaderOverflow'),
+    );
+
     return ColoredBox(
       key: const Key('shell.gitDiff.diffPane'),
       color: tokens.canvas,
@@ -2030,303 +2312,14 @@ class _GitDiffTabState extends State<GitDiffTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Slim file header
-          DockToolbar(
-            key: const Key('shell.gitDiff.fileHeader'),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            leadingBuilder: (context, isCompact) => Row(
-              children: [
-                if (!isWide) ...[
-                  AppIconButton.compact(
-                    key: const Key('shell.gitDiff.narrowBackButton'),
-                    semanticLabel: '返回变更文件列表',
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
-                    ),
-                    onPress: () => setState(() => _narrowShowingDiff = false),
-                    child: const Icon(FLucideIcons.arrowLeft, size: 14),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                Expanded(
-                  child: AppTooltip(
-                    message: file?.path ?? displayPath,
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            displayPath,
-                            style: _monoStyle(
-                              context,
-                              fontSize: 12,
-                              color: tokens.textPrimary,
-                            ).copyWith(fontWeight: FontWeight.w500),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '+$addedCount',
-                          style: _monoStyle(
-                            context,
-                            fontSize: 11,
-                            color: tokens.diffAddedMarker,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '-$removedCount',
-                          style: _monoStyle(
-                            context,
-                            fontSize: 11,
-                            color: tokens.diffRemovedMarker,
-                          ),
-                        ),
-                        if (!isCompact && diff?.truncated == true) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            key: const Key('shell.gitDiff.truncatedBadge'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.statusWarningSurface,
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                color: tokens.statusWarningBorder,
-                              ),
-                            ),
-                            child: Text(
-                              '已截断 (512 KiB)',
-                              style: theme.typography.body.xs.copyWith(
-                                fontSize: 10,
-                                color: tokens.statusWarning,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+          if (isWide)
+            buildFileHeader()
+          else
+            BlocSelector<GitDiffCubit, GitDiffState, int>(
+              selector: (s) => s.selectedLineCount,
+              builder: (context, selectedCount) =>
+                  buildFileHeader(selectedCount: selectedCount),
             ),
-            trailingBuilder: isWide
-                ? (context, _) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (canMutate &&
-                          state.scope == GitDiffScope.working &&
-                          file != null) ...[
-                        AppTooltip(
-                          message: canUnstage ? '取消暂存文件' : '暂存文件',
-                          excludeFromSemantics: true,
-                          child: FocusableInteractiveControl(
-                            key: const Key('shell.gitDiff.stageFileButton'),
-                            semanticLabel: canUnstage ? '取消暂存文件' : '暂存文件',
-                            onTap: state.mutationBusy
-                                ? null
-                                : () {
-                                    if (canUnstage) {
-                                      unawaited(
-                                        _cubit.unstageFiles(
-                                          filePaths: [file.path],
-                                        ),
-                                      );
-                                    } else {
-                                      unawaited(
-                                        _cubit.stageFiles(
-                                          filePaths: [file.path],
-                                        ),
-                                      );
-                                    }
-                                  },
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusXs,
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.canvas,
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusXs,
-                                ),
-                                border: Border.all(color: tokens.borderSubtle),
-                              ),
-                              child: Text(
-                                canUnstage ? '取消暂存' : '暂存',
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500,
-                                  color: tokens.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        AppIconButton(
-                          key: const Key('shell.gitDiff.revertFileButton'),
-                          semanticLabel: '撤回文件修改',
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          onPress: state.mutationBusy
-                              ? null
-                              : () => unawaited(_handleRevertFile(file.path)),
-                          child: Icon(
-                            FLucideIcons.undo2,
-                            size: 13,
-                            color: tokens.dangerText,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      if (widget.onQuoteFromFile != null &&
-                          diff != null &&
-                          !diff.binary &&
-                          state.hunks.isNotEmpty)
-                        BlocSelector<GitDiffCubit, GitDiffState, int>(
-                          selector: (s) => s.selectedLineCount,
-                          builder: (context, selectedCount) {
-                            final hasSelection = selectedCount > 0;
-                            return FocusableInteractiveControl(
-                              key: const Key('shell.gitDiff.quoteToChatButton'),
-                              semanticLabel: hasSelection
-                                  ? '引用已选 $selectedCount 行到对话'
-                                  : '引用到对话',
-                              onTap: () =>
-                                  _quoteSelectedOrActiveDiff(_cubit.state),
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radiusXs,
-                              ),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: hasSelection
-                                      ? tokens.active
-                                      : tokens.canvas,
-                                  borderRadius: BorderRadius.circular(
-                                    AppVisualTokens.radiusXs,
-                                  ),
-                                  border: Border.all(
-                                    color: tokens.borderSubtle,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      FLucideIcons.quote,
-                                      size: 13,
-                                      color: tokens.textPrimary,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      hasSelection
-                                          ? '引用 ($selectedCount)'
-                                          : '引用到对话',
-                                      style: theme.typography.body.xs.copyWith(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w500,
-                                        color: tokens.textPrimary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      if (widget.externalEditor.isSupported &&
-                          fullPath != null &&
-                          fullPath.isNotEmpty) ...[
-                        const SizedBox(width: 4),
-                        AppIconButton(
-                          key: const Key('shell.gitDiff.fileOpenInIdeButton'),
-                          semanticLabel: '在 IDE 中打开文件',
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          onPress: () => _openInIde(fullPath),
-                          child: const Icon(
-                            FLucideIcons.externalLink,
-                            size: 14,
-                          ),
-                        ),
-                      ],
-                    ],
-                  )
-                : null,
-            overflowActions: isWide
-                ? const []
-                : [
-                    if (widget.externalEditor.isSupported &&
-                        fullPath != null &&
-                        fullPath.isNotEmpty)
-                      DockToolbarAction(
-                        key: const Key('shell.gitDiff.fileOpenInIdeButton'),
-                        icon: FLucideIcons.externalLink,
-                        label: '在 IDE 中打开',
-                        semanticLabel: '在 IDE 中打开文件',
-                        onPress: () => _openInIde(fullPath),
-                      ),
-                    if (canMutate &&
-                        state.scope == GitDiffScope.working &&
-                        file != null)
-                      DockToolbarAction(
-                        key: const Key('shell.gitDiff.stageFileButton'),
-                        icon: canUnstage
-                            ? FLucideIcons.circleMinus
-                            : FLucideIcons.circleCheck,
-                        label: canUnstage ? '取消暂存' : '暂存当前文件',
-                        semanticLabel: canUnstage ? '取消暂存文件' : '暂存文件',
-                        onPress: state.mutationBusy
-                            ? null
-                            : () {
-                                if (canUnstage) {
-                                  unawaited(
-                                    _cubit.unstageFiles(filePaths: [file.path]),
-                                  );
-                                } else {
-                                  unawaited(
-                                    _cubit.stageFiles(filePaths: [file.path]),
-                                  );
-                                }
-                              },
-                      ),
-                    if (widget.onQuoteFromFile != null &&
-                        diff != null &&
-                        !diff.binary &&
-                        state.hunks.isNotEmpty)
-                      DockToolbarAction(
-                        key: const Key('shell.gitDiff.quoteToChatButton'),
-                        icon: FLucideIcons.quote,
-                        label: '引用到对话',
-                        semanticLabel: '引用到对话',
-                        onPress: () => _quoteSelectedOrActiveDiff(_cubit.state),
-                      ),
-                    if (canMutate &&
-                        state.scope == GitDiffScope.working &&
-                        file != null)
-                      DockToolbarAction(
-                        key: const Key('shell.gitDiff.revertFileButton'),
-                        icon: FLucideIcons.undo2,
-                        label: '撤回文件修改',
-                        semanticLabel: '撤回文件修改',
-                        destructive: true,
-                        onPress: state.mutationBusy
-                            ? null
-                            : () => unawaited(_handleRevertFile(file.path)),
-                      ),
-                  ],
-            overflowButtonKey: const Key('shell.gitDiff.fileHeaderOverflow'),
-          ),
           Expanded(
             child: QuoteIntentScope(
               handleQuote: (selectedText, {target}) {

@@ -2824,6 +2824,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       );
     } catch (e) {
       if (isClosed || !identical(_client, active)) return;
+      if (mode == 'ticket' &&
+          state.openTicketId != null &&
+          apiTarget != state.openTicketId) {
+        return;
+      }
       final msg = formatHubError(e, fallbackPrefix: '加载上下文失败');
       emit(state.copyWith(loadingContext: false, contextError: msg));
       _reportError(e, '加载上下文失败');
@@ -2842,17 +2847,21 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       final compacted = await gov.compactMainSession(
         instructions: event.instructions,
       );
+      if (isClosed || !identical(_client, active)) return;
       final snap = compacted ?? await active.fetchContext(target: 'main');
+      if (isClosed || !identical(_client, active)) return;
       final stillMain =
           state.openTicketId == null || state.contextTarget == 'main';
       emit(
         state.copyWith(
           compactingContext: false,
           contextSnapshot: stillMain ? snap : state.contextSnapshot,
+          clearContextError: stillMain,
         ),
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       emit(state.copyWith(compactingContext: false));
       _reportError(e, '压缩主会话上下文失败');
     }

@@ -184,10 +184,14 @@ class DockToolbar extends StatelessWidget {
             : Icon(action.icon, size: 13.5, color: iconColor));
 
     if (!isCompact && action.showLabelInRegular) {
+      final tooltipMatchesLabel =
+          action.tooltip == null || action.tooltip == action.label;
       return AppTooltip(
         message: action.effectiveTooltip,
+        excludeFromSemantics: tooltipMatchesLabel,
         child: FButton(
           key: action.key,
+          focusNode: action.focusNode,
           variant: action.regularVariant,
           size: FButtonSizeVariant.xs,
           mainAxisSize: MainAxisSize.min,
@@ -218,6 +222,55 @@ class DockToolbar extends StatelessWidget {
     final regularActions = actions.where((a) => !a.destructive).toList();
     final destructiveActions = actions.where((a) => a.destructive).toList();
 
+    FItem buildOverflowItem(
+      FPopoverController controller,
+      DockToolbarAction action, {
+      required bool destructive,
+    }) {
+      final iconColor = !action.isEnabled
+          ? tokens.actionDisabledFg
+          : destructive
+          ? tokens.dangerText
+          : tokens.textSecondary;
+      final Widget prefixWidget =
+          action.iconWidget ??
+          (action.loading
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: FCircularProgress(),
+                )
+              : Icon(action.icon, size: 14, color: iconColor));
+      final String? itemTooltip =
+          action.tooltip != null &&
+              action.tooltip != action.effectiveSemanticLabel
+          ? action.tooltip
+          : null;
+      return FItem(
+        key: action.key,
+        focusNode: action.focusNode,
+        semanticsLabel: action.effectiveSemanticLabel,
+        semanticsTooltip: itemTooltip,
+        prefix: prefixWidget,
+        title: Text(
+          action.label,
+          style: destructive
+              ? theme.typography.body.sm.copyWith(
+                  color: action.isEnabled
+                      ? tokens.dangerText
+                      : tokens.actionDisabledFg,
+                )
+              : null,
+        ),
+        onPress: action.isEnabled
+            ? () {
+                controller.hide();
+                action.onPress?.call();
+              }
+            : null,
+      );
+    }
+
     return FPopoverMenu(
       menuAnchor: Alignment.topRight,
       childAnchor: Alignment.bottomRight,
@@ -228,25 +281,7 @@ class DockToolbar extends StatelessWidget {
             divider: FItemDivider.none,
             children: [
               for (final action in regularActions)
-                FItem(
-                  key: action.key,
-                  prefix:
-                      action.iconWidget ??
-                      Icon(
-                        action.icon,
-                        size: 14,
-                        color: action.isEnabled
-                            ? tokens.textSecondary
-                            : tokens.actionDisabledFg,
-                      ),
-                  title: Text(action.label),
-                  onPress: action.isEnabled
-                      ? () {
-                          controller.hide();
-                          action.onPress?.call();
-                        }
-                      : null,
-                ),
+                buildOverflowItem(controller, action, destructive: false),
             ],
           ),
         if (destructiveActions.isNotEmpty)
@@ -254,32 +289,7 @@ class DockToolbar extends StatelessWidget {
             divider: FItemDivider.none,
             children: [
               for (final action in destructiveActions)
-                FItem(
-                  key: action.key,
-                  prefix:
-                      action.iconWidget ??
-                      Icon(
-                        action.icon,
-                        size: 14,
-                        color: action.isEnabled
-                            ? tokens.dangerText
-                            : tokens.actionDisabledFg,
-                      ),
-                  title: Text(
-                    action.label,
-                    style: theme.typography.body.sm.copyWith(
-                      color: action.isEnabled
-                          ? tokens.dangerText
-                          : tokens.actionDisabledFg,
-                    ),
-                  ),
-                  onPress: action.isEnabled
-                      ? () {
-                          controller.hide();
-                          action.onPress?.call();
-                        }
-                      : null,
-                ),
+                buildOverflowItem(controller, action, destructive: true),
             ],
           ),
       ],

@@ -197,7 +197,9 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: tokens.card,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
                     border: Border.all(color: tokens.borderSubtle),
                   ),
                   child: Text(

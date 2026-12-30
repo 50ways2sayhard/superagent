@@ -11,9 +11,11 @@ import 'package:superagent_gui/core/platform/external_editor.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/app_icon_button.dart';
+import 'package:superagent_gui/core/widgets/app_tooltip.dart';
 import 'package:superagent_gui/core/widgets/dock_guardrails.dart';
 import 'package:superagent_gui/core/widgets/dock_toolbar.dart';
 import 'package:superagent_gui/core/widgets/error_callout.dart';
+import 'package:superagent_gui/core/widgets/live_status_region.dart';
 import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
@@ -65,9 +67,14 @@ class _FakeExternalEditor implements ExternalEditorPort {
 
 class _FailingContextTransport extends FakeTransport {
   bool failContextFetch = true;
+  final Map<String, Completer<SessionContextView>> pendingContextFetches = {};
 
   @override
   Future<SessionContextView> fetchContext({String target = 'main'}) async {
+    final pending = pendingContextFetches[target];
+    if (pending != null) {
+      return pending.future;
+    }
     if (failContextFetch) {
       throw Exception('context snapshot backend unavailable');
     }
@@ -306,114 +313,36 @@ void main() {
         },
       );
     }
-  });
-
-  group('DockActionConfirm & DockStatusBanner primitives', () {
-    testWidgets(
-      'DockActionConfirm gates busy state, cancels safely, and runs on confirm',
-      (tester) async {
-        var executions = 0;
-        var busy = true;
-
-        await tester.pumpWidget(
-          _wrapAtWidth(
-            360,
-            Builder(
-              builder: (context) => Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FButton(
-                    key: const Key('test.confirmTrigger'),
-                    onPress: () => unawaited(
-                      DockActionConfirm.confirmAndRun(
-                        context,
-                        title: '确认高危操作？',
-                        description: '此操作不可撤销。',
-                        confirmLabel: '确认执行',
-                        busy: busy,
-                        confirmButtonKey: const Key('test.confirmOk'),
-                        onConfirmed: () => executions++,
-                      ),
-                    ),
-                    child: const Text('触发'),
-                  ),
-                  FButton(
-                    key: const Key('test.directTrigger'),
-                    onPress: () => unawaited(
-                      DockActionConfirm.confirmAndRun(
-                        context,
-                        title: '无需确认',
-                        description: '直接执行',
-                        confirmLabel: '执行',
-                        requireConfirm: false,
-                        onConfirmed: () => executions++,
-                      ),
-                    ),
-                    child: const Text('直接触发'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-
-        // 1. Busy state blocks dialog and execution.
-        await tester.tap(find.byKey(const Key('test.confirmTrigger')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
-        expect(executions, 0);
-
-        // 2. Non-busy opens dialog; cancel does not run callback.
-        busy = false;
-        await tester.pump();
-        await tester.tap(find.byKey(const Key('test.confirmTrigger')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
-        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
-        await tester.pumpAndSettle();
-        expect(executions, 0);
-
-        // 3. Confirming executes callback.
-        await tester.tap(find.byKey(const Key('test.confirmTrigger')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('test.confirmOk')));
-        await tester.pumpAndSettle();
-        expect(executions, 1);
-
-        // 4. requireConfirm: false executes directly without dialog.
-        await tester.tap(find.byKey(const Key('test.directTrigger')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
-        expect(executions, 2);
-      },
-    );
 
     testWidgets(
-      'DockStatusBanner renders error and info tones cleanly at 280px',
+      'overflow FItem preserves semantics, tooltip, focusNode, and loading spinner; regular tooltip excludes redundant semantics',
       (tester) async {
-        var retries = 0;
-        var restarts = 0;
+        final overflowFocusNode = FocusNode();
+        addTearDown(overflowFocusNode.dispose);
+        var loadingTapped = 0;
 
         await tester.pumpWidget(
           _wrapAtWidth(
             280,
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DockStatusBanner.error(
-                  key: const Key('test.errorBanner'),
-                  message: '加载上下文失败：网络连接超时，请检查 Hub 服务状态后重试。',
-                  actionLabel: '重试',
-                  actionKey: const Key('test.errorBanner.retry'),
-                  onAction: () => retries++,
+            DockToolbar(
+              leading: const Text('Dock'),
+              overflowButtonKey: const Key('test.dockToolbar.overflow'),
+              overflowActions: [
+                DockToolbarAction(
+                  key: const Key('test.overflow.withMeta'),
+                  icon: FLucideIcons.externalLink,
+                  label: '打开',
+                  semanticLabel: '在外部编辑器打开',
+                  tooltip: '使用默认 IDE 打开当前文件',
+                  focusNode: overflowFocusNode,
+                  onPress: () {},
                 ),
-                const SizedBox(height: 8),
-                DockStatusBanner.info(
-                  key: const Key('test.infoBanner'),
-                  message: '终端会话已退出 (代码 1)',
-                  actionLabel: '重启终端',
-                  actionKey: const Key('test.infoBanner.restart'),
-                  onAction: () => restarts++,
+                DockToolbarAction(
+                  key: const Key('test.overflow.loading'),
+                  icon: FLucideIcons.refreshCw,
+                  label: '同步中',
+                  loading: true,
+                  onPress: () => loadingTapped++,
                 ),
               ],
             ),
@@ -421,22 +350,274 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('test.dockToolbar.overflow')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final metaItem = tester.widget<FItem>(
+          find.byKey(const Key('test.overflow.withMeta')),
+        );
+        expect(metaItem.semanticsLabel, '在外部编辑器打开');
+        expect(metaItem.semanticsTooltip, '使用默认 IDE 打开当前文件');
+        expect(metaItem.focusNode, same(overflowFocusNode));
+
+        final loadingFinder = find.byKey(const Key('test.overflow.loading'));
+        expect(loadingFinder, findsOneWidget);
         expect(
           find.descendant(
-            of: find.byKey(const Key('test.errorBanner')),
-            matching: find.byType(ErrorCallout),
+            of: loadingFinder,
+            matching: find.byType(FCircularProgress),
           ),
           findsOneWidget,
         );
+        await tester.tap(loadingFinder);
+        await tester.pump();
+        expect(loadingTapped, 0);
 
-        await tester.tap(find.byKey(const Key('test.errorBanner.retry')));
-        await tester.tap(find.byKey(const Key('test.infoBanner.restart')));
-        await tester.pumpAndSettle();
-        expect(retries, 1);
-        expect(restarts, 1);
+        // Regular mode: tooltip defaulting to label sets excludeFromSemantics: true;
+        // custom descriptive tooltip keeps excludeFromSemantics: false.
+        await tester.pumpWidget(
+          _wrapAtWidth(
+            360,
+            DockToolbar(
+              leading: const Text('Dock'),
+              trailingActions: [
+                DockToolbarAction(
+                  key: const Key('test.regular.sameTooltip'),
+                  icon: FLucideIcons.refreshCw,
+                  label: '刷新',
+                  showLabelInRegular: true,
+                  onPress: () {},
+                ),
+                DockToolbarAction(
+                  key: const Key('test.regular.customTooltip'),
+                  icon: FLucideIcons.minimize2,
+                  label: '压缩',
+                  tooltip: '压缩当前主会话历史',
+                  showLabelInRegular: true,
+                  onPress: () {},
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final sameTooltip = tester.widget<AppTooltip>(
+          find.ancestor(
+            of: find.byKey(const Key('test.regular.sameTooltip')),
+            matching: find.byType(AppTooltip),
+          ),
+        );
+        expect(sameTooltip.excludeFromSemantics, isTrue);
+
+        final customTooltip = tester.widget<AppTooltip>(
+          find.ancestor(
+            of: find.byKey(const Key('test.regular.customTooltip')),
+            matching: find.byType(AppTooltip),
+          ),
+        );
+        expect(customTooltip.excludeFromSemantics, isFalse);
       },
     );
+  });
+
+  group('DockActionConfirm & DockStatusBanner primitives', () {
+    for (final width in [280.0, 340.0, 360.0]) {
+      testWidgets(
+        'DockActionConfirm gates busy state, cancels safely, and runs on confirm at ${width.toInt()}px',
+        (tester) async {
+          var executions = 0;
+          var busy = true;
+
+          await tester.pumpWidget(
+            _wrapAtWidth(
+              width,
+              Builder(
+                builder: (context) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FButton(
+                      key: const Key('test.confirmTrigger'),
+                      onPress: () => unawaited(
+                        DockActionConfirm.confirmAndRun(
+                          context,
+                          title: '确认高危操作？',
+                          description: '此操作不可撤销。',
+                          confirmLabel: '确认执行',
+                          busy: busy,
+                          confirmButtonKey: const Key('test.confirmOk'),
+                          onConfirmed: () => executions++,
+                        ),
+                      ),
+                      child: const Text('触发'),
+                    ),
+                    FButton(
+                      key: const Key('test.directTrigger'),
+                      onPress: () => unawaited(
+                        DockActionConfirm.confirmAndRun(
+                          context,
+                          title: '无需确认',
+                          description: '直接执行',
+                          confirmLabel: '执行',
+                          requireConfirm: false,
+                          onConfirmed: () => executions++,
+                        ),
+                      ),
+                      child: const Text('直接触发'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          // 1. Busy state blocks dialog and execution.
+          await tester.tap(find.byKey(const Key('test.confirmTrigger')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+          expect(executions, 0);
+
+          // 2. Non-busy opens dialog; cancel does not run callback.
+          busy = false;
+          await tester.pump();
+          await tester.tap(find.byKey(const Key('test.confirmTrigger')));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+          await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+          await tester.pumpAndSettle();
+          expect(executions, 0);
+
+          // 3. Confirming executes callback.
+          await tester.tap(find.byKey(const Key('test.confirmTrigger')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('test.confirmOk')));
+          await tester.pumpAndSettle();
+          expect(executions, 1);
+
+          // 4. requireConfirm: false executes directly without dialog.
+          await tester.tap(find.byKey(const Key('test.directTrigger')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+          expect(executions, 2);
+        },
+      );
+    }
+
+    testWidgets(
+      'DockActionConfirm prevents rapid double-taps from stacking dialogs',
+      (tester) async {
+        var executions = 0;
+        late BuildContext capturedContext;
+
+        await tester.pumpWidget(
+          _wrapAtWidth(
+            340,
+            Builder(
+              builder: (context) {
+                capturedContext = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+
+        final first = DockActionConfirm.confirmAndRun(
+          capturedContext,
+          title: '确认高危操作？',
+          description: '此操作不可撤销。',
+          confirmLabel: '确认执行',
+          confirmButtonKey: const Key('test.reentrantOk'),
+          onConfirmed: () => executions++,
+        );
+        final second = DockActionConfirm.confirmAndRun(
+          capturedContext,
+          title: '确认高危操作？',
+          description: '此操作不可撤销。',
+          confirmLabel: '确认执行',
+          confirmButtonKey: const Key('test.reentrantOk'),
+          onConfirmed: () => executions++,
+        );
+        await tester.pumpAndSettle();
+
+        expect(await second, isFalse);
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('test.reentrantOk')));
+        await tester.pumpAndSettle();
+        expect(await first, isTrue);
+        expect(executions, 1);
+      },
+    );
+
+    for (final width in [280.0, 340.0, 360.0]) {
+      testWidgets(
+        'DockStatusBanner renders error and info tones cleanly at ${width.toInt()}px and respects announce',
+        (tester) async {
+          var retries = 0;
+          var restarts = 0;
+
+          await tester.pumpWidget(
+            _wrapAtWidth(
+              width,
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DockStatusBanner.error(
+                    key: const Key('test.errorBanner'),
+                    message: '加载上下文失败：网络连接超时，请检查 Hub 服务状态后重试。',
+                    actionLabel: '重试',
+                    actionKey: const Key('test.errorBanner.retry'),
+                    onAction: () => retries++,
+                  ),
+                  const SizedBox(height: 8),
+                  DockStatusBanner.info(
+                    key: const Key('test.infoBanner'),
+                    message: '终端会话已退出 (代码 1)',
+                    actionLabel: '重启终端',
+                    actionKey: const Key('test.infoBanner.restart'),
+                    announce: false,
+                    onAction: () => restarts++,
+                  ),
+                ],
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('test.errorBanner')),
+              matching: find.byType(ErrorCallout),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('test.errorBanner')),
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('test.infoBanner')),
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsNothing,
+          );
+
+          await tester.tap(find.byKey(const Key('test.errorBanner.retry')));
+          await tester.tap(find.byKey(const Key('test.infoBanner.restart')));
+          await tester.pumpAndSettle();
+          expect(retries, 1);
+          expect(restarts, 1);
+        },
+      );
+    }
   });
 
   group('GitDiffTab & StickyReviewBar narrow dock adoption', () {
@@ -577,6 +758,13 @@ void main() {
           );
           expect(fileTextSize.width, greaterThan(40));
 
+          // Select a diff line so narrow quoteToChatButton reflects selectedLineCount.
+          final diffLineFinder = find.byKey(const Key('shell.gitDiff.line.2'));
+          await tester.tapAt(
+            tester.getTopLeft(diffLineFinder) + const Offset(20, 8),
+          );
+          await tester.pumpAndSettle();
+
           // Secondary actions are accessible in the file header overflow menu.
           await tester.tap(
             find.byKey(const Key('shell.gitDiff.fileHeaderOverflow')),
@@ -594,6 +782,11 @@ void main() {
             find.byKey(const Key('shell.gitDiff.quoteToChatButton')),
             findsOneWidget,
           );
+          expect(find.text('引用 (1)'), findsOneWidget);
+          final quoteItem = tester.widget<FItem>(
+            find.byKey(const Key('shell.gitDiff.quoteToChatButton')),
+          );
+          expect(quoteItem.semanticsLabel, '引用已选 1 行到对话');
           expect(
             find.byKey(const Key('shell.gitDiff.revertFileButton')),
             findsOneWidget,
@@ -603,7 +796,7 @@ void main() {
     }
 
     testWidgets(
-      'StickyReviewBar switches to stacked layout below 340px and hides shortcutLabel',
+      'StickyReviewBar switches to stacked layout below 340px and renders single row at 340px and 360px',
       (tester) async {
         var cleared = 0;
         var submitted = 0;
@@ -645,21 +838,23 @@ void main() {
         expect(cleared, 1);
         expect(submitted, 1);
 
-        // At 360px, renders single row with shortcutLabel visible.
-        await tester.pumpWidget(
-          _wrapAtWidth(
-            360,
-            StickyReviewBar(
-              commentCount: 3,
-              fileCount: 2,
-              onSubmit: () => submitted++,
-              onClear: () => cleared++,
+        // At 340px (breakpoint boundary) and 360px, renders single row with shortcutLabel visible.
+        for (final regularWidth in [340.0, 360.0]) {
+          await tester.pumpWidget(
+            _wrapAtWidth(
+              regularWidth,
+              StickyReviewBar(
+                commentCount: 3,
+                fileCount: 2,
+                onSubmit: () => submitted++,
+                onClear: () => cleared++,
+              ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(find.textContaining('Enter'), findsOneWidget);
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.textContaining('Enter'), findsOneWidget);
+        }
       },
     );
   });
@@ -771,6 +966,72 @@ void main() {
         },
       );
     }
+
+    test('TicketDetailBloc ignores stale-ticket context errors and clears contextError on compaction success', () async {
+      final fake = _FailingContextTransport();
+      const ticketA = TicketSummary(
+        id: 'T-A',
+        shortName: 't-a',
+        title: 'Ticket A',
+        phase: TicketPhase.personReview,
+      );
+      const ticketB = TicketSummary(
+        id: 'T-B',
+        shortName: 't-b',
+        title: 'Ticket B',
+        phase: TicketPhase.personReview,
+      );
+      fake.currentTickets = const [ticketA, ticketB];
+      final ticketAFetch = Completer<SessionContextView>();
+      fake.pendingContextFetches['T-A'] = ticketAFetch;
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await pumpEventQueue();
+
+      // 1. Stale-ticket race: fail ticket A's context fetch after switching to ticket B.
+      detail.add(const TicketPanelOpened('T-A'));
+      await pumpEventQueue();
+      detail.add(const TicketContextRequested(target: 'ticket'));
+      await pumpEventQueue();
+
+      // Switch to ticket B before ticket A's context fetch rejects.
+      detail.add(const TicketPanelOpened('T-B'));
+      await pumpEventQueue();
+      expect(detail.state.openTicketId, 'T-B');
+
+      ticketAFetch.completeError(Exception('ticket A context failed'));
+      await pumpEventQueue();
+      expect(detail.state.openTicketId, 'T-B');
+      expect(detail.state.contextError, isNull);
+
+      // 2. Successful main-session compaction clears stale contextError.
+      fake.failContextFetch = true;
+      detail.add(const TicketContextRequested(target: 'main'));
+      await pumpEventQueue();
+      expect(detail.state.contextError, isNotNull);
+
+      fake.failContextFetch = false;
+      detail.add(const TicketMainContextCompactRequested());
+      await pumpEventQueue();
+      expect(detail.state.contextError, isNull);
+      expect(detail.state.contextSnapshot, isNotNull);
+    });
   });
 
   group('TerminalTab guardrails and DockToolbar adoption', () {
@@ -864,6 +1125,8 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('终端会话已退出 (代码 1)'), findsOneWidget);
+          // Only one LiveStatusRegion should announce exit (toolbar, not duplicated by banner).
+          expect(find.byType(LiveStatusRegion), findsOneWidget);
 
           // Tapping banner restart button restarts immediately without confirmation.
           await tester.tap(

@@ -496,7 +496,6 @@ class StickyReviewBar extends StatelessWidget {
       summary,
       key: const Key('shell.gitDiff.pendingCommentsSummary'),
       style: theme.typography.body.xs.copyWith(
-        fontSize: 12,
         fontWeight: FontWeight.w500,
         color: tokens.textPrimary,
       ),
@@ -507,15 +506,12 @@ class StickyReviewBar extends StatelessWidget {
       key: const Key('shell.gitDiff.clearReviewButton'),
       semanticLabel: '清空评审意见',
       onTap: onClear,
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Text(
           '清空',
-          style: theme.typography.body.xs.copyWith(
-            fontSize: 11,
-            color: tokens.textSecondary,
-          ),
+          style: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
         ),
       ),
     );
@@ -533,7 +529,6 @@ class StickyReviewBar extends StatelessWidget {
         child: Text(
           '提交评审 ($commentCount)',
           style: theme.typography.body.xs.copyWith(
-            fontSize: 12,
             fontWeight: FontWeight.w600,
             color: tokens.actionFg,
           ),
@@ -548,10 +543,7 @@ class StickyReviewBar extends StatelessWidget {
             constraints.maxWidth < kDockToolbarCompactBreakpoint;
         return Container(
           key: const Key('shell.gitDiff.stickyReviewBar'),
-          padding: EdgeInsets.symmetric(
-            horizontal: isCompact ? 10 : 14,
-            vertical: 8,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: tokens.panel,
             border: Border(top: BorderSide(color: tokens.hairline)),
@@ -582,19 +574,18 @@ class StickyReviewBar extends StatelessWidget {
               : Row(
                   children: [
                     summaryDot,
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Expanded(child: summaryText),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     clearButton,
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Text(
                       shortcutLabel,
                       style: theme.typography.body.xs.copyWith(
-                        fontSize: 11,
                         color: tokens.textTertiary,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 6),
                     submitButton,
                   ],
                 ),

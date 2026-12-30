@@ -15,6 +15,8 @@ import 'live_status_region.dart';
 class DockActionConfirm {
   const DockActionConfirm._();
 
+  static bool _dialogOpen = false;
+
   /// Prompts the user with a uniform confirmation dialog before invoking
   /// [onConfirmed].
   ///
@@ -22,6 +24,7 @@ class DockActionConfirm {
   ///   immediately without opening a dialog.
   /// - If [requireConfirm] is `false`, invokes [onConfirmed] directly and
   ///   returns `true`.
+  /// - Prevents rapid double-taps from stacking multiple confirmation dialogs.
   /// - Re-checks `context.mounted` and [isBusy] after the dialog resolves.
   static Future<bool> confirmAndRun(
     BuildContext context, {
@@ -41,15 +44,22 @@ class DockActionConfirm {
       await onConfirmed();
       return true;
     }
-    final confirmed = await showConfirmActionDialog(
-      context,
-      title: title,
-      description: description,
-      confirmLabel: confirmLabel,
-      cancelLabel: cancelLabel,
-      destructive: destructive,
-      confirmButtonKey: confirmButtonKey,
-    );
+    if (_dialogOpen) return false;
+    _dialogOpen = true;
+    final bool confirmed;
+    try {
+      confirmed = await showConfirmActionDialog(
+        context,
+        title: title,
+        description: description,
+        confirmLabel: confirmLabel,
+        cancelLabel: cancelLabel,
+        destructive: destructive,
+        confirmButtonKey: confirmButtonKey,
+      );
+    } finally {
+      _dialogOpen = false;
+    }
     if (!confirmed || !context.mounted) return false;
     if (isBusy?.call() ?? false) return false;
     await onConfirmed();
@@ -82,6 +92,11 @@ class DockStatusBanner extends StatelessWidget {
   final EdgeInsetsGeometry? margin;
   final EdgeInsetsGeometry padding;
 
+  /// When `true` (default), wraps [message] in a [LiveStatusRegion]. Set to
+  /// `false` when an adjacent widget already announces the same status
+  /// transition so screen readers do not announce it twice.
+  final bool announce;
+
   const DockStatusBanner.error({
     super.key,
     required this.message,
@@ -92,6 +107,7 @@ class DockStatusBanner extends StatelessWidget {
     this.actionKey,
     this.margin,
     this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    this.announce = true,
   }) : tone = DockStatusBannerTone.error;
 
   const DockStatusBanner.info({
@@ -104,6 +120,7 @@ class DockStatusBanner extends StatelessWidget {
     this.actionKey,
     this.margin,
     this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    this.announce = true,
   }) : tone = DockStatusBannerTone.info;
 
   @override
@@ -125,6 +142,14 @@ class DockStatusBanner extends StatelessWidget {
           )
         : null;
 
+    final messageText = Text(
+      message,
+      style: theme.typography.body.xs.copyWith(
+        color: foregroundColor,
+        fontWeight: FontWeight.w500,
+      ),
+    );
+
     if (isError) {
       return ErrorCallout.custom(
         width: double.infinity,
@@ -137,17 +162,13 @@ class DockStatusBanner extends StatelessWidget {
             Icon(icon, size: 15, color: iconColor),
             const SizedBox(width: 8),
             Expanded(
-              child: LiveStatusRegion(
-                label: message,
-                kind: LiveStatusKind.alert,
-                child: Text(
-                  message,
-                  style: theme.typography.body.xs.copyWith(
-                    color: foregroundColor,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
+              child: announce
+                  ? LiveStatusRegion(
+                      label: message,
+                      kind: LiveStatusKind.alert,
+                      child: messageText,
+                    )
+                  : messageText,
             ),
             if (actionWidget != null) ...[
               const SizedBox(width: 8),
@@ -173,17 +194,13 @@ class DockStatusBanner extends StatelessWidget {
           Icon(icon, size: 15, color: iconColor),
           const SizedBox(width: 8),
           Expanded(
-            child: LiveStatusRegion(
-              label: message,
-              kind: LiveStatusKind.status,
-              child: Text(
-                message,
-                style: theme.typography.body.xs.copyWith(
-                  color: foregroundColor,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
+            child: announce
+                ? LiveStatusRegion(
+                    label: message,
+                    kind: LiveStatusKind.status,
+                    child: messageText,
+                  )
+                : messageText,
           ),
           if (actionWidget != null) ...[const SizedBox(width: 8), actionWidget],
         ],

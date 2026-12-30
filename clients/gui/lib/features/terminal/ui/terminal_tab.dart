@@ -198,7 +198,6 @@ class _TerminalTabState extends State<TerminalTab> {
                         overflow: TextOverflow.ellipsis,
                         style: theme.typography.body.xs.copyWith(
                           color: theme.colors.mutedForeground,
-                          fontSize: 10,
                         ),
                       ),
                     ),
@@ -221,7 +220,6 @@ class _TerminalTabState extends State<TerminalTab> {
                         key: const Key('shell.terminal.focusExitHint'),
                         style: theme.typography.body.xs.copyWith(
                           color: theme.colors.mutedForeground,
-                          fontSize: 10,
                         ),
                       ),
                     ),
@@ -259,6 +257,7 @@ class _TerminalTabState extends State<TerminalTab> {
                 actionLabel: '重启终端',
                 actionKey: const Key('shell.terminal.exitedRestartButton'),
                 actionBusy: isBusy,
+                announce: false,
                 margin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
                 onAction: () => unawaited(session.restart()),
               ),
