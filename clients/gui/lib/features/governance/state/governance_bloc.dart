@@ -545,6 +545,23 @@ final class GovernanceIntegrationSaved extends GovernanceEvent {
   List<Object?> get props => [integration, renameFrom, clearSecrets];
 }
 
+final class GovernanceMcpJsonImported extends GovernanceEvent {
+  final String json;
+  final String conflictMode;
+  final List<String>? selectedIds;
+
+  const GovernanceMcpJsonImported({
+    required this.json,
+    this.conflictMode = 'skip',
+    this.selectedIds,
+  });
+
+  // Intentionally omit `json` from props/stringification so raw env/header
+  // secrets never appear in BLoC observer logs or state snapshots.
+  @override
+  List<Object?> get props => [conflictMode, selectedIds];
+}
+
 final class GovernanceIntegrationDeleted extends GovernanceEvent {
   final String id;
   final bool force;
@@ -702,6 +719,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     on<GovernanceHooksReloadRequested>(_onHooksReloadRequested);
     on<GovernanceHookTested>(_onHookTested);
     on<GovernanceIntegrationSaved>(_onIntegrationSaved);
+    on<GovernanceMcpJsonImported>(_onMcpJsonImported);
     on<GovernanceIntegrationDeleted>(_onIntegrationDeleted);
     on<GovernanceIntegrationTested>(_onIntegrationTested);
     on<GovernanceIntegrationsSynced>(_onIntegrationsSynced);
@@ -766,6 +784,23 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     final active = _client;
     if (active == null) return null;
     return active.hookRunLog(runId, tailBytes: tailBytes);
+  }
+
+  /// Runs a redacted dry-run preview for bulk-importing an `mcpServers` JSON
+  /// block without mutating Hub configuration.
+  Future<McpJsonImportResultView> previewMcpJsonImport({
+    required String json,
+    String conflictMode = 'skip',
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return active.importMcpJson(
+      json: json,
+      dryRun: true,
+      conflictMode: conflictMode,
+    );
   }
 
   /// Dry-runs a draft lifecycle Hook directly for caller-scoped surfaces such as
@@ -2217,6 +2252,95 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'integration.save',
           lastSaveTargetId: event.integration.id,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onMcpJsonImported(
+    GovernanceMcpJsonImported event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法导入 MCP 服务',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'integration.import',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final res = await active.importMcpJson(
+        json: event.json,
+        dryRun: false,
+        conflictMode: event.conflictMode,
+        selectedIds: event.selectedIds,
+      );
+      if (isClosed || !identical(_client, active)) return;
+      final nextIntegrations =
+          res.integrations ??
+          (await _fetchIntegrationsSafe(active)).integrations;
+      if (isClosed || !identical(_client, active)) return;
+      if (!res.ok || res.summary.failed > 0) {
+        final failedDetails = res.entries
+            .where((e) => e.status == 'error' && (e.error?.isNotEmpty ?? false))
+            .map((e) => '${e.id.isNotEmpty ? e.id : e.sourceKey}: ${e.error}')
+            .take(3)
+            .join('；');
+        final String message;
+        if (res.summary.savedCount > 0) {
+          message =
+              '部分 MCP 服务导入失败（成功 ${res.summary.savedCount}，失败 ${res.summary.failed}）'
+              '${failedDetails.isNotEmpty ? '：$failedDetails' : ''}';
+        } else {
+          message =
+              '导入 MCP 服务失败'
+              '${failedDetails.isNotEmpty ? '：$failedDetails' : ''}';
+        }
+        emit(
+          state.copyWith(
+            integrations: nextIntegrations,
+            isSaving: false,
+            saveError: message,
+            saveErrorNonce: state.saveErrorNonce + 1,
+            lastSaveAction: 'integration.import',
+            clearLastSaveTargetId: true,
+          ),
+        );
+        if (res.summary.savedCount > 0) {
+          _connection.emitLocalChange(
+            const HubChangeEvent(kind: 'integrations'),
+          );
+        }
+        return;
+      }
+      emit(
+        state.copyWith(
+          integrations: nextIntegrations,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'integration.import',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+      _connection.emitLocalChange(const HubChangeEvent(kind: 'integrations'));
+    } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: formatHubError(e, fallbackPrefix: '导入 MCP 服务失败'),
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'integration.import',
+          clearLastSaveTargetId: true,
         ),
       );
     }

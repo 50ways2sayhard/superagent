@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:stream_channel/stream_channel.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -4118,6 +4119,392 @@ class FakeTransport implements SuperAgentTransport {
     return (
       integration: integration,
       integrations: List<IntegrationView>.from(currentIntegrations),
+    );
+  }
+
+  Future<McpJsonImportResultView> Function({
+    required String json,
+    required bool dryRun,
+    required String conflictMode,
+    List<String>? selectedIds,
+  })?
+  onImportMcpJson;
+
+  @override
+  Future<McpJsonImportResultView> importMcpJson({
+    required String json,
+    bool dryRun = false,
+    String conflictMode = 'skip',
+    List<String>? selectedIds,
+  }) async {
+    calls.add(
+      'integrations/import-json:${dryRun ? 'preview' : 'commit'}:$conflictMode',
+    );
+    if (onImportMcpJson != null) {
+      return onImportMcpJson!(
+        json: json,
+        dryRun: dryRun,
+        conflictMode: conflictMode,
+        selectedIds: selectedIds,
+      );
+    }
+    if (!user.admin) {
+      throw const SuperAgentApiException(403, 'admin only');
+    }
+    if (conflictMode != 'skip' && conflictMode != 'overwrite') {
+      throw const SuperAgentApiException(
+        400,
+        'conflictMode must be "skip" or "overwrite"',
+      );
+    }
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(json);
+    } on FormatException catch (e) {
+      throw SuperAgentApiException(400, 'Invalid JSON: ${e.message}');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const SuperAgentApiException(400, 'JSON root must be an object');
+    }
+    final Map<String, dynamic> serverMap;
+    if (decoded.containsKey('mcpServers')) {
+      final raw = decoded['mcpServers'];
+      if (raw is! Map<String, dynamic>) {
+        throw const SuperAgentApiException(400, 'mcpServers must be an object');
+      }
+      serverMap = raw;
+    } else if (decoded.containsKey('servers')) {
+      final raw = decoded['servers'];
+      if (raw is! Map<String, dynamic>) {
+        throw const SuperAgentApiException(400, 'servers must be an object');
+      }
+      serverMap = raw;
+    } else {
+      serverMap = decoded;
+    }
+    if (serverMap.isEmpty) {
+      throw const SuperAgentApiException(400, 'No MCP servers found in JSON');
+    }
+
+    final existingById = {
+      for (final item in currentIntegrations) item.id.toLowerCase(): item,
+    };
+    final seenIds = <String>{};
+    final entries = <McpJsonImportEntryView>[];
+    final toSave = <IntegrationView>[];
+
+    var valid = 0;
+    var invalid = 0;
+    var conflicts = 0;
+    var toCreate = 0;
+    var toOverwrite = 0;
+    var toSkip = 0;
+
+    for (final kv in serverMap.entries) {
+      final sourceKey = kv.key;
+      final normalized = sourceKey
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9._-]+'), '-')
+          .replaceAll(RegExp(r'^[^a-z0-9]+'), '')
+          .replaceAll(RegExp(r'-+$'), '');
+      final id = normalized.length > 48
+          ? normalized.substring(0, 48).replaceAll(RegExp(r'-+$'), '')
+          : normalized;
+      final notices = <String>[];
+
+      if (!RegExp(r'^[a-z0-9][a-z0-9._-]{0,47}$').hasMatch(id)) {
+        invalid++;
+        entries.add(
+          McpJsonImportEntryView(
+            sourceKey: sourceKey,
+            id: id,
+            name: sourceKey,
+            action: 'error',
+            status: 'error',
+            error: 'invalid server ID "$sourceKey"',
+          ),
+        );
+        continue;
+      }
+      if (!seenIds.add(id)) {
+        invalid++;
+        entries.add(
+          McpJsonImportEntryView(
+            sourceKey: sourceKey,
+            id: id,
+            name: sourceKey,
+            action: 'error',
+            status: 'error',
+            error: 'duplicate server ID "$id" in import payload',
+          ),
+        );
+        continue;
+      }
+
+      final existing = existingById[id];
+      final conflict = existing != null;
+      if (conflict) conflicts++;
+
+      final raw = kv.value;
+      if (raw is! Map<String, dynamic>) {
+        invalid++;
+        entries.add(
+          McpJsonImportEntryView(
+            sourceKey: sourceKey,
+            id: id,
+            name: sourceKey,
+            conflict: conflict,
+            existingKind: existing?.kind,
+            action: 'error',
+            status: 'error',
+            error: 'server "$sourceKey" must be a JSON object',
+          ),
+        );
+        continue;
+      }
+
+      final rawType =
+          (raw['type'] as String? ?? raw['transport'] as String? ?? '')
+              .trim()
+              .toLowerCase();
+      final cmd = (raw['command'] as String? ?? '').trim();
+      final url = (raw['url'] as String? ?? '').trim();
+      String? transport;
+      String? normalizedFrom;
+      if (rawType == 'stdio' || (rawType.isEmpty && cmd.isNotEmpty)) {
+        transport = 'stdio';
+      } else if (rawType == 'sse') {
+        transport = 'http';
+        normalizedFrom = 'sse';
+      } else if (rawType == 'http' ||
+          rawType == 'streamable-http' ||
+          (rawType.isEmpty && url.isNotEmpty)) {
+        transport = 'http';
+        if (rawType.isEmpty && url.toLowerCase().endsWith('/sse')) {
+          normalizedFrom = 'sse';
+        }
+      }
+
+      if (transport == null) {
+        invalid++;
+        entries.add(
+          McpJsonImportEntryView(
+            sourceKey: sourceKey,
+            id: id,
+            name: sourceKey,
+            conflict: conflict,
+            existingKind: existing?.kind,
+            action: 'error',
+            status: 'error',
+            error:
+                'server entry requires "command" (stdio) or "url" (http/sse)',
+          ),
+        );
+        continue;
+      }
+
+      if (normalizedFrom == 'sse') {
+        notices.add('SSE transport mapped to HTTP');
+      }
+
+      if (transport == 'stdio' && cmd.isEmpty) {
+        invalid++;
+        entries.add(
+          McpJsonImportEntryView(
+            sourceKey: sourceKey,
+            id: id,
+            name: sourceKey,
+            transport: transport,
+            conflict: conflict,
+            action: 'error',
+            status: 'error',
+            error: 'integration "$id": mcp stdio transport requires command',
+          ),
+        );
+        continue;
+      }
+
+      if (transport == 'http') {
+        final uri = Uri.tryParse(url);
+        if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+          invalid++;
+          entries.add(
+            McpJsonImportEntryView(
+              sourceKey: sourceKey,
+              id: id,
+              name: sourceKey,
+              transport: transport,
+              normalizedFrom: normalizedFrom,
+              endpoint: url,
+              conflict: conflict,
+              action: 'error',
+              status: 'error',
+              error: 'integration "$id": invalid mcp url "$url"',
+            ),
+          );
+          continue;
+        }
+      }
+
+      final envKeys = raw['env'] is Map<String, dynamic>
+          ? (raw['env'] as Map<String, dynamic>).keys
+                .map((k) => k.trim())
+                .where((k) => k.isNotEmpty)
+                .toList()
+          : const <String>[];
+      final headerKeys = raw['headers'] is Map<String, dynamic>
+          ? (raw['headers'] as Map<String, dynamic>).keys
+                .map((k) => k.trim())
+                .where((k) => k.isNotEmpty)
+                .toList()
+          : const <String>[];
+      final args = raw['args'] is List<dynamic>
+          ? (raw['args'] as List<dynamic>).map((e) => e.toString()).toList()
+          : const <String>[];
+      final endpoint = transport == 'stdio'
+          ? [cmd, ...args].where((s) => s.isNotEmpty).join(' ')
+          : url;
+      final name = (raw['name'] as String?)?.trim().isNotEmpty == true
+          ? (raw['name'] as String).trim()
+          : sourceKey;
+
+      if (existing != null && existing.kind != 'mcp') {
+        invalid++;
+        entries.add(
+          McpJsonImportEntryView(
+            sourceKey: sourceKey,
+            id: id,
+            name: name,
+            transport: transport,
+            normalizedFrom: normalizedFrom,
+            endpoint: endpoint,
+            envKeys: envKeys,
+            headerKeys: headerKeys,
+            conflict: true,
+            existingKind: existing.kind,
+            action: 'error',
+            status: 'error',
+            notices: notices,
+            error:
+                'integration ID "$id" is already used by a ${existing.kind} integration',
+          ),
+        );
+        continue;
+      }
+
+      valid++;
+      final selected = selectedIds == null || selectedIds.contains(id);
+      final action = !selected
+          ? 'skip'
+          : conflict
+          ? (conflictMode == 'overwrite' ? 'overwrite' : 'skip')
+          : 'create';
+      if (action == 'create') toCreate++;
+      if (action == 'overwrite') toOverwrite++;
+      if (action == 'skip') toSkip++;
+
+      final settings = <String, dynamic>{
+        'transport': transport,
+        'accessMode': 'read_only',
+        if (transport == 'stdio') ...{
+          'command': cmd,
+          if (args.isNotEmpty) 'args': args,
+          if (envKeys.isNotEmpty) 'envKeys': envKeys,
+        } else ...{
+          'url': url,
+          if (headerKeys.isNotEmpty) 'headerKeys': headerKeys,
+        },
+      };
+
+      if (action == 'create' || action == 'overwrite') {
+        toSave.add(
+          IntegrationView(
+            id: id,
+            kind: 'mcp',
+            name: name,
+            enabled: true,
+            settings: settings,
+            secretStatus: {
+              for (final k in envKeys)
+                'env.$k': const IntegrationSecretStatusView(
+                  configured: true,
+                  hint: '••••',
+                ),
+              for (final k in headerKeys)
+                'headers.$k': const IntegrationSecretStatusView(
+                  configured: true,
+                  hint: '••••',
+                ),
+            },
+          ),
+        );
+      }
+
+      entries.add(
+        McpJsonImportEntryView(
+          sourceKey: sourceKey,
+          id: id,
+          name: name,
+          transport: transport,
+          normalizedFrom: normalizedFrom,
+          endpoint: endpoint,
+          envKeys: envKeys,
+          headerKeys: headerKeys,
+          conflict: conflict,
+          existingKind: existing?.kind,
+          action: action,
+          status: dryRun
+              ? 'preview'
+              : action == 'create'
+              ? 'imported'
+              : action == 'overwrite'
+              ? 'overwritten'
+              : 'skipped',
+          notices: notices,
+        ),
+      );
+    }
+
+    if (!dryRun && invalid > 0) {
+      throw const SuperAgentApiException(
+        400,
+        'import batch contains invalid MCP server entries',
+      );
+    }
+
+    if (!dryRun) {
+      for (final item in toSave) {
+        final idx = currentIntegrations.indexWhere((i) => i.id == item.id);
+        if (idx >= 0) {
+          currentIntegrations[idx] = item;
+        } else {
+          currentIntegrations.add(item);
+        }
+      }
+    }
+
+    return McpJsonImportResultView(
+      ok: true,
+      dryRun: dryRun,
+      conflictMode: conflictMode,
+      valid: invalid == 0,
+      summary: McpJsonImportSummaryView(
+        total: entries.length,
+        valid: valid,
+        invalid: invalid,
+        conflicts: conflicts,
+        toCreate: toCreate,
+        toOverwrite: toOverwrite,
+        toSkip: toSkip,
+        imported: dryRun ? 0 : toCreate,
+        overwritten: dryRun ? 0 : toOverwrite,
+        skipped: dryRun ? 0 : toSkip,
+      ),
+      entries: entries,
+      integrations: dryRun
+          ? null
+          : List<IntegrationView>.from(currentIntegrations),
     );
   }
 

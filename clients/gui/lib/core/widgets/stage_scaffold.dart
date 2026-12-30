@@ -31,6 +31,7 @@ class StageHeader extends StatelessWidget {
   final String? subtitle;
   final int? itemCount;
   final String Function(int count)? itemCountFormatter;
+  final StageHeaderAction? secondaryAction;
   final StageHeaderAction? primaryAction;
   final Widget? overflowMenu;
   final TextStyle? titleStyle;
@@ -42,6 +43,7 @@ class StageHeader extends StatelessWidget {
     this.subtitle,
     this.itemCount,
     this.itemCountFormatter,
+    this.secondaryAction,
     this.primaryAction,
     this.overflowMenu,
     this.titleStyle,
@@ -63,7 +65,10 @@ class StageHeader extends StatelessWidget {
           color: tokens.textPrimary,
         );
 
-    final hasActions = primaryAction != null || overflowMenu != null;
+    final hasActions =
+        secondaryAction != null ||
+        primaryAction != null ||
+        overflowMenu != null;
     final trimmedSubtitle = subtitle?.trim();
     final hasSubtitle = trimmedSubtitle != null && trimmedSubtitle.isNotEmpty;
 
@@ -81,9 +86,21 @@ class StageHeader extends StatelessWidget {
             children: [
               Text(displayTitle, key: titleKey, style: effectiveTitleStyle),
               if (hasActions)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (secondaryAction != null)
+                      FButton(
+                        key: secondaryAction!.key,
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        prefix: Icon(secondaryAction!.icon, size: 14),
+                        onPress: secondaryAction!.onPress,
+                        child: Text(secondaryAction!.label),
+                      ),
                     if (primaryAction != null)
                       FButton(
                         key: primaryAction!.key,
@@ -94,8 +111,6 @@ class StageHeader extends StatelessWidget {
                         onPress: primaryAction!.onPress,
                         child: Text(primaryAction!.label),
                       ),
-                    if (primaryAction != null && overflowMenu != null)
-                      const SizedBox(width: 6),
                     ?overflowMenu,
                   ],
                 ),

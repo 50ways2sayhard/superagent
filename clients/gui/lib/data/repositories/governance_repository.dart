@@ -102,6 +102,12 @@ abstract interface class GovernanceRepository {
     String? renameFrom,
     List<String>? clearSecrets,
   });
+  Future<McpJsonImportResultView> importMcpJson({
+    required String json,
+    bool dryRun = false,
+    String conflictMode = 'skip',
+    List<String>? selectedIds,
+  });
   Future<List<IntegrationView>> deleteIntegration(
     String id, {
     bool force = false,
@@ -374,6 +380,19 @@ class TransportGovernanceRepository implements GovernanceRepository {
     integration,
     renameFrom: renameFrom,
     clearSecrets: clearSecrets,
+  );
+
+  @override
+  Future<McpJsonImportResultView> importMcpJson({
+    required String json,
+    bool dryRun = false,
+    String conflictMode = 'skip',
+    List<String>? selectedIds,
+  }) => _transport.importMcpJson(
+    json: json,
+    dryRun: dryRun,
+    conflictMode: conflictMode,
+    selectedIds: selectedIds,
   );
 
   @override

@@ -396,6 +396,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? renameFrom,
     List<String>? clearSecrets,
   });
+  Future<McpJsonImportResultView> importMcpJson({
+    required String json,
+    bool dryRun = false,
+    String conflictMode = 'skip',
+    List<String>? selectedIds,
+  });
   Future<List<IntegrationView>> deleteIntegration(
     String id, {
     bool force = false,
@@ -2877,6 +2883,22 @@ class SuperAgentClient implements SuperAgentTransport {
           .map(IntegrationView.fromJson)
           .toList(),
     );
+  }
+
+  @override
+  Future<McpJsonImportResultView> importMcpJson({
+    required String json,
+    bool dryRun = false,
+    String conflictMode = 'skip',
+    List<String>? selectedIds,
+  }) async {
+    final data = await call('integrations/import-json', {
+      'json': json,
+      'dryRun': dryRun,
+      'conflictMode': conflictMode,
+      'selectedIds': ?selectedIds,
+    });
+    return McpJsonImportResultView.fromJson(data);
   }
 
   @override
