@@ -829,11 +829,12 @@ export async function prepareBranchedWorkspace(opts: {
     checkpointRef,
   } = opts
 
+  const childWorkspace: ProjectWorkspace =
+    workspace.kind === 'local' ? { ...workspace, isolation: 'worktree' } : workspace
+  let createdWorktree = false
+
   try {
     // Always isolate branched child tickets in their own git worktree when the workspace is a git repo.
-    const childWorkspace: ProjectWorkspace =
-      workspace.kind === 'local' ? { ...workspace, isolation: 'worktree' } : workspace
-
     const prepared =
       childWorkspace.kind === 'local'
         ? await prepareLocalWorkspace({
@@ -850,6 +851,7 @@ export async function prepareBranchedWorkspace(opts: {
     if (!prepared.isolated) {
       return { ok: true, workspaceDir: prepared.dir, isolated: false }
     }
+    createdWorktree = prepared.created
 
     let treeIsh = checkpointRef
     if (!treeIsh) {
@@ -863,6 +865,9 @@ export async function prepareBranchedWorkspace(opts: {
         }
       }
       if (sourceDir && (await pathExists(sourceDir))) {
+        // Note: computeWorkingTreeSha uses a temporary GIT_INDEX_FILE and `git write-tree`
+        // (creating a tree object in .git/objects) without modifying parent working-tree
+        // files, staging index, or refs.
         const snapshotTree = await computeWorkingTreeSha(sourceDir)
         if (snapshotTree) treeIsh = snapshotTree
       }
@@ -874,12 +879,26 @@ export async function prepareBranchedWorkspace(opts: {
         treeIsh,
       })
       if (!restored.ok) {
+        if (createdWorktree) {
+          await cleanupTicketWorktree({
+            workRoot,
+            shortName: childShortName,
+            workspace: childWorkspace,
+          }).catch(() => {})
+        }
         return { ok: false, error: restored.error }
       }
     }
 
     return { ok: true, workspaceDir: prepared.dir, isolated: true }
   } catch (e) {
+    if (createdWorktree) {
+      await cleanupTicketWorktree({
+        workRoot,
+        shortName: childShortName,
+        workspace: childWorkspace,
+      }).catch(() => {})
+    }
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }

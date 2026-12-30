@@ -455,9 +455,6 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     if (profileOverride) {
       deleteState(c.db, `${PROFILE_OVERRIDE_PREFIX}${a.ticketId}`)
     }
-    if (branchSeed) {
-      deleteState(c.db, `${BRANCH_SEED_KEY_PREFIX}${a.ticketId}`)
-    }
     setStateJson(c.db, `${WORKER_SLOT_PREFIX}${a.id}`, {
       assignmentId: a.id,
       ticketId: a.ticketId,
@@ -474,10 +471,9 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       },
     )
   })
-  const priorSessionCostUsd =
-    effectiveResumeRef && !shouldForkSession
-      ? getLatestCumulativeSessionCostUsd(c.db, effectiveResumeRef)
-      : undefined
+  const priorSessionCostUsd = effectiveResumeRef
+    ? getLatestCumulativeSessionCostUsd(c.db, effectiveResumeRef)
+    : undefined
   c.executor.launch({
     assignmentId: a.id,
     ticketId: a.ticketId,
@@ -611,8 +607,13 @@ export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEve
     accepted(assignmentId) {
       tx(c.db, () => {
         markAssignmentAccepted(c.db, assignmentId)
+        const a = getAssignmentStatusAndRole(c.db, assignmentId)
+        const ticketId = a?.ticketId ?? assignmentTicket(c, assignmentId)
+        if (!a || a.role === 'work') {
+          deleteState(c.db, `${BRANCH_SEED_KEY_PREFIX}${ticketId}`)
+        }
         journal(c, 'assignment.accepted', {
-          ticketId: assignmentTicket(c, assignmentId),
+          ticketId,
           assignmentId,
         })
       })

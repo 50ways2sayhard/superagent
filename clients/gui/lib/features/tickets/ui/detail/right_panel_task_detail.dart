@@ -415,52 +415,59 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
           child: Row(
             children: [
               if (t.parentTicketId != null && t.parentTicketId!.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: FocusableInteractiveControl(
-                    key: const Key('shell.rightPanel.parentLineage'),
-                    semanticLabel: '打开父工单 ${t.parentTicketId}',
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusFull,
-                    ),
-                    onTap: () =>
-                        openTicketInRightPanel(context, t.parentTicketId!),
-                    builder: (context, hovered, focused) => Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FocusableInteractiveControl(
+                      key: const Key('shell.rightPanel.parentLineage'),
+                      semanticLabel: '打开父工单 ${t.parentTicketId}',
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
                       ),
-                      decoration: BoxDecoration(
-                        color: hovered
-                            ? context.visualTokens.active
-                            : theme.colors.secondary,
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusFull,
+                      onTap: () =>
+                          openTicketInRightPanel(context, t.parentTicketId!),
+                      builder: (context, hovered, focused) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
                         ),
-                        border: Border.all(
-                          color: context.visualTokens.borderSubtle,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            FLucideIcons.gitBranch,
-                            size: 11,
-                            color: context.visualTokens.textSecondary,
+                        decoration: BoxDecoration(
+                          color: hovered
+                              ? context.visualTokens.active
+                              : theme.colors.secondary,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusFull,
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            t.branchedFromCheckpointId != null &&
-                                    t.branchedFromCheckpointId!.isNotEmpty
-                                ? '分支自 ${t.parentTicketId} @ ${t.branchedFromCheckpointId}'
-                                : '分支自 ${t.parentTicketId}',
-                            style: theme.typography.body.xs.copyWith(
+                          border: Border.all(
+                            color: context.visualTokens.borderSubtle,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              FLucideIcons.gitBranch,
+                              size: 11,
                               color: context.visualTokens.textSecondary,
-                              fontWeight: FontWeight.w500,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                t.branchedFromCheckpointId != null &&
+                                        t.branchedFromCheckpointId!.isNotEmpty
+                                    ? '分支自 ${t.parentTicketId} @ ${t.branchedFromCheckpointId}'
+                                    : '分支自 ${t.parentTicketId}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                softWrap: false,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: context.visualTokens.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

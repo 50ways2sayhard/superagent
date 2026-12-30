@@ -98,6 +98,33 @@ function formatReportContextText(status: string, data: Record<string, unknown>):
   return parts.length > 0 ? `[${status}] ${parts.join('\n\n')}` : `[${status}]`
 }
 
+function sanitizeClonedConversationEntry(
+  body: Record<string, unknown>,
+  childTicketId: string,
+): Record<string, unknown> | null {
+  const speaker = typeof body.speaker === 'string' && body.speaker.trim() ? body.speaker : undefined
+  if (!speaker) return null
+  const text = typeof body.text === 'string' ? body.text : ''
+  const images = Array.isArray(body.images) && body.images.length > 0 ? body.images : undefined
+  if (!text.trim() && !images) return null
+  const cloned: Record<string, unknown> = {
+    speaker,
+    ticketId: childTicketId,
+    to: childTicketId,
+    text,
+  }
+  if (typeof body.author === 'string' && body.author.trim()) {
+    cloned.author = body.author
+  }
+  if (typeof body.role === 'string' && body.role.trim()) {
+    cloned.role = body.role
+  }
+  if (images) {
+    cloned.images = images
+  }
+  return cloned
+}
+
 export async function branchTicket(c: Ctx, input: BranchTicketInput): Promise<BranchTicketResult> {
   const precheck = tx(c.db, () => {
     const parentMeta = getTicketMeta(c.db, input.ticketId)
@@ -163,6 +190,11 @@ export async function branchTicket(c: Ctx, input: BranchTicketInput): Promise<Br
   if (!precheck.ok) return precheck
 
   const workspace = resolveBranchWorkspace(c, precheck.placement)
+  const childWorkspace: ProjectWorkspace | undefined = workspace
+    ? workspace.kind === 'local'
+      ? { ...workspace, isolation: 'worktree' }
+      : { ...workspace }
+    : precheck.placement?.workspace
   let workspaceProvisioned = false
   if (c.executor.branchWorkspace) {
     const wsRes = await c.executor.branchWorkspace({
@@ -182,237 +214,250 @@ export async function branchTicket(c: Ctx, input: BranchTicketInput): Promise<Br
     workspaceProvisioned = wsRes.isolated
   }
 
-  const commitRes = tx(c.db, () => {
-    if (hasActiveAssignment(c.db, input.ticketId)) {
-      return {
-        ok: false as const,
-        status: 409,
-        code: 'TICKET_RUNNING',
-        error: 'cannot branch while an assignment is running; stop the ticket first',
-      }
-    }
+  const cleanupProvisionedWorkspace = async () => {
+    if (!workspaceProvisioned || !c.executor.cleanupWorkspace) return
+    await Promise.resolve(
+      c.executor.cleanupWorkspace({
+        ticketId: precheck.childTicketId,
+        shortName: precheck.childShortName,
+        ...(childWorkspace ? { workspace: childWorkspace } : {}),
+      }),
+    ).catch(() => {})
+  }
 
-    const now = c.now()
-    const basePlacement: TicketPlacement = precheck.placement
-      ? { ...precheck.placement }
-      : {
-          capability: c.settings.defaultClass,
-          dataClass: c.settings.placement.dataClasses.levels[0],
-          initiator: input.by.login,
-          source: 'gui',
-        }
-    const childWorkspace: ProjectWorkspace | undefined = workspace
-      ? workspace.kind === 'local'
-        ? { ...workspace, isolation: 'worktree' }
-        : { ...workspace }
-      : basePlacement.workspace
-    const childPlacement: TicketPlacement = {
-      ...basePlacement,
-      ...(childWorkspace ? { workspace: childWorkspace } : {}),
-      parentTicketId: input.ticketId,
-      ...(precheck.targetCheckpoint
-        ? { branchedFromCheckpointId: precheck.targetCheckpoint.id }
-        : {}),
-    }
-
-    const childMandate: Record<string, unknown> = { ...precheck.mandate }
-    delete childMandate.triggerId
-    delete childMandate.longLived
-    childMandate.parentTicketId = input.ticketId
-    if (precheck.targetCheckpoint) {
-      childMandate.branchedFromCheckpointId = precheck.targetCheckpoint.id
-    }
-
-    insertTicket(c.db, {
-      id: precheck.childTicketId,
-      shortName: precheck.childShortName,
-      mandate: childMandate,
-      channel: precheck.channel,
-      placement: childPlacement,
-      createdAt: now,
-    })
-
-    const explicitName = input.name?.trim()
-    if (explicitName) {
-      setState(c.db, `ticket_title:${precheck.childTicketId}`, explicitName)
-    } else if (precheck.parentTitle?.trim()) {
-      setState(
-        c.db,
-        `ticket_title:${precheck.childTicketId}`,
-        `${precheck.parentTitle.trim()} (branch)`,
-      )
-    }
-
-    // Determine cutoff for historical cloning when branching from a specific checkpoint.
-    const targetCp = precheck.targetCheckpoint
-    const cutoffAt = targetCp?.createdAt
-    const excludedAssignmentIds = new Set<string>()
-    if (targetCp?.assignmentId) {
-      const order = listTicketAssignmentOrder(c.db, input.ticketId)
-      const idx = order.findIndex((a) => a.id === targetCp.assignmentId)
-      if (idx >= 0) {
-        for (let i = idx; i < order.length; i++) {
-          excludedAssignmentIds.add(order[i].id)
+  let commitRes: { ok: true } | { ok: false; status: number; code?: string; error: string }
+  try {
+    commitRes = tx(c.db, () => {
+      if (hasActiveAssignment(c.db, input.ticketId)) {
+        return {
+          ok: false as const,
+          status: 409,
+          code: 'TICKET_RUNNING',
+          error: 'cannot branch while an assignment is running; stop the ticket first',
         }
       }
-    }
 
-    const historyContext: ContextItem[] = []
-    let clonedInputs = 0
-    let clonedReports = 0
-    let clonedConversations = 0
+      const now = c.now()
+      const basePlacement: TicketPlacement = precheck.placement
+        ? { ...precheck.placement }
+        : {
+            capability: c.settings.defaultClass,
+            dataClass: c.settings.placement.dataClasses.levels[0],
+            initiator: input.by.login,
+            source: 'gui',
+          }
+      // Branched tickets are standalone explorations, not bound to the parent Plan's execution
+      // graph or read-only drafting mode (keeping placement.planId without SQL plan_id/plan_step_id
+      // would also silently disable PR follows).
+      delete basePlacement.planId
+      delete basePlacement.planStepId
+      if (basePlacement.mode === 'plan') {
+        delete basePlacement.mode
+      }
+      const childPlacement: TicketPlacement = {
+        ...basePlacement,
+        ...(childWorkspace ? { workspace: childWorkspace } : {}),
+        parentTicketId: input.ticketId,
+        ...(precheck.targetCheckpoint
+          ? { branchedFromCheckpointId: precheck.targetCheckpoint.id }
+          : {}),
+      }
 
-    // 1. Clone parent's origin trigger (if stored in mandate.triggerId) as a historical input.
-    const originTriggerId =
-      typeof precheck.mandate.triggerId === 'string' ? precheck.mandate.triggerId : undefined
-    if (originTriggerId) {
-      const origin = getTriggerDataAndReceivedAt(c.db, originTriggerId)
-      if (origin && (cutoffAt === undefined || origin.receivedAt <= cutoffAt)) {
-        try {
-          const trig = JSON.parse(origin.data) as Trigger
-          if (trig.text?.trim()) {
-            const item: ContextItem = {
-              source: trig.source || 'gui',
-              author: trig.actor?.login || basePlacement.initiator,
-              url: String(trig.meta?.url ?? trig.threadUrl ?? `branch://${input.ticketId}`),
-              ...(typeof trig.meta?.title === 'string' ? { title: trig.meta.title } : {}),
-              text: trig.text,
+      const childMandate: Record<string, unknown> = { ...precheck.mandate }
+      delete childMandate.triggerId
+      delete childMandate.longLived
+      delete childMandate.planId
+      delete childMandate.planStepId
+      childMandate.parentTicketId = input.ticketId
+      if (precheck.targetCheckpoint) {
+        childMandate.branchedFromCheckpointId = precheck.targetCheckpoint.id
+      }
+
+      insertTicket(c.db, {
+        id: precheck.childTicketId,
+        shortName: precheck.childShortName,
+        mandate: childMandate,
+        channel: precheck.channel,
+        placement: childPlacement,
+        createdAt: now,
+      })
+
+      const explicitName = input.name?.trim()
+      if (explicitName) {
+        setState(c.db, `ticket_title:${precheck.childTicketId}`, explicitName)
+      } else if (precheck.parentTitle?.trim()) {
+        setState(
+          c.db,
+          `ticket_title:${precheck.childTicketId}`,
+          `${precheck.parentTitle.trim()} (branch)`,
+        )
+      }
+
+      // Determine cutoff for historical cloning when branching from a specific checkpoint.
+      const targetCp = precheck.targetCheckpoint
+      const cutoffAt = targetCp?.createdAt
+      const excludedAssignmentIds = new Set<string>()
+      if (targetCp?.assignmentId) {
+        const order = listTicketAssignmentOrder(c.db, input.ticketId)
+        const idx = order.findIndex((a) => a.id === targetCp.assignmentId)
+        if (idx >= 0) {
+          for (let i = idx; i < order.length; i++) {
+            excludedAssignmentIds.add(order[i].id)
+          }
+        }
+      }
+
+      const historyContext: ContextItem[] = []
+      let clonedInputs = 0
+      let clonedReports = 0
+      let clonedConversations = 0
+
+      // 1. Clone parent's origin trigger (if stored in mandate.triggerId) as a historical input.
+      const originTriggerId =
+        typeof precheck.mandate.triggerId === 'string' ? precheck.mandate.triggerId : undefined
+      if (originTriggerId) {
+        const origin = getTriggerDataAndReceivedAt(c.db, originTriggerId)
+        if (origin && (cutoffAt === undefined || origin.receivedAt <= cutoffAt)) {
+          try {
+            const trig = JSON.parse(origin.data) as Trigger
+            if (trig.text?.trim()) {
+              const item: ContextItem = {
+                source: trig.source || 'gui',
+                author: trig.actor?.login || basePlacement.initiator,
+                url: String(trig.meta?.url ?? trig.threadUrl ?? `branch://${input.ticketId}`),
+                ...(typeof trig.meta?.title === 'string' ? { title: trig.meta.title } : {}),
+                text: trig.text,
+              }
+              insertClonedTicketInput(c.db, precheck.childTicketId, item, 'branch-seed')
+              historyContext.push(item)
+              clonedInputs++
             }
-            insertClonedTicketInput(c.db, precheck.childTicketId, item, 'branch-seed')
-            historyContext.push(item)
-            clonedInputs++
+          } catch {
+            // Ignore malformed origin trigger data.
+          }
+        }
+      }
+
+      // 2. Clone parent's input rows up to the branch point.
+      const parentInputs = listTicketInputsWithTriggers(c.db, input.ticketId)
+      for (const row of parentInputs) {
+        if (row.assignmentId && excludedAssignmentIds.has(row.assignmentId)) continue
+        if (cutoffAt !== undefined && row.receivedAt !== null && row.receivedAt > cutoffAt) continue
+        insertClonedTicketInput(c.db, precheck.childTicketId, row.item, 'branch-seed')
+        historyContext.push(row.item)
+        clonedInputs++
+      }
+
+      // 3. Clone parent's non-progress report rows up to the branch point.
+      const parentReports = listNonProgressReportsForTicket(c.db, input.ticketId)
+      for (const rep of parentReports) {
+        if (excludedAssignmentIds.has(rep.assignmentId)) continue
+        if (cutoffAt !== undefined && rep.at > cutoffAt) continue
+        let parsedData: Record<string, unknown> = {}
+        try {
+          const parsed = JSON.parse(rep.data) as unknown
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            parsedData = parsed as Record<string, unknown>
           }
         } catch {
-          // Ignore malformed origin trigger data.
+          // leave empty
         }
-      }
-    }
-
-    // 2. Clone parent's input rows up to the branch point.
-    const parentInputs = listTicketInputsWithTriggers(c.db, input.ticketId)
-    for (const row of parentInputs) {
-      if (row.assignmentId && excludedAssignmentIds.has(row.assignmentId)) continue
-      if (cutoffAt !== undefined && row.receivedAt !== null && row.receivedAt > cutoffAt) continue
-      insertClonedTicketInput(c.db, precheck.childTicketId, row.item, 'branch-seed')
-      historyContext.push(row.item)
-      clonedInputs++
-    }
-
-    // 3. Clone parent's non-progress report rows up to the branch point.
-    const parentReports = listNonProgressReportsForTicket(c.db, input.ticketId)
-    for (const rep of parentReports) {
-      if (excludedAssignmentIds.has(rep.assignmentId)) continue
-      if (cutoffAt !== undefined && rep.at > cutoffAt) continue
-      let parsedData: Record<string, unknown> = {}
-      try {
-        const parsed = JSON.parse(rep.data) as unknown
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          parsedData = parsed as Record<string, unknown>
-        }
-      } catch {
-        // leave empty
-      }
-      insertReport(c.db, {
-        ticketId: precheck.childTicketId,
-        assignmentId: 'branch-seed',
-        status: rep.status,
-        data: parsedData,
-        at: rep.at,
-      })
-      historyContext.push({
-        source: 'branch_history',
-        author: 'assistant',
-        url: `ticket://${input.ticketId}/report/${rep.id}`,
-        text: formatReportContextText(rep.status, parsedData),
-      })
-      clonedReports++
-    }
-
-    // 4. Clone conclusive conversation entries for the parent ticket up to the branch point.
-    const parentConvRows = listTicketConversationRows(
-      c.db,
-      input.ticketId,
-      cutoffAt !== undefined ? { upToAt: cutoffAt } : undefined,
-    )
-    for (const row of parentConvRows) {
-      const clonedEntry = {
-        ...row.body,
-        ticketId: precheck.childTicketId,
-        to: precheck.childTicketId,
-      }
-      insertConversationEntry(c.db, clonedEntry, row.at)
-      clonedConversations++
-    }
-
-    // Persist branch seed for the first assignment on this child ticket.
-    // Only fork native Claude Code session when branching from the latest turn (no historical checkpoint).
-    const seed: TicketBranchSeed = {
-      parentTicketId: input.ticketId,
-      ...(targetCp ? { branchedFromCheckpointId: targetCp.id } : {}),
-      historyContext,
-      ...(!targetCp && precheck.writerSessionRef
-        ? {
-            forkFromSessionRef: precheck.writerSessionRef,
-            ...(precheck.lastProfile ? { forkFromProfile: precheck.lastProfile } : {}),
-          }
-        : {}),
-    }
-    setStateJson(c.db, `${BRANCH_SEED_KEY_PREFIX}${precheck.childTicketId}`, seed)
-
-    journal(
-      c,
-      'ticket.branched',
-      { ticketId: precheck.childTicketId },
-      {
-        parentTicketId: input.ticketId,
-        ...(targetCp ? { checkpointId: targetCp.id } : {}),
-        by: input.by.login,
-        clonedInputs,
-        clonedReports,
-        clonedConversations,
-      },
-    )
-
-    const initialPrompt = input.prompt?.trim()
-    if (initialPrompt) {
-      insertTicketInput(c.db, precheck.childTicketId, null, {
-        source: childPlacement.source || 'gui',
-        author: input.by.login,
-        url: `branch://${precheck.childTicketId}`,
-        text: initialPrompt,
-      })
-      insertConversationEntry(
-        c.db,
-        {
-          speaker: 'person',
-          author: input.by.login,
+        insertReport(c.db, {
           ticketId: precheck.childTicketId,
-          to: precheck.childTicketId,
-          text: initialPrompt,
-        },
-        now,
-      )
-      deliverFollowUp(c, precheck.childTicketId)
-    }
+          assignmentId: 'branch-seed',
+          status: rep.status,
+          data: parsedData,
+          at: rep.at,
+        })
+        historyContext.push({
+          source: 'branch_history',
+          author: 'assistant',
+          url: `ticket://${input.ticketId}/report/${rep.id}`,
+          text: formatReportContextText(rep.status, parsedData),
+        })
+        clonedReports++
+      }
 
-    notePhase(c, precheck.childTicketId)
-    return { ok: true as const }
-  })
+      // 4. Clone plain conversation entries for the parent ticket up to the branch point,
+      // stripping interactive card payloads and cross-ticket references (questionId, planId,
+      // originMeta, triggerId, etc.).
+      const parentConvRows = listTicketConversationRows(
+        c.db,
+        input.ticketId,
+        cutoffAt !== undefined ? { upToAt: cutoffAt } : undefined,
+      )
+      for (const row of parentConvRows) {
+        const clonedEntry = sanitizeClonedConversationEntry(row.body, precheck.childTicketId)
+        if (!clonedEntry) continue
+        insertConversationEntry(c.db, clonedEntry, row.at)
+        clonedConversations++
+      }
+
+      // Persist branch seed for the first assignment on this child ticket.
+      // Only fork native Claude Code session when branching from the latest turn (no historical checkpoint).
+      const seed: TicketBranchSeed = {
+        parentTicketId: input.ticketId,
+        ...(targetCp ? { branchedFromCheckpointId: targetCp.id } : {}),
+        historyContext,
+        ...(!targetCp && precheck.writerSessionRef
+          ? {
+              forkFromSessionRef: precheck.writerSessionRef,
+              ...(precheck.lastProfile ? { forkFromProfile: precheck.lastProfile } : {}),
+            }
+          : {}),
+      }
+      setStateJson(c.db, `${BRANCH_SEED_KEY_PREFIX}${precheck.childTicketId}`, seed)
+
+      journal(
+        c,
+        'ticket.branched',
+        { ticketId: precheck.childTicketId },
+        {
+          parentTicketId: input.ticketId,
+          ...(targetCp ? { checkpointId: targetCp.id } : {}),
+          by: input.by.login,
+          clonedInputs,
+          clonedReports,
+          clonedConversations,
+        },
+      )
+
+      const initialPrompt = input.prompt?.trim()
+      if (initialPrompt) {
+        insertTicketInput(c.db, precheck.childTicketId, null, {
+          source: childPlacement.source || 'gui',
+          author: input.by.login,
+          url: `branch://${precheck.childTicketId}`,
+          text: initialPrompt,
+        })
+        insertConversationEntry(
+          c.db,
+          {
+            speaker: 'person',
+            author: input.by.login,
+            ticketId: precheck.childTicketId,
+            to: precheck.childTicketId,
+            text: initialPrompt,
+          },
+          now,
+        )
+        deliverFollowUp(c, precheck.childTicketId)
+      }
+
+      notePhase(c, precheck.childTicketId)
+      return { ok: true as const }
+    })
+  } catch (err) {
+    await cleanupProvisionedWorkspace()
+    throw err
+  }
 
   if (!commitRes.ok) {
-    if (workspaceProvisioned && c.executor.cleanupWorkspace) {
-      await Promise.resolve(
-        c.executor.cleanupWorkspace({
-          ticketId: precheck.childTicketId,
-          shortName: precheck.childShortName,
-          ...(workspace ? { workspace } : {}),
-        }),
-      ).catch(() => {})
-    }
+    await cleanupProvisionedWorkspace()
     return commitRes
   }
 
-  c.notifyChange?.({ kind: 'hub.changed' })
+  c.notifyChange?.({ kind: 'ticket', ticketId: precheck.childTicketId })
   return {
     ok: true,
     ticketId: precheck.childTicketId,

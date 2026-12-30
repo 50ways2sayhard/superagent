@@ -577,7 +577,7 @@ export class Runner implements Executor {
         const maxCostUsd = activeProfile?.maxCostUsd
         const maxTurns = activeProfile?.maxTurns
         let baselineCostUsd: number | undefined
-        if (spec.resumeRef && !spec.forkSession) {
+        if (spec.resumeRef) {
           const cached = this.sessionCostBaselines.get(spec.resumeRef)
           if (cached !== undefined) {
             this.recordSessionCostBaseline(spec.resumeRef, cached)

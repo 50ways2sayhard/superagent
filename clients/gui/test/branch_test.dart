@@ -260,5 +260,133 @@ void main() {
         expect(env.detail.state.openTicketId, 'T-parent-9');
       },
     );
+
+    testWidgets(
+      'RightPanelTaskDetail ellipsizes long parentLineage badge without overflow in narrow dock',
+      (tester) async {
+        const parent = TicketSummary(
+          id: 'T-parent-very-long-identifier-12345',
+          shortName: 'parent-task',
+          phase: TicketPhase.personReview,
+        );
+        const child = TicketSummary(
+          id: 'T-child-narrow-1',
+          shortName: 'child-task',
+          phase: TicketPhase.idle,
+          parentTicketId: 'T-parent-very-long-identifier-12345',
+          branchedFromCheckpointId: 'cp_turn_1234567890_abcdef',
+        );
+        final env = await setupEnv(tester, tickets: const [child, parent]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider<ConnectionBloc>.value(value: env.conn),
+                  BlocProvider<TicketBoardCubit>.value(value: env.board),
+                  BlocProvider<TicketDetailBloc>.value(value: env.detail),
+                  BlocProvider<ShellLayoutCubit>.value(value: env.layout),
+                  BlocProvider<RightDockCubit>.value(value: env.dock),
+                ],
+                child: Scaffold(
+                  body: Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      width: 360,
+                      height: 600,
+                      child: RightPanelTaskDetail(
+                        ticket: child,
+                        detail: env.detail.state,
+                        session: const MainSessionState(),
+                        gov: const GovernanceState(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          find.byKey(const Key('shell.rightPanel.parentLineage')),
+          findsOneWidget,
+        );
+        final badgeSize = tester.getSize(
+          find.byKey(const Key('shell.rightPanel.parentLineage')),
+        );
+        expect(badgeSize.width, lessThan(360));
+        final badgeText = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('shell.rightPanel.parentLineage')),
+            matching: find.byType(Text),
+          ),
+        );
+        expect(badgeText.maxLines, 1);
+        expect(badgeText.overflow, TextOverflow.ellipsis);
+      },
+    );
+
+    testWidgets(
+      'RightPanelTaskDetail composer executes /branch <name> and opens branched child ticket',
+      (tester) async {
+        const parent = TicketSummary(
+          id: 'T-composer-branch-1',
+          shortName: 'composer-parent',
+          phase: TicketPhase.personReview,
+        );
+        final env = await setupEnv(tester, tickets: const [parent]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider<ConnectionBloc>.value(value: env.conn),
+                  BlocProvider<TicketBoardCubit>.value(value: env.board),
+                  BlocProvider<TicketDetailBloc>.value(value: env.detail),
+                  BlocProvider<ShellLayoutCubit>.value(value: env.layout),
+                  BlocProvider<RightDockCubit>.value(value: env.dock),
+                ],
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 480,
+                    height: 700,
+                    child: RightPanelTaskDetail(
+                      ticket: parent,
+                      detail: env.detail.state,
+                      session: const MainSessionState(),
+                      gov: const GovernanceState(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final textField = find.byType(TextField).last;
+        await tester.enterText(textField, '/branch alt-design');
+        await tester.pump();
+        await tester.tap(find.byIcon(FLucideIcons.arrowUp));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(
+          env.fake.calls,
+          contains('tickets/branch:T-composer-branch-1:latest:alt-design'),
+        );
+        expect(env.detail.state.openTicketId, 'T-branch-1');
+      },
+    );
   });
 }
