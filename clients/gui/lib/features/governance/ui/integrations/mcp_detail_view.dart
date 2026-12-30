@@ -4,12 +4,11 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
-import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
-import '../../../../core/widgets/app_icon_button.dart';
 import '../executors/executor_editor_card.dart';
-import '../shared/governance_unsaved_guard.dart';
+import '../shared/governance_detail_chrome.dart';
+import '../shared/governance_detail_lifecycle.dart';
 import 'mcp_form_helpers.dart';
 import 'mcp_form_sections.dart';
 import 'watches_summary_card.dart';
@@ -111,17 +110,20 @@ class _McpDetailViewState extends State<McpDetailView> {
   bool _advancedOpen = false;
   bool _toolsExpanded = false;
   bool _testedHere = false;
-  bool _reloadOnNextUpdate = false;
-  bool _confirmingDiscard = false;
-  int? _saveStartSuccessNonce;
-  int? _saveStartErrorNonce;
   String? _formError;
   late _McpFormSnapshot _baselineSnapshot;
-  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+  final GovernanceDetailSaveTracker _saveTracker = GovernanceDetailSaveTracker(
+    expectedAction: 'integration.save',
+  );
+  late final GovernanceDetailDirtyGuard _dirtyGuard =
+      GovernanceDetailDirtyGuard(
+        isDirty: () => _isDirty,
+        leaveTitle: '放弃未保存的 MCP 设置？',
+        leaveDescription: '当前 MCP 服务有尚未保存的更改，离开后将丢失。',
+        backDescription: '当前 MCP 服务有尚未保存的更改，返回列表后将丢失。',
+      );
 
   static const int _collapsedToolLimit = 12;
-
-  bool _checkDirty() => _isDirty;
 
   @override
   void initState() {
@@ -132,102 +134,44 @@ class _McpDetailViewState extends State<McpDetailView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
-    if (!identical(_dirtyRegistry, nextRegistry)) {
-      _dirtyRegistry?.unregister(_checkDirty);
-      _dirtyRegistry = nextRegistry;
-      _dirtyRegistry?.register(
-        _checkDirty,
-        title: '放弃未保存的 MCP 设置？',
-        description: '当前 MCP 服务有尚未保存的更改，离开后将丢失。',
-      );
-    }
-  }
-
-  bool get _useScopedSaveNonces =>
-      widget.saveSuccessNonce != null || widget.saveErrorNonce != null;
-
-  bool _matchesSaveMutation() {
-    return widget.lastSaveAction == 'integration.save' &&
-        widget.lastSaveTargetId == widget.integration.id;
+    _dirtyGuard.attach(context);
   }
 
   @override
   void didUpdateWidget(covariant McpDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final changedId = oldWidget.integration.id != widget.integration.id;
-    if (changedId) {
+    if (oldWidget.integration.id != widget.integration.id) {
       _testedHere = false;
       _toolsExpanded = false;
-      _reloadOnNextUpdate = false;
-      _saveStartSuccessNonce = null;
-      _saveStartErrorNonce = null;
+      _saveTracker.reset();
       _formError = null;
       _loadFromIntegration(widget.integration);
       return;
     }
-    if (!_reloadOnNextUpdate) return;
-
-    if (_useScopedSaveNonces) {
-      final successNonce = widget.saveSuccessNonce;
-      final successAdvanced =
-          _saveStartSuccessNonce != null &&
-          successNonce != null &&
-          successNonce > _saveStartSuccessNonce!;
-      if (successAdvanced) {
-        if (_matchesSaveMutation()) {
-          _reloadOnNextUpdate = false;
-          _saveStartSuccessNonce = null;
-          _saveStartErrorNonce = null;
-          _formError = null;
-          _loadFromIntegration(widget.integration);
-        } else {
-          _saveStartSuccessNonce = successNonce;
-        }
-        return;
-      }
-
-      final errorNonce = widget.saveErrorNonce;
-      final errorAdvanced =
-          _saveStartErrorNonce != null &&
-          errorNonce != null &&
-          errorNonce > _saveStartErrorNonce!;
-      if (errorAdvanced) {
-        if (_matchesSaveMutation()) {
-          // Preserve unsaved user edits when a Hub save RPC fails (including
-          // repeated offline failures with the same error string).
-          _reloadOnNextUpdate = false;
-          _saveStartSuccessNonce = null;
-          _saveStartErrorNonce = null;
-        } else {
-          _saveStartErrorNonce = errorNonce;
-        }
-      }
-      return;
-    }
-
-    // Fallback for standalone widget tests that update integration/saveError
-    // directly without passing GovernanceBloc nonces.
-    if (oldWidget.integration.settings != widget.integration.settings ||
-        oldWidget.integration.secretStatus != widget.integration.secretStatus ||
-        oldWidget.integration.name != widget.integration.name) {
-      _reloadOnNextUpdate = false;
-      _saveStartSuccessNonce = null;
-      _saveStartErrorNonce = null;
+    final outcome = _saveTracker.handleUpdate(
+      saveSuccessNonce: widget.saveSuccessNonce,
+      saveErrorNonce: widget.saveErrorNonce,
+      lastSaveAction: widget.lastSaveAction,
+      lastSaveTargetId: widget.lastSaveTargetId,
+      fallbackPayloadChanged:
+          oldWidget.integration.settings != widget.integration.settings ||
+          oldWidget.integration.secretStatus !=
+              widget.integration.secretStatus ||
+          oldWidget.integration.name != widget.integration.name,
+      wasBusy: oldWidget.isBusy,
+      isBusy: widget.isBusy,
+      previousSaveError: oldWidget.saveError,
+      saveError: widget.saveError,
+    );
+    if (outcome == GovernanceSaveUpdateOutcome.reload) {
       _formError = null;
       _loadFromIntegration(widget.integration);
-    } else if (!widget.isBusy &&
-        widget.saveError != null &&
-        (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
-      _reloadOnNextUpdate = false;
-      _saveStartSuccessNonce = null;
-      _saveStartErrorNonce = null;
     }
   }
 
   @override
   void dispose() {
-    _dirtyRegistry?.unregister(_checkDirty);
+    _dirtyGuard.dispose();
     _nameCtrl.dispose();
     _commandCtrl.dispose();
     _argsCtrl.dispose();
@@ -292,33 +236,8 @@ class _McpDetailViewState extends State<McpDetailView> {
 
   bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
 
-  Future<void> _handleBack() async {
-    if (_isDirty) {
-      final registry = _dirtyRegistry;
-      bool discard;
-      if (registry != null) {
-        discard = await registry.confirmDiscardIfDirty(
-          context,
-          title: '放弃未保存的 MCP 设置？',
-          description: '当前 MCP 服务有尚未保存的更改，返回列表后将丢失。',
-        );
-      } else {
-        if (_confirmingDiscard) return;
-        _confirmingDiscard = true;
-        try {
-          discard = await confirmDiscardGovernanceChanges(
-            context,
-            title: '放弃未保存的 MCP 设置？',
-            description: '当前 MCP 服务有尚未保存的更改，返回列表后将丢失。',
-          );
-        } finally {
-          _confirmingDiscard = false;
-        }
-      }
-      if (!discard || !mounted) return;
-    }
-    widget.onBack();
-  }
+  Future<void> _handleBack() =>
+      _dirtyGuard.handleBack(context, onBack: widget.onBack);
 
   void _addKvRow(List<McpKvRow> rows) {
     setState(() {
@@ -380,9 +299,11 @@ class _McpDetailViewState extends State<McpDetailView> {
 
     setState(() {
       _formError = null;
-      _reloadOnNextUpdate = true;
-      _saveStartSuccessNonce = widget.saveSuccessNonce;
-      _saveStartErrorNonce = widget.saveErrorNonce;
+      _saveTracker.beginSave(
+        targetId: widget.integration.id,
+        successNonce: widget.saveSuccessNonce,
+        errorNonce: widget.saveErrorNonce,
+      );
     });
     widget.onSave(
       widget.integration.copyWith(name: name, settings: settings),
@@ -487,168 +408,94 @@ class _McpDetailViewState extends State<McpDetailView> {
       controller: widget.scrollController,
       children: [
         // Top bar: Back + Overflow menu
-        Row(
-          children: [
-            FButton(
-              key: const Key('shell.mcps.detail.back'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: _handleBack,
-              prefix: const Icon(FLucideIcons.chevronLeft, size: 14),
-              child: const Text('MCP 工具'),
+        GovernanceDetailTopBar(
+          backButtonKey: const Key('shell.mcps.detail.back'),
+          backLabel: 'MCP 工具',
+          onBack: _handleBack,
+          showMoreMenu: widget.isAdmin,
+          moreMenuKey: const Key('shell.mcps.detail.moreMenu'),
+          menuActions: [
+            GovernanceDetailMenuAction(
+              key: const Key('shell.mcps.detail.test'),
+              icon: FLucideIcons.plug,
+              label: '测试连接',
+              onPress: () {
+                setState(() => _testedHere = true);
+                widget.onTest();
+              },
             ),
-            const Spacer(),
-            if (widget.isAdmin)
-              FPopoverMenu(
-                menuAnchor: Alignment.topRight,
-                childAnchor: Alignment.bottomRight,
-                spacing: const FPortalSpacing(4),
-                divider: FItemDivider.none,
-                menuBuilder: (menuContext, controller, _) => [
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      FItem(
-                        key: const Key('shell.mcps.detail.test'),
-                        prefix: const Icon(FLucideIcons.plug, size: 14),
-                        title: const Text('测试连接'),
-                        onPress: () {
-                          controller.hide();
-                          setState(() => _testedHere = true);
-                          widget.onTest();
-                        },
-                      ),
-                      FItem(
-                        key: const Key('shell.mcps.detail.refresh'),
-                        prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-                        title: const Text('刷新工具列表'),
-                        onPress: () {
-                          controller.hide();
-                          widget.onRefreshTools();
-                        },
-                      ),
-                      FItem(
-                        key: const Key('shell.mcps.detail.delete'),
-                        variant: FItemVariant.destructive,
-                        prefix: const Icon(FLucideIcons.trash2, size: 14),
-                        title: const Text('删除服务'),
-                        onPress: () {
-                          controller.hide();
-                          widget.onDelete();
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-                builder: (ctx, controller, _) => AppIconButton(
-                  key: const Key('shell.mcps.detail.moreMenu'),
-                  semanticLabel: '更多操作',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  onPress: controller.toggle,
-                  child: const Icon(FLucideIcons.ellipsis, size: 16),
-                ),
-              ),
+            GovernanceDetailMenuAction(
+              key: const Key('shell.mcps.detail.refresh'),
+              icon: FLucideIcons.refreshCw,
+              label: '刷新工具列表',
+              onPress: widget.onRefreshTools,
+            ),
+            GovernanceDetailMenuAction(
+              key: const Key('shell.mcps.detail.delete'),
+              destructive: true,
+              icon: FLucideIcons.trash2,
+              label: '删除服务',
+              onPress: widget.onDelete,
+            ),
           ],
         ),
         const SizedBox(height: 12),
 
         // Hero card
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: tokens.softCard,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  mcpTransportIcon(item),
-                  size: 19,
-                  color: item.enabled
-                      ? tokens.textPrimary
-                      : tokens.textTertiary,
-                ),
+        GovernanceDetailHeroCard(
+          icon: mcpTransportIcon(item),
+          active: item.enabled,
+          switchKey: const Key('shell.mcps.detail.toggle'),
+          switchLabel: '启用 ${item.name}',
+          onSwitchChanged: widget.isAdmin && !widget.isBusy
+              ? widget.onToggleEnabled
+              : null,
+          body: [
+            Text(
+              item.name,
+              style: theme.typography.body.md.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.textPrimary,
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.name,
-                      style: theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      [
-                        mcpAccessLabel(item),
-                        toolCount > 0 ? '$toolCount 个工具' : '暂未同步工具',
-                        item.transport == 'http' ? 'HTTP' : 'stdio',
-                      ].join(' · '),
-                      style: theme.typography.body.xs.copyWith(
-                        color: tokens.textTertiary,
-                      ),
-                    ),
-                    if (endpoint.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        endpoint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              [
+                mcpAccessLabel(item),
+                toolCount > 0 ? '$toolCount 个工具' : '暂未同步工具',
+                item.transport == 'http' ? 'HTTP' : 'stdio',
+              ].join(' · '),
+              style: theme.typography.body.xs.copyWith(
+                color: tokens.textTertiary,
               ),
-              const SizedBox(width: 12),
-              Transform.scale(
-                scale: 0.72,
-                alignment: Alignment.centerRight,
-                child: FSwitch(
-                  key: const Key('shell.mcps.detail.toggle'),
-                  semanticsLabel: '启用 ${item.name}',
-                  value: item.enabled,
-                  onChange: widget.isAdmin && !widget.isBusy
-                      ? widget.onToggleEnabled
-                      : null,
+            ),
+            if (endpoint.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                endpoint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.typography.body.xs.copyWith(
+                  fontFamily: 'monospace',
+                  color: tokens.textSecondary,
                 ),
               ),
             ],
-          ),
+          ],
         ),
 
         // Inline save error banner directly below hero card
         if (widget.saveError != null && widget.saveError!.isNotEmpty) ...[
           const SizedBox(height: 12),
-          InlineErrorBanner(
-            key: const Key('shell.mcps.detail.saveErrorBanner'),
+          GovernanceDetailSaveErrorBanner(
+            bannerKey: const Key('shell.mcps.detail.saveErrorBanner'),
             message: widget.saveError!,
-            onRetry: !widget.isAdmin
-                ? null
-                : switch (widget.saveErrorAction) {
-                    'integration.save' => _handleSave,
-                    'integration.sync' => widget.onRefreshTools,
-                    _ => null,
-                  },
+            isAdmin: widget.isAdmin,
+            saveErrorAction: widget.saveErrorAction,
+            retryActions: {
+              'integration.save': _handleSave,
+              'integration.sync': widget.onRefreshTools,
+            },
             retryDisabled: widget.isBusy,
             retryKey: const Key('shell.mcps.detail.saveError.retry'),
             onDismiss: widget.onClearSaveError,
@@ -694,13 +541,7 @@ class _McpDetailViewState extends State<McpDetailView> {
         // Discovered tools card
         if (tools.isNotEmpty || toolCount > 0) ...[
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: tokens.elevated,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
+          GovernanceDetailCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -789,13 +630,7 @@ class _McpDetailViewState extends State<McpDetailView> {
 
         // Inline settings card
         const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
+        GovernanceDetailCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -807,24 +642,11 @@ class _McpDetailViewState extends State<McpDetailView> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (_formError != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
+              if (_formError != null)
+                GovernanceDetailInlineCallout(
+                  message: _formError!,
                   margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: tokens.dangerSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusSm,
-                    ),
-                  ),
-                  child: Text(
-                    _formError!,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.dangerText,
-                    ),
-                  ),
                 ),
-              ],
               FTextField(
                 key: const Key('shell.mcps.detail.name'),
                 control: FTextFieldControl.managed(controller: _nameCtrl),
@@ -911,32 +733,18 @@ class _McpDetailViewState extends State<McpDetailView> {
 
               if (testRes != null) ...[
                 const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: testRes.ok
-                        ? tokens.statusSuccess.withValues(alpha: 0.10)
-                        : tokens.dangerSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusSm,
-                    ),
-                  ),
-                  child: Text(
-                    testRes.summary,
-                    style: theme.typography.body.xs.copyWith(
-                      color: testRes.ok
-                          ? tokens.statusSuccess
-                          : tokens.dangerText,
-                    ),
-                  ),
+                GovernanceDetailInlineCallout(
+                  message: testRes.summary,
+                  tone: testRes.ok
+                      ? GovernanceDetailCalloutTone.success
+                      : GovernanceDetailCalloutTone.danger,
                 ),
               ],
 
               if (widget.isAdmin) ...[
                 const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
+                GovernanceDetailActionBar(
+                  trailing: [
                     FButton(
                       key: const Key('shell.mcps.detail.testButton'),
                       variant: FButtonVariant.outline,
@@ -950,7 +758,6 @@ class _McpDetailViewState extends State<McpDetailView> {
                             },
                       child: Text(isTesting ? '测试中…' : '测试连接'),
                     ),
-                    const SizedBox(width: 8),
                     FButton(
                       key: const Key('shell.integrations.editor.save'),
                       variant: FButtonVariant.primary,
