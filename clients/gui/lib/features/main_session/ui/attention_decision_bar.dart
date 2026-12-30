@@ -1,11 +1,30 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
+import '../../shell/state/shell_layout_cubit.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import '../../../core/widgets/editorial_card_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
+import '../state/main_session_bloc.dart';
+
+int? _findPendingProposalItemId(
+  List<ConversationItemView> items,
+  String ticketId,
+) {
+  final targetTicketId = ticketId.trim();
+  for (var i = items.length - 1; i >= 0; i--) {
+    final item = items[i];
+    for (final prop in item.allProposalCards) {
+      if (prop.isPending && prop.sourceTicketId?.trim() == targetTicketId) {
+        return item.id;
+      }
+    }
+  }
+  return null;
+}
 
 /// Attention / 票拟批红交互栏：当 Ticket 处于 `person/*` 阶段时提示人工决断
 class AttentionDecisionBar extends StatelessWidget {
@@ -13,14 +32,33 @@ class AttentionDecisionBar extends StatelessWidget {
 
   const AttentionDecisionBar({super.key, required this.ticket});
 
+  void _openPendingProposal(BuildContext context) {
+    final layoutCubit = context.read<ShellLayoutCubit?>();
+    if (layoutCubit == null) return;
+    final mainSession = context.read<MainSessionBloc?>();
+    final itemId = mainSession == null
+        ? null
+        : _findPendingProposalItemId(
+            mainSession.state.conversationItems,
+            ticket.id,
+          );
+    if (itemId != null) {
+      layoutCubit.openMainSessionMessage('conv:$itemId');
+    } else {
+      layoutCubit.selectSection(NavSection.workbench);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isReview = ticket.phase == TicketPhase.personReview;
+    final isPendingApproval = ticket.isPendingApproval;
+    final isNormalReview = isReview && !isPendingApproval;
     final promptText = switch (ticket.phase) {
       TicketPhase.personReview =>
-        ticket.isPendingApproval
+        isPendingApproval
             ? '待审批：请在主会话确认卡片中审批变更提案（确认后工单将自动结束），或在下方输入修订意见继续调整'
             : '待你决定 (${ticket.phase.label})：可在下方输入修订意见继续跟进，或验收通过并关闭工单',
       TicketPhase.personAnswer =>
@@ -43,9 +81,18 @@ class AttentionDecisionBar extends StatelessWidget {
             spacing: 6,
             runSpacing: 6,
             children: [
+              if (isPendingApproval)
+                FButton(
+                  key: const Key('shell.attentionOpenProposalButton'),
+                  variant: FButtonVariant.primary,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => _openPendingProposal(context),
+                  child: const Text('前往主会话审批'),
+                ),
               FButton(
                 key: const Key('shell.attentionApproveButton'),
-                variant: isReview
+                variant: isNormalReview
                     ? FButtonVariant.primary
                     : FButtonVariant.outline,
                 size: FButtonSizeVariant.xs,
@@ -54,9 +101,11 @@ class AttentionDecisionBar extends StatelessWidget {
                   context,
                   ticket: ticket,
                   ticketId: ticket.id,
-                  reason: isReview ? 'approved' : 'closed',
+                  reason: isNormalReview ? 'approved' : 'closed',
                 ),
-                child: Text(isReview ? '验收通过并结束' : '结束工单'),
+                child: Text(
+                  isPendingApproval ? '直接结束' : (isReview ? '验收通过并结束' : '结束工单'),
+                ),
               ),
               FButton(
                 key: const Key('shell.attentionArchiveButton'),
@@ -65,8 +114,9 @@ class AttentionDecisionBar extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 onPress: () => archiveTicketWithUndo(
                   context,
+                  ticket: ticket,
                   ticketId: ticket.id,
-                  reason: isReview ? 'approved' : 'closed',
+                  reason: isNormalReview ? 'approved' : 'closed',
                 ),
                 child: const Text('归档'),
               ),

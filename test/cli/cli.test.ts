@@ -1138,18 +1138,29 @@ test('superagent reply --wait and reopen --wait do not replay historical activit
   assert.doesNotMatch(reopenRes.out, /Applying reply edits\./)
 })
 
-test('default --help lists 15 or fewer top-level commands with resource taxonomy and hides legacy aliases', async () => {
+test('default --help lists 18 or fewer top-level commands with resource taxonomy and hides legacy aliases', async () => {
   const defaultVisible = Object.entries(COMMAND_REGISTRY).filter(
     ([, def]) => !def.hiddenInUsage && def.group !== 'advanced',
   )
   assert.ok(
-    defaultVisible.length <= 15,
-    `expected <= 15 default top-level commands, got ${defaultVisible.length}: ${defaultVisible.map(([k]) => k).join(', ')}`,
+    defaultVisible.length <= 18,
+    `expected <= 18 default top-level commands, got ${defaultVisible.length}: ${defaultVisible.map(([k]) => k).join(', ')}`,
   )
 
   const top = await sa(['--help'])
   assert.equal(top.code, 0, top.err)
-  for (const cmd of ['ask', 'ticket', 'plan', 'question', 'proposal', 'status', 'doctor']) {
+  for (const cmd of [
+    'ask',
+    'ticket',
+    'plan',
+    'question',
+    'proposal',
+    'status',
+    'doctor',
+    'integrations',
+    'cron',
+    'hooks',
+  ]) {
     assert.match(top.out, new RegExp(`\\n  ${cmd}\\b`), `expected ${cmd} in default --help`)
   }
   assert.doesNotMatch(top.out, /\n  instruct\b/)

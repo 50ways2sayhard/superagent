@@ -2529,6 +2529,10 @@ class IntegrationTestResultView extends Equatable {
   List<Object?> get props => [ok, summary, tools, webhookUrl];
 }
 
+/// Stable per-item key used by `GovernanceState.cancellingWatchKeys`.
+String watchCancelKey({required String kind, required String id}) =>
+    '${kind == 'wakeup' ? 'wakeup' : 'watch'}:$id';
+
 class ExternalWatchView extends Equatable {
   final String id;
   final String ownerKind;
@@ -2541,6 +2545,7 @@ class ExternalWatchView extends Equatable {
   final int intervalSec;
   final String? lastError;
   final int? lastPolledAt;
+  final bool canCancel;
 
   const ExternalWatchView({
     required this.id,
@@ -2554,7 +2559,10 @@ class ExternalWatchView extends Equatable {
     this.intervalSec = 60,
     this.lastError,
     this.lastPolledAt,
+    this.canCancel = false,
   });
+
+  String get cancelKey => watchCancelKey(kind: 'watch', id: id);
 
   factory ExternalWatchView.fromJson(Map<String, dynamic> json) {
     final rawErr = (json['lastError'] as String?)?.trim();
@@ -2570,6 +2578,7 @@ class ExternalWatchView extends Equatable {
       intervalSec: (json['intervalSec'] as num?)?.toInt() ?? 60,
       lastError: rawErr == null || rawErr.isEmpty ? null : rawErr,
       lastPolledAt: (json['lastPolledAt'] as num?)?.toInt(),
+      canCancel: json['canCancel'] == true,
     );
   }
 
@@ -2586,6 +2595,7 @@ class ExternalWatchView extends Equatable {
     intervalSec,
     lastError,
     lastPolledAt,
+    canCancel,
   ];
 }
 
@@ -2598,6 +2608,7 @@ class ScheduledWakeupView extends Equatable {
   final int wakeAt;
   final String status;
   final int autoChainCount;
+  final bool canCancel;
 
   const ScheduledWakeupView({
     required this.id,
@@ -2608,7 +2619,10 @@ class ScheduledWakeupView extends Equatable {
     required this.wakeAt,
     this.status = 'pending',
     this.autoChainCount = 0,
+    this.canCancel = false,
   });
+
+  String get cancelKey => watchCancelKey(kind: 'wakeup', id: id);
 
   factory ScheduledWakeupView.fromJson(Map<String, dynamic> json) {
     return ScheduledWakeupView(
@@ -2620,6 +2634,7 @@ class ScheduledWakeupView extends Equatable {
       wakeAt: (json['wakeAt'] as num?)?.toInt() ?? 0,
       status: (json['status'] as String? ?? 'pending').trim(),
       autoChainCount: (json['autoChainCount'] as num?)?.toInt() ?? 0,
+      canCancel: json['canCancel'] == true,
     );
   }
 
@@ -2633,5 +2648,6 @@ class ScheduledWakeupView extends Equatable {
     wakeAt,
     status,
     autoChainCount,
+    canCancel,
   ];
 }

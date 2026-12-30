@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/models/fs_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/action_feedback.dart';
+import '../../../core/widgets/guarded_authoring_dialog.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
@@ -586,32 +587,29 @@ Future<CommitAndPushInput?> showCommitAndPushDialog(
   required int uncommittedCount,
   bool isDetachedHead = false,
 }) {
-  return showFDialog<CommitAndPushInput>(
-    context: context,
-    builder: (dialogCtx, style, animation) => FDialog(
-      style: style,
-      animation: animation,
-      constraints: responsiveDialogConstraints(
-        dialogCtx,
-        minWidth: 360,
-        maxWidth: 460,
-        maxHeight: 620,
-      ),
-      builder: (_, _) => _CommitAndPushDialogBody(
-        branch: branch,
-        uncommittedCount: uncommittedCount,
-        isDetachedHead: isDetachedHead,
-      ),
+  return showGuardedAuthoringDialog<CommitAndPushInput>(
+    context,
+    minWidth: 360,
+    maxWidth: 460,
+    padding: const EdgeInsets.all(20),
+    title: isDetachedHead ? '提交变更（$branch）' : '提交并推送（$branch）',
+    builder: (_, guard) => _CommitAndPushDialogBody(
+      guard: guard,
+      branch: branch,
+      uncommittedCount: uncommittedCount,
+      isDetachedHead: isDetachedHead,
     ),
   );
 }
 
 class _CommitAndPushDialogBody extends StatefulWidget {
+  final GuardedDialogController guard;
   final String branch;
   final int uncommittedCount;
   final bool isDetachedHead;
 
   const _CommitAndPushDialogBody({
+    required this.guard,
     required this.branch,
     required this.uncommittedCount,
     required this.isDetachedHead,
@@ -625,7 +623,15 @@ class _CommitAndPushDialogBody extends StatefulWidget {
 class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
   final TextEditingController _controller = TextEditingController();
   bool _stageAll = true;
-  late bool _pushAfterCommit = !widget.isDetachedHead;
+  late final bool _initialPushAfterCommit = !widget.isDetachedHead;
+  late bool _pushAfterCommit = _initialPushAfterCommit;
+
+  bool get _isDirty =>
+      _controller.text.isNotEmpty ||
+      _stageAll != true ||
+      _pushAfterCommit != _initialPushAfterCommit;
+
+  void _syncDirty() => widget.guard.setDirty(_isDirty);
 
   @override
   void dispose() {
@@ -639,20 +645,11 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
     final theme = context.theme;
     final canSubmit = _controller.text.trim().isNotEmpty;
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.only(top: 10),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            widget.isDetachedHead
-                ? '提交变更（${widget.branch}）'
-                : '提交并推送（${widget.branch}）',
-            style: theme.typography.body.md.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 4),
           Text(
             '工作区共有 ${widget.uncommittedCount} 个未提交变更。',
             style: theme.typography.body.xs.copyWith(
@@ -664,7 +661,10 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
             key: const Key('shell.gitDiff.commitMessageField'),
             control: FTextFieldControl.managed(
               controller: _controller,
-              onChange: (_) => setState(() {}),
+              onChange: (_) {
+                setState(() {});
+                _syncDirty();
+              },
             ),
             label: const Text('提交说明'),
             hint: 'feat: 描述本次改动',
@@ -673,7 +673,10 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
           const SizedBox(height: 10),
           FCheckbox(
             value: _stageAll,
-            onChange: (v) => setState(() => _stageAll = v),
+            onChange: (v) {
+              setState(() => _stageAll = v);
+              _syncDirty();
+            },
             label: Text('暂存全部安全变更（自动拦截敏感文件）', style: theme.typography.body.xs),
           ),
           const SizedBox(height: 8),
@@ -683,7 +686,10 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
             enabled: !widget.isDetachedHead,
             onChange: widget.isDetachedHead
                 ? null
-                : (v) => setState(() => _pushAfterCommit = v),
+                : (v) {
+                    setState(() => _pushAfterCommit = v);
+                    _syncDirty();
+                  },
             label: Text(
               widget.isDetachedHead
                   ? '游离 HEAD 状态不支持推送，请先切换分支'
@@ -701,7 +707,7 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
                 variant: FButtonVariant.outline,
                 size: FButtonSizeVariant.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(context).pop(),
+                onPress: widget.guard.requestClose,
                 child: const Text('取消'),
               ),
               FButton(
@@ -764,42 +770,56 @@ Future<CreatePrInput?> showCreatePrDialog(
   required String branch,
   String? defaultBaseRef,
 }) {
-  return showFDialog<CreatePrInput>(
-    context: context,
-    builder: (dialogCtx, style, animation) => FDialog(
-      style: style,
-      animation: animation,
-      constraints: responsiveDialogConstraints(
-        dialogCtx,
-        minWidth: 380,
-        maxWidth: 480,
-        maxHeight: 680,
-      ),
-      builder: (_, _) =>
-          _CreatePrDialogBody(branch: branch, defaultBaseRef: defaultBaseRef),
+  return showGuardedAuthoringDialog<CreatePrInput>(
+    context,
+    minWidth: 380,
+    maxWidth: 480,
+    padding: const EdgeInsets.all(20),
+    title: '创建 Pull Request',
+    builder: (_, guard) => _CreatePrDialogBody(
+      guard: guard,
+      branch: branch,
+      defaultBaseRef: defaultBaseRef,
     ),
   );
 }
 
 class _CreatePrDialogBody extends StatefulWidget {
+  final GuardedDialogController guard;
   final String branch;
   final String? defaultBaseRef;
 
-  const _CreatePrDialogBody({required this.branch, this.defaultBaseRef});
+  const _CreatePrDialogBody({
+    required this.guard,
+    required this.branch,
+    this.defaultBaseRef,
+  });
 
   @override
   State<_CreatePrDialogBody> createState() => _CreatePrDialogBodyState();
 }
 
 class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
+  late final String _initialTitle = widget.branch
+      .replaceAll(RegExp(r'[-_/]+'), ' ')
+      .trim();
+  late final String _initialBase = widget.defaultBaseRef ?? '';
   late final TextEditingController _titleController = TextEditingController(
-    text: widget.branch.replaceAll(RegExp(r'[-_/]+'), ' ').trim(),
+    text: _initialTitle,
   );
   final TextEditingController _bodyController = TextEditingController();
   late final TextEditingController _baseController = TextEditingController(
-    text: widget.defaultBaseRef ?? '',
+    text: _initialBase,
   );
   bool _isDraft = false;
+
+  bool get _isDirty =>
+      _titleController.text != _initialTitle ||
+      _bodyController.text.isNotEmpty ||
+      _baseController.text != _initialBase ||
+      _isDraft;
+
+  void _syncDirty() => widget.guard.setDirty(_isDirty);
 
   @override
   void dispose() {
@@ -814,23 +834,19 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
     final theme = context.theme;
     final canSubmit = _titleController.text.trim().isNotEmpty;
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.only(top: 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '创建 Pull Request',
-            style: theme.typography.body.md.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 12),
           FTextField(
             key: const Key('shell.gitDiff.prTitleField'),
             control: FTextFieldControl.managed(
               controller: _titleController,
-              onChange: (_) => setState(() {}),
+              onChange: (_) {
+                setState(() {});
+                _syncDirty();
+              },
             ),
             label: const Text('标题'),
             hint: '输入 PR 标题',
@@ -838,7 +854,10 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
           const SizedBox(height: 10),
           FTextField(
             key: const Key('shell.gitDiff.prBodyField'),
-            control: FTextFieldControl.managed(controller: _bodyController),
+            control: FTextFieldControl.managed(
+              controller: _bodyController,
+              onChange: (_) => _syncDirty(),
+            ),
             label: const Text('说明'),
             hint: '简述本次改动内容...',
             maxLines: 4,
@@ -846,14 +865,20 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
           const SizedBox(height: 10),
           FTextField(
             key: const Key('shell.gitDiff.prBaseField'),
-            control: FTextFieldControl.managed(controller: _baseController),
+            control: FTextFieldControl.managed(
+              controller: _baseController,
+              onChange: (_) => _syncDirty(),
+            ),
             label: const Text('目标基线分支（可选）'),
             hint: '留空使用仓库默认分支',
           ),
           const SizedBox(height: 10),
           FCheckbox(
             value: _isDraft,
-            onChange: (v) => setState(() => _isDraft = v),
+            onChange: (v) {
+              setState(() => _isDraft = v);
+              _syncDirty();
+            },
             label: Text('创建为草稿 PR', style: theme.typography.body.xs),
           ),
           const SizedBox(height: 14),
@@ -866,7 +891,7 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
                 variant: FButtonVariant.outline,
                 size: FButtonSizeVariant.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(context).pop(),
+                onPress: widget.guard.requestClose,
                 child: const Text('取消'),
               ),
               FButton(

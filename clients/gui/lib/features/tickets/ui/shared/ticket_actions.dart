@@ -33,7 +33,8 @@ void openTicketInRightPanel(
   }
 }
 
-/// Closes [ticket], prompting confirmation first if the ticket is currently running.
+/// Closes [ticket], prompting confirmation first if the ticket is currently
+/// running or has a pending control proposal awaiting approval.
 /// Confirmation or error toasts are emitted once [TicketDetailBloc] confirms the
 /// Hub outcome via [TicketActionOutcomeListener].
 Future<void> closeTicketWithGuard(
@@ -52,20 +53,42 @@ Future<void> closeTicketWithGuard(
       confirmLabel: '直接结束',
       destructive: true,
     );
-    if (!confirmed) return;
+    if (!confirmed || bloc.isClosed) return;
+  } else if (ticket?.isPendingApproval == true) {
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '确定直接结束待审批工单？',
+      description:
+          '工单 $ticketId 仍有未审批的变更提案，直接结束不会审批或执行该提案。如需执行变更，请先前往主会话确认卡片审批。',
+      confirmLabel: '直接结束',
+      destructive: true,
+    );
+    if (!confirmed || bloc.isClosed) return;
   }
   bloc.add(TicketCloseRequested(ticketId: ticketId, reason: reason));
 }
 
-/// Dispatches [TicketArchiveRequested] for [ticketId].
+/// Dispatches [TicketArchiveRequested] for [ticketId], prompting confirmation
+/// first if [ticket] has a pending control proposal awaiting approval.
 /// The 5-second Undo toast or error toast is emitted once [TicketDetailBloc]
 /// confirms the Hub outcome via [TicketActionOutcomeListener].
-void archiveTicketWithUndo(
+Future<void> archiveTicketWithUndo(
   BuildContext context, {
+  TicketSummary? ticket,
   required String ticketId,
   String? reason,
-}) {
+}) async {
   final bloc = context.read<TicketDetailBloc>();
+  if (ticket?.isPendingApproval == true) {
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '确定直接归档待审批工单？',
+      description: '工单 $ticketId 仍有未审批的变更提案，归档不会审批或执行该提案。如需执行变更，请先前往主会话确认卡片审批。',
+      confirmLabel: '直接归档',
+      destructive: true,
+    );
+    if (!confirmed || bloc.isClosed) return;
+  }
   bloc.add(TicketArchiveRequested(ticketId: ticketId, reason: reason));
 }
 

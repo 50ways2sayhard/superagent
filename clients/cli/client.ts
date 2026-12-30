@@ -42,7 +42,44 @@ export class ApiError extends Error {
 const RESOURCE_BY_ENDPOINT: Record<string, string> = {
   'projects/save': 'projects',
   'roles/save': 'roles',
+  'plugins/preview': 'plugins',
+  'plugins/install': 'plugins',
+  'plugins/setup': 'plugins',
+  'plugins/update': 'plugins',
+  'plugins/remove': 'plugins',
+  'plugins/reload': 'plugins',
+  'plugins/logs': 'plugins',
+  integrations: 'integrations',
+  'integrations/save': 'integrations',
+  'integrations/delete': 'integrations',
+  'integrations/test': 'integrations',
+  'integrations/sync': 'integrations',
+  'integrations/auth/begin': 'integrations',
+  'integrations/auth/poll': 'integrations',
+  'integrations/auth/complete': 'integrations',
+  'integrations/auth/logout': 'integrations',
+  cron: 'cron jobs',
+  'cron/save': 'cron jobs',
+  'cron/delete': 'cron jobs',
+  'cron/run-now': 'cron jobs',
+  hooks: 'hooks',
+  'hooks/save': 'hooks',
+  'hooks/delete': 'hooks',
+  'hooks/runs': 'hooks',
+  'hooks/run-log': 'hooks',
+  'hooks/retry': 'hooks',
+  'hooks/test': 'hooks',
 }
+
+const READ_ONLY_ENDPOINTS = new Set([
+  'plugins/preview',
+  'plugins/logs',
+  'integrations',
+  'cron',
+  'hooks',
+  'hooks/runs',
+  'hooks/run-log',
+])
 
 export function formatTokenSource(source?: TokenSource): string {
   if (!source) return 'configured credentials'
@@ -123,17 +160,20 @@ export function formatApiError(err: ApiError): string {
   const hubLabel = err.hub ?? 'the hub'
   const sourceLabel = formatTokenSource(err.tokenSource)
   const resource = err.path ? RESOURCE_BY_ENDPOINT[err.path] : undefined
+  const isReadOnly = err.path ? READ_ONLY_ENDPOINTS.has(err.path) : false
+  const ingVerb = isReadOnly ? 'accessing' : 'modifying'
+  const baseVerb = isReadOnly ? 'access' : 'modify'
 
   if (err.status === 401) {
     const headline = resource
-      ? `authentication failed while modifying ${resource} on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
+      ? `authentication failed while ${ingVerb} ${resource} on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
       : `authentication failed on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
     return `${headline} ${formatAuthRecovery(err.hub, err.tokenSource, 'auth')}`
   }
 
   if (/readonly_debug token is restricted/i.test(err.message)) {
     const headline = resource
-      ? `read-only debug token cannot modify ${resource} on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
+      ? `read-only debug token cannot ${baseVerb} ${resource} on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
       : `read-only debug scope restricted on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
     return `${headline} ${formatAuthRecovery(err.hub, err.tokenSource, 'full')}`
   }
@@ -145,12 +185,14 @@ export function formatApiError(err: ApiError): string {
 
   if (/admin only/i.test(err.message)) {
     const headline = resource
-      ? `admin privileges required to modify ${resource} on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
+      ? `admin privileges required to ${baseVerb} ${resource} on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
       : `admin privileges required on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
     return `${headline} ${formatAuthRecovery(err.hub, err.tokenSource, 'admin')}`
   }
 
-  const headline = `access denied on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
+  const headline = resource
+    ? `access denied while ${ingVerb} ${resource} on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
+    : `access denied on ${hubLabel} (credentials from ${sourceLabel}): ${err.message}.`
   return `${headline} ${formatAuthRecovery(err.hub, err.tokenSource, 'forbidden')}`
 }
 
@@ -211,11 +253,7 @@ export function removeConfig(): boolean {
   return true
 }
 
-// Flags win over environment, environment over the saved login.
-export function resolveConfig(
-  flags: { hub?: string; token?: string },
-  opts: ResolveConfigOptions = {},
-): ClientConfig {
+function readSavedConfig(): { path: string; saved: Partial<ClientConfig> } {
   const path = configPath()
   let saved: Partial<ClientConfig> = {}
   if (existsSync(path)) {
@@ -227,6 +265,22 @@ export function resolveConfig(
       )
     }
   }
+  return { path, saved }
+}
+
+// Returns true when --hub, SA_HUB, or a saved login specifies a Hub URL.
+export function hasConfiguredHub(flags: { hub?: string }): boolean {
+  if (flags.hub?.trim() || process.env.SA_HUB?.trim()) return true
+  const { saved } = readSavedConfig()
+  return Boolean(saved.hub?.trim())
+}
+
+// Flags win over environment, environment over the saved login.
+export function resolveConfig(
+  flags: { hub?: string; token?: string },
+  opts: ResolveConfigOptions = {},
+): ClientConfig {
+  const { path, saved } = readSavedConfig()
   // Empty values (e.g. `SA_HUB=` left in a shell profile) count as unset.
   const hub = flags.hub || process.env.SA_HUB || saved.hub
   let token: string | undefined

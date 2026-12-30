@@ -1,9 +1,9 @@
 // Read-only git status and single-file diff helpers for Hub workspace routes.
 import { execFile } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { lstat, open, realpath, stat } from 'node:fs/promises'
+import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import {
   cleanGitDiffTargets,
@@ -319,15 +319,51 @@ export async function resolveDirectoryAccess(input: {
   return { realDir, owning }
 }
 
-export async function detectRepoRoot(dir: string): Promise<string | null> {
-  const res = await runGit(dir, ['rev-parse', '--show-toplevel'])
-  if (res.exitCode !== 0) return null
-  const top = res.stdout.toString('utf8').trim()
-  if (!top) return null
+async function isValidGitMarker(gitPath: string): Promise<boolean> {
   try {
-    return await realpath(top)
+    const st = await stat(gitPath)
+    if (st.isDirectory()) {
+      const headStat = await stat(join(gitPath, 'HEAD'))
+      return headStat.isFile()
+    }
+    if (st.isFile()) {
+      const content = await readFile(gitPath, 'utf8')
+      return content.trimStart().startsWith('gitdir:')
+    }
   } catch {
-    return top
+    return false
+  }
+  return false
+}
+
+export async function detectRepoRoot(dir: string): Promise<string | null> {
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_CEILING_DIRECTORIES) {
+    const res = await runGit(dir, ['rev-parse', '--show-toplevel'])
+    if (res.exitCode !== 0) return null
+    const top = res.stdout.toString('utf8').trim()
+    if (!top) return null
+    try {
+      return await realpath(top)
+    } catch {
+      return top
+    }
+  }
+
+  let cur: string
+  try {
+    cur = await realpath(dir)
+    const st = await stat(cur)
+    if (!st.isDirectory()) return null
+  } catch {
+    return null
+  }
+
+  for (;;) {
+    if (basename(cur) === '.git') return null
+    if (await isValidGitMarker(join(cur, '.git'))) return cur
+    const parent = dirname(cur)
+    if (parent === cur) return null
+    cur = parent
   }
 }
 
@@ -345,55 +381,161 @@ export async function detectBranch(repoRoot: string): Promise<string | null> {
   return null
 }
 
-async function hasHeadCommit(repoRoot: string): Promise<boolean> {
-  const res = await runGit(repoRoot, ['rev-parse', '--verify', 'HEAD'])
-  return res.exitCode === 0
+async function detectDetachedHeadLabel(repoRoot: string): Promise<string | null> {
+  const detached = await runGit(repoRoot, ['rev-parse', '--short', 'HEAD'])
+  if (detached.exitCode === 0) {
+    const sha = detached.stdout.toString('utf8').trim()
+    if (sha) return `HEAD (${sha})`
+  }
+  return null
+}
+
+interface ParsedPorcelainV1 {
+  branch: string | null
+  headExists: boolean
+  detached: boolean
+  entryTokens: string[]
+}
+
+function parsePorcelainV1BranchOutput(buf: Buffer): ParsedPorcelainV1 {
+  const tokens = buf.toString('utf8').split('\0')
+  let branch: string | null = null
+  let headExists = true
+  let detached = false
+  let startIdx = 0
+
+  const first = tokens[0]
+  if (first?.startsWith('## ')) {
+    startIdx = 1
+    const header = first.slice(3)
+    const unbornPrefix = header.startsWith('No commits yet on ')
+      ? 'No commits yet on '
+      : header.startsWith('Initial commit on ')
+        ? 'Initial commit on '
+        : null
+    if (unbornPrefix) {
+      headExists = false
+      const name = header.slice(unbornPrefix.length).trim()
+      branch = name || null
+    } else if (header.startsWith('HEAD (no branch)')) {
+      detached = true
+      branch = null
+    } else {
+      const dots = header.indexOf('...')
+      const name = (dots >= 0 ? header.slice(0, dots) : header).trim()
+      branch = name || null
+    }
+  }
+
+  return {
+    branch,
+    headExists,
+    detached,
+    entryTokens: startIdx > 0 ? tokens.slice(startIdx) : tokens,
+  }
+}
+
+async function resolveBranchFromPorcelain(
+  repoRoot: string,
+  statusRes: { exitCode: number; stdout: Buffer },
+  parsed: ParsedPorcelainV1,
+): Promise<string | null> {
+  if (statusRes.exitCode !== 0) return detectBranch(repoRoot)
+  if (parsed.detached) return detectDetachedHeadLabel(repoRoot)
+  return parsed.branch
+}
+
+const DEFAULT_BASE_REF_PATTERNS = [
+  'refs/remotes/origin/HEAD',
+  'refs/remotes/origin/main',
+  'refs/remotes/origin/master',
+  'refs/heads/main',
+  'refs/heads/master',
+] as const
+
+async function detectDefaultBaseRefCandidates(repoRoot: string): Promise<string[]> {
+  const res = await runGit(repoRoot, [
+    'for-each-ref',
+    '--format=%(refname)%09%(symref:short)%09%(objecttype)',
+    ...DEFAULT_BASE_REF_PATTERNS,
+  ])
+  if (res.exitCode !== 0) return []
+
+  const found = new Map<string, { symrefShort: string; objectType: string }>()
+  for (const line of res.stdout.toString('utf8').split('\n')) {
+    if (!line) continue
+    const tab1 = line.indexOf('\t')
+    if (tab1 < 0) continue
+    const tab2 = line.indexOf('\t', tab1 + 1)
+    if (tab2 < 0) continue
+    const refname = line.slice(0, tab1)
+    const symrefShort = line.slice(tab1 + 1, tab2).trim()
+    const objectType = line.slice(tab2 + 1).trim()
+    found.set(refname, { symrefShort, objectType })
+  }
+
+  const ordered: string[] = []
+  const seen = new Set<string>()
+  const push = (ref: string) => {
+    if (!ref || seen.has(ref)) return
+    seen.add(ref)
+    ordered.push(ref)
+  }
+
+  const originHead = found.get('refs/remotes/origin/HEAD')
+  if (
+    originHead &&
+    originHead.objectType === 'commit' &&
+    originHead.symrefShort &&
+    isValidGitRef(originHead.symrefShort)
+  ) {
+    push(originHead.symrefShort)
+  }
+
+  const fallbacks: [string, string][] = [
+    ['refs/remotes/origin/main', 'origin/main'],
+    ['refs/remotes/origin/master', 'origin/master'],
+    ['refs/heads/main', 'main'],
+    ['refs/heads/master', 'master'],
+  ]
+  for (const [fullRef, shortRef] of fallbacks) {
+    const entry = found.get(fullRef)
+    if (entry && entry.objectType === 'commit') {
+      push(shortRef)
+    }
+  }
+
+  return ordered
 }
 
 async function resolveBaseRef(
   repoRoot: string,
   requestedBaseRef?: string,
 ): Promise<{ ref: string; mergeBase: string } | null> {
-  const candidates: string[] = []
   if (requestedBaseRef?.trim()) {
     const trimmed = requestedBaseRef.trim()
     if (!isValidGitRef(trimmed)) return null
-    candidates.push(trimmed)
-  } else {
-    const originHead = await runGit(repoRoot, [
-      'symbolic-ref',
-      '--short',
-      'refs/remotes/origin/HEAD',
-    ])
-    if (originHead.exitCode === 0) {
-      const name = originHead.stdout.toString('utf8').trim()
-      if (name && isValidGitRef(name)) candidates.push(name)
+    const mb = await runGit(repoRoot, ['merge-base', 'HEAD', trimmed])
+    if (mb.exitCode === 0) {
+      const sha = mb.stdout.toString('utf8').trim()
+      if (sha) return { ref: trimmed, mergeBase: sha }
     }
-    candidates.push('origin/main', 'origin/master', 'main', 'master', 'HEAD~1')
+    return null
   }
 
-  const uniqueCandidates: string[] = []
-  const seen = new Set<string>()
+  const candidates = await detectDefaultBaseRefCandidates(repoRoot)
   for (const ref of candidates) {
-    if (seen.has(ref)) continue
-    seen.add(ref)
-    uniqueCandidates.push(ref)
-  }
-
-  const verifiedRefs = await Promise.all(
-    uniqueCandidates.map(async (ref) => {
-      const verify = await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`])
-      return verify.exitCode === 0 ? ref : null
-    }),
-  )
-
-  for (const ref of verifiedRefs) {
-    if (!ref) continue
     const mb = await runGit(repoRoot, ['merge-base', 'HEAD', ref])
     if (mb.exitCode === 0) {
       const sha = mb.stdout.toString('utf8').trim()
       if (sha) return { ref, mergeBase: sha }
     }
+  }
+
+  const fallback = await runGit(repoRoot, ['merge-base', 'HEAD', 'HEAD~1'])
+  if (fallback.exitCode === 0) {
+    const sha = fallback.stdout.toString('utf8').trim()
+    if (sha) return { ref: 'HEAD~1', mergeBase: sha }
   }
   return null
 }
@@ -490,14 +632,13 @@ function mapNameStatusCode(code: string): GitFileStatus {
   return 'M'
 }
 
-function countPorcelainZEntries(buf: Buffer): number {
-  const tokens = buf.toString('utf8').split('\0')
+function countPorcelainZTokens(tokens: readonly string[]): number {
   let count = 0
   let i = 0
   while (i < tokens.length) {
     const entry = tokens[i]
     i++
-    if (!entry || entry.length < 4) continue
+    if (!entry || entry.length < 4 || entry.startsWith('## ')) continue
     const xy = entry.slice(0, 2)
     if (xy.includes('R') || xy.includes('C')) {
       i++
@@ -558,22 +699,123 @@ function looksLikeBinaryDiff(diffText: string): boolean {
   return false
 }
 
+function unquoteGitPath(raw: string): string {
+  if (!raw.startsWith('"') || !raw.endsWith('"') || raw.length < 2) return raw
+  const inner = raw.slice(1, -1)
+  const bytes: number[] = []
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]
+    if (ch === '\\' && i + 1 < inner.length) {
+      const next = inner[i + 1]
+      if (next >= '0' && next <= '7' && i + 3 < inner.length) {
+        const oct = inner.slice(i + 1, i + 4)
+        if (/^[0-7]{3}$/.test(oct)) {
+          bytes.push(Number.parseInt(oct, 8))
+          i += 3
+          continue
+        }
+      }
+      i++
+      switch (next) {
+        case 'a':
+          bytes.push(0x07)
+          break
+        case 'b':
+          bytes.push(0x08)
+          break
+        case 'f':
+          bytes.push(0x0c)
+          break
+        case 'n':
+          bytes.push(0x0a)
+          break
+        case 'r':
+          bytes.push(0x0d)
+          break
+        case 't':
+          bytes.push(0x09)
+          break
+        case 'v':
+          bytes.push(0x0b)
+          break
+        case '\\':
+          bytes.push(0x5c)
+          break
+        case '"':
+          bytes.push(0x22)
+          break
+        default:
+          bytes.push(...Buffer.from(next, 'utf8'))
+      }
+    } else {
+      bytes.push(...Buffer.from(ch, 'utf8'))
+    }
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
+function parseUnifiedDiffFileMeta(
+  diffText: string,
+  relPath: string,
+): { status: GitFileStatus; oldPath?: string } | null {
+  interface Section {
+    status: GitFileStatus
+    oldPath?: string
+    newPath?: string
+    headerTarget?: string
+  }
+  const sections: Section[] = []
+  let current: Section | null = null
+  let inHeader = false
+
+  for (const line of diffText.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      current = { status: 'M' }
+      inHeader = true
+      const match = /^diff --git (?:"?a\/.+?"?) (?:"?b\/(.+?)"?)$/.exec(line)
+      if (match) {
+        current.headerTarget = unquoteGitPath(match[1])
+      }
+      sections.push(current)
+      continue
+    }
+    if (!current || !inHeader) continue
+    if (line.startsWith('@@ ') || line.startsWith('Binary files ') || line === 'GIT binary patch') {
+      inHeader = false
+      continue
+    }
+    if (line.startsWith('new file mode ')) {
+      current.status = 'A'
+    } else if (line.startsWith('deleted file mode ')) {
+      current.status = 'D'
+    } else if (line.startsWith('rename from ')) {
+      current.status = 'R'
+      current.oldPath = toPosixPath(unquoteGitPath(line.slice('rename from '.length)))
+    } else if (line.startsWith('rename to ')) {
+      current.status = 'R'
+      current.newPath = toPosixPath(unquoteGitPath(line.slice('rename to '.length)))
+    } else if (line.startsWith('+++ b/')) {
+      current.newPath = toPosixPath(unquoteGitPath(line.slice('+++ b/'.length)))
+    } else if (line.startsWith('--- a/') && !current.newPath) {
+      current.headerTarget = toPosixPath(unquoteGitPath(line.slice('--- a/'.length)))
+    }
+  }
+
+  if (sections.length === 0) return null
+  const exact =
+    sections.find((s) => s.newPath === relPath) ??
+    sections.find((s) => s.headerTarget === relPath) ??
+    (sections.length === 1 ? sections[0] : null)
+  if (!exact) return null
+  return {
+    status: exact.status,
+    ...(exact.oldPath ? { oldPath: exact.oldPath } : {}),
+  }
+}
+
 async function detectDefaultBaseRefName(repoRoot: string): Promise<string | null> {
-  const candidates: string[] = []
-  const originHead = await runGit(repoRoot, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
-  if (originHead.exitCode === 0) {
-    const name = originHead.stdout.toString('utf8').trim()
-    if (name && isValidGitRef(name)) candidates.push(name)
-  }
-  candidates.push('origin/main', 'origin/master', 'main', 'master')
-  const seen = new Set<string>()
-  for (const ref of candidates) {
-    if (seen.has(ref)) continue
-    seen.add(ref)
-    const verify = await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`])
-    if (verify.exitCode === 0) return ref
-  }
-  return null
+  const candidates = await detectDefaultBaseRefCandidates(repoRoot)
+  return candidates[0] ?? null
 }
 
 async function resolveCompareRefs(
@@ -599,41 +841,108 @@ async function resolveCompareRefs(
   }
   const compareMode: GitCompareMode = input.compareMode === 'two-dot' ? 'two-dot' : 'three-dot'
 
-  const verifySource = await runGit(repoRoot, ['rev-parse', '--verify', `${sourceRef}^{commit}`])
-  if (verifySource.exitCode !== 0) {
-    return { status: 400, error: `sourceRef not found: ${sourceRef}` }
+  if (requestedTarget) {
+    if (compareMode === 'three-dot') {
+      const mb = await runGit(repoRoot, ['merge-base', requestedTarget, sourceRef])
+      if (mb.exitCode === 0) {
+        const mergeBase = mb.stdout.toString('utf8').trim()
+        if (mergeBase) {
+          return {
+            sourceRef,
+            targetRef: requestedTarget,
+            compareMode,
+            mergeBase,
+            fromRef: mergeBase,
+          }
+        }
+      }
+      const [verifySource, verifyTarget] = await Promise.all([
+        runGit(repoRoot, ['rev-parse', '--verify', `${sourceRef}^{commit}`]),
+        runGit(repoRoot, ['rev-parse', '--verify', `${requestedTarget}^{commit}`]),
+      ])
+      if (verifySource.exitCode !== 0) {
+        return { status: 400, error: `sourceRef not found: ${sourceRef}` }
+      }
+      if (verifyTarget.exitCode !== 0) {
+        return { status: 400, error: `targetRef not found: ${requestedTarget}` }
+      }
+      return {
+        status: 400,
+        error: `no common ancestor between ${requestedTarget} and ${sourceRef}; switch to two-dot compareMode`,
+      }
+    }
+
+    // two-dot with explicit targetRef: verify both commits in one rev-parse call.
+    const verifyBoth = await runGit(repoRoot, [
+      'rev-parse',
+      `${sourceRef}^{commit}`,
+      `${requestedTarget}^{commit}`,
+    ])
+    if (verifyBoth.exitCode === 0) {
+      return {
+        sourceRef,
+        targetRef: requestedTarget,
+        compareMode,
+        mergeBase: null,
+        fromRef: requestedTarget,
+      }
+    }
+    const [verifySource, verifyTarget] = await Promise.all([
+      runGit(repoRoot, ['rev-parse', '--verify', `${sourceRef}^{commit}`]),
+      runGit(repoRoot, ['rev-parse', '--verify', `${requestedTarget}^{commit}`]),
+    ])
+    if (verifySource.exitCode !== 0) {
+      return { status: 400, error: `sourceRef not found: ${sourceRef}` }
+    }
+    if (verifyTarget.exitCode !== 0) {
+      return { status: 400, error: `targetRef not found: ${requestedTarget}` }
+    }
+    return { status: 400, error: `targetRef not found: ${requestedTarget}` }
   }
 
-  let targetRef = requestedTarget
-  if (targetRef) {
-    const verifyTarget = await runGit(repoRoot, ['rev-parse', '--verify', `${targetRef}^{commit}`])
-    if (verifyTarget.exitCode !== 0) {
-      return { status: 400, error: `targetRef not found: ${targetRef}` }
+  // Auto-detect targetRef.
+  if (compareMode === 'two-dot') {
+    const [verifySource, detected] = await Promise.all([
+      runGit(repoRoot, ['rev-parse', '--verify', `${sourceRef}^{commit}`]),
+      detectDefaultBaseRefName(repoRoot),
+    ])
+    if (verifySource.exitCode !== 0) {
+      return { status: 400, error: `sourceRef not found: ${sourceRef}` }
     }
-  } else {
-    const detected = await detectDefaultBaseRefName(repoRoot)
     if (!detected) {
       return {
         status: 400,
         error: 'unable to auto-detect targetRef; specify targetRef explicitly',
       }
     }
-    targetRef = detected
+    return { sourceRef, targetRef: detected, compareMode, mergeBase: null, fromRef: detected }
   }
 
-  if (compareMode === 'two-dot') {
-    return { sourceRef, targetRef, compareMode, mergeBase: null, fromRef: targetRef }
-  }
-
-  const mb = await runGit(repoRoot, ['merge-base', targetRef, sourceRef])
-  const mergeBase = mb.exitCode === 0 ? mb.stdout.toString('utf8').trim() : ''
-  if (!mergeBase) {
+  const detected = await detectDefaultBaseRefName(repoRoot)
+  if (!detected) {
+    const verifySource = await runGit(repoRoot, ['rev-parse', '--verify', `${sourceRef}^{commit}`])
+    if (verifySource.exitCode !== 0) {
+      return { status: 400, error: `sourceRef not found: ${sourceRef}` }
+    }
     return {
       status: 400,
-      error: `no common ancestor between ${targetRef} and ${sourceRef}; switch to two-dot compareMode`,
+      error: 'unable to auto-detect targetRef; specify targetRef explicitly',
     }
   }
-  return { sourceRef, targetRef, compareMode, mergeBase, fromRef: mergeBase }
+
+  const mb = await runGit(repoRoot, ['merge-base', detected, sourceRef])
+  const mergeBase = mb.exitCode === 0 ? mb.stdout.toString('utf8').trim() : ''
+  if (!mergeBase) {
+    const verifySource = await runGit(repoRoot, ['rev-parse', '--verify', `${sourceRef}^{commit}`])
+    if (verifySource.exitCode !== 0) {
+      return { status: 400, error: `sourceRef not found: ${sourceRef}` }
+    }
+    return {
+      status: 400,
+      error: `no common ancestor between ${detected} and ${sourceRef}; switch to two-dot compareMode`,
+    }
+  }
+  return { sourceRef, targetRef: detected, compareMode, mergeBase, fromRef: mergeBase }
 }
 
 function parseDiffScope(raw?: string): GitDiffScope {
@@ -644,8 +953,7 @@ function parseDiffScope(raw?: string): GitDiffScope {
 
 async function collectDiffStatusFiles(
   repoRoot: string,
-  nameStatusStdout: Buffer,
-  numstatStdout: Buffer,
+  rawNumstatStdout: Buffer,
   allowHostPaths: boolean,
   owning?: ProjectRoot,
 ): Promise<{
@@ -654,8 +962,8 @@ async function collectDiffStatusFiles(
   totalRemoved: number
   truncated: boolean
 }> {
-  const statsMap = parseNumstatZ(numstatStdout)
-  const tokens = nameStatusStdout.toString('utf8').split('\0')
+  const statsMap = new Map<string, { added: number; removed: number; binary: boolean }>()
+  const tokens = rawNumstatStdout.toString('utf8').split('\0')
   const candidates: {
     status: GitFileStatus
     filePath: string
@@ -665,30 +973,54 @@ async function collectDiffStatusFiles(
   }[] = []
   let i = 0
   while (i < tokens.length) {
-    const code = tokens[i]
+    const token = tokens[i]
     i++
-    if (!code) continue
-    const status = mapNameStatusCode(code)
-    let oldPath: string | undefined
-    let filePath: string
-    if (status === 'R') {
-      oldPath = tokens[i] ?? ''
+    if (!token) continue
+    if (token.startsWith(':')) {
+      const lastSpace = token.lastIndexOf(' ')
+      if (lastSpace < 0) continue
+      const code = token.slice(lastSpace + 1)
+      const status = mapNameStatusCode(code)
+      let oldPath: string | undefined
+      let filePath: string
+      if (code.startsWith('R') || code.startsWith('C')) {
+        oldPath = tokens[i] ?? ''
+        i++
+        filePath = tokens[i] ?? ''
+        i++
+      } else {
+        filePath = tokens[i] ?? ''
+        i++
+      }
+      if (!filePath) continue
+      const absPath = resolve(repoRoot, filePath)
+      if (!isPathInside(absPath, repoRoot)) continue
+      let absOldPath: string | undefined
+      if (oldPath) {
+        absOldPath = resolve(repoRoot, oldPath)
+        if (!isPathInside(absOldPath, repoRoot)) continue
+      }
+      candidates.push({ status, filePath, absPath, oldPath, absOldPath })
+      continue
+    }
+    const tab1 = token.indexOf('\t')
+    if (tab1 < 0) continue
+    const tab2 = token.indexOf('\t', tab1 + 1)
+    if (tab2 < 0) continue
+    const rawAdded = token.slice(0, tab1)
+    const rawRemoved = token.slice(tab1 + 1, tab2)
+    let filePath = token.slice(tab2 + 1)
+    if (filePath === '') {
+      // For renames with -z, path field is empty and followed by oldPath\0newPath\0.
       i++
-      filePath = tokens[i] ?? ''
-      i++
-    } else {
       filePath = tokens[i] ?? ''
       i++
     }
     if (!filePath) continue
-    const absPath = resolve(repoRoot, filePath)
-    if (!isPathInside(absPath, repoRoot)) continue
-    let absOldPath: string | undefined
-    if (oldPath) {
-      absOldPath = resolve(repoRoot, oldPath)
-      if (!isPathInside(absOldPath, repoRoot)) continue
-    }
-    candidates.push({ status, filePath, absPath, oldPath, absOldPath })
+    const binary = rawAdded === '-' || rawRemoved === '-'
+    const added = binary ? 0 : Math.max(0, Number.parseInt(rawAdded, 10) || 0)
+    const removed = binary ? 0 : Math.max(0, Number.parseInt(rawRemoved, 10) || 0)
+    statsMap.set(filePath, { added, removed, binary })
   }
 
   const rawFiles: GitChangedFile[] = []
@@ -866,39 +1198,44 @@ export async function getGitStatus(input: {
     }
   }
 
-  const [branch, headExists] = await Promise.all([detectBranch(repoRoot), hasHeadCommit(repoRoot)])
-
   if (scope === 'compare') {
-    const compare = await resolveCompareRefs(repoRoot, input)
-    if ('error' in compare) return compare
-    const diffRange = [compare.fromRef, compare.sourceRef]
-    const [nameStatusRes, numstatRes, dirtyRes] = await Promise.all([
+    const [compare, dirtyRes] = await Promise.all([
+      resolveCompareRefs(repoRoot, input),
       runGit(
         repoRoot,
-        ['diff', '-M', '--name-status', '-z', ...diffRange],
+        ['status', '--porcelain=v1', '-b', '-unormal', '-z'],
         GIT_TIMEOUT_MS,
         maxBuffer,
       ),
-      runGit(repoRoot, ['diff', '-M', '--numstat', '-z', ...diffRange], GIT_TIMEOUT_MS, maxBuffer),
-      runGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z'], GIT_TIMEOUT_MS, maxBuffer),
     ])
-    if (nameStatusRes.timedOut || numstatRes.timedOut) {
+    if ('error' in compare) return compare
+    const parsedDirty = parsePorcelainV1BranchOutput(dirtyRes.stdout)
+    const [diffRes, branch] = await Promise.all([
+      runGit(
+        repoRoot,
+        ['diff', '-M', '--raw', '--numstat', '-z', compare.fromRef, compare.sourceRef],
+        GIT_TIMEOUT_MS,
+        maxBuffer,
+      ),
+      resolveBranchFromPorcelain(repoRoot, dirtyRes, parsedDirty),
+    ])
+    if (diffRes.timedOut) {
       return { status: 504, error: 'git diff timed out' }
     }
-    if (nameStatusRes.maxBufferExceeded || numstatRes.maxBufferExceeded) {
+    if (diffRes.maxBufferExceeded) {
       return { status: 413, error: 'too many changes to list' }
     }
-    if (nameStatusRes.exitCode !== 0) {
-      return { status: 400, error: nameStatusRes.stderr.trim() || 'git diff failed' }
+    if (diffRes.exitCode !== 0) {
+      return { status: 400, error: diffRes.stderr.trim() || 'git diff failed' }
     }
     const { files, totalAdded, totalRemoved, truncated } = await collectDiffStatusFiles(
       repoRoot,
-      nameStatusRes.stdout,
-      numstatRes.stdout,
+      diffRes.stdout,
       allowHostPaths,
       owning,
     )
-    const uncommittedCount = dirtyRes.exitCode === 0 ? countPorcelainZEntries(dirtyRes.stdout) : 0
+    const uncommittedCount =
+      dirtyRes.exitCode === 0 ? countPorcelainZTokens(parsedDirty.entryTokens) : 0
     return {
       isGitRepo: true,
       repoRoot,
@@ -920,26 +1257,18 @@ export async function getGitStatus(input: {
   }
 
   if (scope === 'base') {
-    if (!headExists) {
-      return {
-        isGitRepo: true,
+    const [baseInfo, dirtyRes] = await Promise.all([
+      resolveBaseRef(repoRoot, input.baseRef ?? input.targetRef),
+      runGit(
         repoRoot,
-        branch,
-        checkedOutBranch: branch,
-        baseRef: null,
-        sourceRef: 'HEAD',
-        targetRef: null,
-        mergeBase: null,
-        compareMode: 'three-dot',
-        scope,
-        files: [],
-        totalAdded: 0,
-        totalRemoved: 0,
-        truncated: false,
-      }
-    }
-    const baseInfo = await resolveBaseRef(repoRoot, input.baseRef ?? input.targetRef)
-    if (!baseInfo) {
+        ['status', '--porcelain=v1', '-b', '-unormal', '-z'],
+        GIT_TIMEOUT_MS,
+        maxBuffer,
+      ),
+    ])
+    const parsedDirty = parsePorcelainV1BranchOutput(dirtyRes.stdout)
+    if (!parsedDirty.headExists || !baseInfo) {
+      const branch = await resolveBranchFromPorcelain(repoRoot, dirtyRes, parsedDirty)
       return {
         isGitRepo: true,
         repoRoot,
@@ -958,38 +1287,32 @@ export async function getGitStatus(input: {
       }
     }
 
-    const [nameStatusRes, numstatRes, dirtyRes] = await Promise.all([
+    const [diffRes, branch] = await Promise.all([
       runGit(
         repoRoot,
-        ['diff', '-M', '--name-status', '-z', baseInfo.mergeBase],
+        ['diff', '-M', '--raw', '--numstat', '-z', baseInfo.mergeBase],
         GIT_TIMEOUT_MS,
         maxBuffer,
       ),
-      runGit(
-        repoRoot,
-        ['diff', '-M', '--numstat', '-z', baseInfo.mergeBase],
-        GIT_TIMEOUT_MS,
-        maxBuffer,
-      ),
-      runGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z'], GIT_TIMEOUT_MS, maxBuffer),
+      resolveBranchFromPorcelain(repoRoot, dirtyRes, parsedDirty),
     ])
-    if (nameStatusRes.timedOut || numstatRes.timedOut) {
+    if (diffRes.timedOut) {
       return { status: 504, error: 'git diff timed out' }
     }
-    if (nameStatusRes.maxBufferExceeded || numstatRes.maxBufferExceeded) {
+    if (diffRes.maxBufferExceeded) {
       return { status: 413, error: 'too many changes to list' }
     }
-    if (nameStatusRes.exitCode !== 0) {
-      return { status: 400, error: nameStatusRes.stderr.trim() || 'git diff failed' }
+    if (diffRes.exitCode !== 0) {
+      return { status: 400, error: diffRes.stderr.trim() || 'git diff failed' }
     }
     const { files, totalAdded, totalRemoved, truncated } = await collectDiffStatusFiles(
       repoRoot,
-      nameStatusRes.stdout,
-      numstatRes.stdout,
+      diffRes.stdout,
       allowHostPaths,
       owning,
     )
-    const uncommittedCount = dirtyRes.exitCode === 0 ? countPorcelainZEntries(dirtyRes.stdout) : 0
+    const uncommittedCount =
+      dirtyRes.exitCode === 0 ? countPorcelainZTokens(parsedDirty.entryTokens) : 0
     return {
       isGitRepo: true,
       repoRoot,
@@ -1011,24 +1334,36 @@ export async function getGitStatus(input: {
   }
 
   // Working tree scope: staged + unstaged + untracked.
-  const [porcelainRes, numstatRes] = await Promise.all([
-    runGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z'], GIT_TIMEOUT_MS, maxBuffer),
-    headExists
-      ? runGit(repoRoot, ['diff', '--numstat', '-z', 'HEAD'], GIT_TIMEOUT_MS, maxBuffer)
-      : runGit(repoRoot, ['diff', '--cached', '--numstat', '-z'], GIT_TIMEOUT_MS, maxBuffer),
+  const [porcelainRes, initialNumstatRes] = await Promise.all([
+    runGit(repoRoot, ['status', '--porcelain=v1', '-b', '-uall', '-z'], GIT_TIMEOUT_MS, maxBuffer),
+    runGit(repoRoot, ['diff', '--numstat', '-z', 'HEAD'], GIT_TIMEOUT_MS, maxBuffer),
   ])
-  if (porcelainRes.timedOut || numstatRes.timedOut) {
+  if (porcelainRes.timedOut || initialNumstatRes.timedOut) {
     return { status: 504, error: 'git status timed out' }
   }
-  if (porcelainRes.maxBufferExceeded || numstatRes.maxBufferExceeded) {
+  if (porcelainRes.maxBufferExceeded || initialNumstatRes.maxBufferExceeded) {
     return { status: 413, error: 'too many changes to list' }
   }
   if (porcelainRes.exitCode !== 0) {
     return { status: 400, error: porcelainRes.stderr.trim() || 'git status failed' }
   }
 
+  const parsedPorcelain = parsePorcelainV1BranchOutput(porcelainRes.stdout)
+  const [numstatRes, branch] = await Promise.all([
+    parsedPorcelain.headExists
+      ? Promise.resolve(initialNumstatRes)
+      : runGit(repoRoot, ['diff', '--cached', '--numstat', '-z'], GIT_TIMEOUT_MS, maxBuffer),
+    resolveBranchFromPorcelain(repoRoot, porcelainRes, parsedPorcelain),
+  ])
+  if (numstatRes.timedOut) {
+    return { status: 504, error: 'git status timed out' }
+  }
+  if (numstatRes.maxBufferExceeded) {
+    return { status: 413, error: 'too many changes to list' }
+  }
+
   const statsMap = parseNumstatZ(numstatRes.stdout)
-  const tokens = porcelainRes.stdout.toString('utf8').split('\0')
+  const tokens = parsedPorcelain.entryTokens
   const rawEntries: {
     status: GitFileStatus
     path: string
@@ -1309,11 +1644,18 @@ export async function getGitFileDiff(input: {
   let resolvedTargetRef: string | null = null
   let resolvedCompareMode: GitCompareMode | null = null
   let diffArgs: string[]
-  let nameStatusArgs: string[] | null = null
 
   if (scope === 'working') {
-    const statusRes = await runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--', relPath])
-    const statusToken = statusRes.stdout.toString('utf8').split('\0')[0] ?? ''
+    const statusRes = await runGit(repoRoot, [
+      'status',
+      '--porcelain=v1',
+      '-b',
+      '-z',
+      '--',
+      relPath,
+    ])
+    const parsedStatus = parsePorcelainV1BranchOutput(statusRes.stdout)
+    const statusToken = parsedStatus.entryTokens[0] ?? ''
     fileStatus = statusToken.length >= 2 ? mapPorcelainStatus(statusToken.slice(0, 2)) : 'M'
 
     if (fileStatus === '?') {
@@ -1336,9 +1678,8 @@ export async function getGitFileDiff(input: {
         diff: synthesized.diff,
       }
     }
-    const headExists = await hasHeadCommit(repoRoot)
     const pathspecs = oldRelPath && oldRelPath !== relPath ? [oldRelPath, relPath] : [relPath]
-    diffArgs = headExists
+    diffArgs = parsedStatus.headExists
       ? ['diff', '--no-color', '-M', '--unified=3', 'HEAD', '--', ...pathspecs]
       : ['diff', '--cached', '--no-color', '-M', '--unified=3', '--', ...pathspecs]
   } else {
@@ -1350,16 +1691,6 @@ export async function getGitFileDiff(input: {
       resolvedTargetRef = compare.targetRef
       resolvedSourceRef = compare.sourceRef
       resolvedCompareMode = compare.compareMode
-      nameStatusArgs = [
-        'diff',
-        '-M',
-        '--name-status',
-        '-z',
-        compare.fromRef,
-        compare.sourceRef,
-        '--',
-        ...pathspecs,
-      ]
       diffArgs = [
         'diff',
         '--no-color',
@@ -1394,39 +1725,11 @@ export async function getGitFileDiff(input: {
       resolvedTargetRef = baseInfo.ref
       resolvedSourceRef = 'HEAD'
       resolvedCompareMode = 'three-dot'
-      nameStatusArgs = ['diff', '-M', '--name-status', '-z', baseInfo.mergeBase, '--', ...pathspecs]
       diffArgs = ['diff', '--no-color', '-M', '--unified=3', baseInfo.mergeBase, '--', ...pathspecs]
     }
   }
 
-  const [diffRes, nsRes] = await Promise.all([
-    runGit(repoRoot, diffArgs, GIT_TIMEOUT_MS, maxBuffer),
-    nameStatusArgs
-      ? runGit(repoRoot, nameStatusArgs, GIT_TIMEOUT_MS, maxBuffer)
-      : Promise.resolve(null),
-  ])
-  if (nsRes && nsRes.exitCode === 0) {
-    const nsTokens = nsRes.stdout.toString('utf8').split('\0')
-    let idx = 0
-    while (idx < nsTokens.length) {
-      const code = nsTokens[idx++]
-      if (!code) continue
-      const mapped = mapNameStatusCode(code)
-      if (mapped === 'R') {
-        const oldTok = nsTokens[idx++] ?? ''
-        const newTok = nsTokens[idx++] ?? ''
-        if (newTok === relPath || !resolvedOldPath) {
-          fileStatus = 'R'
-          if (oldTok) resolvedOldPath = toPosixPath(oldTok)
-        }
-      } else {
-        const pathTok = nsTokens[idx++] ?? ''
-        if (pathTok === relPath || nsTokens.filter(Boolean).length === 2) {
-          fileStatus = mapped
-        }
-      }
-    }
-  }
+  const diffRes = await runGit(repoRoot, diffArgs, GIT_TIMEOUT_MS, maxBuffer)
   if (diffRes.timedOut) {
     return { status: 504, error: 'git diff timed out' }
   }
@@ -1441,6 +1744,15 @@ export async function getGitFileDiff(input: {
   const headerPreview = diffRes.stdout
     .subarray(0, Math.min(diffRes.stdout.length, 4096))
     .toString('utf8')
+
+  if (scope !== 'working') {
+    const meta = parseUnifiedDiffFileMeta(headerPreview, relPath)
+    if (meta) {
+      fileStatus = meta.status
+      if (meta.oldPath) resolvedOldPath = meta.oldPath
+    }
+  }
+
   if (looksLikeBinaryDiff(headerPreview)) {
     return {
       repoRoot,

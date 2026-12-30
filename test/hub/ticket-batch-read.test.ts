@@ -1701,17 +1701,24 @@ test('tickets({ phase: "working", limit: 10 }) and tickets({ project: "project-0
       !workingRun.sqls.some((s) => /FROM hub_state WHERE key LIKE/i.test(s)),
       `expected scoped hub_state key lookup instead of LIKE prefix scan`,
     )
-    // activity, journal, and usage aggregations must be scoped with ticket_id IN (...)
-    for (const table of ['activity', 'journal']) {
-      const tableSqls = workingRun.sqls.filter((s) =>
-        new RegExp(`\\bFROM\\s+${table}\\b`, 'i').test(s),
-      )
-      assert.ok(tableSqls.length > 0, `expected queries on ${table}`)
-      assert.ok(
-        tableSqls.every((s) => /ticket_id\s+IN\s*\(/i.test(s)),
-        `expected all ${table} queries to be scoped by ticket_id IN (...), got: ${tableSqls.join(' ; ')}`,
-      )
-    }
+    // activity and non-watermark journal aggregations must be scoped with ticket_id IN (...),
+    // while usage aggregation uses the incremental assignment.ended watermark query (j.seq > ?).
+    const activityTableSqls = workingRun.sqls.filter((s) => /\bFROM\s+activity\b/i.test(s))
+    assert.ok(activityTableSqls.length > 0, 'expected queries on activity')
+    assert.ok(
+      activityTableSqls.every((s) => /ticket_id\s+IN\s*\(/i.test(s)),
+      `expected all activity queries to be scoped by ticket_id IN (...), got: ${activityTableSqls.join(' ; ')}`,
+    )
+    const journalTableSqls = workingRun.sqls.filter((s) => /\bFROM\s+journal\b/i.test(s))
+    assert.ok(journalTableSqls.length > 0, 'expected queries on journal')
+    assert.ok(
+      journalTableSqls.every(
+        (s) =>
+          /ticket_id\s+IN\s*\(/i.test(s) ||
+          (/kind\s*=\s*'assignment\.ended'/i.test(s) && /j\.seq\s*>\s*\?/i.test(s)),
+      ),
+      `expected all journal queries to be scoped by ticket_id IN (...) or incremental assignment.ended watermark (j.seq > ?), got: ${journalTableSqls.join(' ; ')}`,
+    )
 
     // 2. project: 'project-0', limit: 10 (with includeArchived: true)
     const projectRun = countPrepares(db, () =>

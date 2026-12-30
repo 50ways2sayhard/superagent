@@ -477,6 +477,164 @@ void main() {
         _expectInfoToast(tester, '已取消归档工单 T-101');
       },
     );
+
+    testWidgets(
+      'requires destructive confirmation before closing or archiving pending-approval tickets, while normal personReview proceeds immediately',
+      (tester) async {
+        final fake = _ControlledOutcomeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+
+        addTearDown(() {
+          detail.close();
+          board.close();
+          conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+
+        const pendingApproval = TicketSummary(
+          id: 'T-pa-1',
+          shortName: 'Gateway rate limit',
+          title: 'Gateway rate limit',
+          phase: TicketPhase.personReview,
+          statusReason: 'pending_approval',
+        );
+        const normalReview = TicketSummary(
+          id: 'T-nr-1',
+          shortName: 'Refactor auth',
+          title: 'Refactor auth',
+          phase: TicketPhase.personReview,
+        );
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+            ],
+            child: _wrapWithToastApp(
+              TicketActionOutcomeListener(
+                child: Builder(
+                  builder: (context) => Column(
+                    children: [
+                      FButton(
+                        key: const Key('test.closePending'),
+                        onPress: () => closeTicketWithGuard(
+                          context,
+                          ticket: pendingApproval,
+                          ticketId: pendingApproval.id,
+                          reason: 'closed',
+                        ),
+                        child: const Text('Close Pending'),
+                      ),
+                      FButton(
+                        key: const Key('test.archivePending'),
+                        onPress: () => archiveTicketWithUndo(
+                          context,
+                          ticket: pendingApproval,
+                          ticketId: pendingApproval.id,
+                          reason: 'closed',
+                        ),
+                        child: const Text('Archive Pending'),
+                      ),
+                      FButton(
+                        key: const Key('test.closeNormal'),
+                        onPress: () => closeTicketWithGuard(
+                          context,
+                          ticket: normalReview,
+                          ticketId: normalReview.id,
+                          reason: 'approved',
+                        ),
+                        child: const Text('Close Normal'),
+                      ),
+                      FButton(
+                        key: const Key('test.archiveNormal'),
+                        onPress: () => archiveTicketWithUndo(
+                          context,
+                          ticket: normalReview,
+                          ticketId: normalReview.id,
+                          reason: 'approved',
+                        ),
+                        child: const Text('Archive Normal'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // 1) Closing pending-approval ticket opens destructive confirm dialog.
+        await tester.tap(find.byKey(const Key('test.closePending')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        expect(find.text('确定直接结束待审批工单？'), findsOneWidget);
+        expect(find.textContaining('直接结束不会审批或执行该提案'), findsOneWidget);
+        final closeConfirmBtn = tester.widget<FButton>(
+          find.byKey(const Key('shell.confirmDialog.confirm')),
+        );
+        expect(closeConfirmBtn.variant, FButtonVariant.destructive);
+
+        // Cancelling does not dispatch close.
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, isNot(contains('close:T-pa-1')));
+
+        // Confirming dispatches close.
+        await tester.tap(find.byKey(const Key('test.closePending')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('close:T-pa-1'));
+
+        // 2) Archiving pending-approval ticket opens destructive confirm dialog.
+        await tester.tap(find.byKey(const Key('test.archivePending')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        expect(find.text('确定直接归档待审批工单？'), findsOneWidget);
+        expect(find.textContaining('归档不会审批或执行该提案'), findsOneWidget);
+        final archiveConfirmBtn = tester.widget<FButton>(
+          find.byKey(const Key('shell.confirmDialog.confirm')),
+        );
+        expect(archiveConfirmBtn.variant, FButtonVariant.destructive);
+
+        // Cancelling does not dispatch archive.
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, isNot(contains('archive:T-pa-1')));
+
+        // Confirming dispatches archive.
+        await tester.tap(find.byKey(const Key('test.archivePending')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('archive:T-pa-1'));
+
+        // 3) Normal personReview ticket closes & archives without a dialog.
+        await tester.tap(find.byKey(const Key('test.closeNormal')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(fake.calls, contains('close:T-nr-1'));
+
+        await tester.tap(find.byKey(const Key('test.archiveNormal')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(fake.calls, contains('archive:T-nr-1'));
+      },
+    );
   });
 
   group('GovernanceBloc & CronStage confirmed feedback and safe rename', () {

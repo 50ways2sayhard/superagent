@@ -10,6 +10,7 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/guarded_authoring_dialog.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../shell/state/shell_layout_cubit.dart';
@@ -42,128 +43,123 @@ class PlanHooksPanel extends StatelessWidget {
     String? validationError;
     Future<dynamic>? routeCompleted;
     final bloc = context.read<PlansBloc>();
-    final confirmed = await showFDialog<bool>(
-      context: context,
-      builder: (dialogCtx, style, animation) {
+    final confirmed = await showGuardedAuthoringDialog<bool>(
+      context,
+      minWidth: 340,
+      maxWidth: 480,
+      padding: const EdgeInsets.all(20),
+      title: '新增计划专属 Hook',
+      cancelResult: false,
+      isDirty: () =>
+          idCtrl.text.isNotEmpty ||
+          nameCtrl.text.isNotEmpty ||
+          cmdCtrl.text.isNotEmpty ||
+          cwdCtrl.text != 'project',
+      guardListenable: Listenable.merge([idCtrl, nameCtrl, cmdCtrl, cwdCtrl]),
+      onRouteCreated: (dialogCtx) {
         routeCompleted ??= ModalRoute.of(dialogCtx)?.completed;
-        return FDialog(
-          animation: animation,
-          constraints: responsiveDialogConstraints(
-            dialogCtx,
-            minWidth: 340,
-            maxWidth: 480,
-            maxHeight: 640,
-          ),
-          builder: (innerCtx, _) => StatefulBuilder(
-            builder: (ctx, setState) {
-              void clearError() {
-                if (validationError != null) {
-                  setState(() => validationError = null);
-                }
-              }
+      },
+      builder: (dialogCtx, guard) => StatefulBuilder(
+        builder: (ctx, setState) {
+          void clearError() {
+            if (validationError != null) {
+              setState(() => validationError = null);
+            }
+          }
 
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+          return SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FTextField(
+                  key: const Key('plans.hooks.addId'),
+                  label: const Text('触发器标识'),
+                  control: FTextFieldControl.managed(
+                    controller: idCtrl,
+                    onChange: (_) => clearError(),
+                  ),
+                  hint: 'hook-id（例如 clean-tmp）',
+                ),
+                const SizedBox(height: 8),
+                FTextField(
+                  key: const Key('plans.hooks.addName'),
+                  label: const Text('名称'),
+                  control: FTextFieldControl.managed(controller: nameCtrl),
+                  hint: '名称（例如 清理联调临时目录）',
+                ),
+                const SizedBox(height: 8),
+                FTextField.multiline(
+                  key: const Key('plans.hooks.addCommand'),
+                  label: const Text('Shell 命令'),
+                  control: FTextFieldControl.managed(
+                    controller: cmdCtrl,
+                    onChange: (_) => clearError(),
+                  ),
+                  minLines: 2,
+                  maxLines: 3,
+                  hint: '要执行的 Shell 命令',
+                ),
+                const SizedBox(height: 8),
+                FTextField(
+                  key: const Key('plans.hooks.addCwd'),
+                  label: const Text('工作目录'),
+                  control: FTextFieldControl.managed(controller: cwdCtrl),
+                  hint: '工作目录（默认 project）',
+                ),
+                if (validationError != null) ...[
+                  const SizedBox(height: 10),
+                  ErrorCallout(
+                    key: const Key('plans.hooks.addError'),
+                    message: validationError!,
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Text(
-                      '新增计划专属 Hook',
-                      style: ctx.theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                    FButton(
+                      variant: FButtonVariant.outline,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: guard.requestClose,
+                      child: const Text('取消'),
                     ),
-                    const SizedBox(height: 10),
-                    FTextField(
-                      key: const Key('plans.hooks.addId'),
-                      label: const Text('触发器标识'),
-                      control: FTextFieldControl.managed(
-                        controller: idCtrl,
-                        onChange: (_) => clearError(),
-                      ),
-                      hint: 'hook-id（例如 clean-tmp）',
-                    ),
-                    const SizedBox(height: 8),
-                    FTextField(
-                      key: const Key('plans.hooks.addName'),
-                      label: const Text('名称'),
-                      control: FTextFieldControl.managed(controller: nameCtrl),
-                      hint: '名称（例如 清理联调临时目录）',
-                    ),
-                    const SizedBox(height: 8),
-                    FTextField.multiline(
-                      key: const Key('plans.hooks.addCommand'),
-                      label: const Text('Shell 命令'),
-                      control: FTextFieldControl.managed(
-                        controller: cmdCtrl,
-                        onChange: (_) => clearError(),
-                      ),
-                      minLines: 2,
-                      maxLines: 3,
-                      hint: '要执行的 Shell 命令',
-                    ),
-                    const SizedBox(height: 8),
-                    FTextField(
-                      key: const Key('plans.hooks.addCwd'),
-                      label: const Text('工作目录'),
-                      control: FTextFieldControl.managed(controller: cwdCtrl),
-                      hint: '工作目录（默认 project）',
-                    ),
-                    if (validationError != null) ...[
-                      const SizedBox(height: 10),
-                      ErrorCallout(
-                        key: const Key('plans.hooks.addError'),
-                        message: validationError!,
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    Wrap(
-                      alignment: WrapAlignment.end,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FButton(
-                          variant: FButtonVariant.outline,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () => Navigator.of(dialogCtx).pop(false),
-                          child: const Text('取消'),
-                        ),
-                        FButton(
-                          key: const Key('plans.hooks.addConfirm'),
-                          variant: FButtonVariant.primary,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () {
-                            final id = idCtrl.text.trim();
-                            final cmd = cmdCtrl.text.trim();
-                            if (id.isEmpty && cmd.isEmpty) {
-                              setState(
-                                () => validationError = '请填写触发器标识和 Shell 命令',
-                              );
-                              return;
-                            }
-                            if (id.isEmpty) {
-                              setState(() => validationError = '请填写触发器标识');
-                              return;
-                            }
-                            if (cmd.isEmpty) {
-                              setState(() => validationError = '请填写 Shell 命令');
-                              return;
-                            }
-                            clearError();
-                            Navigator.of(dialogCtx).pop(true);
-                          },
-                          child: const Text('添加'),
-                        ),
-                      ],
+                    FButton(
+                      key: const Key('plans.hooks.addConfirm'),
+                      variant: FButtonVariant.primary,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () {
+                        final id = idCtrl.text.trim();
+                        final cmd = cmdCtrl.text.trim();
+                        if (id.isEmpty && cmd.isEmpty) {
+                          setState(
+                            () => validationError = '请填写触发器标识和 Shell 命令',
+                          );
+                          return;
+                        }
+                        if (id.isEmpty) {
+                          setState(() => validationError = '请填写触发器标识');
+                          return;
+                        }
+                        if (cmd.isEmpty) {
+                          setState(() => validationError = '请填写 Shell 命令');
+                          return;
+                        }
+                        clearError();
+                        Navigator.of(dialogCtx).pop(true);
+                      },
+                      child: const Text('添加'),
                     ),
                   ],
                 ),
-              );
-            },
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
     if (confirmed == true &&
         idCtrl.text.trim().isNotEmpty &&
@@ -205,139 +201,137 @@ class PlanHooksPanel extends StatelessWidget {
     String? validationError;
     Future<dynamic>? routeCompleted;
     final bloc = context.read<PlansBloc>();
-    final confirmed = await showFDialog<bool>(
-      context: context,
-      builder: (dialogCtx, style, animation) {
+    final confirmed = await showGuardedAuthoringDialog<bool>(
+      context,
+      minWidth: 320,
+      maxWidth: 460,
+      padding: const EdgeInsets.all(20),
+      title: '登记目标工作区 / 临时目录',
+      cancelResult: false,
+      isDirty: () =>
+          keyCtrl.text.isNotEmpty ||
+          pathCtrl.text.isNotEmpty ||
+          noteCtrl.text.isNotEmpty ||
+          kind != 'workspace',
+      guardListenable: Listenable.merge([keyCtrl, pathCtrl, noteCtrl]),
+      onRouteCreated: (dialogCtx) {
         routeCompleted ??= ModalRoute.of(dialogCtx)?.completed;
-        return FDialog(
-          animation: animation,
-          constraints: responsiveDialogConstraints(
-            dialogCtx,
-            minWidth: 320,
-            maxWidth: 460,
-            maxHeight: 640,
-          ),
-          builder: (innerCtx, _) => StatefulBuilder(
-            builder: (ctx, setState) {
-              void clearError() {
-                if (validationError != null) {
-                  setState(() => validationError = null);
-                }
-              }
+      },
+      builder: (dialogCtx, guard) => StatefulBuilder(
+        builder: (ctx, setState) {
+          void clearError() {
+            if (validationError != null) {
+              setState(() => validationError = null);
+            }
+          }
 
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+          return SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FTextField(
+                  key: const Key('plans.targets.addKey'),
+                  label: const Text('标识'),
+                  control: FTextFieldControl.managed(
+                    controller: keyCtrl,
+                    onChange: (_) => clearError(),
+                  ),
+                  hint: '标识（例如 repo-a）',
+                ),
+                const SizedBox(height: 8),
+                FTextField(
+                  key: const Key('plans.targets.addPath'),
+                  label: const Text('目录路径'),
+                  control: FTextFieldControl.managed(
+                    controller: pathCtrl,
+                    onChange: (_) => clearError(),
+                  ),
+                  hint: '目录路径（绝对路径或 ~/...）',
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
-                    Text(
-                      '登记目标工作区 / 临时目录',
-                      style: ctx.theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w700,
+                    for (final opt in const [
+                      ('workspace', '工作区'),
+                      ('temp', '临时目录'),
+                      ('output', '输出目录'),
+                    ])
+                      FButton(
+                        key: Key('plans.targets.addKind.${opt.$1}'),
+                        variant: kind == opt.$1
+                            ? FButtonVariant.secondary
+                            : FButtonVariant.outline,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () {
+                          setState(() => kind = opt.$1);
+                          guard.notifyChanged();
+                        },
+                        child: Text(opt.$2),
                       ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                FTextField(
+                  key: const Key('plans.targets.addNote'),
+                  label: const Text('备注'),
+                  control: FTextFieldControl.managed(controller: noteCtrl),
+                  hint: '备注（可选）',
+                ),
+                if (validationError != null) ...[
+                  const SizedBox(height: 10),
+                  ErrorCallout(
+                    key: const Key('plans.targets.addError'),
+                    message: validationError!,
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FButton(
+                      variant: FButtonVariant.outline,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: guard.requestClose,
+                      child: const Text('取消'),
                     ),
-                    const SizedBox(height: 10),
-                    FTextField(
-                      key: const Key('plans.targets.addKey'),
-                      label: const Text('标识'),
-                      control: FTextFieldControl.managed(
-                        controller: keyCtrl,
-                        onChange: (_) => clearError(),
-                      ),
-                      hint: '标识（例如 repo-a）',
-                    ),
-                    const SizedBox(height: 8),
-                    FTextField(
-                      key: const Key('plans.targets.addPath'),
-                      label: const Text('目录路径'),
-                      control: FTextFieldControl.managed(
-                        controller: pathCtrl,
-                        onChange: (_) => clearError(),
-                      ),
-                      hint: '目录路径（绝对路径或 ~/...）',
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final opt in const [
-                          ('workspace', '工作区'),
-                          ('temp', '临时目录'),
-                          ('output', '输出目录'),
-                        ])
-                          FButton(
-                            key: Key('plans.targets.addKind.${opt.$1}'),
-                            variant: kind == opt.$1
-                                ? FButtonVariant.secondary
-                                : FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => setState(() => kind = opt.$1),
-                            child: Text(opt.$2),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    FTextField(
-                      key: const Key('plans.targets.addNote'),
-                      label: const Text('备注'),
-                      control: FTextFieldControl.managed(controller: noteCtrl),
-                      hint: '备注（可选）',
-                    ),
-                    if (validationError != null) ...[
-                      const SizedBox(height: 10),
-                      ErrorCallout(
-                        key: const Key('plans.targets.addError'),
-                        message: validationError!,
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    Wrap(
-                      alignment: WrapAlignment.end,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FButton(
-                          variant: FButtonVariant.outline,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () => Navigator.of(dialogCtx).pop(false),
-                          child: const Text('取消'),
-                        ),
-                        FButton(
-                          key: const Key('plans.targets.addConfirm'),
-                          variant: FButtonVariant.primary,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () {
-                            final targetKey = keyCtrl.text.trim();
-                            final targetPath = pathCtrl.text.trim();
-                            if (targetKey.isEmpty && targetPath.isEmpty) {
-                              setState(() => validationError = '请填写标识和目录路径');
-                              return;
-                            }
-                            if (targetKey.isEmpty) {
-                              setState(() => validationError = '请填写标识');
-                              return;
-                            }
-                            if (targetPath.isEmpty) {
-                              setState(() => validationError = '请填写目录路径');
-                              return;
-                            }
-                            clearError();
-                            Navigator.of(dialogCtx).pop(true);
-                          },
-                          child: const Text('登记'),
-                        ),
-                      ],
+                    FButton(
+                      key: const Key('plans.targets.addConfirm'),
+                      variant: FButtonVariant.primary,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () {
+                        final targetKey = keyCtrl.text.trim();
+                        final targetPath = pathCtrl.text.trim();
+                        if (targetKey.isEmpty && targetPath.isEmpty) {
+                          setState(() => validationError = '请填写标识和目录路径');
+                          return;
+                        }
+                        if (targetKey.isEmpty) {
+                          setState(() => validationError = '请填写标识');
+                          return;
+                        }
+                        if (targetPath.isEmpty) {
+                          setState(() => validationError = '请填写目录路径');
+                          return;
+                        }
+                        clearError();
+                        Navigator.of(dialogCtx).pop(true);
+                      },
+                      child: const Text('登记'),
                     ),
                   ],
                 ),
-              );
-            },
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
     if (confirmed == true &&
         keyCtrl.text.trim().isNotEmpty &&
