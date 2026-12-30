@@ -11,7 +11,6 @@ import '../../../../core/platform/macos_window_chrome.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
-import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../plans/ui/plan_execution_drawer.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
@@ -167,17 +166,26 @@ class RightDockPane extends StatelessWidget {
                               const ActiveContextDockTab(),
                             RightPanelTabKind.files => Builder(
                               builder: (ctx) {
-                                final layout = ctx
-                                    .watch<ShellLayoutCubit>()
-                                    .state;
-                                final conn = ctx.watch<ConnectionBloc>().state;
-                                final gov = ctx.watch<GovernanceBloc>().state;
+                                final font = ctx.select(
+                                  (ShellLayoutCubit c) => (
+                                    monoFontFamily: c.state.monoFontFamily,
+                                    monoFontSize: c.state.monoFontSize,
+                                  ),
+                                );
+                                final isAdmin = ctx.select(
+                                  (ConnectionBloc b) =>
+                                      b.state.user?.admin == true,
+                                );
+                                final projects = ctx.select(
+                                  (GovernanceBloc b) => b.state.projects,
+                                );
                                 return FileBrowserTab(
                                   key: ValueKey('files-${tab.id}'),
                                   tab: tab,
-                                  layout: layout,
-                                  conn: conn,
-                                  gov: gov,
+                                  monoFontFamily: font.monoFontFamily,
+                                  monoFontSize: font.monoFontSize,
+                                  isAdmin: isAdmin,
+                                  projects: projects,
                                   onInsertFileMention: onInsertFileMention,
                                   onQuoteFromFile: onQuoteFromFile,
                                   onOpenTerminalAtPath: (cwd, projectName) =>
@@ -192,15 +200,21 @@ class RightDockPane extends StatelessWidget {
                             ),
                             RightPanelTabKind.diff => Builder(
                               builder: (ctx) {
-                                final layout = ctx
-                                    .watch<ShellLayoutCubit>()
-                                    .state;
-                                final gov = ctx.watch<GovernanceBloc>().state;
+                                final font = ctx.select(
+                                  (ShellLayoutCubit c) => (
+                                    monoFontFamily: c.state.monoFontFamily,
+                                    monoFontSize: c.state.monoFontSize,
+                                  ),
+                                );
+                                final projects = ctx.select(
+                                  (GovernanceBloc b) => b.state.projects,
+                                );
                                 return GitDiffTab(
                                   key: ValueKey('diff-${tab.id}'),
                                   tab: tab,
-                                  layout: layout,
-                                  gov: gov,
+                                  monoFontFamily: font.monoFontFamily,
+                                  monoFontSize: font.monoFontSize,
+                                  projects: projects,
                                   onQuoteFromFile: onQuoteFromFile,
                                   onSendReviewBatch: onSendReviewBatch,
                                 );
@@ -548,14 +562,55 @@ class _TicketDockTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final layout = context.watch<ShellLayoutCubit>().state;
-    final gov = context.watch<GovernanceBloc>().state;
-    final detail = context.watch<TicketDetailBloc>().state;
-    final session = context.watch<MainSessionBloc>().state;
+    final layoutSlice = context.select(
+      (ShellLayoutCubit c) => (
+        inspectorTab: c.state.inspectorTab,
+        monoFontFamily: c.state.monoFontFamily,
+        monoFontSize: c.state.monoFontSize,
+      ),
+    );
+    final govSlice = context.select(
+      (GovernanceBloc b) => (
+        projects: b.state.projects,
+        roles: b.state.roles,
+        skills: b.state.skills,
+        profiles: b.state.profiles,
+        watches: b.state.watches,
+        wakeups: b.state.wakeups,
+        cancellingWatchKeys: b.state.cancellingWatchKeys,
+      ),
+    );
+    final detailSlice = context.select(
+      (TicketDetailBloc b) => (
+        openTicketId: b.state.openTicketId,
+        ticket: b.state.ticket,
+        messages: b.state.messages,
+        inputs: b.state.inputs,
+        activity: b.state.activity,
+        trace: b.state.trace,
+        runDetails: b.state.runDetails,
+        loadingRunIds: b.state.loadingRunIds,
+        runStreams: b.state.runStreams,
+        deliverables: b.state.deliverables,
+        why: b.state.why,
+        isLoading: b.state.isLoading,
+        stopping: b.state.stopping,
+        retrying: b.state.retrying,
+        checkpoints: b.state.checkpoints,
+        checkpointsIsGitWorkspace: b.state.checkpointsIsGitWorkspace,
+        rewinding: b.state.rewinding,
+        branching: b.state.branching,
+        todos: b.state.todos,
+        todosLoaded: b.state.todosLoaded,
+        todosMutating: b.state.todosMutating,
+        todosError: b.state.todosError,
+        submittedFeedbackLabels: b.state.submittedFeedbackLabels,
+      ),
+    );
     final isAdmin = context.select(
       (ConnectionBloc b) => b.state.user?.admin == true,
     );
-    if (detail.openTicketId == null && detail.ticket == null) {
+    if (detailSlice.openTicketId == null && detailSlice.ticket == null) {
       return Center(
         child: Text(
           '请选择一个工单查看详情',
@@ -565,11 +620,46 @@ class _TicketDockTab extends StatelessWidget {
         ),
       );
     }
+    final gov = GovernanceState(
+      projects: govSlice.projects,
+      roles: govSlice.roles,
+      skills: govSlice.skills,
+      profiles: govSlice.profiles,
+      watches: govSlice.watches,
+      wakeups: govSlice.wakeups,
+      cancellingWatchKeys: govSlice.cancellingWatchKeys,
+    );
+    final detail = TicketDetailState(
+      openTicketId: detailSlice.openTicketId,
+      ticket: detailSlice.ticket,
+      messages: detailSlice.messages,
+      inputs: detailSlice.inputs,
+      activity: detailSlice.activity,
+      trace: detailSlice.trace,
+      runDetails: detailSlice.runDetails,
+      loadingRunIds: detailSlice.loadingRunIds,
+      runStreams: detailSlice.runStreams,
+      deliverables: detailSlice.deliverables,
+      why: detailSlice.why,
+      isLoading: detailSlice.isLoading,
+      stopping: detailSlice.stopping,
+      retrying: detailSlice.retrying,
+      checkpoints: detailSlice.checkpoints,
+      checkpointsIsGitWorkspace: detailSlice.checkpointsIsGitWorkspace,
+      rewinding: detailSlice.rewinding,
+      branching: detailSlice.branching,
+      todos: detailSlice.todos,
+      todosLoaded: detailSlice.todosLoaded,
+      todosMutating: detailSlice.todosMutating,
+      todosError: detailSlice.todosError,
+      submittedFeedbackLabels: detailSlice.submittedFeedbackLabels,
+    );
     return TicketInspectorPane(
-      layout: layout,
+      inspectorTab: layoutSlice.inspectorTab,
+      monoFontFamily: layoutSlice.monoFontFamily,
+      monoFontSize: layoutSlice.monoFontSize,
       gov: gov,
       detail: detail,
-      session: session,
       isAdmin: isAdmin,
       showCloseButton: false,
       onClose: () {

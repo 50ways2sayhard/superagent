@@ -11,16 +11,21 @@ import 'package:superagent_gui/features/conversation/ui/cards/inline_plan_card.d
 import 'package:superagent_gui/features/conversation/ui/cards/inline_plan_notice_card.dart';
 import 'package:superagent_gui/features/conversation/ui/cards/inline_question_card.dart';
 import 'package:superagent_gui/features/conversation/ui/cards/inline_task_card.dart';
+import 'package:superagent_gui/features/file_browser/ui/file_browser_tab.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/main_session/ui/router_conversation_view.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/shell/state/attention_summary.dart';
+import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/dock/right_dock_pane.dart';
 import 'package:superagent_gui/features/shell/ui/sidebar/left_sidebar_pane.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/right_panel_task_detail.dart';
+import 'package:superagent_gui/features/tickets/ui/inspector/ticket_inspector_pane.dart';
 
 import 'support/fake_transport.dart';
 
@@ -789,4 +794,429 @@ void main() {
       );
     },
   );
+
+  group('RightDockPane narrow selector rebuild isolation', () {
+    testWidgets(
+      'unrelated layout drags, health checks, governance cron/hook updates, context snapshots, and main session updates cause zero rebuilds in mounted dock tabs',
+      (tester) async {
+        final fake = FakeTransport();
+        const ticket = TicketSummary(
+          id: 'T-dock-1',
+          shortName: 't-dock-1',
+          title: 'Dock selector ticket',
+          project: 'alpha',
+          role: 'coder',
+          phase: TicketPhase.working,
+        );
+        fake.currentTickets = [ticket];
+        fake.currentProjects = const [
+          ProjectView(name: 'alpha', kind: 'local', path: '/repo/alpha'),
+        ];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final board = TicketBoardCubit(connection: conn);
+        final plansBloc = PlansBloc(connection: conn);
+        final detailBloc = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detailBloc,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+
+        addTearDown(() async {
+          debugOnRebuildDirtyWidget = null;
+          await dockCubit.close();
+          await layoutCubit.close();
+          await mainSession.close();
+          await detailBloc.close();
+          await plansBloc.close();
+          await board.close();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        await board.refresh();
+
+        // Open ticket, files, and diff tabs simultaneously in RightDockPane.
+        detailBloc.add(const TicketPanelOpened('T-dock-1'));
+        await detailBloc.stream.firstWhere((s) => s.ticket?.id == 'T-dock-1');
+        dockCubit.openTicketTab('T-dock-1');
+        dockCubit.openFilesTab(rootPath: '/repo/alpha', projectName: 'alpha');
+        dockCubit.openDiffTab(rootPath: '/repo/alpha', projectName: 'alpha');
+        // Select execution tab on ticket inspector so MainSessionBloc updates
+        // must not rebuild TicketInspectorPane.
+        layoutCubit.selectInspectorTab(InspectorTab.execution);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<GovernanceBloc>.value(value: gov),
+              BlocProvider<TicketBoardCubit>.value(value: board),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSession),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+            ],
+            child: _wrapWithForui(
+              const SizedBox(
+                width: 600,
+                height: 800,
+                child: RightDockPane(sizeClass: WindowSizeClass.expanded),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          find.byType(FileBrowserTab, skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(find.byType(GitDiffTab, skipOffstage: false), findsOneWidget);
+        expect(
+          find.byType(TicketInspectorPane, skipOffstage: false),
+          findsOneWidget,
+        );
+
+        var fileBrowserRebuilds = 0;
+        var gitDiffRebuilds = 0;
+        var ticketInspectorRebuilds = 0;
+
+        final filesTabId = dockCubit.state.tabs
+            .firstWhere((t) => t.kind == RightPanelTabKind.files)
+            .id;
+        final diffTabId = dockCubit.state.tabs
+            .firstWhere((t) => t.kind == RightPanelTabKind.diff)
+            .id;
+
+        debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+          final w = e.widget;
+          if (w is FileBrowserTab) {
+            fileBrowserRebuilds++;
+          } else if (w is GitDiffTab) {
+            gitDiffRebuilds++;
+          } else if (w is TicketInspectorPane ||
+              w.runtimeType.toString() == '_TicketDockTab') {
+            ticketInspectorRebuilds++;
+          } else if (w is Builder) {
+            final keyed = e.findAncestorWidgetOfExactType<KeyedSubtree>();
+            if (keyed?.key == ValueKey(filesTabId)) {
+              fileBrowserRebuilds++;
+            } else if (keyed?.key == ValueKey(diffTabId)) {
+              gitDiffRebuilds++;
+            }
+          }
+        };
+
+        // 1. Pane divider drags changing only rightInspectorWidth / leftSidebarWidth.
+        layoutCubit.setRightInspectorWidth(480, persist: false);
+        layoutCubit.setRightInspectorWidth(520, persist: false);
+        layoutCubit.setLeftSidebarWidth(290, persist: false);
+        layoutCubit.setLeftSidebarWidth(310, persist: false);
+        await tester.pump();
+        await tester.pump();
+
+        expect(
+          fileBrowserRebuilds,
+          0,
+          reason: 'FileBrowserTab must not rebuild on pane width drags',
+        );
+        expect(
+          gitDiffRebuilds,
+          0,
+          reason: 'GitDiffTab must not rebuild on pane width drags',
+        );
+        expect(
+          ticketInspectorRebuilds,
+          0,
+          reason: 'TicketInspectorPane must not rebuild on pane width drags',
+        );
+
+        // 2. ConnectionBloc health-check update leaving user?.admin unchanged.
+        fake.currentStatus = const HubStatus(code: 1, items: []);
+        conn.add(const ConnectionHealthCheckTicked());
+        await conn.stream.firstWhere((s) => s.hubStatus?.code == 1);
+        await tester.pump();
+
+        expect(
+          fileBrowserRebuilds,
+          0,
+          reason:
+              'FileBrowserTab must not rebuild on ConnectionBloc health check',
+        );
+        expect(gitDiffRebuilds, 0);
+        expect(ticketInspectorRebuilds, 0);
+
+        // 3. Unrelated GovernanceBloc cron / hook emissions.
+        fake.currentCronJobs = const [
+          CronJobView(
+            job: 'nightly',
+            cron: '0 0 * * *',
+            prompt: 'check',
+            enabled: true,
+          ),
+        ];
+        gov.add(const GovernanceCronReloadRequested());
+        await gov.stream.firstWhere((s) => s.cronJobs.isNotEmpty);
+        await tester.pump();
+
+        fake.currentHookRuns = const [
+          HookRunView(
+            id: 'run-1',
+            hookId: 'hook-1',
+            hookName: 'Notify',
+            sourceScope: 'global',
+            event: 'ticket.created',
+            entityId: 'T-dock-1',
+            command: 'echo ok',
+            cwd: '/repo/alpha',
+            status: 'ok',
+            createdAt: 1_700_000_000_000,
+          ),
+        ];
+        gov.add(const GovernanceHookRunsRequested());
+        await gov.stream.firstWhere((s) => s.hookRuns.isNotEmpty);
+        await tester.pump();
+
+        expect(
+          fileBrowserRebuilds,
+          0,
+          reason: 'FileBrowserTab must not rebuild on unrelated GovernanceBloc emissions',
+        );
+        expect(
+          gitDiffRebuilds,
+          0,
+          reason: 'GitDiffTab must not rebuild on unrelated GovernanceBloc emissions',
+        );
+        expect(
+          ticketInspectorRebuilds,
+          0,
+          reason: 'TicketInspectorPane must not rebuild on unrelated GovernanceBloc emissions',
+        );
+
+        // 4. MainSessionBloc updates while InspectorTab.execution is active.
+        fake.currentConversation = const [
+          ConversationItemView(
+            id: 501,
+            at: 1_700_000_001_000,
+            speaker: 'router',
+            author: 'router',
+            role: 'router',
+            text: 'Background router message',
+          ),
+        ];
+        mainSession.add(const MainSessionPolled());
+        await mainSession.stream.firstWhere(
+          (s) => s.conversationItems.any((item) => item.id == 501),
+        );
+        await tester.pump();
+
+        expect(
+          ticketInspectorRebuilds,
+          0,
+          reason: 'TicketInspectorPane must not rebuild on MainSessionBloc updates when viewing execution tab',
+        );
+        expect(fileBrowserRebuilds, 0);
+        expect(gitDiffRebuilds, 0);
+
+        // 5. TicketDetailBloc contextSnapshot update (used only by ActiveContextDockTab).
+        detailBloc.add(const TicketContextRequested(target: 'main'));
+        await detailBloc.stream.firstWhere(
+          (s) => s.contextTarget == 'main' && s.contextSnapshot != null,
+        );
+        await tester.pump();
+
+        expect(
+          ticketInspectorRebuilds,
+          0,
+          reason: 'TicketInspectorPane must not rebuild on TicketDetailBloc contextSnapshot updates',
+        );
+
+        // 6. Positive propagation: monoFontSize change propagates to all 3 tabs.
+        layoutCubit.setMonoFontSize(16);
+        await tester.pump();
+        await tester.pump();
+
+        expect(fileBrowserRebuilds, greaterThan(0));
+        expect(gitDiffRebuilds, greaterThan(0));
+        expect(ticketInspectorRebuilds, greaterThan(0));
+        expect(
+          tester
+              .widget<FileBrowserTab>(
+                find.byType(FileBrowserTab, skipOffstage: false),
+              )
+              .monoFontSize,
+          16,
+        );
+        expect(
+          tester
+              .widget<GitDiffTab>(find.byType(GitDiffTab, skipOffstage: false))
+              .monoFontSize,
+          16,
+        );
+        expect(
+          tester
+              .widget<TicketInspectorPane>(
+                find.byType(TicketInspectorPane, skipOffstage: false),
+              )
+              .monoFontSize,
+          16,
+        );
+      },
+    );
+
+    testWidgets(
+      'RightPanelTaskDetail subscribes directly to MainSessionBloc without rebuilding TicketInspectorPane',
+      (tester) async {
+        final fake = FakeTransport();
+        const ticket = TicketSummary(
+          id: 'T-dock-2',
+          shortName: 't-dock-2',
+          title: 'Tasks tab ticket',
+          project: 'alpha',
+          role: 'coder',
+          phase: TicketPhase.working,
+        );
+        fake.currentTickets = [ticket];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final board = TicketBoardCubit(connection: conn);
+        final plansBloc = PlansBloc(connection: conn);
+        final detailBloc = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detailBloc,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+
+        addTearDown(() async {
+          debugOnRebuildDirtyWidget = null;
+          await dockCubit.close();
+          await layoutCubit.close();
+          await mainSession.close();
+          await detailBloc.close();
+          await plansBloc.close();
+          await board.close();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        await board.refresh();
+
+        detailBloc.add(const TicketPanelOpened('T-dock-2'));
+        await detailBloc.stream.firstWhere((s) => s.ticket?.id == 'T-dock-2');
+        dockCubit.openTicketTab('T-dock-2');
+        layoutCubit.selectInspectorTab(InspectorTab.tasks);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<GovernanceBloc>.value(value: gov),
+              BlocProvider<TicketBoardCubit>.value(value: board),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSession),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+            ],
+            child: _wrapWithForui(
+              const SizedBox(
+                width: 600,
+                height: 800,
+                child: RightDockPane(sizeClass: WindowSizeClass.expanded),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.byType(TicketInspectorPane), findsOneWidget);
+        expect(find.byType(RightPanelTaskDetail), findsOneWidget);
+
+        var ticketInspectorRebuilds = 0;
+        var rightPanelTaskDetailRebuilds = 0;
+
+        debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+          final w = e.widget;
+          if (w is TicketInspectorPane ||
+              w.runtimeType.toString() == '_TicketDockTab') {
+            ticketInspectorRebuilds++;
+          }
+          if (w is RightPanelTaskDetail) rightPanelTaskDetailRebuilds++;
+        };
+
+        // MainSessionBloc conversation update should rebuild RightPanelTaskDetail
+        // directly, with zero rebuilds of TicketInspectorPane.
+        fake.currentConversation = const [
+          ConversationItemView(
+            id: 601,
+            at: 1_700_000_002_000,
+            speaker: 'router',
+            author: 'router',
+            role: 'router',
+            text: 'Update for tasks tab',
+          ),
+        ];
+        mainSession.add(const MainSessionPolled());
+        await mainSession.stream.firstWhere(
+          (s) => s.conversationItems.any((item) => item.id == 601),
+        );
+        await tester.pump();
+
+        expect(
+          ticketInspectorRebuilds,
+          0,
+          reason: 'TicketInspectorPane must not subscribe to MainSessionBloc even on tasks tab',
+        );
+        expect(
+          rightPanelTaskDetailRebuilds,
+          greaterThan(0),
+          reason: 'RightPanelTaskDetail must receive MainSessionBloc conversationItems updates directly',
+        );
+      },
+    );
+  });
 }
