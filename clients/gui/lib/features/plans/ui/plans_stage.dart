@@ -128,9 +128,7 @@ class _PlansStageState extends State<PlansStage> {
     final filtered = plansState.filteredPlans(
       projectScope: widget.board.selectedProjectScope,
     );
-    final hasActiveFilter =
-        plansState.searchQuery.trim().isNotEmpty ||
-        plansState.statusFilter != 'all';
+    final hasActiveFilter = plansState.searchQuery.trim().isNotEmpty;
 
     Widget buildCreateMenu() => FPopoverMenu(
       menuAnchor: Alignment.bottomRight,
@@ -235,7 +233,7 @@ class _PlansStageState extends State<PlansStage> {
                       );
                     },
                     onQueryChanged: (q) => context.read<PlansBloc>().add(
-                      PlanFilterChanged(searchQuery: q, statusFilter: 'all'),
+                      PlanFilterChanged(searchQuery: q),
                     ),
                   ),
                 ),
@@ -310,10 +308,7 @@ class _PlansStageState extends State<PlansStage> {
                                   size: FButtonSizeVariant.xs,
                                   mainAxisSize: MainAxisSize.min,
                                   onPress: () => context.read<PlansBloc>().add(
-                                    const PlanFilterChanged(
-                                      searchQuery: '',
-                                      statusFilter: 'all',
-                                    ),
+                                    const PlanFilterChanged(searchQuery: ''),
                                   ),
                                   child: const Text('清除筛选'),
                                 ),
