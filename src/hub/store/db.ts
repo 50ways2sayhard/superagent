@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS checkpoint (
   workspace_dir TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'turn',
   files_changed INTEGER,
+  changed_file_count INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS checkpoint_ticket_created ON checkpoint (ticket_id, created_at DESC, id DESC);
@@ -625,6 +626,10 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   const activityCols = db.prepare('PRAGMA table_info(activity)').all() as { name: string }[]
   if (!activityCols.some((c) => c.name === 'meta')) {
     db.exec('ALTER TABLE activity ADD COLUMN meta TEXT')
+  }
+  const checkpointCols = db.prepare('PRAGMA table_info(checkpoint)').all() as { name: string }[]
+  if (!checkpointCols.some((c) => c.name === 'changed_file_count')) {
+    db.exec('ALTER TABLE checkpoint ADD COLUMN changed_file_count INTEGER')
   }
   const effectCols = db.prepare('PRAGMA table_info(effect)').all() as { name: string }[]
   if (!effectCols.some((c) => c.name === 'priority')) {

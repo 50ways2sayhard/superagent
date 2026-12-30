@@ -185,7 +185,30 @@ export interface CheckpointView {
   ref: string
   kind: CheckpointKind
   filesChanged?: boolean
+  changedFileCount?: number
+  promptSnippet?: string
   createdAt: number
+}
+
+export type CheckpointFileStatus = 'added' | 'modified' | 'deleted'
+
+export interface CheckpointDiffFile {
+  path: string
+  status: CheckpointFileStatus
+  additions: number
+  deletions: number
+  binary: boolean
+  diff: string
+  truncated: boolean
+}
+
+export interface CheckpointDiffResult {
+  ticketId: string
+  checkpointId: string
+  files: CheckpointDiffFile[]
+  totalAdditions: number
+  totalDeletions: number
+  truncated: boolean
 }
 
 // What the Runner kept about one Assignment (§17.3). Times are the Runner's clock (ms epoch).
@@ -203,6 +226,7 @@ export interface RunSummary {
   // Pre-turn checkpoint captured before this run, and whether files changed by turn end.
   checkpointId?: string
   filesChanged?: boolean
+  changedFileCount?: number
   // cumulative: session totals as of this run's end (the CLI reports no per-run figure).
   usage?: { inputTokens: number; outputTokens: number; costUsd?: number; cumulative?: boolean }
 }
@@ -706,6 +730,17 @@ export interface Executor {
     workspaceDir: string
     ref: string
   }): Promise<{ ok: true } | { ok: false; error: string }>
+  // Compare a captured private Git ref checkpoint against the current working tree.
+  diffCheckpoint?(args: { workspaceDir: string; ref: string; maxBytes?: number }): Promise<
+    | {
+        ok: true
+        files: CheckpointDiffFile[]
+        totalAdditions: number
+        totalDeletions: number
+        truncated: boolean
+      }
+    | { ok: false; error: string }
+  >
   // Delete pruned private Git checkpoint refs.
   deleteCheckpointRefs?(args: { workspaceDir: string; refs: string[] }): Promise<void>
   // Inspect whether a ticket workspace is a Git repo and whether uncommitted changes exist.

@@ -420,6 +420,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Switch to a specific configured executor profile for the retry',
       },
+      diff: {
+        type: 'string',
+        valueHint: '<checkpointId>',
+        group: 'Lifecycle',
+        description: 'Inspect changed files and unified diff for a checkpoint before rewinding',
+      },
     },
     subcommands: {
       list: {
@@ -468,8 +474,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       checkpoints: {
         summary: 'List automatic Git checkpoints captured for a ticket',
         args: '<ticket>',
-        optionNames: [],
-        examples: ['superagent ticket checkpoints T-1234abcd'],
+        optionNames: ['diff'],
+        examples: [
+          'superagent ticket checkpoints T-1234abcd',
+          'superagent ticket checkpoints T-1234abcd --diff cp_123456',
+        ],
       },
       rewind: {
         summary: 'Restore a ticket Git workspace to a prior turn checkpoint',
@@ -514,8 +523,18 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     group: 'agents',
     hiddenInUsage: true,
     args: '<ticket>',
-    options: {},
-    examples: ['superagent checkpoints T-1234abcd', 'superagent checkpoints T-1234abcd --json'],
+    options: {
+      diff: {
+        type: 'string',
+        valueHint: '<checkpointId>',
+        description: 'Inspect changed files and unified diff for a checkpoint before rewinding',
+      },
+    },
+    examples: [
+      'superagent checkpoints T-1234abcd',
+      'superagent checkpoints T-1234abcd --diff cp_123456',
+      'superagent checkpoints T-1234abcd --json',
+    ],
   },
   rewind: {
     summary:
@@ -2095,6 +2114,8 @@ export interface Opts {
   // ticket retry
   fresh: boolean
   profile?: string
+  // ticket checkpoints diff
+  diff?: string
   // plan execution / lifecycle
   steps?: string
   tickets?: string
@@ -2228,6 +2249,7 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         active: Boolean(v.active),
         fresh: Boolean(v.fresh),
         profile: typeof v.profile === 'string' ? v.profile : undefined,
+        diff: typeof v.diff === 'string' ? v.diff : undefined,
         steps: typeof v.steps === 'string' ? v.steps : undefined,
         tickets: typeof v.tickets === 'string' ? v.tickets : undefined,
         'stop-running': Boolean(v['stop-running']),

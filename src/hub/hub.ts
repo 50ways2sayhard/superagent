@@ -136,8 +136,10 @@ import {
   unarchiveTicket,
 } from './engine/assignments.ts'
 import {
+  diffTicketCheckpoint,
   listTicketCheckpointsView,
   rewindTicketWorkspace,
+  type DiffCheckpointResult,
   type ListCheckpointsResult,
   type RewindTicketResult,
 } from './engine/checkpoints.ts'
@@ -963,6 +965,11 @@ export interface Hub extends Inspector {
     ticketId: string,
     by: { login: string; admin: boolean; scope?: string },
   ): Promise<ListCheckpointsResult>
+  diffCheckpoint(
+    ticketId: string,
+    checkpointId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ): Promise<DiffCheckpointResult>
   rewindTicket(
     ticketId: string,
     checkpointId: string | undefined,
@@ -1984,6 +1991,11 @@ export function openHub(opts: HubOptions): Hub {
     ticketId: string,
     by: { login: string; admin: boolean; scope?: string },
   ) => listTicketCheckpointsView(c, ticketId, by)
+  const diffCheckpoint = (
+    ticketId: string,
+    checkpointId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ) => diffTicketCheckpoint(c, ticketId, checkpointId, by)
   const rewindTicket = (
     ticketId: string,
     checkpointId: string | undefined,
@@ -4162,6 +4174,7 @@ export function openHub(opts: HubOptions): Hub {
     archiveTicket: archive,
     unarchiveTicket: unarchive,
     listCheckpoints,
+    diffCheckpoint,
     rewindTicket,
     setPaused: pause,
     addFeedback: (ref: string, label: FeedbackLabel, by: string, note?: string) =>
@@ -4194,6 +4207,7 @@ export function openHub(opts: HubOptions): Hub {
     archiveTicket: archive,
     unarchiveTicket: unarchive,
     listCheckpoints,
+    diffCheckpoint,
     rewindTicket,
     setPaused: pause,
     setRoles,

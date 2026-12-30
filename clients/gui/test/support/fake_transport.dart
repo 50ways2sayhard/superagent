@@ -2009,6 +2009,10 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   Map<String, TicketCheckpointsSnapshot> checkpointsByTicket = {};
+  Map<String, TicketCheckpointDiff> checkpointDiffsByKey = {};
+  Future<TicketCheckpointDiff> Function(String ticketId, String checkpointId)?
+  onCheckpointDiff;
+  Exception? checkpointDiffError;
   Exception? rewindError;
 
   @override
@@ -2020,6 +2024,26 @@ class FakeTransport implements SuperAgentTransport {
           isGitWorkspace: true,
           hasUncommittedChanges: false,
           checkpoints: const [],
+        );
+  }
+
+  @override
+  Future<TicketCheckpointDiff> ticketCheckpointDiff({
+    required String ticketId,
+    required String checkpointId,
+  }) async {
+    calls.add('tickets/checkpoint-diff:$ticketId:$checkpointId');
+    if (onCheckpointDiff != null) {
+      return onCheckpointDiff!(ticketId, checkpointId);
+    }
+    if (checkpointDiffError != null) throw checkpointDiffError!;
+    return checkpointDiffsByKey['$ticketId:$checkpointId'] ??
+        TicketCheckpointDiff(
+          ticketId: ticketId,
+          checkpointId: checkpointId,
+          files: const [],
+          totalAdditions: 0,
+          totalDeletions: 0,
         );
   }
 

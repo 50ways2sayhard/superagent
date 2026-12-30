@@ -6,7 +6,11 @@ import { cleanGitDiffTargets } from '../../protocol/git-diff.ts'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { TicketPlacement } from '../engine/context.ts'
 import type { Db } from './db.ts'
-import { listNonProgressReportsForTicket, listTicketActivityAfter } from '../repos/assignments.ts'
+import {
+  getFirstWorkAssignmentId,
+  listNonProgressReportsForTicket,
+  listTicketActivityAfter,
+} from '../repos/assignments.ts'
 import { listPlanTargets } from '../repos/hooks.ts'
 import { getPlanById, listPlanArtifacts } from '../repos/plans.ts'
 import {
@@ -48,6 +52,7 @@ export interface TicketInputEntry {
   text: string
   url: string
   title?: string
+  assignmentId?: string
   images?: { data: string; mimeType: string; bytes: number }[]
   at: number
 }
@@ -148,7 +153,13 @@ export function createClientApiQueries(
       type InputImage = { data: string; mimeType: string; bytes: number }
       const inputs: TicketInputEntry[] = []
       let lastAt = ticket.createdAt
-      const push = (id: string, item: ContextItem, at: number, images?: InputImage[]) => {
+      const push = (
+        id: string,
+        item: ContextItem,
+        at: number,
+        images?: InputImage[],
+        assignmentId?: string | null,
+      ) => {
         inputs.push({
           id,
           author: item.author,
@@ -156,6 +167,7 @@ export function createClientApiQueries(
           text: item.text,
           url: item.url,
           ...(item.title ? { title: item.title } : {}),
+          ...(assignmentId ? { assignmentId } : {}),
           ...(images?.length ? { images } : {}),
           at,
         })
@@ -171,6 +183,7 @@ export function createClientApiQueries(
         if (origin) {
           const t = JSON.parse(origin.data) as Trigger
           if (t.text || metaImages(t.meta).length) {
+            const initialAssignmentId = getFirstWorkAssignmentId(db, ticketId)
             push(
               `trigger:${originId}`,
               {
@@ -182,6 +195,7 @@ export function createClientApiQueries(
               },
               origin.receivedAt,
               metaImages(t.meta),
+              initialAssignmentId,
             )
           }
         }
@@ -198,7 +212,7 @@ export function createClientApiQueries(
         const images = r.triggerData
           ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
           : undefined
-        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images)
+        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images, r.assignmentId)
       }
       return inputs.sort((a, b) => a.at - b.at)
     },
