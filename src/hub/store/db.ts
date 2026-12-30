@@ -913,13 +913,35 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   return db
 }
 
+const pendingCommitHooks = new WeakMap<Db, (() => void)[]>()
+
+export function onTxCommit(db: Db, fn: () => void): void {
+  const hooks = pendingCommitHooks.get(db)
+  if (hooks) {
+    hooks.push(fn)
+  } else {
+    fn()
+  }
+}
+
 export function tx<T>(db: Db, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE')
+  const hooks: (() => void)[] = []
+  pendingCommitHooks.set(db, hooks)
   try {
     const out = fn()
     db.exec('COMMIT')
+    pendingCommitHooks.delete(db)
+    for (const hook of hooks) {
+      try {
+        hook()
+      } catch {
+        // Post-commit hooks must not fail a committed transaction.
+      }
+    }
     return out
   } catch (e) {
+    pendingCommitHooks.delete(db)
     db.exec('ROLLBACK')
     throw e
   }

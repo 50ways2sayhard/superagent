@@ -235,7 +235,8 @@ export interface ReportContext {
 }
 
 // What the Engine hands a session implementation (bind). Tools call route/evalContext/
-// report/deliver/reply; the session itself polls decisionFor after steering candidates.
+// report/deliver/reply; the session subscribes via onDecision (falling back to decisionFor)
+// after steering candidates.
 export interface SessionEngine {
   route(decisions: RouteDecision[]): RouteResult
   evalContext(triggerId: string): EvalContext | { error: string }
@@ -384,5 +385,9 @@ export interface SessionEngine {
     | { ok: false; error: string }
   control?: ControlEngine
   decisionFor(triggerId: string): { decision: RouteDecision['decision']; note?: string } | undefined
+  onDecision?(
+    triggerId: string,
+    listener: (decision: { decision: RouteDecision['decision']; note?: string }) => void,
+  ): () => void
   evalWaitMs?: number
 }

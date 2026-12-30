@@ -43,7 +43,6 @@ import {
 import {
   getTriggerDisposition,
   getTriggerRecord,
-  insertDecisionRow,
   updateTriggerDisposition,
 } from '../repos/triggers.ts'
 import { isUserAdmin } from '../repos/users.ts'
@@ -63,6 +62,7 @@ import {
   enqueueReply,
   loadTrigger,
   notePhase,
+  recordDecision,
   ticketPlacement,
   type Ctx,
   type TicketPlacement,
@@ -294,7 +294,7 @@ export function applyDecision(
         : r.decision === 'attach'
           ? r.ticketId!
           : null
-    insertDecisionRow(c.db, {
+    recordDecision(c, {
       triggerId: trigger.id,
       threadId: trigger.threadId,
       strength: candidate.strength,
