@@ -47,6 +47,7 @@ import type {
   ListCheckpointsResult,
   RewindTicketResult,
 } from '../../hub/engine/checkpoints.ts'
+import type { BranchTicketInput, BranchTicketResult } from '../../hub/engine/branch.ts'
 import type { User, Users } from '../../hub/store/users.ts'
 import type { ClientApiQueries } from '../../hub/store/client-queries.ts'
 import type { MainSessionModel } from '../../hub/session/main-session.ts'
@@ -521,6 +522,7 @@ export interface ClientApiDeps
     checkpointId: string | undefined,
     by: { login: string; admin: boolean },
   ): Promise<RewindTicketResult>
+  branchTicket?(input: BranchTicketInput): Promise<BranchTicketResult>
   terminal?: TerminalManager
   scratchRoot?: string
   buildInfo?: HubBuildInfo

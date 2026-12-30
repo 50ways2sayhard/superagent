@@ -139,6 +139,34 @@ export function insertConversationEntry<T extends ConversationEntryInput>(
   return id
 }
 
+export function listTicketConversationRows(
+  db: Db,
+  ticketId: string,
+  opts?: { upToAt?: number },
+): { id: number; body: Record<string, unknown>; at: number }[] {
+  const useCols = hasConversationIndexColumns(db)
+  const ticketPred = useCols ? 'ticket_id = ?' : "json_extract(body, '$.ticketId') = ?"
+  const sql =
+    opts?.upToAt !== undefined
+      ? `SELECT id, body, at FROM conversation WHERE ${ticketPred} AND at <= ? ORDER BY id ASC`
+      : `SELECT id, body, at FROM conversation WHERE ${ticketPred} ORDER BY id ASC`
+  const rows = (opts?.upToAt !== undefined
+    ? db.prepare(sql).all(ticketId, opts.upToAt)
+    : db.prepare(sql).all(ticketId)) as unknown as { id: number; body: string; at: number }[]
+  const out: { id: number; body: Record<string, unknown>; at: number }[] = []
+  for (const r of rows) {
+    try {
+      const parsed = JSON.parse(r.body) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        out.push({ id: r.id, body: parsed as Record<string, unknown>, at: r.at })
+      }
+    } catch {
+      // Ignore malformed conversation JSON.
+    }
+  }
+  return out
+}
+
 export function syncMissingConversationFts(db: Db): number {
   try {
     const convMax = (

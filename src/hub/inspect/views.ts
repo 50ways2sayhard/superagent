@@ -125,6 +125,8 @@ export interface TicketView {
   totalTodoCount?: number
   planId?: number
   planStepId?: number
+  parentTicketId?: string
+  branchedFromCheckpointId?: string
   createdAt?: number
   updatedAt?: number
   snoozedUntil?: number
@@ -245,6 +247,8 @@ interface ParsedTicketPlacement {
   project?: string
   role?: string
   roleUnplaced?: string
+  parentTicketId?: string
+  branchedFromCheckpointId?: string
 }
 
 interface ResolvedTicketProjectScope {
@@ -568,6 +572,10 @@ function ticketRowToView(
       : {}),
     ...(typeof r.planId === 'number' ? { planId: r.planId } : {}),
     ...(typeof r.planStepId === 'number' ? { planStepId: r.planStepId } : {}),
+    ...(placement?.parentTicketId ? { parentTicketId: placement.parentTicketId } : {}),
+    ...(placement?.branchedFromCheckpointId
+      ? { branchedFromCheckpointId: placement.branchedFromCheckpointId }
+      : {}),
     createdAt: r.createdAt,
     updatedAt,
     ...(typeof snoozedUntil === 'number' ? { snoozedUntil } : {}),

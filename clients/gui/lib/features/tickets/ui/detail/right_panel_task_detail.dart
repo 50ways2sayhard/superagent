@@ -195,6 +195,19 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     }
   }
 
+  Future<void> _branchTicket() async {
+    final detailBloc = context.read<TicketDetailBloc>();
+    try {
+      final result = await detailBloc.branchTicketNow(
+        ticketId: widget.ticket.id,
+      );
+      if (!mounted) return;
+      openTicketInRightPanel(context, result.ticket.id);
+    } catch (_) {
+      // Failure toast is surfaced by TicketActionOutcomeListener.
+    }
+  }
+
   List<ConversationItemView> _conclusiveItems() {
     final ticket = widget.ticket;
     final inputs = widget.detail.inputs;
@@ -405,118 +418,200 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               bottom: BorderSide(color: context.visualTokens.hairline),
             ),
           ),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              alignment: WrapAlignment.end,
-              children: [
-                if (t.isBacklog)
-                  FButton(
-                    key: Key('shell.rightPanel.start.${t.id}'),
-                    variant: FButtonVariant.primary,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.play, size: 11),
-                    onPress: _startBacklog,
-                    child: const Text('立即开始'),
-                  ),
-                if (t.phase.isWorking)
-                  FButton(
-                    key: const Key('shell.rightPanel.stopTicket'),
-                    variant: FButtonVariant.destructive,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.square, size: 11),
-                    onPress: detail.stopping
-                        ? null
-                        : () => context.read<TicketDetailBloc>().add(
-                            TicketStopRequested(ticketId: t.id),
+          child: Row(
+            children: [
+              if (t.parentTicketId != null && t.parentTicketId!.isNotEmpty)
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FocusableInteractiveControl(
+                      key: const Key('shell.rightPanel.parentLineage'),
+                      semanticLabel: '打开父工单 ${t.parentTicketId}',
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
+                      ),
+                      onTap: () =>
+                          openTicketInRightPanel(context, t.parentTicketId!),
+                      builder: (context, hovered, focused) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hovered
+                              ? context.visualTokens.active
+                              : theme.colors.secondary,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusFull,
                           ),
-                    child: Text(detail.stopping ? '停止中…' : '停止'),
-                  ),
-                if (t.canRetry)
-                  FButton(
-                    key: const Key('shell.rightPanel.retryTicket'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.rotateCw, size: 11),
-                    onPress: detail.retrying
-                        ? null
-                        : () => context.read<TicketDetailBloc>().add(
-                            TicketRetryRequested(ticketId: t.id),
+                          border: Border.all(
+                            color: context.visualTokens.borderSubtle,
                           ),
-                    child: Text(detail.retrying ? '重试中…' : '重试'),
-                  ),
-                if (detail.todos.isEmpty && !t.phase.isArchived)
-                  FButton(
-                    key: Key('shell.rightPanel.toggleTodos.${t.id}'),
-                    variant: _showEmptyTodoChecklist
-                        ? FButtonVariant.secondary
-                        : FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.listTodo, size: 11),
-                    onPress: () => setState(
-                      () => _showEmptyTodoChecklist = !_showEmptyTodoChecklist,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              FLucideIcons.gitBranch,
+                              size: 11,
+                              color: context.visualTokens.textSecondary,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                t.branchedFromCheckpointId != null &&
+                                        t.branchedFromCheckpointId!.isNotEmpty
+                                    ? '分支自 ${t.parentTicketId} @ ${t.branchedFromCheckpointId}'
+                                    : '分支自 ${t.parentTicketId}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                softWrap: false,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: context.visualTokens.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    child: const Text('待办'),
                   ),
-                FButton(
-                  key: const Key('shell.rightPanel.rewindTicket'),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  prefix: const Icon(FLucideIcons.history, size: 11),
-                  onPress: detail.rewinding
-                      ? null
-                      : () => showCheckpointRewindDialog(context, ticket: t),
-                  child: Text(detail.rewinding ? '回退中…' : '回退'),
                 ),
-                if (!t.phase.isInactive)
-                  FButton(
-                    key: const Key('shell.rightPanel.closeTicket'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.check, size: 11),
-                    onPress: () => closeTicketWithGuard(
-                      context,
-                      ticket: t,
-                      ticketId: t.id,
-                    ),
-                    child: const Text('结束'),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      if (t.isBacklog)
+                        FButton(
+                          key: Key('shell.rightPanel.start.${t.id}'),
+                          variant: FButtonVariant.primary,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.play, size: 11),
+                          onPress: _startBacklog,
+                          child: const Text('立即开始'),
+                        ),
+                      if (t.phase.isWorking)
+                        FButton(
+                          key: const Key('shell.rightPanel.stopTicket'),
+                          variant: FButtonVariant.destructive,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.square, size: 11),
+                          onPress: detail.stopping
+                              ? null
+                              : () => context.read<TicketDetailBloc>().add(
+                                  TicketStopRequested(ticketId: t.id),
+                                ),
+                          child: Text(detail.stopping ? '停止中…' : '停止'),
+                        ),
+                      if (t.canRetry)
+                        FButton(
+                          key: const Key('shell.rightPanel.retryTicket'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.rotateCw, size: 11),
+                          onPress: detail.retrying
+                              ? null
+                              : () => context.read<TicketDetailBloc>().add(
+                                  TicketRetryRequested(ticketId: t.id),
+                                ),
+                          child: Text(detail.retrying ? '重试中…' : '重试'),
+                        ),
+                      if (detail.todos.isEmpty && !t.phase.isArchived)
+                        FButton(
+                          key: Key('shell.rightPanel.toggleTodos.${t.id}'),
+                          variant: _showEmptyTodoChecklist
+                              ? FButtonVariant.secondary
+                              : FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.listTodo, size: 11),
+                          onPress: () => setState(
+                            () => _showEmptyTodoChecklist =
+                                !_showEmptyTodoChecklist,
+                          ),
+                          child: const Text('待办'),
+                        ),
+                      FButton(
+                        key: const Key('shell.rightPanel.branchTicket'),
+                        variant: FButtonVariant.ghost,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        prefix: const Icon(FLucideIcons.gitBranch, size: 11),
+                        onPress: t.phase.isWorking || detail.branching
+                            ? null
+                            : _branchTicket,
+                        child: Text(detail.branching ? '分支中…' : '分支'),
+                      ),
+                      FButton(
+                        key: const Key('shell.rightPanel.rewindTicket'),
+                        variant: FButtonVariant.ghost,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        prefix: const Icon(FLucideIcons.history, size: 11),
+                        onPress: detail.rewinding
+                            ? null
+                            : () => showCheckpointRewindDialog(
+                                context,
+                                ticket: t,
+                              ),
+                        child: Text(detail.rewinding ? '回退中…' : '回退'),
+                      ),
+                      if (!t.phase.isInactive)
+                        FButton(
+                          key: const Key('shell.rightPanel.closeTicket'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.check, size: 11),
+                          onPress: () => closeTicketWithGuard(
+                            context,
+                            ticket: t,
+                            ticketId: t.id,
+                          ),
+                          child: const Text('结束'),
+                        ),
+                      if (t.phase.canArchive && !t.phase.needsPerson)
+                        FButton(
+                          key: const Key('shell.rightPanel.archiveTicket'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.archive, size: 11),
+                          onPress: () => archiveTicketWithUndo(
+                            context,
+                            ticket: t,
+                            ticketId: t.id,
+                          ),
+                          child: const Text('归档'),
+                        ),
+                      if (t.phase.isArchived)
+                        FButton(
+                          key: const Key('shell.rightPanel.unarchiveTicket'),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(
+                            FLucideIcons.archiveRestore,
+                            size: 11,
+                          ),
+                          onPress: () => context.read<TicketDetailBloc>().add(
+                            TicketUnarchiveRequested(ticketId: t.id),
+                          ),
+                          child: const Text('取消归档'),
+                        ),
+                    ],
                   ),
-                if (t.phase.canArchive && !t.phase.needsPerson)
-                  FButton(
-                    key: const Key('shell.rightPanel.archiveTicket'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.archive, size: 11),
-                    onPress: () => archiveTicketWithUndo(
-                      context,
-                      ticket: t,
-                      ticketId: t.id,
-                    ),
-                    child: const Text('归档'),
-                  ),
-                if (t.phase.isArchived)
-                  FButton(
-                    key: const Key('shell.rightPanel.unarchiveTicket'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.archiveRestore, size: 11),
-                    onPress: () => context.read<TicketDetailBloc>().add(
-                      TicketUnarchiveRequested(ticketId: t.id),
-                    ),
-                    child: const Text('取消归档'),
-                  ),
-              ],
-            ),
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(

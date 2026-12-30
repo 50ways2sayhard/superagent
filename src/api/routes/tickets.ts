@@ -195,6 +195,45 @@ export const ticketRoutes: Record<string, RouteDef> = {
       }
     },
   },
+  'tickets/branch': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.branchTicket) return fail(501, 'ticket branching is not enabled on this hub')
+      if (
+        b?.checkpointId !== undefined &&
+        b.checkpointId !== null &&
+        typeof b.checkpointId !== 'string'
+      ) {
+        return fail(400, 'checkpointId must be a string')
+      }
+      if (b?.name !== undefined && b.name !== null && typeof b.name !== 'string') {
+        return fail(400, 'name must be a string')
+      }
+      if (b?.prompt !== undefined && b.prompt !== null && typeof b.prompt !== 'string') {
+        return fail(400, 'prompt must be a string')
+      }
+      const checkpointId = requireNonEmpty(b?.checkpointId)
+      const name = requireNonEmpty(b?.name)
+      const prompt = requireNonEmpty(b?.prompt)
+      const res = await d.branchTicket({
+        ticketId,
+        ...(checkpointId ? { checkpointId } : {}),
+        ...(name ? { name } : {}),
+        ...(prompt ? { prompt } : {}),
+        by: user,
+      })
+      if (!res.ok) return fail(res.status, res.error, res.code ? { code: res.code } : undefined)
+      return {
+        ok: true,
+        ticket: d.inspect.ticket(res.ticketId),
+        parentTicketId: res.parentTicketId,
+        ...(res.branchedFromCheckpointId
+          ? { branchedFromCheckpointId: res.branchedFromCheckpointId }
+          : {}),
+      }
+    },
+  },
   tickets: {
     run: async (d, user, b) => {
       const MAX_TICKET_IDS = 500

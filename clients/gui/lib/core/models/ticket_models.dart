@@ -132,6 +132,8 @@ class TicketSummary extends Equatable {
   final int activityCount;
   final int? planId;
   final int? planStepId;
+  final String? parentTicketId;
+  final String? branchedFromCheckpointId;
   final int? createdAt;
   final int? updatedAt;
   final int? snoozedUntil;
@@ -166,6 +168,8 @@ class TicketSummary extends Equatable {
     this.activityCount = 0,
     this.planId,
     this.planStepId,
+    this.parentTicketId,
+    this.branchedFromCheckpointId,
     this.createdAt,
     this.updatedAt,
     this.snoozedUntil,
@@ -267,6 +271,8 @@ class TicketSummary extends Equatable {
       activityCount: activityCount ?? this.activityCount,
       planId: planId,
       planStepId: planStepId,
+      parentTicketId: parentTicketId,
+      branchedFromCheckpointId: branchedFromCheckpointId,
       createdAt: createdAt,
       updatedAt: updatedAt,
       snoozedUntil: clearSnoozedUntil
@@ -354,6 +360,8 @@ class TicketSummary extends Equatable {
       activityCount: (json['activityCount'] as num?)?.toInt() ?? 0,
       planId: (json['planId'] as num?)?.toInt(),
       planStepId: (json['planStepId'] as num?)?.toInt(),
+      parentTicketId: json['parentTicketId'] as String?,
+      branchedFromCheckpointId: json['branchedFromCheckpointId'] as String?,
       createdAt: (json['createdAt'] as num?)?.toInt(),
       updatedAt: (json['updatedAt'] as num?)?.toInt(),
       snoozedUntil: (json['snoozedUntil'] as num?)?.toInt(),
@@ -391,6 +399,8 @@ class TicketSummary extends Equatable {
     activityCount,
     planId,
     planStepId,
+    parentTicketId,
+    branchedFromCheckpointId,
     createdAt,
     updatedAt,
     snoozedUntil,
@@ -1106,6 +1116,30 @@ class TicketRewindResult extends Equatable {
 
   @override
   List<Object?> get props => [ticketId, restoredCheckpoint, safetyCheckpoint];
+}
+
+class TicketBranchResult extends Equatable {
+  final TicketSummary ticket;
+  final String parentTicketId;
+  final String? branchedFromCheckpointId;
+
+  const TicketBranchResult({
+    required this.ticket,
+    required this.parentTicketId,
+    this.branchedFromCheckpointId,
+  });
+
+  factory TicketBranchResult.fromJson(Map<String, dynamic> json) {
+    final ticketRaw = (json['ticket'] as Map<String, dynamic>?) ?? const {};
+    return TicketBranchResult(
+      ticket: TicketSummary.fromJson(ticketRaw),
+      parentTicketId: json['parentTicketId'] as String? ?? '',
+      branchedFromCheckpointId: json['branchedFromCheckpointId'] as String?,
+    );
+  }
+
+  @override
+  List<Object?> get props => [ticket, parentTicketId, branchedFromCheckpointId];
 }
 
 class TicketTodoItem extends Equatable {

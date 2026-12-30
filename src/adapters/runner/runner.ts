@@ -1,6 +1,6 @@
 // Runner: prepares the workspace, drives the Agent, and reports back through ExecutorEvents —
 // never touching domain state. In-process it is the Hub's only Executor.
-import { access, mkdir, realpath } from 'node:fs/promises'
+import { access, cp, mkdir, realpath } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -37,6 +37,7 @@ import {
 import { SkillCache, type SkillSource } from './skill-cache.ts'
 import {
   cleanupTicketWorktree,
+  prepareBranchedWorkspace,
   prepareGitWorkspace,
   prepareLocalWorkspace,
   worktreeDirFor,
@@ -418,6 +419,39 @@ export class Runner implements Executor {
     }
     const hasUncommittedChanges = await hasGitUncommittedChanges(repoRoot)
     return { isGitWorkspace: true, workspaceDir: repoRoot, hasUncommittedChanges }
+  }
+
+  async branchWorkspace(args: {
+    parentShortName: string
+    parentWorkspaceDir?: string
+    childShortName: string
+    workspace?: ProjectWorkspace
+    checkpointRef?: string
+  }): Promise<
+    { ok: true; workspaceDir?: string; isolated: boolean } | { ok: false; error: string }
+  > {
+    if (args.workspace) {
+      return prepareBranchedWorkspace({
+        workRoot: this.workRoot,
+        parentShortName: args.parentShortName,
+        parentWorkspaceDir: args.parentWorkspaceDir,
+        childShortName: args.childShortName,
+        workspace: args.workspace,
+        checkpointRef: args.checkpointRef,
+      })
+    }
+    const baseRoot = this.scratchRoot ?? this.workRoot
+    const parentDir = args.parentWorkspaceDir ?? join(baseRoot, args.parentShortName)
+    const childDir = join(baseRoot, args.childShortName)
+    try {
+      await mkdir(childDir, { recursive: true })
+      if (await pathExists(parentDir)) {
+        await cp(parentDir, childDir, { recursive: true })
+      }
+      return { ok: true, workspaceDir: childDir, isolated: true }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
   }
 
   private async prepareWorkspace(spec: AssignmentSpec, sink: ExecutorEvents): Promise<string> {

@@ -163,6 +163,11 @@ import {
   type ListCheckpointsResult,
   type RewindTicketResult,
 } from './engine/checkpoints.ts'
+import {
+  branchTicket as branchTicketEngine,
+  type BranchTicketInput,
+  type BranchTicketResult,
+} from './engine/branch.ts'
 import { sweepStalledTickets } from './engine/stall.ts'
 import { providerAllowed, satisfies } from './engine/placement.ts'
 import { inspector, type Inspector } from './inspect/index.ts'
@@ -1080,6 +1085,7 @@ export interface Hub extends Inspector {
     checkpointId: string | undefined,
     by: { login: string; admin: boolean },
   ): Promise<RewindTicketResult>
+  branchTicket(input: BranchTicketInput): Promise<BranchTicketResult>
   // Run effects and outbox until quiescent. With untilRunning, return as soon as only
   // running Agents remain instead of waiting for them to finish.
   drain(opts?: { untilRunning?: boolean }): Promise<void>
@@ -2121,6 +2127,13 @@ export function openHub(opts: HubOptions): Hub {
     checkpointId: string | undefined,
     by: { login: string; admin: boolean },
   ) => rewindTicketWorkspace(c, ticketId, checkpointId, by)
+  const branchTicket = async (input: BranchTicketInput): Promise<BranchTicketResult> => {
+    const res = await branchTicketEngine(c, input)
+    if (res.ok && input.prompt?.trim()) {
+      kick()
+    }
+    return res
+  }
 
   const pause = (by: string, on: boolean, reason?: string) => {
     setPaused(c, by, on, reason)
@@ -4509,6 +4522,7 @@ export function openHub(opts: HubOptions): Hub {
     listCheckpoints,
     diffCheckpoint,
     rewindTicket,
+    branchTicket,
     listTicketTodos: listTicketTodosFn,
     createTicketTodo: createTicketTodoFn,
     updateTicketTodo: updateTicketTodoFn,
@@ -4539,6 +4553,7 @@ export function openHub(opts: HubOptions): Hub {
     listCheckpoints,
     diffCheckpoint,
     rewindTicket,
+    branchTicket,
     setPaused: pause,
     setRoles,
     setProfiles,

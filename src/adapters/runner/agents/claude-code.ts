@@ -199,7 +199,19 @@ export class ClaudeCodeAdapter extends CliAgent {
       ...(this.effort ? ['--effort', this.effort] : []),
       ...permissionArgs,
       ...budgetArgs,
-      ...(mode === 'new' ? ['--session-id', ref] : ['--resume', ref]),
+      // Session continuity & branching (target CLI contract: claude 2.1.332; cumulative
+      // `modelUsage`/`total_cost_usd` verified on 2.1.311; live CLI smoke verification for
+      // `--fork-session` still awaits a non-sandbox environment with `claude` installed):
+      // `--resume <parentRef> --fork-session` branches from `<parentRef>` into a new `session_id`
+      // emitted on the `system/init` frame (captured into `h.ref` and emitted as a `session` event
+      // below). Runner preserves the parent session's `priorSessionCostUsd`/`baselineCostUsd` on
+      // forked launches so cumulative `total_cost_usd` cannot double-count or falsely trip
+      // `maxCostUsd`, while recording the post-run baseline under the newly forked `session_id`.
+      ...(mode === 'new'
+        ? ['--session-id', ref]
+        : mode === 'fork'
+          ? ['--resume', ref, '--fork-session']
+          : ['--resume', ref]),
       ...effectiveExtraArgs,
     ]
   }

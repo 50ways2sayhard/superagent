@@ -94,6 +94,18 @@ export function listNonProgressReportsForTicket(db: Db, ticketId: string): Repor
   return rows.map(mapReportRow)
 }
 
+export function listTicketAssignmentOrder(
+  db: Db,
+  ticketId: string,
+): { id: string; rowid: number; createdAt: number }[] {
+  const rows = db
+    .prepare(
+      'SELECT id, rowid, created_at FROM assignment WHERE ticket_id = ? ORDER BY created_at ASC, rowid ASC',
+    )
+    .all(ticketId) as unknown as { id: string; rowid: number; created_at: number }[]
+  return rows.map((r) => ({ id: r.id, rowid: r.rowid, createdAt: r.created_at }))
+}
+
 export function listLatestNonProgressReportsForTicket(
   db: Db,
   ticketId: string,
