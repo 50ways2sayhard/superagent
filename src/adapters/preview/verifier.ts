@@ -2,7 +2,7 @@
 // and `preview_interact`. Uses Node's built-in `fetch` + `WebSocket` (zero extra npm deps)
 // and terminates its temporary browser process group on exit.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { access, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,9 +34,14 @@ const CHROME_CANDIDATES = [
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
 ].filter((p): p is string => Boolean(p && p.trim()))
 
-export function findChromeBinary(): string | null {
+export async function findChromeBinary(): Promise<string | null> {
   for (const candidate of CHROME_CANDIDATES) {
-    if (existsSync(candidate)) return candidate
+    try {
+      await access(candidate)
+      return candidate
+    } catch {
+      // try next candidate
+    }
   }
   return null
 }
@@ -91,14 +96,14 @@ async function withChromeCdp<T>(
   fn: (cdp: CdpSession) => Promise<T>,
   opts?: { chromeBin?: string; timeoutMs?: number },
 ): Promise<T> {
-  const chromeBin = opts?.chromeBin ?? findChromeBinary()
+  const chromeBin = opts?.chromeBin ?? (await findChromeBinary())
   if (!chromeBin) {
     throw new Error(
       'Headless Chrome/Chromium binary not found (set SA_CHROME_BIN or install Google Chrome)',
     )
   }
   const port = await allocateEphemeralPort()
-  const userDataDir = mkdtempSync(join(tmpdir(), 'superagent-preview-cdp-'))
+  const userDataDir = await mkdtemp(join(tmpdir(), 'superagent-preview-cdp-'))
   const child = spawn(
     chromeBin,
     [
@@ -241,7 +246,7 @@ async function withChromeCdp<T>(
     killProcessGroup(child)
     child.unref()
     try {
-      rmSync(userDataDir, { recursive: true, force: true })
+      await rm(userDataDir, { recursive: true, force: true })
     } catch {
       // ignore temp dir cleanup races
     }

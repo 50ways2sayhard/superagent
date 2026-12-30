@@ -10,7 +10,7 @@ test(
   'ChromePreviewVerifier captures screenshot and interacts with a local HTTP server',
   { timeout: 30_000 },
   async (t) => {
-    if (!findChromeBinary()) {
+    if (!(await findChromeBinary())) {
       t.skip('No Chrome/Chromium binary available in this environment')
       return
     }

@@ -1,6 +1,6 @@
 // `.superagent/launch.json` schema parser, validator, writer, and zero-config
 // web framework auto-detector (Vite, Next.js, Flutter Web, Node, Astro, Nuxt, Svelte, CRA).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve, sep } from 'node:path'
 import {
   isLoopbackUrl,
@@ -151,18 +151,38 @@ export function validateLaunchConfig(
   }
 }
 
-export function readLaunchConfig(
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function readLaunchConfig(
   workspaceRoot: string,
-):
+): Promise<
   | { exists: false; configPath: string }
   | { exists: true; configPath: string; config: LaunchConfigFile }
-  | { exists: true; configPath: string; error: string } {
+  | { exists: true; configPath: string; error: string }
+> {
   const configPath = launchConfigPathFor(workspaceRoot)
-  if (!existsSync(configPath)) {
-    return { exists: false, configPath }
+  let rawText: string
+  try {
+    rawText = await readFile(configPath, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { exists: false, configPath }
+    }
+    return {
+      exists: true,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    }
   }
   try {
-    const raw = JSON.parse(readFileSync(configPath, 'utf8'))
+    const raw = JSON.parse(rawText)
     const validated = validateLaunchConfig(raw, workspaceRoot)
     if (!validated.ok) return { exists: true, configPath, error: validated.error }
     return { exists: true, configPath, config: validated.config }
@@ -175,15 +195,17 @@ export function readLaunchConfig(
   }
 }
 
-export function writeLaunchConfig(
+export async function writeLaunchConfig(
   workspaceRoot: string,
   config: LaunchConfigFile,
-): { ok: true; configPath: string; config: LaunchConfigFile } | { ok: false; error: string } {
+): Promise<
+  { ok: true; configPath: string; config: LaunchConfigFile } | { ok: false; error: string }
+> {
   const validated = validateLaunchConfig(config, workspaceRoot)
   if (!validated.ok) return validated
   const configPath = launchConfigPathFor(workspaceRoot)
-  mkdirSync(join(resolve(workspaceRoot), '.superagent'), { recursive: true })
-  writeFileSync(configPath, `${JSON.stringify(validated.config, null, 2)}\n`, 'utf8')
+  await mkdir(join(resolve(workspaceRoot), '.superagent'), { recursive: true })
+  await writeFile(configPath, `${JSON.stringify(validated.config, null, 2)}\n`, 'utf8')
   return { ok: true, configPath, config: validated.config }
 }
 
@@ -195,172 +217,178 @@ function extractPortFromCommand(cmd: string): number | undefined {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : undefined
 }
 
-function detectPackageManagerRun(dir: string, script: string): string {
-  if (existsSync(join(dir, 'pnpm-lock.yaml'))) return `pnpm run ${script}`
-  if (existsSync(join(dir, 'yarn.lock'))) return `yarn ${script}`
-  if (existsSync(join(dir, 'bun.lockb')) || existsSync(join(dir, 'bun.lock'))) {
+async function detectPackageManagerRun(dir: string, script: string): Promise<string> {
+  const [hasPnpm, hasYarn, hasBunB, hasBun] = await Promise.all([
+    pathExists(join(dir, 'pnpm-lock.yaml')),
+    pathExists(join(dir, 'yarn.lock')),
+    pathExists(join(dir, 'bun.lockb')),
+    pathExists(join(dir, 'bun.lock')),
+  ])
+  if (hasPnpm) return `pnpm run ${script}`
+  if (hasYarn) return `yarn ${script}`
+  if (hasBunB || hasBun) {
     return `bun run ${script}`
   }
   return `npm run ${script}`
 }
 
-function detectInDirectory(
+async function detectInDirectory(
   workspaceRoot: string,
   dir: string,
   preferredName?: string,
-): DetectedLaunchServer | null {
+): Promise<DetectedLaunchServer | null> {
   const relCwd = relative(workspaceRoot, dir) || '.'
   const fallbackName =
     preferredName ?? (relCwd === '.' ? 'web' : basename(dir).replace(/[^a-zA-Z0-9._-]/g, '-'))
 
   // 1. package.json (Vite, Next.js, Nuxt, Astro, Svelte, CRA, generic Node)
   const pkgPath = join(dir, 'package.json')
-  if (existsSync(pkgPath)) {
-    try {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
-        scripts?: Record<string, string>
-        dependencies?: Record<string, string>
-        devDependencies?: Record<string, string>
-      }
-      const scripts = pkg.scripts ?? {}
-      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }
-      const devScript = scripts.dev ?? scripts.start ?? scripts.serve
-      const scriptName = scripts.dev
-        ? 'dev'
-        : scripts.start
-          ? 'start'
-          : scripts.serve
-            ? 'serve'
-            : null
+  try {
+    const pkg = JSON.parse(await readFile(pkgPath, 'utf8')) as {
+      scripts?: Record<string, string>
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    const scripts = pkg.scripts ?? {}
+    const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }
+    const devScript = scripts.dev ?? scripts.start ?? scripts.serve
+    const scriptName = scripts.dev
+      ? 'dev'
+      : scripts.start
+        ? 'start'
+        : scripts.serve
+          ? 'serve'
+          : null
 
-      if (scriptName && devScript) {
-        const parsedPort = extractPortFromCommand(devScript)
-        if ('vite' in deps || /\bvite\b/.test(devScript)) {
-          const port = parsedPort ?? 5173
-          return {
-            name: fallbackName,
-            framework: 'vite',
-            command: detectPackageManagerRun(dir, scriptName),
-            cwd: relCwd,
-            port,
-            url: `http://localhost:${port}`,
-            readyPath: '/',
-            reason: `Detected Vite in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
-          }
-        }
-        if ('next' in deps || /\bnext\b/.test(devScript)) {
-          const port = parsedPort ?? 3000
-          return {
-            name: fallbackName,
-            framework: 'nextjs',
-            command: detectPackageManagerRun(dir, scriptName),
-            cwd: relCwd,
-            port,
-            url: `http://localhost:${port}`,
-            readyPath: '/',
-            reason: `Detected Next.js in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
-          }
-        }
-        if ('nuxt' in deps || /\bnuxt\b/.test(devScript)) {
-          const port = parsedPort ?? 3000
-          return {
-            name: fallbackName,
-            framework: 'nuxt',
-            command: detectPackageManagerRun(dir, scriptName),
-            cwd: relCwd,
-            port,
-            url: `http://localhost:${port}`,
-            readyPath: '/',
-            reason: `Detected Nuxt in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
-          }
-        }
-        if ('astro' in deps || /\bastro\b/.test(devScript)) {
-          const port = parsedPort ?? 4321
-          return {
-            name: fallbackName,
-            framework: 'astro',
-            command: detectPackageManagerRun(dir, scriptName),
-            cwd: relCwd,
-            port,
-            url: `http://localhost:${port}`,
-            readyPath: '/',
-            reason: `Detected Astro in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
-          }
-        }
-        if ('@sveltejs/kit' in deps || 'svelte' in deps) {
-          const port = parsedPort ?? 5173
-          return {
-            name: fallbackName,
-            framework: 'svelte',
-            command: detectPackageManagerRun(dir, scriptName),
-            cwd: relCwd,
-            port,
-            url: `http://localhost:${port}`,
-            readyPath: '/',
-            reason: `Detected Svelte in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
-          }
-        }
-        if ('react-scripts' in deps) {
-          const port = parsedPort ?? 3000
-          return {
-            name: fallbackName,
-            framework: 'cra',
-            command: detectPackageManagerRun(dir, scriptName),
-            cwd: relCwd,
-            port,
-            url: `http://localhost:${port}`,
-            readyPath: '/',
-            reason: `Detected Create React App in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
-          }
-        }
-        // Generic Node server (express, fastify, hono, koa, or dev/start script)
-        const isApi =
-          preferredName === 'api' ||
-          preferredName === 'server' ||
-          'express' in deps ||
-          'fastify' in deps ||
-          'hono' in deps ||
-          'koa' in deps
-        const port = parsedPort ?? (isApi ? 8080 : 3000)
+    if (scriptName && devScript) {
+      const parsedPort = extractPortFromCommand(devScript)
+      const command = await detectPackageManagerRun(dir, scriptName)
+      if ('vite' in deps || /\bvite\b/.test(devScript)) {
+        const port = parsedPort ?? 5173
         return {
-          name: isApi && relCwd === '.' ? 'api' : fallbackName,
-          framework: 'node',
-          command: detectPackageManagerRun(dir, scriptName),
+          name: fallbackName,
+          framework: 'vite',
+          command,
           cwd: relCwd,
           port,
           url: `http://localhost:${port}`,
           readyPath: '/',
-          reason: `Detected Node "${scriptName}" script in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
+          reason: `Detected Vite in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
         }
       }
-    } catch {
-      // Ignore invalid package.json
+      if ('next' in deps || /\bnext\b/.test(devScript)) {
+        const port = parsedPort ?? 3000
+        return {
+          name: fallbackName,
+          framework: 'nextjs',
+          command,
+          cwd: relCwd,
+          port,
+          url: `http://localhost:${port}`,
+          readyPath: '/',
+          reason: `Detected Next.js in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
+        }
+      }
+      if ('nuxt' in deps || /\bnuxt\b/.test(devScript)) {
+        const port = parsedPort ?? 3000
+        return {
+          name: fallbackName,
+          framework: 'nuxt',
+          command,
+          cwd: relCwd,
+          port,
+          url: `http://localhost:${port}`,
+          readyPath: '/',
+          reason: `Detected Nuxt in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
+        }
+      }
+      if ('astro' in deps || /\bastro\b/.test(devScript)) {
+        const port = parsedPort ?? 4321
+        return {
+          name: fallbackName,
+          framework: 'astro',
+          command,
+          cwd: relCwd,
+          port,
+          url: `http://localhost:${port}`,
+          readyPath: '/',
+          reason: `Detected Astro in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
+        }
+      }
+      if ('@sveltejs/kit' in deps || 'svelte' in deps) {
+        const port = parsedPort ?? 5173
+        return {
+          name: fallbackName,
+          framework: 'svelte',
+          command,
+          cwd: relCwd,
+          port,
+          url: `http://localhost:${port}`,
+          readyPath: '/',
+          reason: `Detected Svelte in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
+        }
+      }
+      if ('react-scripts' in deps) {
+        const port = parsedPort ?? 3000
+        return {
+          name: fallbackName,
+          framework: 'cra',
+          command,
+          cwd: relCwd,
+          port,
+          url: `http://localhost:${port}`,
+          readyPath: '/',
+          reason: `Detected Create React App in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
+        }
+      }
+      // Generic Node server (express, fastify, hono, koa, or dev/start script)
+      const isApi =
+        preferredName === 'api' ||
+        preferredName === 'server' ||
+        'express' in deps ||
+        'fastify' in deps ||
+        'hono' in deps ||
+        'koa' in deps
+      const port = parsedPort ?? (isApi ? 8080 : 3000)
+      return {
+        name: isApi && relCwd === '.' ? 'api' : fallbackName,
+        framework: 'node',
+        command,
+        cwd: relCwd,
+        port,
+        url: `http://localhost:${port}`,
+        readyPath: '/',
+        reason: `Detected Node "${scriptName}" script in ${relCwd === '.' ? 'package.json' : `${relCwd}/package.json`}`,
+      }
     }
+  } catch {
+    // Ignore missing or invalid package.json
   }
 
   // 2. pubspec.yaml + web/ (Flutter Web)
   const pubspecPath = join(dir, 'pubspec.yaml')
-  if (existsSync(pubspecPath) && existsSync(join(dir, 'web'))) {
-    try {
-      const pubspec = readFileSync(pubspecPath, 'utf8')
-      if (/\bflutter\s*:/.test(pubspec)) {
-        const port = 8080
-        return {
-          name:
-            preferredName ??
-            (relCwd === '.' ? 'web' : basename(dir).replace(/[^a-zA-Z0-9._-]/g, '-')),
-          framework: 'flutter',
-          command: `flutter run -d web-server --web-hostname 127.0.0.1 --web-port ${port}`,
-          cwd: relCwd,
-          port,
-          url: `http://127.0.0.1:${port}`,
-          readyPath: '/',
-          reason: `Detected Flutter Web project in ${relCwd === '.' ? 'pubspec.yaml' : `${relCwd}/pubspec.yaml`}`,
-        }
+  try {
+    const [pubspec, hasWebDir] = await Promise.all([
+      readFile(pubspecPath, 'utf8'),
+      pathExists(join(dir, 'web')),
+    ])
+    if (hasWebDir && /\bflutter\s*:/.test(pubspec)) {
+      const port = 8080
+      return {
+        name:
+          preferredName ??
+          (relCwd === '.' ? 'web' : basename(dir).replace(/[^a-zA-Z0-9._-]/g, '-')),
+        framework: 'flutter',
+        command: `flutter run -d web-server --web-hostname 127.0.0.1 --web-port ${port}`,
+        cwd: relCwd,
+        port,
+        url: `http://127.0.0.1:${port}`,
+        readyPath: '/',
+        reason: `Detected Flutter Web project in ${relCwd === '.' ? 'pubspec.yaml' : `${relCwd}/pubspec.yaml`}`,
       }
-    } catch {
-      // Ignore unreadable pubspec.yaml
     }
+  } catch {
+    // Ignore missing or unreadable pubspec.yaml
   }
 
   return null
@@ -381,9 +409,9 @@ const SUBDIR_CANDIDATES: ReadonlyArray<{ rel: string; name: string }> = [
  * Inspects a workspace root and common subdirectories to propose `.superagent/launch.json`
  * dev-server entries. Deduplicates names and ports.
  */
-export function detectLaunchServers(workspaceRoot: string): DetectedLaunchServer[] {
+export async function detectLaunchServers(workspaceRoot: string): Promise<DetectedLaunchServer[]> {
   const root = resolve(workspaceRoot)
-  if (!existsSync(root)) return []
+  if (!(await pathExists(root))) return []
 
   const results: DetectedLaunchServer[] = []
   const usedNames = new Set<string>()
@@ -406,13 +434,17 @@ export function detectLaunchServers(workspaceRoot: string): DetectedLaunchServer
     results.push({ ...entry, name, port, url })
   }
 
-  pushUnique(detectInDirectory(root, root))
+  const candidateEntries = await Promise.all([
+    detectInDirectory(root, root),
+    ...SUBDIR_CANDIDATES.map(async (cand) => {
+      const dir = join(root, cand.rel)
+      if (!(await pathExists(dir))) return null
+      return detectInDirectory(root, dir, cand.name)
+    }),
+  ])
 
-  for (const cand of SUBDIR_CANDIDATES) {
-    const dir = join(root, cand.rel)
-    if (existsSync(dir)) {
-      pushUnique(detectInDirectory(root, dir, cand.name))
-    }
+  for (const entry of candidateEntries) {
+    pushUnique(entry)
   }
 
   return results
