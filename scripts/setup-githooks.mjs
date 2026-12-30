@@ -2,7 +2,6 @@
 import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 function canonicalPath(filePath) {
   try {
@@ -39,7 +38,7 @@ export function setupGithooks({ cwd = process.cwd(), env = process.env } = {}) {
 
 const isDirectExecution =
   typeof process.argv[1] === 'string' &&
-  canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))
+  canonicalPath(process.argv[1]) === canonicalPath(import.meta.filename)
 
 if (isDirectExecution) {
   process.exit(setupGithooks())
