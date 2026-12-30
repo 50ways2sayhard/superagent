@@ -90,3 +90,154 @@ jobs:
           flutter build web --release --no-pub
           test -f build/web/index.html
           test -f build/web/main.dart.js
+
+  gui-macos-changes:
+    name: gui-macos-changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.filter.outputs.should_run }}
+    steps:
+      - name: Check out repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect macOS-relevant changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "Event is $EVENT_NAME; running macOS verification."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          should_run="false"
+          changed_files="$(git -c core.quotepath=false diff --name-only --no-renames "${BASE_SHA}...${HEAD_SHA}")"
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              clients/gui/*|.fvmrc|scripts/run-flutter.mjs|.github/workflows/ci.yml)
+                echo "Matched watched path: $path"
+                should_run="true"
+                break
+                ;;
+            esac
+          done <<< "$changed_files"
+
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+          echo "Detected macOS-relevant changes: $should_run"
+
+  gui-macos-verify:
+    name: gui-macos-verify
+    runs-on: macos-15
+    timeout-minutes: 45
+    needs: [gui-macos-changes]
+    if: needs.gui-macos-changes.outputs.should_run == 'true'
+    defaults:
+      run:
+        working-directory: clients/gui
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+          channel: stable
+          cache: true
+
+      - name: Cache pub dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('clients/gui/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
+
+      - name: Install Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build macOS Debug app
+        run: flutter build macos --debug --no-pub
+
+      - name: Run macOS RunnerTests
+        working-directory: clients/gui/macos
+        run: |
+          set -euo pipefail
+          xcodebuild test \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build macOS Release app
+        run: flutter build macos --release --no-pub
+
+      - name: Smoke check macOS Release AOT bundle and entitlements
+        run: |
+          set -euo pipefail
+
+          APP_BUNDLE="build/macos/Build/Products/Release/SuperAgent.app"
+          ENTITLEMENTS="macos/Runner/Release.entitlements"
+
+          test -d "$APP_BUNDLE"
+          test -x "$APP_BUNDLE/Contents/MacOS/SuperAgent"
+          test -d "$APP_BUNDLE/Contents/Frameworks/App.framework"
+          test -f "$APP_BUNDLE/Contents/Frameworks/App.framework/App"
+
+          APP_BIN_INFO="$(file -L "$APP_BUNDLE/Contents/Frameworks/App.framework/App")"
+          echo "App.framework binary: $APP_BIN_INFO"
+          echo "$APP_BIN_INFO" | grep -q "Mach-O"
+          echo "$APP_BIN_INFO" | grep -q "arm64"
+
+          plutil -lint "$APP_BUNDLE/Contents/Info.plist"
+          plutil -lint "$ENTITLEMENTS"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$ENTITLEMENTS")" = "false"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$ENTITLEMENTS")" = "true"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.files.user-selected.read-only' "$ENTITLEMENTS")" = "true"
+
+  gui-macos-gate:
+    name: gui-macos-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [gui-macos-changes, gui-macos-verify]
+    if: always()
+    steps:
+      - name: Evaluate macOS verification gate
+        env:
+          CHANGES_RESULT: ${{ needs.gui-macos-changes.result }}
+          SHOULD_RUN: ${{ needs.gui-macos-changes.outputs.should_run }}
+          VERIFY_RESULT: ${{ needs.gui-macos-verify.result }}
+        run: |
+          set -euo pipefail
+
+          echo "gui-macos-changes result: $CHANGES_RESULT (should_run=$SHOULD_RUN)"
+          echo "gui-macos-verify result: $VERIFY_RESULT"
+
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::gui-macos-changes did not succeed (result=$CHANGES_RESULT)"
+            exit 1
+          fi
+
+          if [[ "$SHOULD_RUN" != "true" && "$VERIFY_RESULT" == "skipped" ]]; then
+            echo "No macOS-relevant paths changed; gui-macos-verify intentionally skipped."
+            exit 0
+          fi
+
+          if [[ "$VERIFY_RESULT" == "success" ]]; then
+            echo "gui-macos-verify passed."
+            exit 0
+          fi
+
+          echo "::error::gui-macos-verify did not pass (should_run=$SHOULD_RUN, result=$VERIFY_RESULT)"
+          exit 1

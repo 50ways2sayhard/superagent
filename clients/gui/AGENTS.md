@@ -133,11 +133,14 @@ cd clients/gui && flutter analyze --no-pub                          # 静态分�
 cd clients/gui && flutter test --no-pub                             # 运行全量测试（仓库根目录可用 npm run gui:test）
 cd clients/gui && flutter test --no-pub --plain-name "xxx"          # 按名称筛选测试
 cd clients/gui && flutter build web --release --no-pub              # 构建 Web Release 产物（仓库根目录可用 npm run gui:build:web）
+cd clients/gui && flutter build macos --debug --no-pub              # 在 macOS 上构建 Debug 产物并生成 CocoaPods / Xcode 配置
+cd clients/gui/macos && xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO  # 在 macOS 上运行原生 RunnerTests（需先完成 Debug 构建）
+cd clients/gui && flutter build macos --release --no-pub            # 在 macOS 上构建 macOS Release 产物（仓库根目录可用 npm run gui:build:macos）
 cd clients/gui && flutter run -d macos                              # 启动 macOS 桌面端调试
 cd clients/gui && flutter run -d chrome                             # 启动 Web 端调试
 ```
 
-> CI 门禁（[`../../.github/workflows/ci.yml`](../../.github/workflows/ci.yml)）：每个针对 `master` 的 PR 与 `master` 推送均会在 Flutter `3.47.9`（Dart `^3.13.7`）上运行 `gui-verify` 作业（在 `clients/gui` 下依次执行 `flutter pub get --enforce-lockfile`、`dart format --output=none --set-exit-if-changed lib test`、`flutter analyze --no-pub`、`flutter test --no-pub`、`flutter build web --release --no-pub` 并校验 `build/web/index.html` 与 `build/web/main.dart.js`），与 `backend-verify`（含 `npm test` 中的 `test/lockfile.test.ts` 对 `clients/gui/pubspec.lock` 直接依赖覆盖与 `https://pub.dev` 源地址的离线校验）并行上报状态。本地复现 Web 构建可运行 `npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`。
+> CI 门禁（[`../../.github/workflows/ci.yml`](../../.github/workflows/ci.yml)）：每个针对 `master` 的 PR 与 `master` 推送均会在 Flutter `3.47.9`（Dart `^3.13.7`）上运行 `gui-verify` 作业（在 `clients/gui` 下依次执行 `flutter pub get --enforce-lockfile`、`dart format --output=none --set-exit-if-changed lib test`、`flutter analyze --no-pub`、`flutter test --no-pub`、`flutter build web --release --no-pub` 并校验 `build/web/index.html` 与 `build/web/main.dart.js`），并与 `backend-verify`（含 `npm test` 中的 `test/lockfile.test.ts` 对 `clients/gui/pubspec.lock` 直接依赖覆盖与 `https://pub.dev` 源地址的离线校验）并行上报状态。同时通过 `gui-macos-changes`（检测 `clients/gui/**`、`.fvmrc`、`scripts/run-flutter.mjs`、`.github/workflows/ci.yml`，在 `master` 推送时恒为 `true`）驱动 `gui-macos-verify`（`macos-15` 上依次执行 `flutter pub get --enforce-lockfile`、`flutter build macos --debug --no-pub`、`xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO`、`flutter build macos --release --no-pub` 及 `SuperAgent.app` / `App.framework` / `Release.entitlements` 冒烟检查），并由 `gui-macos-gate`（`ubuntu-latest`，`if: always()`）提供稳定的必过门禁检查。本地复现可运行 `npm run gui:build:web`、`npm run gui:build:macos` 以及上述 `xcodebuild test` 命令。
 >
 > 本地 Git Pre-commit 钩子（[`../../.githooks/pre-commit`](../../.githooks/pre-commit)）：在仓库根目录执行 `npm install` 会自动配置 `git config core.hooksPath .githooks`，提交暂存 `.dart` 文件前会通过 `scripts/run-dart.mjs` 对暂存内容执行 `dart format --output=none --set-exit-if-changed`（按 `DART_BIN` → `FLUTTER_BIN` 同级 `dart` → `fvm` → `~/fvm/versions/3.47.9/bin/dart` → `PATH` 上的 `dart` 顺序解析 SDK）。
 
@@ -150,6 +153,7 @@ npm run gui:analyze
 npm run gui:test
 npm run gui:test -- test/contract_test.dart
 npm run gui:build:web
+npm run gui:build:macos
 npm run gui:pub-get
 PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_HOSTED_URL 时，强制以 https://pub.dev 生成可提交的 pubspec.lock
 ```
