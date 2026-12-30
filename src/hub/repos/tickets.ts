@@ -23,6 +23,9 @@ export interface TicketPlacement {
   portable?: boolean
   // Trigger.inPlace: reviews must run on the Node that holds the workspace.
   inPlace?: boolean
+  // Lineage when this ticket was branched from a parent ticket (and optional checkpoint).
+  parentTicketId?: string
+  branchedFromCheckpointId?: string
 }
 
 // A thread the Ticket's work lives on (e.g. its PR); when all of them close, the Ticket ends.
@@ -547,6 +550,21 @@ export function insertTicketInput(
     db
       .prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)')
       .run(ticketId, triggerId, JSON.stringify(item)).lastInsertRowid,
+  )
+}
+
+export function insertClonedTicketInput(
+  db: Db,
+  ticketId: string,
+  item: ContextItem,
+  assignmentId: string,
+): number {
+  return Number(
+    db
+      .prepare(
+        'INSERT INTO input (ticket_id, trigger_id, item, assignment_id) VALUES (?, NULL, ?, ?)',
+      )
+      .run(ticketId, JSON.stringify(item), assignmentId).lastInsertRowid,
   )
 }
 

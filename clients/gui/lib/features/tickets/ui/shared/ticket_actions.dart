@@ -127,6 +127,8 @@ class TicketActionOutcomeListener extends StatelessWidget {
             toast.showInfo('已取消归档工单 ${outcome.ticketId}');
           case TicketActionKind.rewind:
             toast.showInfo('已回退工单 ${outcome.ticketId} 工作区（已自动保存回退前备份检查点）');
+          case TicketActionKind.branch:
+            toast.showInfo('已创建分支工单 ${outcome.ticketId}');
         }
       },
       child: child,

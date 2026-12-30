@@ -57,6 +57,12 @@ abstract interface class TicketRepository {
     required String ticketId,
     String? checkpointId,
   });
+  Future<TicketBranchResult> branchTicket({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  });
   Future<TicketSummary?> updateTicketDeps({
     required String ticketId,
     required List<String> dependsOn,
@@ -217,6 +223,19 @@ class TransportTicketRepository implements TicketRepository {
     required String ticketId,
     String? checkpointId,
   }) => _transport.rewindTicket(ticketId: ticketId, checkpointId: checkpointId);
+
+  @override
+  Future<TicketBranchResult> branchTicket({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  }) => _transport.branchTicket(
+    ticketId: ticketId,
+    checkpointId: checkpointId,
+    name: name,
+    prompt: prompt,
+  );
 
   @override
   Future<TicketSummary?> updateTicketDeps({

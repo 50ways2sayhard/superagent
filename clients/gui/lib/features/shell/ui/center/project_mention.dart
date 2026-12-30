@@ -28,7 +28,7 @@ class ProjectMentionQuery {
   int get hashCode => Object.hash(start, end, query, isSlash);
 }
 
-enum BuiltinSlashCommandId { plan, compact, rewind }
+enum BuiltinSlashCommandId { plan, compact, rewind, branch }
 
 class SlashCommandSpec {
   final BuiltinSlashCommandId id;
@@ -72,16 +72,26 @@ const SlashCommandSpec _slashRewindSpec = SlashCommandSpec(
   chipTooltip: '将当前工单工作区回退到检查点（点击移除）',
 );
 
+const SlashCommandSpec _slashBranchSpec = SlashCommandSpec(
+  id: BuiltinSlashCommandId.branch,
+  name: 'branch',
+  description: '基于当前工单创建包含对话与独立工作区的分支工单（可指定名称）',
+  chipLabel: '创建分支工单',
+  chipTooltip: '从当前工单创建隔离分支工单，不修改原工单（点击移除）',
+);
+
 const List<SlashCommandSpec> builtinSlashCommands = [
   _slashPlanSpec,
   _slashCompactSpec,
   _slashRewindSpec,
+  _slashBranchSpec,
 ];
 
 const Set<BuiltinSlashCommandId> allBuiltinSlashCommands = {
   BuiltinSlashCommandId.plan,
   BuiltinSlashCommandId.compact,
   BuiltinSlashCommandId.rewind,
+  BuiltinSlashCommandId.branch,
 };
 
 SlashCommandSpec? builtinSlashCommandByName(String name) {

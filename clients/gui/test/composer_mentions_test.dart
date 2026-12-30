@@ -674,12 +674,13 @@ void main() {
         '/plan',
         '/compact',
         '/rewind',
+        '/branch',
         '/code-review',
         '/release-notes',
         '/local/tdd',
       ]);
       expect(all[0].kind, ComposerMentionKind.slashCommand);
-      expect(all[3].kind, ComposerMentionKind.skill);
+      expect(all[4].kind, ComposerMentionKind.skill);
 
       // Prefix match ranks before name substring match before description match.
       final rankedSkills = buildSlashMentionCandidates('/re', [

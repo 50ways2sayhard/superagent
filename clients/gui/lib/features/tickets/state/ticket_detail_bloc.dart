@@ -91,7 +91,7 @@ class RunStreamState extends Equatable {
 }
 
 /// Lifecycle mutation kind recorded on [TicketDetailState.lastActionOutcome].
-enum TicketActionKind { close, archive, unarchive, rewind }
+enum TicketActionKind { close, archive, unarchive, rewind, branch }
 
 /// Confirmed outcome of a ticket lifecycle mutation (`close` / `archive` /
 /// `unarchive`), surfaced to shell-level toast listeners via
@@ -162,6 +162,7 @@ class TicketDetailState extends Equatable {
   final bool checkpointsHasUncommittedChanges;
   final bool loadingCheckpoints;
   final bool rewinding;
+  final bool branching;
   final String? checkpointsError;
   final Map<String, TicketCheckpointDiff> checkpointDiffs;
   final Set<String> loadingCheckpointDiffIds;
@@ -217,6 +218,7 @@ class TicketDetailState extends Equatable {
     this.checkpointsHasUncommittedChanges = false,
     this.loadingCheckpoints = false,
     this.rewinding = false,
+    this.branching = false,
     this.checkpointsError,
     this.checkpointDiffs = const {},
     this.loadingCheckpointDiffIds = const {},
@@ -295,6 +297,7 @@ class TicketDetailState extends Equatable {
     bool? checkpointsHasUncommittedChanges,
     bool? loadingCheckpoints,
     bool? rewinding,
+    bool? branching,
     String? checkpointsError,
     bool clearCheckpointsError = false,
     Map<String, TicketCheckpointDiff>? checkpointDiffs,
@@ -371,6 +374,7 @@ class TicketDetailState extends Equatable {
           this.checkpointsHasUncommittedChanges,
       loadingCheckpoints: loadingCheckpoints ?? this.loadingCheckpoints,
       rewinding: rewinding ?? this.rewinding,
+      branching: branching ?? this.branching,
       checkpointsError: clearCheckpointsError
           ? null
           : (checkpointsError ?? this.checkpointsError),
@@ -432,6 +436,7 @@ class TicketDetailState extends Equatable {
     checkpointsHasUncommittedChanges,
     loadingCheckpoints,
     rewinding,
+    branching,
     checkpointsError,
     checkpointDiffs,
     loadingCheckpointDiffIds,
@@ -695,6 +700,25 @@ final class TicketRewindRequested extends TicketDetailEvent {
   List<Object?> get props => [ticketId, checkpointId];
 }
 
+final class TicketBranchRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String? checkpointId;
+  final String? name;
+  final String? prompt;
+  final Completer<TicketBranchResult>? completer;
+
+  const TicketBranchRequested({
+    required this.ticketId,
+    this.checkpointId,
+    this.name,
+    this.prompt,
+    this.completer,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, checkpointId, name, prompt];
+}
+
 final class TicketFeedbackSubmitted extends TicketDetailEvent {
   final String ref;
   final String label;
@@ -951,6 +975,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketCheckpointsRequested>(_onCheckpointsRequested);
     on<TicketCheckpointDiffRequested>(_onCheckpointDiffRequested);
     on<TicketRewindRequested>(_onRewindRequested);
+    on<TicketBranchRequested>(_onBranchRequested);
     on<TicketFeedbackSubmitted>(_onFeedbackSubmitted);
     on<TicketRefreshRequested>(_onRefreshRequested);
     on<TicketDetailPolled>(_onPolled);
@@ -2162,6 +2187,34 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     return completer.future;
   }
 
+  /// Creates an isolated child branch ticket from [ticketId] (optionally at
+  /// [checkpointId]) and returns the [TicketBranchResult].
+  Future<TicketBranchResult> branchTicketNow({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    if (state.branching) {
+      throw const SuperAgentApiException(409, '正在创建分支工单，请稍候');
+    }
+    final completer = Completer<TicketBranchResult>();
+    add(
+      TicketBranchRequested(
+        ticketId: ticketId,
+        checkpointId: checkpointId,
+        name: name,
+        prompt: prompt,
+        completer: completer,
+      ),
+    );
+    return completer.future;
+  }
+
   Future<void> _onCheckpointDiffRequested(
     TicketCheckpointDiffRequested event,
     Emitter<TicketDetailState> emit,
@@ -2338,6 +2391,81 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             actionOutcomeNonce: state.actionOutcomeNonce + 1,
             lastActionOutcome: TicketActionOutcome.failure(
               kind: TicketActionKind.rewind,
+              ticketId: event.ticketId,
+              errorMessage: msg,
+            ),
+          ),
+        );
+      }
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.completeError(e, st);
+      }
+    }
+  }
+
+  Future<void> _onBranchRequested(
+    TicketBranchRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      event.completer?.completeError(
+        const SuperAgentApiException(503, '尚未连接到 Hub'),
+      );
+      return;
+    }
+    if (state.branching) {
+      event.completer?.completeError(
+        const SuperAgentApiException(409, '正在创建分支工单，请稍候'),
+      );
+      return;
+    }
+    emit(state.copyWith(branching: true, clearCheckpointsError: true));
+    try {
+      final result = await active.branchTicket(
+        ticketId: event.ticketId,
+        checkpointId: event.checkpointId,
+        name: event.name,
+        prompt: event.prompt,
+      );
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
+      await _board.refresh(active);
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
+      _connection.clearError();
+      emit(
+        state.copyWith(
+          branching: false,
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.success(
+            kind: TicketActionKind.branch,
+            ticketId: result.ticket.id,
+          ),
+        ),
+      );
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.complete(result);
+      }
+    } catch (e, st) {
+      if (!isClosed && identical(_client, active)) {
+        final msg = formatHubError(e, fallbackPrefix: '创建分支工单失败');
+        _connection.reportError(msg);
+        emit(
+          state.copyWith(
+            branching: false,
+            checkpointsError: state.openTicketId == event.ticketId ? msg : null,
+            actionOutcomeNonce: state.actionOutcomeNonce + 1,
+            lastActionOutcome: TicketActionOutcome.failure(
+              kind: TicketActionKind.branch,
               ticketId: event.ticketId,
               errorMessage: msg,
             ),

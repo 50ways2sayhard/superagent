@@ -65,6 +65,8 @@ export interface AssignmentSpec {
   prompt: string
   context: ContextItem[]
   resumeRef?: string
+  // Fork a new session from `resumeRef` (e.g. Claude Code `--resume <ref> --fork-session`).
+  forkSession?: boolean
   // Prior persisted cumulative session cost for `resumeRef`, used after Runner/Hub restart
   // to compute per-run cost delta for cumulative adapters (e.g. Claude Code).
   priorSessionCostUsd?: number
@@ -749,4 +751,13 @@ export interface Executor {
     workspace?: ProjectWorkspace
     workspaceDir?: string
   }): Promise<{ isGitWorkspace: boolean; workspaceDir?: string; hasUncommittedChanges: boolean }>
+  // Provision an isolated workspace/worktree for a branched child ticket seeded from a
+  // checkpoint ref or a read-only snapshot of the parent workspace.
+  branchWorkspace?(args: {
+    parentShortName: string
+    parentWorkspaceDir?: string
+    childShortName: string
+    workspace?: ProjectWorkspace
+    checkpointRef?: string
+  }): Promise<{ ok: true; workspaceDir?: string; isolated: boolean } | { ok: false; error: string }>
 }

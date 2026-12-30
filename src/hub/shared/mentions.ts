@@ -82,10 +82,14 @@ export function consumePlanTokenEnd(text: string, atIndex: number): number | nul
   return end
 }
 
-export function parseSlashCommand(text: string): { command: 'plan'; body: string } | null {
-  const m = /^\s*\/plan(?:\s+([\s\S]*)|\s*)$/i.exec(text ?? '')
+export type SlashCommandName = 'plan' | 'branch'
+
+export function parseSlashCommand(
+  text: string,
+): { command: SlashCommandName; body: string } | null {
+  const m = /^\s*\/(plan|branch)(?:\s+([\s\S]*)|\s*)$/i.exec(text ?? '')
   if (!m) return null
-  return { command: 'plan', body: (m[1] ?? '').trim() }
+  return { command: m[1].toLowerCase() as SlashCommandName, body: (m[2] ?? '').trim() }
 }
 
 // Structured appendix delimiter emitted by GUI client-side SKILL.md expansion.

@@ -199,7 +199,11 @@ export class ClaudeCodeAdapter extends CliAgent {
       ...(this.effort ? ['--effort', this.effort] : []),
       ...permissionArgs,
       ...budgetArgs,
-      ...(mode === 'new' ? ['--session-id', ref] : ['--resume', ref]),
+      ...(mode === 'new'
+        ? ['--session-id', ref]
+        : mode === 'fork'
+          ? ['--resume', ref, '--fork-session']
+          : ['--resume', ref]),
       ...effectiveExtraArgs,
     ]
   }

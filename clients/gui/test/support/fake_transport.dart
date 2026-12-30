@@ -2065,6 +2065,8 @@ class FakeTransport implements SuperAgentTransport {
   onCheckpointDiff;
   Exception? checkpointDiffError;
   Exception? rewindError;
+  Exception? branchError;
+  int _branchSeq = 0;
 
   @override
   Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) async {
@@ -2135,6 +2137,65 @@ class FakeTransport implements SuperAgentTransport {
       ticketId: ticketId,
       restoredCheckpoint: target,
       safetyCheckpoint: safety,
+    );
+  }
+
+  @override
+  Future<TicketBranchResult> branchTicket({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  }) async {
+    calls.add(
+      'tickets/branch:$ticketId:${checkpointId ?? 'latest'}:${name ?? ''}',
+    );
+    if (branchError != null) throw branchError!;
+    final parent = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (parent == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    if (parent.phase.isWorking) {
+      throw const SuperAgentApiException(
+        409,
+        'ticket is currently running; stop it first before branching',
+      );
+    }
+    _branchSeq++;
+    final childId = 'T-branch-$_branchSeq';
+    final shortName = (name != null && name.trim().isNotEmpty)
+        ? name.trim()
+        : '${parent.shortName}-branch-$_branchSeq';
+    final child = TicketSummary(
+      id: childId,
+      shortName: shortName,
+      title: shortName,
+      scope: parent.scope,
+      projectId: parent.projectId,
+      project: parent.project,
+      source: parent.source,
+      role: parent.role,
+      phase: prompt != null && prompt.trim().isNotEmpty
+          ? TicketPhase.working
+          : TicketPhase.idle,
+      parentTicketId: parent.id,
+      branchedFromCheckpointId: checkpointId,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    currentTickets = [child, ...currentTickets];
+    final parentMessages = ticketMessages[parent.id];
+    if (parentMessages != null) {
+      ticketMessages[childId] = List<TicketMessage>.from(parentMessages);
+    }
+    final parentInputs = ticketInputs[parent.id];
+    if (parentInputs != null) {
+      ticketInputs[childId] = List<TicketInput>.from(parentInputs);
+    }
+    return TicketBranchResult(
+      ticket: child,
+      parentTicketId: parent.id,
+      branchedFromCheckpointId: checkpointId,
     );
   }
 

@@ -6,6 +6,7 @@ import type { ChannelAddress, Trigger } from '../../domain/trigger.ts'
 import type {
   ActivityView,
   AssignmentRole,
+  ContextItem,
   DebugMcpConfig,
   Executor,
   Report,
@@ -44,6 +45,16 @@ import { unlockDependentTickets } from './dependencies.ts'
 import { journal } from '../store/journal.ts'
 
 export type { ArchivedInfo, FollowedThread, TicketPlacement }
+
+export const BRANCH_SEED_KEY_PREFIX = 'ticket_branch_seed:'
+
+export interface TicketBranchSeed {
+  parentTicketId: string
+  branchedFromCheckpointId?: string
+  historyContext: ContextItem[]
+  forkFromSessionRef?: string
+  forkFromProfile?: string
+}
 
 export interface HubChangeEvent {
   kind: string

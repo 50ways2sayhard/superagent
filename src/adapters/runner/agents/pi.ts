@@ -107,7 +107,7 @@ export class PiAdapter extends CliAgent {
       // A reviewer reads only (`--exclude-tools` checked against pi 1.5.0); bash stays for checks.
       ...(isReadOnlyContext(ctx) ? ['--exclude-tools', 'edit,write'] : []),
       ...(this.o.extraArgs ?? []),
-      mode === 'new' ? withInstructions(prompt) : prompt,
+      mode === 'new' || mode === 'fork' ? withInstructions(prompt) : prompt,
     ]
   }
 
