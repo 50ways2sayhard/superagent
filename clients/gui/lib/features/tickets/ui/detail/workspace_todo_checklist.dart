@@ -130,7 +130,12 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
 
     return Container(
       key: const Key('workspace.todo.card'),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        _expanded ? 8 : 4,
+        12,
+        _expanded ? 8 : 4,
+      ),
       decoration: BoxDecoration(
         color: tokens.softCard,
         border: Border(bottom: BorderSide(color: tokens.hairline)),
@@ -327,35 +332,17 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
                         _cancelEdit();
                       }
                     },
-                    child: TextField(
-                      key: Key('workspace.todo.editInput.${item.id}'),
-                      controller: _editController,
-                      focusNode: _editFocusNode,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11.5,
-                        color: tokens.textPrimary,
+                    child: Semantics(
+                      label: '编辑待办事项',
+                      child: FTextField(
+                        key: Key('workspace.todo.editInput.${item.id}'),
+                        control: FTextFieldControl.managed(
+                          controller: _editController,
+                        ),
+                        focusNode: _editFocusNode,
+                        onSubmit: (_) => _commitEdit(item),
+                        onTapOutside: (_) => _commitEdit(item),
                       ),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 5,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
-                          ),
-                          borderSide: BorderSide(color: theme.colors.primary),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
-                          ),
-                          borderSide: BorderSide(color: theme.colors.primary),
-                        ),
-                      ),
-                      onSubmitted: (_) => _commitEdit(item),
-                      onTapOutside: (_) => _commitEdit(item),
                     ),
                   )
                 : FocusableInteractiveControl(
@@ -435,40 +422,16 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
     return Row(
       children: [
         Expanded(
-          child: TextField(
-            key: const Key('workspace.todo.addInput'),
-            controller: _addController,
-            focusNode: _addFocusNode,
-            enabled: !widget.mutating,
-            style: theme.typography.body.xs.copyWith(
-              fontSize: 11.5,
-              color: tokens.textPrimary,
+          child: Semantics(
+            label: '添加待办事项',
+            child: FTextField(
+              key: const Key('workspace.todo.addInput'),
+              control: FTextFieldControl.managed(controller: _addController),
+              focusNode: _addFocusNode,
+              enabled: !widget.mutating,
+              hint: '+ 添加待办事项…',
+              onSubmit: (_) => _submitAdd(),
             ),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: '+ 添加待办事项…',
-              hintStyle: theme.typography.body.xs.copyWith(
-                fontSize: 11.5,
-                color: tokens.textTertiary,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 6,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                borderSide: BorderSide(color: tokens.hairline),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                borderSide: BorderSide(color: tokens.hairline),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                borderSide: BorderSide(color: theme.colors.primary),
-              ),
-            ),
-            onSubmitted: (_) => _submitAdd(),
           ),
         ),
         const SizedBox(width: 4),

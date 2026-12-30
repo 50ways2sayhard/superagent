@@ -71,6 +71,10 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
   /// Timeline replies whose turn summary is expanded into a step replay.
   final Set<int> _expandedTurns = <int>{};
 
+  /// Whether the user explicitly opened the workspace todo checklist while
+  /// the ticket currently has zero todos.
+  bool _showEmptyTodoChecklist = false;
+
   // Memoized projection + turn-splitting caches keyed by identity of upstream
   // immutable BLoC lists so didUpdateWidget / build / _toggleTurn never
   // recompute when inputs are unchanged.
@@ -122,6 +126,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       _lastActivityCount = widget.detail.activity.length;
       _pendingFollowAfterSend = false;
       _expandedTurns.clear();
+      _showEmptyTodoChecklist = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _scrollCoordinator.bindStandaloneSlot(
@@ -445,6 +450,20 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           ),
                     child: Text(detail.retrying ? '重试中…' : '重试'),
                   ),
+                if (detail.todos.isEmpty && !t.phase.isArchived)
+                  FButton(
+                    key: Key('shell.rightPanel.toggleTodos.${t.id}'),
+                    variant: _showEmptyTodoChecklist
+                        ? FButtonVariant.secondary
+                        : FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.listTodo, size: 11),
+                    onPress: () => setState(
+                      () => _showEmptyTodoChecklist = !_showEmptyTodoChecklist,
+                    ),
+                    child: const Text('待办'),
+                  ),
                 FButton(
                   key: const Key('shell.rightPanel.rewindTicket'),
                   variant: FButtonVariant.ghost,
@@ -500,32 +519,6 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             ),
           ),
         ),
-        WorkspaceTodoChecklist(
-          key: Key('shell.rightPanel.todoChecklist.${t.id}'),
-          ticketId: t.id,
-          todos: detail.todos,
-          mutating: detail.todosMutating,
-          error: detail.todosError,
-          initiallyExpanded: detail.todos.isNotEmpty,
-          readOnly: t.phase.isArchived,
-          onCreate: (content) => context.read<TicketDetailBloc>().add(
-            TicketTodoCreateRequested(ticketId: t.id, content: content),
-          ),
-          onUpdateContent: (id, content) =>
-              context.read<TicketDetailBloc>().add(
-                TicketTodoUpdateRequested(
-                  ticketId: t.id,
-                  id: id,
-                  content: content,
-                ),
-              ),
-          onToggle: (id) => context.read<TicketDetailBloc>().add(
-            TicketTodoToggleRequested(ticketId: t.id, id: id),
-          ),
-          onDelete: (id) => context.read<TicketDetailBloc>().add(
-            TicketTodoDeleteRequested(ticketId: t.id, id: id),
-          ),
-        ),
         Expanded(
           child: ConversationPane<ConversationItemView>(
             coordinator: _scrollCoordinator,
@@ -536,6 +529,41 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             onQuote: _handleQuote,
             isMounted: () => mounted,
             isLoadingInitial: _awaitingTicketLoad(detail),
+            topHeader: (detail.todos.isNotEmpty || _showEmptyTodoChecklist)
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: WorkspaceTodoChecklist(
+                      key: Key('shell.rightPanel.todoChecklist.${t.id}'),
+                      ticketId: t.id,
+                      todos: detail.todos,
+                      mutating: detail.todosMutating,
+                      error: detail.todosError,
+                      initiallyExpanded: true,
+                      readOnly: t.phase.isArchived,
+                      onCreate: (content) =>
+                          context.read<TicketDetailBloc>().add(
+                            TicketTodoCreateRequested(
+                              ticketId: t.id,
+                              content: content,
+                            ),
+                          ),
+                      onUpdateContent: (id, content) =>
+                          context.read<TicketDetailBloc>().add(
+                            TicketTodoUpdateRequested(
+                              ticketId: t.id,
+                              id: id,
+                              content: content,
+                            ),
+                          ),
+                      onToggle: (id) => context.read<TicketDetailBloc>().add(
+                        TicketTodoToggleRequested(ticketId: t.id, id: id),
+                      ),
+                      onDelete: (id) => context.read<TicketDetailBloc>().add(
+                        TicketTodoDeleteRequested(ticketId: t.id, id: id),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
             emptyPlaceholder: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
