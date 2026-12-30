@@ -5,11 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
-import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
-import '../shared/governance_unsaved_guard.dart';
+import '../shared/governance_detail_chrome.dart';
+import '../shared/governance_detail_lifecycle.dart';
 import '../shared/plan_selector_field.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
@@ -80,16 +78,20 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
   Set<int> _weekdays = {1, 2, 3, 4, 5};
   String? _localError;
   late _CronFormSnapshot _baselineSnapshot;
-  GovernanceEditorDirtyRegistry? _dirtyRegistry;
-  bool _confirmingDiscard = false;
-  bool _awaitingFormSave = false;
-  String? _pendingFormSaveTargetId;
-  int _saveStartSuccessNonce = 0;
-  int _saveStartErrorNonce = 0;
+  final GovernanceDetailSaveTracker _saveTracker = GovernanceDetailSaveTracker(
+    expectedAction: 'cron.save',
+    allowNullTargetId: true,
+    reloadWhenClean: true,
+  );
+  late final GovernanceDetailDirtyGuard _dirtyGuard =
+      GovernanceDetailDirtyGuard(
+        isDirty: () => _isDirty,
+        leaveTitle: '放弃未保存的定时任务修改？',
+        leaveDescription: '当前定时任务表单有尚未保存的更改，离开后将丢失。',
+        backDescription: '当前定时任务表单有尚未保存的更改，返回后将丢失。',
+      );
 
   static const _kWeekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
-
-  bool _checkDirty() => _isDirty;
 
   _CronFormSnapshot _currentSnapshot() {
     final times = _timesCtrl.text
@@ -136,16 +138,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
-    if (!identical(_dirtyRegistry, nextRegistry)) {
-      _dirtyRegistry?.unregister(_checkDirty);
-      _dirtyRegistry = nextRegistry;
-      _dirtyRegistry?.register(
-        _checkDirty,
-        title: '放弃未保存的定时任务修改？',
-        description: '当前定时任务表单有尚未保存的更改，离开后将丢失。',
-      );
-    }
+    _dirtyGuard.attach(context);
   }
 
   @override
@@ -153,43 +146,22 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isCreating != widget.isCreating ||
         oldWidget.job?.job != widget.job?.job) {
-      _awaitingFormSave = false;
-      _pendingFormSaveTargetId = null;
+      _saveTracker.reset();
       _syncFromWidget();
-      return;
-    }
-
-    final targetMatches =
-        _pendingFormSaveTargetId == null ||
-        widget.lastSaveTargetId == null ||
-        widget.lastSaveTargetId == _pendingFormSaveTargetId;
-    final successAdvanced =
-        widget.saveSuccessNonce > _saveStartSuccessNonce &&
-        oldWidget.saveSuccessNonce != widget.saveSuccessNonce;
-    final errorNonce = widget.saveErrorNonce;
-    final errorAdvanced =
-        errorNonce != null &&
-        errorNonce > _saveStartErrorNonce &&
-        oldWidget.saveErrorNonce != errorNonce;
-
-    if (_awaitingFormSave &&
-        errorAdvanced &&
-        widget.lastSaveAction == 'cron.save' &&
-        targetMatches) {
-      _awaitingFormSave = false;
-      _pendingFormSaveTargetId = null;
       return;
     }
 
     // Preserve unsaved user edits on failed saves/renames and unrelated actions
     // such as cron.run, concurrent cron.save for another job, or watch/wakeup cancellations.
-    final cronSaved =
-        successAdvanced &&
-        widget.lastSaveAction == 'cron.save' &&
-        (_awaitingFormSave ? targetMatches : !_isDirty);
-    if (cronSaved) {
-      _awaitingFormSave = false;
-      _pendingFormSaveTargetId = null;
+    final outcome = _saveTracker.handleUpdate(
+      oldSaveSuccessNonce: oldWidget.saveSuccessNonce,
+      saveSuccessNonce: widget.saveSuccessNonce,
+      saveErrorNonce: widget.saveErrorNonce,
+      lastSaveAction: widget.lastSaveAction,
+      lastSaveTargetId: widget.lastSaveTargetId,
+      isDirty: _isDirty,
+    );
+    if (outcome == GovernanceSaveUpdateOutcome.reload) {
       _syncFromWidget();
     }
   }
@@ -244,39 +216,12 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     _baselineSnapshot = _currentSnapshot();
   }
 
-  Future<void> _handleBack() async {
-    if (!_isDirty) {
-      widget.onBack();
-      return;
-    }
-    final registry = _dirtyRegistry;
-    if (registry != null) {
-      final discard = await registry.confirmDiscardIfDirty(
-        context,
-        title: '放弃未保存的定时任务修改？',
-        description: '当前定时任务表单有尚未保存的更改，返回后将丢失。',
-      );
-      if (!discard || !mounted) return;
-    } else {
-      if (_confirmingDiscard) return;
-      _confirmingDiscard = true;
-      try {
-        final discard = await confirmDiscardGovernanceChanges(
-          context,
-          title: '放弃未保存的定时任务修改？',
-          description: '当前定时任务表单有尚未保存的更改，返回后将丢失。',
-        );
-        if (!discard || !mounted) return;
-      } finally {
-        _confirmingDiscard = false;
-      }
-    }
-    widget.onBack();
-  }
+  Future<void> _handleBack() =>
+      _dirtyGuard.handleBack(context, onBack: widget.onBack);
 
   @override
   void dispose() {
-    _dirtyRegistry?.unregister(_checkDirty);
+    _dirtyGuard.dispose();
     _nameCtrl.dispose();
     _promptCtrl.dispose();
     _timesCtrl.dispose();
@@ -353,10 +298,11 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
             originalName != draft.job)
         ? originalName
         : null;
-    _awaitingFormSave = true;
-    _pendingFormSaveTargetId = draft.job;
-    _saveStartSuccessNonce = widget.saveSuccessNonce;
-    _saveStartErrorNonce = widget.saveErrorNonce ?? 0;
+    _saveTracker.beginSave(
+      targetId: draft.job,
+      successNonce: widget.saveSuccessNonce,
+      errorNonce: widget.saveErrorNonce ?? 0,
+    );
     widget.onSave(draft, renameFrom: renameFrom);
   }
 
@@ -391,152 +337,79 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
       controller: widget.scrollController,
       children: [
         // Top bar: Back + Overflow menu
-        Row(
-          children: [
-            FButton(
-              key: const Key('shell.cron.detail.back'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: _handleBack,
-              prefix: const Icon(FLucideIcons.chevronLeft, size: 14),
-              child: const Text('定时任务'),
-            ),
-            const Spacer(),
-            if (isAdmin && !widget.isCreating && existingJob != null)
-              FPopoverMenu(
-                menuAnchor: Alignment.topRight,
-                childAnchor: Alignment.bottomRight,
-                spacing: const FPortalSpacing(4),
-                divider: FItemDivider.none,
-                menuBuilder: (menuContext, controller, _) => [
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      FItem(
-                        prefix: widget.isRunning
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: FCircularProgress(
-                                  size: FCircularProgressSizeVariant.xs,
-                                ),
-                              )
-                            : const Icon(FLucideIcons.play, size: 14),
-                        title: Text(widget.isRunning ? '执行中…' : '立即执行'),
-                        onPress: widget.isRunning
-                            ? null
-                            : () {
-                                controller.hide();
-                                widget.onRunNow(existingJob.job);
-                              },
-                      ),
-                      FItem(
-                        prefix: Icon(
-                          FLucideIcons.trash2,
-                          size: 14,
-                          color: tokens.dangerText,
+        GovernanceDetailTopBar(
+          backButtonKey: const Key('shell.cron.detail.back'),
+          backLabel: '定时任务',
+          onBack: _handleBack,
+          showMoreMenu: isAdmin && !widget.isCreating && existingJob != null,
+          moreMenuKey: const Key('shell.cron.detail.moreMenu'),
+          menuActions: [
+            if (existingJob != null) ...[
+              GovernanceDetailMenuAction(
+                prefix: widget.isRunning
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: FCircularProgress(
+                          size: FCircularProgressSizeVariant.xs,
                         ),
-                        title: Text(
-                          '删除任务',
-                          style: TextStyle(color: tokens.dangerText),
-                        ),
-                        onPress: () {
-                          controller.hide();
-                          widget.onDelete(existingJob.job);
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-                builder: (ctx, controller, _) => AppIconButton(
-                  key: const Key('shell.cron.detail.moreMenu'),
-                  semanticLabel: '更多操作',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  onPress: controller.toggle,
-                  child: const Icon(FLucideIcons.ellipsis, size: 16),
-                ),
+                      )
+                    : const Icon(FLucideIcons.play, size: 14),
+                title: Text(widget.isRunning ? '执行中…' : '立即执行'),
+                onPress: widget.isRunning
+                    ? null
+                    : () => widget.onRunNow(existingJob.job),
               ),
+              GovernanceDetailMenuAction(
+                prefix: Icon(
+                  FLucideIcons.trash2,
+                  size: 14,
+                  color: tokens.dangerText,
+                ),
+                title: Text('删除任务', style: TextStyle(color: tokens.dangerText)),
+                onPress: () => widget.onDelete(existingJob.job),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 12),
 
         // Header summary card
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: tokens.softCard,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  FLucideIcons.calendarClock,
-                  size: 20,
-                  color: _enabled ? tokens.textPrimary : tokens.textTertiary,
-                ),
+        GovernanceDetailHeroCard(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          icon: FLucideIcons.calendarClock,
+          iconSize: 20,
+          active: _enabled,
+          switchKey: const Key('shell.cron.enabledSwitch'),
+          switchLabel: '启用定时任务',
+          switchTooltip: _enabled ? '已启用' : '已暂停',
+          onSwitchChanged: isAdmin ? (v) => setState(() => _enabled = v) : null,
+          body: [
+            Text(
+              widget.isCreating || existingJob == null
+                  ? '新建定时任务'
+                  : '编辑定时任务 · ${existingJob.job}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.typography.body.md.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.textPrimary,
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.isCreating || existingJob == null
-                          ? '新建定时任务'
-                          : '编辑定时任务 · ${existingJob.job}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      [
-                        draft.scheduleSummary,
-                        if (existingJob?.lastRunAt != null)
-                          '上次触发：${formatTimestampShort(existingJob!.lastRunAt!)}${existingJob.lastTicketId != null ? ' · ${existingJob.lastTicketId}' : ''}',
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.xs.copyWith(
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              [
+                draft.scheduleSummary,
+                if (existingJob?.lastRunAt != null)
+                  '上次触发：${formatTimestampShort(existingJob!.lastRunAt!)}${existingJob.lastTicketId != null ? ' · ${existingJob.lastTicketId}' : ''}',
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.typography.body.xs.copyWith(
+                color: tokens.textSecondary,
               ),
-              const SizedBox(width: 12),
-              AppTooltip(
-                message: _enabled ? '已启用' : '已暂停',
-                excludeFromSemantics: true,
-                child: Transform.scale(
-                  scale: 0.72,
-                  alignment: Alignment.centerRight,
-                  child: FSwitch(
-                    key: const Key('shell.cron.enabledSwitch'),
-                    semanticsLabel: '启用定时任务',
-                    value: _enabled,
-                    onChange: isAdmin
-                        ? (v) => setState(() => _enabled = v)
-                        : null,
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
 
@@ -546,7 +419,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
         ],
 
         if (errorMessage != null) ...[
-          InlineErrorBanner(
+          GovernanceDetailSaveErrorBanner(
             message: errorMessage,
             onDismiss: () {
               if (_localError != null) {
@@ -560,13 +433,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
         ],
 
         // Section 1: Identity & Routing
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
+        GovernanceDetailCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -796,13 +663,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
         const SizedBox(height: 12),
 
         // Section 2: Schedule & Next Runs Preview
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
+        GovernanceDetailCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -982,20 +843,23 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
 
         if (isAdmin) ...[
           const SizedBox(height: 16),
-          Row(
-            children: [
-              if (!widget.isCreating && existingJob != null)
-                FButton(
-                  key: const Key('shell.cron.deleteButton'),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy
-                      ? null
-                      : () => widget.onDelete(existingJob.job),
-                  child: Text('删除', style: TextStyle(color: tokens.dangerText)),
-                ),
-              const Spacer(),
+          GovernanceDetailActionBar(
+            leading: !widget.isCreating && existingJob != null
+                ? FButton(
+                    key: const Key('shell.cron.deleteButton'),
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: widget.isBusy
+                        ? null
+                        : () => widget.onDelete(existingJob.job),
+                    child: Text(
+                      '删除',
+                      style: TextStyle(color: tokens.dangerText),
+                    ),
+                  )
+                : null,
+            trailing: [
               if (widget.isCreating || existingJob == null) ...[
                 FButton(
                   variant: FButtonVariant.outline,
@@ -1004,7 +868,6 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                   onPress: widget.isBusy ? null : _handleBack,
                   child: const Text('取消'),
                 ),
-                const SizedBox(width: 8),
                 FButton(
                   key: const Key('shell.cron.saveButton'),
                   variant: FButtonVariant.primary,
@@ -1033,7 +896,6 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                       : () => widget.onRunNow(existingJob.job),
                   child: Text(widget.isRunning ? '执行中…' : '立即执行'),
                 ),
-                const SizedBox(width: 8),
                 FButton(
                   key: const Key('shell.cron.saveButton'),
                   variant: FButtonVariant.primary,
