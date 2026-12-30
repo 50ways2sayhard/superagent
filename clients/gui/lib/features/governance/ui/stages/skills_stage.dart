@@ -15,6 +15,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/semantic_heading.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 
 /// Visual browser for machine-local Skills (`workers.yaml` `skills.local`, E8).
@@ -131,80 +132,83 @@ class _SkillsStageState extends State<SkillsStage> {
         .where((s) => s.name == _selectedSkillName)
         .firstOrNull;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 780;
-        final toolbar = _buildToolbar(context, theme, isAdmin);
-        final listPane = _buildListPane(theme, filtered);
-        final viewerPane = _buildViewerPane(context, theme, selectedSkill);
+    return StageScrollBody(
+      scrollKey: const Key('shell.skillsStage'),
+      controller: widget.scrollController,
+      maxWidth: 1080,
+      children: [
+        StageHeader(
+          title: '本地 Skills',
+          itemCount: widget.gov.skills.length,
+          subtitle: '浏览本机 workers.yaml 中配置的本地技能目录、SKILL.md 与关联文件。',
+          secondaryAction: isAdmin && widget.gov.skillsReloadable
+              ? StageHeaderAction(
+                  key: const Key('shell.skills.reloadButton'),
+                  label: '刷新',
+                  icon: FLucideIcons.refreshCw,
+                  onPress: widget.gov.isLoading
+                      ? null
+                      : () => context.read<GovernanceBloc>().add(
+                          const GovernanceSkillsReloadRequested(),
+                        ),
+                )
+              : null,
+        ),
+        const SizedBox(height: 12),
+        _buildToolbar(),
+        const SizedBox(height: 12),
+        if (!widget.gov.isLoading && widget.gov.skills.isEmpty)
+          const StageEmptyCard(
+            icon: FLucideIcons.sparkles,
+            title: '当前未配置本地 Skills',
+            description: '可在 workers.yaml 的 skills.local 中添加技能目录。',
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 780;
+              final listPane = _buildListPane(theme, filtered);
+              final viewerPane = _buildViewerPane(
+                context,
+                theme,
+                selectedSkill,
+              );
 
-        return SingleChildScrollView(
-          key: const Key('shell.skillsStage'),
-          controller: widget.scrollController,
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              toolbar,
-              const SizedBox(height: 12),
-              if (wide)
-                Row(
+              if (wide) {
+                return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     SizedBox(width: 280, child: listPane),
                     const SizedBox(width: 14),
                     Expanded(child: viewerPane),
                   ],
-                )
-              else ...[
-                listPane,
-                const SizedBox(height: 12),
-                viewerPane,
-              ],
-            ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [listPane, const SizedBox(height: 12), viewerPane],
+              );
+            },
           ),
-        );
-      },
+      ],
     );
   }
 
-  Widget _buildToolbar(BuildContext context, FThemeData theme, bool isAdmin) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: StructuredSearchBar(
-            query: _query,
-            schema: kSkillSearchSchema,
-            facets: buildSkillSearchFacets(widget.gov.skills),
-            fieldKey: const Key('shell.skills.searchField'),
-            clearButtonKey: const Key('shell.skills.searchField.clear'),
-            filterToggleKey: const Key('shell.skills.filterToggle'),
-            suggestionsKey: const Key('shell.skills.suggestions'),
-            activeFiltersKey: const Key('shell.skills.activeFilters'),
-            suggestionKeyPrefix: 'shell.skills.suggestion',
-            chipKeyPrefix: 'shell.skills.chip',
-            hint: '搜索技能，或输入 bind: capability:…',
-            onQueryChanged: (q) => setState(() => _query = q),
-          ),
-        ),
-        if (isAdmin && widget.gov.skillsReloadable) ...[
-          const SizedBox(width: 8),
-          FButton(
-            key: const Key('shell.skills.reloadButton'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            prefix: const Icon(FLucideIcons.refreshCw, size: 12),
-            onPress: widget.gov.isLoading
-                ? null
-                : () => context.read<GovernanceBloc>().add(
-                    const GovernanceSkillsReloadRequested(),
-                  ),
-            child: const Text('刷新'),
-          ),
-        ],
-      ],
+  Widget _buildToolbar() {
+    return StructuredSearchBar(
+      query: _query,
+      schema: kSkillSearchSchema,
+      facets: buildSkillSearchFacets(widget.gov.skills),
+      fieldKey: const Key('shell.skills.searchField'),
+      clearButtonKey: const Key('shell.skills.searchField.clear'),
+      filterToggleKey: const Key('shell.skills.filterToggle'),
+      suggestionsKey: const Key('shell.skills.suggestions'),
+      activeFiltersKey: const Key('shell.skills.activeFilters'),
+      suggestionKeyPrefix: 'shell.skills.suggestion',
+      chipKeyPrefix: 'shell.skills.chip',
+      hint: '搜索技能，或输入 bind: capability:…',
+      onQueryChanged: (q) => setState(() => _query = q),
     );
   }
 
@@ -233,19 +237,12 @@ class _SkillsStageState extends State<SkillsStage> {
               skeletonKey: const Key('shell.skills.loading'),
               emptyBuilder: (_) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                child: widget.gov.skills.isEmpty
-                    ? Text(
-                        '当前未配置本地 Skills。\n可在 workers.yaml 的 skills.local 中添加技能目录。',
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
-                        ),
-                      )
-                    : SearchResultStatus(
-                        message: '没有匹配当前筛选条件的技能。',
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
+                child: SearchResultStatus(
+                  message: '没有匹配当前筛选条件的技能。',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
               ),
               contentBuilder: (_) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

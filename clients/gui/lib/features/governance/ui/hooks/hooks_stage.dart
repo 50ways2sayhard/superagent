@@ -474,28 +474,12 @@ class _HooksStageState extends State<HooksStage> {
                               ),
                               if (activeTestingHookId == hook.id) ...[
                                 const SizedBox(height: 8),
-                                Row(
+                                buildHookTestingIndicator(
+                                  context,
                                   key: Key(
                                     'shell.hooks.card.${hook.id}.testing',
                                   ),
-                                  children: [
-                                    const ExcludeSemantics(
-                                      child: SizedBox(
-                                        width: 13,
-                                        height: 13,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '正在试运行$hookTabLabel…',
-                                      style: theme.typography.body.xs.copyWith(
-                                        color: tokens.textSecondary,
-                                      ),
-                                    ),
-                                  ],
+                                  dimension: 13,
                                 ),
                               ] else if (matchedTestResult != null &&
                                   matchedTestHookId == hook.id) ...[
