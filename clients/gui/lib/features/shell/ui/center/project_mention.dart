@@ -28,11 +28,12 @@ class ProjectMentionQuery {
   int get hashCode => Object.hash(start, end, query, isSlash);
 }
 
-enum BuiltinSlashCommandId { plan, compact, rewind, branch }
+enum BuiltinSlashCommandId { plan, compact, rewind, branch, codeReview }
 
 class SlashCommandSpec {
   final BuiltinSlashCommandId id;
   final String name;
+  final List<String> aliases;
   final String description;
   final String chipLabel;
   final String chipTooltip;
@@ -40,12 +41,18 @@ class SlashCommandSpec {
   const SlashCommandSpec({
     required this.id,
     required this.name,
+    this.aliases = const [],
     required this.description,
     required this.chipLabel,
     required this.chipTooltip,
   });
 
   String get token => '/$name';
+
+  Iterable<String> get allNames sync* {
+    yield name;
+    yield* aliases;
+  }
 }
 
 const SlashCommandSpec _slashPlanSpec = SlashCommandSpec(
@@ -80,11 +87,21 @@ const SlashCommandSpec _slashBranchSpec = SlashCommandSpec(
   chipTooltip: '从当前工单创建隔离分支工单，不修改原工单（点击移除）',
 );
 
+const SlashCommandSpec _slashCodeReviewSpec = SlashCommandSpec(
+  id: BuiltinSlashCommandId.codeReview,
+  name: 'code-review',
+  aliases: ['review'],
+  description: '对当前分支或工作区变更执行 AI 代码评审（别名 /review，支持 --fix）',
+  chipLabel: '代码评审',
+  chipTooltip: '对当前分支或工作区变更执行 AI 代码评审（点击移除）',
+);
+
 const List<SlashCommandSpec> builtinSlashCommands = [
   _slashPlanSpec,
   _slashCompactSpec,
   _slashRewindSpec,
   _slashBranchSpec,
+  _slashCodeReviewSpec,
 ];
 
 const Set<BuiltinSlashCommandId> allBuiltinSlashCommands = {
@@ -92,12 +109,13 @@ const Set<BuiltinSlashCommandId> allBuiltinSlashCommands = {
   BuiltinSlashCommandId.compact,
   BuiltinSlashCommandId.rewind,
   BuiltinSlashCommandId.branch,
+  BuiltinSlashCommandId.codeReview,
 };
 
 SlashCommandSpec? builtinSlashCommandByName(String name) {
   final lower = name.trim().toLowerCase();
   for (final cmd in builtinSlashCommands) {
-    if (cmd.name == lower) return cmd;
+    if (cmd.name == lower || cmd.aliases.contains(lower)) return cmd;
   }
   return null;
 }
@@ -697,7 +715,8 @@ List<ComposerMentionItem> buildSlashMentionCandidates(
       if (allowedBuiltinCommands.contains(cmd.id)) cmd,
   ];
   final activeBuiltinNames = {
-    for (final cmd in activeBuiltins) cmd.name.toLowerCase(),
+    for (final cmd in activeBuiltins)
+      for (final n in cmd.allNames) n.toLowerCase(),
   };
   final visibleSkills = [
     for (final s in skills)
@@ -716,10 +735,10 @@ List<ComposerMentionItem> buildSlashMentionCandidates(
   final builtinContains = <ComposerMentionItem>[];
   final builtinDesc = <ComposerMentionItem>[];
   for (final cmd in activeBuiltins) {
-    final nameLower = cmd.name.toLowerCase();
-    if (nameLower.startsWith(q)) {
+    final namesLower = [for (final n in cmd.allNames) n.toLowerCase()];
+    if (namesLower.any((n) => n.startsWith(q))) {
       builtinPrefix.add(ComposerMentionItem.slashCommand(cmd));
-    } else if (nameLower.contains(q)) {
+    } else if (namesLower.any((n) => n.contains(q))) {
       builtinContains.add(ComposerMentionItem.slashCommand(cmd));
     } else if (cmd.description.toLowerCase().contains(q)) {
       builtinDesc.add(ComposerMentionItem.slashCommand(cmd));
@@ -1066,10 +1085,16 @@ String removeMentionTokenFromText(
         ? (kind == ComposerMentionKind.slashCommand ? 'plan' : '')
         : target.trim();
     if (tokenName.isEmpty) return text;
+    final spec = kind == ComposerMentionKind.slashCommand
+        ? builtinSlashCommandByName(tokenName)
+        : null;
+    final tokenPattern = spec != null
+        ? spec.allNames.map(RegExp.escape).join('|')
+        : RegExp.escape(tokenName);
     return text
         .replaceFirst(
           RegExp(
-            '^\\s*/${RegExp.escape(tokenName)}(?:\\s+|(?=\$))',
+            '^\\s*/(?:$tokenPattern)(?:\\s+|(?=\$))',
             caseSensitive: false,
           ),
           '',

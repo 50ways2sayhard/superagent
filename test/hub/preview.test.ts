@@ -593,3 +593,318 @@ test('Preview HTTP API enforces admin gating and explicit confirmation, and Cont
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('WebSocket preview/logs/subscribe pushes live preview.log events and respects unsubscribe + auth', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ws-'))
+  const port = await getFreePort()
+  const serverScript = join(dir, 'server.mjs')
+  writeFileSync(
+    serverScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok');
+});
+srv.listen(port, '127.0.0.1', () => {
+  console.log('ws-log-stdout-line');
+  console.error('ws-log-stderr-line');
+});
+`,
+  )
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: async () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 1000 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    executor: stubExecutor,
+    mainSession: new ExplicitAcceptSession(),
+    projects: [{ id: 'ws-app', name: 'ws-app', kind: 'local', path: dir }],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const debugToken = hub.users.add('debugger', { admin: false, scope: 'readonly_debug' })
+  const api = createClientApi(hub.apiDeps)
+  const server = createServer((req, res) => {
+    void api.clientApi(req, res)
+  })
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url?.startsWith('/api/v1/ws')) {
+      api.clientWs(req, socket, head)
+    } else {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n')
+    }
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const wsPort = typeof addr === 'object' && addr ? addr.port : 0
+
+  const receivedDirect: string[] = []
+  const unsubDirect = supervisor.subscribeLogs(dir, (entry) => {
+    receivedDirect.push(`${entry.stream}:${entry.line}`)
+  })
+
+  const openWs = (token: string) =>
+    new Promise<WebSocket>((resolveWs, rejectWs) => {
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${wsPort}/api/v1/ws?token=${encodeURIComponent(token)}`,
+      )
+      ws.addEventListener('open', () => resolveWs(ws), { once: true })
+      ws.addEventListener('error', (err) => rejectWs(err), { once: true })
+    })
+
+  let adminWs: WebSocket | undefined
+  let debugWs: WebSocket | undefined
+  try {
+    writeLaunchConfig(dir, {
+      version: 1,
+      autoVerify: true,
+      servers: [
+        {
+          name: 'web',
+          framework: 'node',
+          command: `node ${JSON.stringify(serverScript)}`,
+          cwd: '.',
+          port,
+          url: `http://127.0.0.1:${port}`,
+          readyPath: '/',
+          readyTimeoutMs: 5000,
+        },
+      ],
+    })
+
+    // readonly_debug token cannot subscribe to preview logs
+    debugWs = await openWs(debugToken)
+    const debugReply = await new Promise<Record<string, unknown>>((resolveMsg) => {
+      debugWs!.addEventListener(
+        'message',
+        (ev) => resolveMsg(JSON.parse(String(ev.data)) as Record<string, unknown>),
+        { once: true },
+      )
+      debugWs!.send(
+        JSON.stringify({ id: 'dbg-1', op: 'preview/logs/subscribe', body: { project: 'ws-app' } }),
+      )
+    })
+    assert.equal(debugReply.ok, false)
+    assert.equal(debugReply.status, 403)
+
+    // Admin subscribes and receives live preview.log events
+    adminWs = await openWs(adminToken)
+    const wsEvents: Array<{
+      event?: string
+      id?: string
+      ok?: boolean
+      entry?: { server: string; stream: string; line: string; seq: number }
+    }> = []
+    adminWs.addEventListener('message', (ev) => {
+      wsEvents.push(JSON.parse(String(ev.data)))
+    })
+
+    adminWs.send(
+      JSON.stringify({
+        id: 'sub-1',
+        op: 'preview/logs/subscribe',
+        body: { project: 'ws-app' },
+      }),
+    )
+    await new Promise<void>((resolveSub) => {
+      const check = () => {
+        if (wsEvents.some((e) => e.id === 'sub-1')) return resolveSub()
+        setTimeout(check, 10)
+      }
+      check()
+    })
+    assert.equal(wsEvents.find((e) => e.id === 'sub-1')?.ok, true)
+
+    const started = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(started.ok, true)
+
+    await new Promise<void>((resolveLogs) => {
+      const deadline = Date.now() + 3000
+      const check = () => {
+        const lines = wsEvents
+          .filter((e) => e.event === 'preview.log')
+          .map((e) => `${e.entry?.stream}:${e.entry?.line}`)
+        if (
+          lines.some((l) => l.includes('stdout:ws-log-stdout-line')) &&
+          lines.some((l) => l.includes('stderr:ws-log-stderr-line'))
+        ) {
+          return resolveLogs()
+        }
+        if (Date.now() > deadline) return resolveLogs()
+        setTimeout(check, 20)
+      }
+      check()
+    })
+
+    const pushedLines = wsEvents
+      .filter((e) => e.event === 'preview.log')
+      .map((e) => `${e.entry?.stream}:${e.entry?.line}`)
+    assert.ok(pushedLines.some((l) => l.includes('stdout:ws-log-stdout-line')))
+    assert.ok(pushedLines.some((l) => l.includes('stderr:ws-log-stderr-line')))
+    assert.ok(receivedDirect.some((l) => l.includes('stdout:ws-log-stdout-line')))
+
+    // Unsubscribe stops further pushes
+    adminWs.send(JSON.stringify({ id: 'unsub-1', op: 'preview/logs/unsubscribe', body: {} }))
+    await new Promise<void>((resolveUnsub) => {
+      const check = () => {
+        if (wsEvents.some((e) => e.id === 'unsub-1')) return resolveUnsub()
+        setTimeout(check, 10)
+      }
+      check()
+    })
+    assert.equal(wsEvents.find((e) => e.id === 'unsub-1')?.ok, true)
+    const countBeforeStop = wsEvents.filter((e) => e.event === 'preview.log').length
+    unsubDirect()
+    await supervisor.stopServer(dir, 'web')
+    await new Promise((r) => setTimeout(r, 80))
+    const countAfterStop = wsEvents.filter((e) => e.event === 'preview.log').length
+    assert.equal(countAfterStop, countBeforeStop)
+  } finally {
+    unsubDirect()
+    adminWs?.close()
+    debugWs?.close()
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('WebSocket preview/logs/subscribe does not leak subscribers on disconnect or concurrent unsubscribe during path resolution', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ws-race-'))
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor()
+  let activeSubscribers = 0
+  let totalSubscribeCalls = 0
+  const origSubscribeLogs = supervisor.subscribeLogs.bind(supervisor)
+  supervisor.subscribeLogs = (workspaceRoot, fn) => {
+    totalSubscribeCalls++
+    activeSubscribers++
+    const unsub = origSubscribeLogs(workspaceRoot, fn)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      activeSubscribers--
+      unsub()
+    }
+  }
+
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    executor: stubExecutor,
+    mainSession: new ExplicitAcceptSession(),
+    projects: [{ id: 'ws-race', name: 'ws-race', kind: 'local', path: dir }],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const api = createClientApi(hub.apiDeps)
+  const server = createServer((req, res) => {
+    void api.clientApi(req, res)
+  })
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url?.startsWith('/api/v1/ws')) {
+      api.clientWs(req, socket, head)
+    } else {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n')
+    }
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const wsPort = typeof addr === 'object' && addr ? addr.port : 0
+
+  const openWs = (token: string) =>
+    new Promise<WebSocket>((resolveWs, rejectWs) => {
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${wsPort}/api/v1/ws?token=${encodeURIComponent(token)}`,
+      )
+      ws.addEventListener('open', () => resolveWs(ws), { once: true })
+      ws.addEventListener('error', (err) => rejectWs(err), { once: true })
+    })
+
+  let ws1: WebSocket | undefined
+  let ws2: WebSocket | undefined
+  try {
+    // Case 1: Disconnect immediately after sending subscribe (while realpath is in flight).
+    ws1 = await openWs(adminToken)
+    ws1.send(
+      JSON.stringify({
+        id: 'race-close-1',
+        op: 'preview/logs/subscribe',
+        body: { project: 'ws-race' },
+      }),
+    )
+    ws1.close()
+    await new Promise((r) => setTimeout(r, 120))
+    assert.equal(activeSubscribers, 0)
+
+    // Case 2: Unsubscribe sent immediately after subscribe in the same tick.
+    ws2 = await openWs(adminToken)
+    const replies: Array<{ id?: string; ok?: boolean; data?: Record<string, unknown> }> = []
+    ws2.addEventListener('message', (ev) => {
+      replies.push(JSON.parse(String(ev.data)))
+    })
+    ws2.send(
+      JSON.stringify({
+        id: 'race-sub-1',
+        op: 'preview/logs/subscribe',
+        body: { project: 'ws-race' },
+      }),
+    )
+    ws2.send(
+      JSON.stringify({
+        id: 'race-unsub-1',
+        op: 'preview/logs/unsubscribe',
+        body: {},
+      }),
+    )
+    await new Promise<void>((resolveDone) => {
+      const deadline = Date.now() + 2000
+      const check = () => {
+        if (
+          replies.some((r) => r.id === 'race-sub-1') &&
+          replies.some((r) => r.id === 'race-unsub-1')
+        ) {
+          return resolveDone()
+        }
+        if (Date.now() > deadline) return resolveDone()
+        setTimeout(check, 10)
+      }
+      check()
+    })
+    assert.equal(activeSubscribers, 0)
+    const subReply = replies.find((r) => r.id === 'race-sub-1')
+    assert.equal(subReply?.ok, true)
+    assert.equal(subReply?.data?.subscribed, false)
+    assert.equal(totalSubscribeCalls, 0)
+  } finally {
+    ws1?.close()
+    ws2?.close()
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

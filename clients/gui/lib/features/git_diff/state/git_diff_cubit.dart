@@ -184,6 +184,9 @@ class GitDiffState extends Equatable {
 
   final int? selectionStartIndex;
   final int? selectionEndIndex;
+  final String? highlightedFilePath;
+  final int? highlightedStartLine;
+  final int? highlightedEndLine;
 
   final List<ReviewCommentDraft> reviewComments;
   final Map<(String, String), List<ReviewCommentDraft>> _commentsByFile;
@@ -214,6 +217,9 @@ class GitDiffState extends Equatable {
     this.splitRowsByHunk = const [],
     this.selectionStartIndex,
     this.selectionEndIndex,
+    this.highlightedFilePath,
+    this.highlightedStartLine,
+    this.highlightedEndLine,
     this.reviewComments = const [],
     this.mutationBusy = false,
     this.mutationError,
@@ -233,6 +239,9 @@ class GitDiffState extends Equatable {
     List<DiffHunk> hunks = const [],
     int? selectionStartIndex,
     int? selectionEndIndex,
+    String? highlightedFilePath,
+    int? highlightedStartLine,
+    int? highlightedEndLine,
     List<ReviewCommentDraft> reviewComments = const [],
     bool mutationBusy = false,
     String? mutationError,
@@ -259,6 +268,9 @@ class GitDiffState extends Equatable {
       splitRowsByHunk: _buildSplitRowsByHunk(hunks),
       selectionStartIndex: selectionStartIndex,
       selectionEndIndex: selectionEndIndex,
+      highlightedFilePath: highlightedFilePath,
+      highlightedStartLine: highlightedStartLine,
+      highlightedEndLine: highlightedEndLine,
       reviewComments: reviewComments,
       mutationBusy: mutationBusy,
       mutationError: mutationError,
@@ -453,6 +465,25 @@ class GitDiffState extends Equatable {
     return out;
   }
 
+  bool isLineHighlighted(DiffLine line) {
+    final start = highlightedStartLine;
+    final targetFile = highlightedFilePath;
+    if (start == null || targetFile == null || selectedFilePath != targetFile) {
+      return false;
+    }
+    final end = highlightedEndLine ?? start;
+    final newLine = line.newLine;
+    if (newLine != null && newLine >= start && newLine <= end) return true;
+    final oldLine = line.oldLine;
+    if (line.kind == DiffLineKind.removed &&
+        oldLine != null &&
+        oldLine >= start &&
+        oldLine <= end) {
+      return true;
+    }
+    return false;
+  }
+
   GitDiffState copyWith({
     List<GitDiffTargetEntry>? entries,
     String? activeTargetId,
@@ -473,6 +504,10 @@ class GitDiffState extends Equatable {
     int? selectionStartIndex,
     int? selectionEndIndex,
     bool clearSelection = false,
+    String? highlightedFilePath,
+    int? highlightedStartLine,
+    int? highlightedEndLine,
+    bool clearHighlightedLines = false,
     List<ReviewCommentDraft>? reviewComments,
     bool? mutationBusy,
     String? mutationError,
@@ -524,6 +559,15 @@ class GitDiffState extends Equatable {
       selectionEndIndex: clearSelection
           ? null
           : (selectionEndIndex ?? this.selectionEndIndex),
+      highlightedFilePath: clearHighlightedLines
+          ? null
+          : (highlightedFilePath ?? this.highlightedFilePath),
+      highlightedStartLine: clearHighlightedLines
+          ? null
+          : (highlightedStartLine ?? this.highlightedStartLine),
+      highlightedEndLine: clearHighlightedLines
+          ? null
+          : (highlightedEndLine ?? this.highlightedEndLine),
       reviewComments: nextComments,
       mutationBusy: mutationBusy ?? this.mutationBusy,
       mutationError: clearMutationError
@@ -549,6 +593,9 @@ class GitDiffState extends Equatable {
     hunks,
     selectionStartIndex,
     selectionEndIndex,
+    highlightedFilePath,
+    highlightedStartLine,
+    highlightedEndLine,
     reviewComments,
     mutationBusy,
     mutationError,
@@ -571,6 +618,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   final Map<(String, GitDiffScope), List<ReviewCommentDraft>> _draftBuckets =
       {};
   int _diffRequestId = 0;
+  int _focusRequestId = 0;
   int _nextTargetSeq = 1;
   int _nextCommentSeq = 0;
 
@@ -1332,6 +1380,70 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         ),
       );
     }
+  }
+
+  /// Selects [filePath] (resolving relative/absolute paths across loaded
+  /// entries) and highlights `[startLine, endLine]` in the diff viewer.
+  Future<void> focusFileAndLines({
+    required String filePath,
+    int? startLine,
+    int? endLine,
+  }) async {
+    final normalized = filePath
+        .trim()
+        .replaceAll('\\', '/')
+        .replaceFirst(RegExp(r'^\./'), '');
+    if (normalized.isEmpty) return;
+
+    final reqId = ++_focusRequestId;
+    String? matchedTargetId = state.activeEntry?.id;
+    String matchedPath = normalized;
+
+    for (final entry in state.entries) {
+      final repoRoot = entry.effectiveRepoPath
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'/+$'), '');
+      final candidateRel =
+          (repoRoot.isNotEmpty && normalized.startsWith('$repoRoot/'))
+          ? normalized.substring(repoRoot.length + 1)
+          : normalized;
+      final files = entry.status?.files ?? const <GitChangedFileView>[];
+      for (final f in files) {
+        final fp = f.path.replaceAll('\\', '/');
+        if (fp == candidateRel ||
+            fp == normalized ||
+            f.absolutePath.replaceAll('\\', '/') == normalized) {
+          matchedTargetId = entry.id;
+          matchedPath = f.path;
+          break;
+        }
+      }
+      if (matchedPath != normalized || matchedTargetId == entry.id) {
+        if (files.any((f) => f.path == matchedPath)) break;
+      }
+    }
+
+    final effectiveStart = (startLine != null && startLine > 0)
+        ? startLine
+        : null;
+    final effectiveEnd = effectiveStart != null
+        ? ((endLine != null && endLine >= effectiveStart)
+              ? endLine
+              : effectiveStart)
+        : null;
+
+    if (matchedTargetId != null) {
+      await selectFile(matchedPath, targetId: matchedTargetId);
+    }
+    if (isClosed || reqId != _focusRequestId) return;
+    emit(
+      state.copyWith(
+        highlightedFilePath: matchedPath,
+        highlightedStartLine: effectiveStart,
+        highlightedEndLine: effectiveEnd,
+        clearHighlightedLines: effectiveStart == null,
+      ),
+    );
   }
 
   Future<void> selectFile(String filePath, {String? targetId}) async {
