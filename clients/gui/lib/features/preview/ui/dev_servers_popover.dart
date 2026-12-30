@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,6 +27,7 @@ class DevServersPopover extends StatelessWidget {
   final VoidCallback onDetectServers;
   final VoidCallback? onEditLaunchJson;
   final VoidCallback? onCreateLaunchJson;
+  final double? availableWidth;
 
   const DevServersPopover({
     super.key,
@@ -41,6 +44,7 @@ class DevServersPopover extends StatelessWidget {
     required this.onDetectServers,
     this.onEditLaunchJson,
     this.onCreateLaunchJson,
+    this.availableWidth,
   });
 
   Color _dotColor(AppVisualTokens tokens, PreviewServerStateView server) {
@@ -73,166 +77,178 @@ class DevServersPopover extends StatelessWidget {
       popoverAnchor: Alignment.topRight,
       childAnchor: Alignment.bottomRight,
       spacing: const FPortalSpacing(6),
-      popoverBuilder: (popoverCtx, controller) => Container(
-        key: const Key('preview.devServers.popover'),
-        width: 310,
-        decoration: BoxDecoration(
-          color: tokens.elevated,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-          border: Border.all(color: tokens.borderSubtle),
-          boxShadow: tokens.popoverShadow,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      previewManagedServicesLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        color: tokens.textTertiary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (hasConfig && onEditLaunchJson != null)
-                    FocusableInteractiveControl(
-                      key: const Key('preview.devServers.editLaunchJson'),
-                      button: true,
-                      semanticLabel: previewEditLaunchJsonLabel,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
-                      onTap: () {
-                        controller.hide();
-                        onEditLaunchJson!();
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 3,
-                        ),
-                        child: Text(
-                          previewEditLaunchJsonLabel,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: tokens.link,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (!hasConfig &&
-                      isAdmin &&
-                      canConfigure &&
-                      onCreateLaunchJson != null)
-                    FocusableInteractiveControl(
-                      key: const Key('preview.devServers.createLaunchJson'),
-                      button: true,
-                      semanticLabel: '创建 launch.json',
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
-                      onTap: saveBusy
-                          ? null
-                          : () {
-                              controller.hide();
-                              onCreateLaunchJson!();
-                            },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 3,
-                        ),
-                        child: Text(
-                          '创建 launch.json',
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: saveBusy ? tokens.textTertiary : tokens.link,
-                            fontWeight: FontWeight.w500,
-                          ),
+      popoverBuilder: (popoverCtx, controller) {
+        final viewportWidth = MediaQuery.sizeOf(popoverCtx).width;
+        final effectiveMaxWidth = availableWidth != null
+            ? math.min(viewportWidth, availableWidth!)
+            : viewportWidth;
+        final popoverWidth = math.max(
+          0.0,
+          math.min(310.0, effectiveMaxWidth - 24.0),
+        );
+        return Container(
+          key: const Key('preview.devServers.popover'),
+          width: popoverWidth,
+          decoration: BoxDecoration(
+            color: tokens.elevated,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+            border: Border.all(color: tokens.borderSubtle),
+            boxShadow: tokens.popoverShadow,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        previewManagedServicesLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
+                          color: tokens.textTertiary,
                         ),
                       ),
                     ),
-                ],
-              ),
-            ),
-            Container(height: 1, color: tokens.hairline),
-            if (!canConfigure)
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  '当前预览未绑定本地工作区，请先选择项目或直接在地址栏输入手动回环地址。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textSecondary,
-                  ),
-                ),
-              )
-            else if (servers.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  '尚未配置开发服务，可点击下方按钮自动检测项目框架，或直接创建 launch.json。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textSecondary,
-                  ),
-                ),
-              )
-            else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final s in servers)
-                        _buildServerRow(
-                          context: popoverCtx,
-                          controller: controller,
-                          server: s,
-                          tokens: tokens,
-                          theme: theme,
+                    const SizedBox(width: 8),
+                    if (hasConfig && onEditLaunchJson != null)
+                      FocusableInteractiveControl(
+                        key: const Key('preview.devServers.editLaunchJson'),
+                        button: true,
+                        semanticLabel: previewEditLaunchJsonLabel,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
                         ),
-                    ],
-                  ),
-                ),
-              ),
-            Container(height: 1, color: tokens.hairline),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: FButton(
-                key: const Key('preview.devServers.detect'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                onPress: (!isAdmin || !canConfigure || detectBusy)
-                    ? null
-                    : () {
-                        controller.hide();
-                        onDetectServers();
-                      },
-                prefix: detectBusy
-                    ? const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: FCircularProgress(),
+                        onTap: () {
+                          controller.hide();
+                          onEditLaunchJson!();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            previewEditLaunchJsonLabel,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              color: tokens.link,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
                       )
-                    : const Icon(FLucideIcons.sparkles, size: 13),
-                child: Text(detectBusy ? '正在检测…' : '检测开发服务'),
+                    else if (!hasConfig &&
+                        isAdmin &&
+                        canConfigure &&
+                        onCreateLaunchJson != null)
+                      FocusableInteractiveControl(
+                        key: const Key('preview.devServers.createLaunchJson'),
+                        button: true,
+                        semanticLabel: '创建 launch.json',
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                        onTap: saveBusy
+                            ? null
+                            : () {
+                                controller.hide();
+                                onCreateLaunchJson!();
+                              },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            '创建 launch.json',
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              color: saveBusy
+                                  ? tokens.textTertiary
+                                  : tokens.link,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
+              Container(height: 1, color: tokens.hairline),
+              if (!canConfigure)
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    '当前预览未绑定本地工作区，请先选择项目或直接在地址栏输入手动回环地址。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                )
+              else if (servers.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    '尚未配置开发服务，可点击下方按钮自动检测项目框架，或直接创建 launch.json。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 240),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final s in servers)
+                          _buildServerRow(
+                            context: popoverCtx,
+                            controller: controller,
+                            server: s,
+                            tokens: tokens,
+                            theme: theme,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              Container(height: 1, color: tokens.hairline),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: FButton(
+                  key: const Key('preview.devServers.detect'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  onPress: (!isAdmin || !canConfigure || detectBusy)
+                      ? null
+                      : () {
+                          controller.hide();
+                          onDetectServers();
+                        },
+                  prefix: detectBusy
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: FCircularProgress(),
+                        )
+                      : const Icon(FLucideIcons.sparkles, size: 13),
+                  child: Text(detectBusy ? '正在检测…' : '检测开发服务'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
       builder: (context, controller, _) => FocusableInteractiveControl(
         key: const Key('preview.devServers.trigger'),
         button: true,
