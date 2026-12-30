@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_visual_tokens.dart';
 import 'focusable_interactive_control.dart';
 
+export 'min_target_box.dart';
+
 class VerticalBorder extends StatelessWidget {
   const VerticalBorder({super.key});
 
@@ -14,46 +16,8 @@ class VerticalBorder extends StatelessWidget {
   }
 }
 
-/// Enforces a minimum pointer target size (defaulting to
-/// [AppVisualTokens.minTargetSize], 24x24 logical px, per WCAG 2.2 SC 2.5.8
-/// Target Size (Minimum) and Technique C42) while keeping compact visual
-/// children centered inside the hit area.
-///
-/// Uses [HitTestBehavior.opaque] so the full minimum bounding box captures
-/// pointer events for enclosing gesture detectors, ink wells, and semantics.
-class MinTargetBox extends StatelessWidget {
-  final Widget child;
-  final double minSize;
-  final AlignmentGeometry alignment;
-  final HitTestBehavior behavior;
-
-  const MinTargetBox({
-    super.key,
-    required this.child,
-    this.minSize = AppVisualTokens.minTargetSize,
-    this.alignment = Alignment.center,
-    this.behavior = HitTestBehavior.opaque,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      behavior: behavior,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minWidth: minSize, minHeight: minSize),
-        child: Align(
-          alignment: alignment,
-          widthFactor: 1.0,
-          heightFactor: 1.0,
-          child: child,
-        ),
-      ),
-    );
-  }
-}
-
-/// Shared compact interactive chip/link/button primitive that composes
-/// [FocusableInteractiveControl] with [MinTargetBox].
+/// Shared compact interactive chip/link/button primitive backed by
+/// [FocusableInteractiveControl].
 ///
 /// Keeps compact visual pills, breadcrumbs, and icon buttons visually tight
 /// while enforcing a minimum 24x24 logical pixel hit target (WCAG 2.2 SC 2.5.8
@@ -122,6 +86,8 @@ class CompactInteractiveChip extends StatelessWidget {
       enabled: enabled,
       focusNode: focusNode,
       autofocus: autofocus,
+      minTargetSize: minSize,
+      targetAlignment: alignment,
       behavior: behavior,
       mouseCursor: mouseCursor,
       disabledMouseCursor: disabledMouseCursor,
@@ -137,12 +103,8 @@ class CompactInteractiveChip extends StatelessWidget {
       excludeSemantics: excludeSemantics,
       onHoverChanged: onHoverChanged,
       onFocusChanged: onFocusChanged,
-      builder: (context, hovered, focused) => MinTargetBox(
-        minSize: minSize,
-        alignment: alignment,
-        behavior: behavior,
-        child: builder?.call(context, hovered, focused) ?? child!,
-      ),
+      builder: builder,
+      child: child,
     );
   }
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
@@ -33,8 +33,450 @@ interface PubspecLock {
   packages?: Record<string, PubspecLockEntry>
 }
 
+interface DependabotGroup {
+  patterns?: unknown
+  'update-types'?: unknown
+}
+
+interface DependabotUpdate {
+  'package-ecosystem'?: unknown
+  directory?: unknown
+  schedule?: { interval?: unknown } | null
+  'open-pull-requests-limit'?: unknown
+  groups?: Record<string, DependabotGroup> | null
+}
+
+interface DependabotConfig {
+  version?: unknown
+  updates?: DependabotUpdate[]
+}
+
+interface WorkflowStep {
+  id?: unknown
+  name?: unknown
+  uses?: unknown
+  run?: unknown
+  'working-directory'?: unknown
+  with?: Record<string, unknown>
+}
+
+interface WorkflowJob {
+  needs?: unknown
+  defaults?: {
+    run?: {
+      'working-directory'?: unknown
+    }
+  }
+  outputs?: Record<string, unknown>
+  steps?: unknown
+}
+
+interface WorkflowDocument {
+  jobs?: Record<string, WorkflowJob>
+}
+
+interface CompositeActionDocument {
+  runs?: {
+    using?: unknown
+    steps?: unknown
+  }
+}
+
+interface LocalActionResolved {
+  actionPath: string
+  content: string
+}
+
+type LocalActionResolver = (usesRef: string) => LocalActionResolved | null
+
 const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
 const PUBSPEC_DEPENDENCY_SECTIONS = ['dependencies', 'dev_dependencies'] as const
+const FLUTTER_ACTION_PREFIX = 'subosito/flutter-action@'
+const STEP_OUTPUT_EXPR_RE = /^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}$/
+const NEED_OUTPUT_EXPR_RE = /^\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}$/
+const INPUT_EXPR_RE = /^\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}$/
+const FVMRC_WIRING_HINT =
+  'Read `.flutter` from `.fvmrc` into `$GITHUB_OUTPUT` and pass `${{ steps.<id>.outputs.<key> }}` or `${{ needs.<job>.outputs.<key> }}` to `flutter-version`.'
+
+function validateFvmrc(fvmrcContent: string): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(fvmrcContent)
+  } catch (error) {
+    assert.fail(
+      `.fvmrc must contain valid JSON with a non-empty "flutter" string: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+
+  assert.ok(
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed),
+    '.fvmrc must be a JSON object defining a non-empty "flutter" string',
+  )
+
+  const flutterVersion = (parsed as Record<string, unknown>).flutter
+  assert.ok(
+    typeof flutterVersion === 'string' && flutterVersion.trim().length > 0,
+    '.fvmrc must define a non-empty string "flutter" version',
+  )
+
+  return flutterVersion.trim()
+}
+
+function normalizeJobNeeds(needs: unknown): string[] {
+  if (typeof needs === 'string') return [needs]
+  if (Array.isArray(needs)) {
+    return needs.filter((item): item is string => typeof item === 'string')
+  }
+  return []
+}
+
+function assertFvmrcReaderStep(
+  workflowPath: string,
+  jobId: string,
+  job: WorkflowJob,
+  stepId: string,
+  outputKey: string,
+  beforeIndex?: number,
+): void {
+  const steps = Array.isArray(job.steps) ? (job.steps as WorkflowStep[]) : []
+  const searchEnd = beforeIndex ?? steps.length
+  const readerIndex = steps.findIndex(
+    (candidate, index) => index < searchEnd && candidate?.id === stepId,
+  )
+
+  assert.ok(
+    readerIndex !== -1,
+    `${workflowPath} job "${jobId}" references steps.${stepId}.outputs.${outputKey}, but no preceding step with id "${stepId}" was found. ${FVMRC_WIRING_HINT}`,
+  )
+
+  const readerStep = steps[readerIndex]
+  const runScript = typeof readerStep?.run === 'string' ? readerStep.run : ''
+  assert.ok(
+    runScript.includes('.fvmrc') &&
+      runScript.includes('GITHUB_OUTPUT') &&
+      runScript.includes(`${outputKey}=`),
+    `${workflowPath} job "${jobId}" step "${stepId}" must read ".fvmrc" and write "${outputKey}=" to "$GITHUB_OUTPUT". ${FVMRC_WIRING_HINT}`,
+  )
+
+  const defaultWorkingDir = job.defaults?.run?.['working-directory']
+  if (typeof defaultWorkingDir === 'string' && defaultWorkingDir !== '.') {
+    assert.equal(
+      readerStep?.['working-directory'],
+      '.',
+      `${workflowPath} job "${jobId}" sets default working-directory "${defaultWorkingDir}", so step "${stepId}" must set working-directory: . to read ".fvmrc" from the repository root.`,
+    )
+  }
+}
+
+function resolveLocalCompositeAction(usesRef: string): LocalActionResolved | null {
+  if (!usesRef.startsWith('./')) return null
+  const relDir = usesRef.slice(2).replace(/\/+$/, '')
+  for (const filename of ['action.yml', 'action.yaml']) {
+    const fullPath = resolve(ROOT, relDir, filename)
+    if (existsSync(fullPath)) {
+      return {
+        actionPath: `${relDir}/${filename}`,
+        content: readFileSync(fullPath, 'utf8'),
+      }
+    }
+  }
+  assert.fail(
+    `Local action "${usesRef}" referenced by workflow was not found (expected ${relDir}/action.yml or ${relDir}/action.yaml)`,
+  )
+}
+
+function assertCompositeFvmrcReaderStep(
+  actionPath: string,
+  steps: WorkflowStep[],
+  stepId: string,
+  outputKey: string,
+  beforeIndex: number,
+): void {
+  const readerIndex = steps.findIndex(
+    (candidate, index) => index < beforeIndex && candidate?.id === stepId,
+  )
+
+  assert.ok(
+    readerIndex !== -1,
+    `${actionPath} references steps.${stepId}.outputs.${outputKey}, but no preceding step with id "${stepId}" was found. ${FVMRC_WIRING_HINT}`,
+  )
+
+  const readerStep = steps[readerIndex]
+  const runScript = typeof readerStep?.run === 'string' ? readerStep.run : ''
+  assert.ok(
+    runScript.includes('.fvmrc') &&
+      runScript.includes('GITHUB_OUTPUT') &&
+      runScript.includes(`${outputKey}=`),
+    `${actionPath} step "${stepId}" must read ".fvmrc" and write "${outputKey}=" to "$GITHUB_OUTPUT". ${FVMRC_WIRING_HINT}`,
+  )
+
+  const stepWorkingDir = readerStep?.['working-directory']
+  if (stepWorkingDir !== undefined) {
+    assert.equal(
+      stepWorkingDir,
+      '.',
+      `${actionPath} step "${stepId}" must use working-directory: . (or omit it) to read ".fvmrc" from the repository root.`,
+    )
+  }
+}
+
+function validateWorkflowFlutterVersionExpr(
+  workflowPath: string,
+  jobs: Record<string, WorkflowJob>,
+  jobId: string,
+  job: WorkflowJob,
+  stepLabel: string,
+  stepIndex: number,
+  flutterVersion: unknown,
+): void {
+  assert.ok(
+    typeof flutterVersion === 'string' && flutterVersion.trim().length > 0,
+    `${workflowPath} job "${jobId}" (${stepLabel}) must pass a dynamic workflow expression to with.flutter-version. ${FVMRC_WIRING_HINT}`,
+  )
+
+  const trimmedVersion = flutterVersion.trim()
+  const stepMatch = STEP_OUTPUT_EXPR_RE.exec(trimmedVersion)
+  if (stepMatch) {
+    const [, stepId, outputKey] = stepMatch
+    assertFvmrcReaderStep(workflowPath, jobId, job, stepId, outputKey, stepIndex)
+    return
+  }
+
+  const needMatch = NEED_OUTPUT_EXPR_RE.exec(trimmedVersion)
+  if (needMatch) {
+    const [, needJobId, outputKey] = needMatch
+    const declaredNeeds = normalizeJobNeeds(job.needs)
+    assert.ok(
+      declaredNeeds.includes(needJobId),
+      `${workflowPath} job "${jobId}" (${stepLabel}) references needs.${needJobId}.outputs.${outputKey}, but "${needJobId}" is not listed in job.needs. ${FVMRC_WIRING_HINT}`,
+    )
+
+    const upstreamJob: WorkflowJob | undefined = jobs[needJobId]
+    assert.ok(
+      upstreamJob && typeof upstreamJob === 'object',
+      `${workflowPath} job "${jobId}" (${stepLabel}) references unknown upstream job "${needJobId}". ${FVMRC_WIRING_HINT}`,
+    )
+
+    const upstreamOutputExpr = upstreamJob.outputs?.[outputKey]
+    assert.ok(
+      typeof upstreamOutputExpr === 'string',
+      `${workflowPath} job "${needJobId}" must expose outputs.${outputKey} from a step that reads ".fvmrc". ${FVMRC_WIRING_HINT}`,
+    )
+
+    const upstreamStepMatch = STEP_OUTPUT_EXPR_RE.exec(upstreamOutputExpr.trim())
+    assert.ok(
+      upstreamStepMatch,
+      `${workflowPath} job "${needJobId}" outputs.${outputKey} must reference a step output (got "${upstreamOutputExpr}"). ${FVMRC_WIRING_HINT}`,
+    )
+
+    const [, upstreamStepId, upstreamStepOutputKey] = upstreamStepMatch
+    assertFvmrcReaderStep(
+      workflowPath,
+      needJobId,
+      upstreamJob,
+      upstreamStepId,
+      upstreamStepOutputKey,
+    )
+    return
+  }
+
+  assert.fail(
+    `${workflowPath} job "${jobId}" (${stepLabel}) hardcodes or uses an unsupported flutter-version value "${trimmedVersion}". ${FVMRC_WIRING_HINT}`,
+  )
+}
+
+function validateWorkflowFlutterWiring(
+  workflowPath: string,
+  workflowContent: string,
+  resolveLocalAction: LocalActionResolver = resolveLocalCompositeAction,
+): number {
+  const workflow = parseYaml(workflowContent) as WorkflowDocument | null
+  assert.ok(
+    workflow && typeof workflow === 'object' && workflow.jobs && typeof workflow.jobs === 'object',
+    `${workflowPath} must be a valid workflow YAML defining a jobs map`,
+  )
+
+  const jobs = workflow.jobs
+  let flutterStepCount = 0
+  for (const [jobId, job] of Object.entries(jobs)) {
+    const steps = Array.isArray(job?.steps) ? (job.steps as WorkflowStep[]) : []
+    for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      const step = steps[stepIndex]
+      if (typeof step?.uses !== 'string') {
+        continue
+      }
+
+      if (step.uses.startsWith(FLUTTER_ACTION_PREFIX)) {
+        flutterStepCount += 1
+        const stepLabel = typeof step.name === 'string' ? step.name : `step #${stepIndex + 1}`
+        validateWorkflowFlutterVersionExpr(
+          workflowPath,
+          jobs,
+          jobId,
+          job,
+          stepLabel,
+          stepIndex,
+          step.with?.['flutter-version'],
+        )
+        continue
+      }
+
+      if (!step.uses.startsWith('./')) {
+        continue
+      }
+
+      const localAction = resolveLocalAction(step.uses)
+      if (!localAction) continue
+
+      const actionDoc = parseYaml(localAction.content) as CompositeActionDocument | null
+      if (actionDoc?.runs?.using !== 'composite' || !Array.isArray(actionDoc.runs.steps)) {
+        continue
+      }
+
+      const actionSteps = actionDoc.runs.steps as WorkflowStep[]
+      for (let actionStepIndex = 0; actionStepIndex < actionSteps.length; actionStepIndex += 1) {
+        const actionStep = actionSteps[actionStepIndex]
+        if (
+          typeof actionStep?.uses !== 'string' ||
+          !actionStep.uses.startsWith(FLUTTER_ACTION_PREFIX)
+        ) {
+          continue
+        }
+
+        flutterStepCount += 1
+        const actionStepLabel =
+          typeof actionStep.name === 'string' ? actionStep.name : `step #${actionStepIndex + 1}`
+        const flutterVersion = actionStep.with?.['flutter-version']
+
+        assert.ok(
+          typeof flutterVersion === 'string' && flutterVersion.trim().length > 0,
+          `${localAction.actionPath} (${actionStepLabel}, used by ${workflowPath} job "${jobId}") must pass a dynamic expression to with.flutter-version. ${FVMRC_WIRING_HINT}`,
+        )
+
+        const trimmedVersion = flutterVersion.trim()
+        const compositeStepMatch = STEP_OUTPUT_EXPR_RE.exec(trimmedVersion)
+        if (compositeStepMatch) {
+          const [, stepId, outputKey] = compositeStepMatch
+          assertCompositeFvmrcReaderStep(
+            localAction.actionPath,
+            actionSteps,
+            stepId,
+            outputKey,
+            actionStepIndex,
+          )
+          continue
+        }
+
+        const inputMatch = INPUT_EXPR_RE.exec(trimmedVersion)
+        if (inputMatch) {
+          const [, inputName] = inputMatch
+          const callerStepLabel =
+            typeof step.name === 'string'
+              ? `${step.name} -> ${localAction.actionPath} (${actionStepLabel})`
+              : `${step.uses} -> ${localAction.actionPath} (${actionStepLabel})`
+          validateWorkflowFlutterVersionExpr(
+            workflowPath,
+            jobs,
+            jobId,
+            job,
+            callerStepLabel,
+            stepIndex,
+            step.with?.[inputName],
+          )
+          continue
+        }
+
+        assert.fail(
+          `${localAction.actionPath} (${actionStepLabel}, used by ${workflowPath} job "${jobId}") hardcodes or uses an unsupported flutter-version value "${trimmedVersion}". ${FVMRC_WIRING_HINT}`,
+        )
+      }
+    }
+  }
+
+  return flutterStepCount
+}
+
+function validateDependabotConfig(dependabotContent: string): void {
+  const config = parseYaml(dependabotContent) as DependabotConfig | null
+
+  assert.ok(config && typeof config === 'object', '.github/dependabot.yml must be a YAML object')
+  assert.equal(config.version, 2, '.github/dependabot.yml must specify version: 2')
+  assert.ok(Array.isArray(config.updates), '.github/dependabot.yml must define an updates list')
+
+  const requiredEntries = [
+    {
+      ecosystem: 'github-actions',
+      directory: '/',
+      requireBoundedPrLimit: false,
+      requireMinorPatchGrouping: false,
+    },
+    {
+      ecosystem: 'npm',
+      directory: '/',
+      requireBoundedPrLimit: true,
+      requireMinorPatchGrouping: true,
+    },
+    {
+      ecosystem: 'pub',
+      directory: '/clients/gui',
+      requireBoundedPrLimit: true,
+      requireMinorPatchGrouping: true,
+    },
+  ] as const
+
+  const updates: DependabotUpdate[] = config.updates
+
+  for (const required of requiredEntries) {
+    const entry: DependabotUpdate | undefined = updates.find(
+      (item) =>
+        item?.['package-ecosystem'] === required.ecosystem &&
+        item?.directory === required.directory,
+    )
+    assert.ok(
+      entry,
+      `.github/dependabot.yml must configure package-ecosystem "${required.ecosystem}" at directory "${required.directory}"`,
+    )
+    assert.equal(
+      entry.schedule?.interval,
+      'weekly',
+      `.github/dependabot.yml "${required.ecosystem}" entry must use a weekly schedule`,
+    )
+
+    if (required.requireBoundedPrLimit) {
+      const limit = entry['open-pull-requests-limit']
+      assert.ok(
+        typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1 && limit <= 10,
+        `.github/dependabot.yml "${required.ecosystem}" entry must set a bounded open-pull-requests-limit (1-10)`,
+      )
+    }
+
+    const groups: DependabotGroup[] =
+      entry.groups && typeof entry.groups === 'object' ? Object.values(entry.groups) : []
+    assert.ok(
+      groups.length > 0,
+      `.github/dependabot.yml "${required.ecosystem}" entry must define at least one dependency group`,
+    )
+
+    const hasWildcardGroup = groups.some((group) => {
+      const patterns = Array.isArray(group?.patterns) ? group.patterns : []
+      if (!patterns.includes('*')) return false
+      if (!required.requireMinorPatchGrouping) return true
+      const updateTypes = Array.isArray(group?.['update-types']) ? group['update-types'] : []
+      return (
+        updateTypes.includes('minor') &&
+        updateTypes.includes('patch') &&
+        !updateTypes.includes('major')
+      )
+    })
+
+    assert.ok(
+      hasWildcardGroup,
+      required.requireMinorPatchGrouping
+        ? `.github/dependabot.yml "${required.ecosystem}" entry must group wildcard minor/patch updates while keeping major upgrades separate`
+        : `.github/dependabot.yml "${required.ecosystem}" entry must group wildcard updates`,
+    )
+  }
+}
 
 function validateFlutterLockfile(pubspecContent: string, lockfileContent: string): void {
   const pubspec = parseYaml(pubspecContent) as Pubspec | null
@@ -150,5 +592,240 @@ packages:
   assert.throws(
     () => validateFlutterLockfile(pubspecContent, lockfileContent),
     /missing dev_dependencies.*bloc_test.*PUB_HOSTED_URL=https:\/\/pub\.dev npm run gui:pub-get/,
+  )
+})
+
+test('.github/dependabot.yml covers github-actions, npm, and pub with weekly grouping and bounded PR limits', () => {
+  const dependabotContent = readFileSync(resolve(ROOT, '.github/dependabot.yml'), 'utf8')
+  validateDependabotConfig(dependabotContent)
+})
+
+test('validateDependabotConfig fails when an ecosystem entry is missing or unbounded', () => {
+  const missingPubConfig = `
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+`
+  assert.throws(
+    () => validateDependabotConfig(missingPubConfig),
+    /package-ecosystem "pub" at directory "\/clients\/gui"/,
+  )
+
+  const unboundedNpmConfig = `
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "pub"
+    directory: "/clients/gui"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pub-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+`
+  assert.throws(
+    () => validateDependabotConfig(unboundedNpmConfig),
+    /"npm" entry must set a bounded open-pull-requests-limit/,
+  )
+})
+
+test('.fvmrc and GitHub Actions workflows wire Flutter SDK version dynamically without hardcoded literals', () => {
+  const fvmrcContent = readFileSync(resolve(ROOT, '.fvmrc'), 'utf8')
+  validateFvmrc(fvmrcContent)
+
+  const workflowsDir = resolve(ROOT, '.github/workflows')
+  const workflowFiles = readdirSync(workflowsDir)
+    .filter((file) => file.endsWith('.yml') || file.endsWith('.yaml'))
+    .sort()
+
+  assert.ok(workflowFiles.length > 0, '.github/workflows must contain at least one workflow file')
+
+  let totalFlutterSteps = 0
+  const flutterStepsByWorkflow = new Map<string, number>()
+  for (const file of workflowFiles) {
+    const workflowContent = readFileSync(resolve(workflowsDir, file), 'utf8')
+    const count = validateWorkflowFlutterWiring(`.github/workflows/${file}`, workflowContent)
+    flutterStepsByWorkflow.set(file, count)
+    totalFlutterSteps += count
+  }
+
+  assert.ok(
+    totalFlutterSteps > 0,
+    'expected at least one subosito/flutter-action step across .github/workflows/*.{yml,yaml}',
+  )
+  assert.ok(
+    (flutterStepsByWorkflow.get('ci.yml') ?? 0) >= 3,
+    'expected .github/workflows/ci.yml split GUI jobs (gui-static, gui-test, gui-web-build) to wire subosito/flutter-action dynamically via .fvmrc',
+  )
+})
+
+test('validateFvmrc fails with an actionable error when .fvmrc is invalid or missing flutter version', () => {
+  assert.throws(() => validateFvmrc('{ invalid json'), /\.fvmrc must contain valid JSON/)
+  assert.throws(() => validateFvmrc('{}'), /\.fvmrc must define a non-empty string "flutter"/)
+  assert.throws(
+    () => validateFvmrc('{"flutter": "   "}'),
+    /\.fvmrc must define a non-empty string "flutter"/,
+  )
+})
+
+test('validateWorkflowFlutterWiring fails with an actionable error when a workflow hardcodes flutter-version', () => {
+  const workflowContent = `
+name: Example
+on: push
+jobs:
+  gui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+          channel: stable
+`
+
+  assert.throws(
+    () => validateWorkflowFlutterWiring('.github/workflows/example.yml', workflowContent),
+    /hardcodes or uses an unsupported flutter-version value "3\.47\.9".*\.fvmrc/,
+  )
+})
+
+test('validateWorkflowFlutterWiring fails with an actionable error when .fvmrc output wiring is broken', () => {
+  const workflowContent = `
+name: Broken Wiring
+on: push
+jobs:
+  gui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/gui
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read Flutter version
+        id: fvmrc
+        run: |
+          echo "flutter_version=$(jq -er '.flutter' .fvmrc)" >> "$GITHUB_OUTPUT"
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: \${{ steps.fvmrc.outputs.flutter_version }}
+`
+
+  assert.throws(
+    () => validateWorkflowFlutterWiring('.github/workflows/broken.yml', workflowContent),
+    /working-directory: \./,
+  )
+})
+
+test('validateWorkflowFlutterWiring validates local composite actions across split jobs and rejects hardcoded versions', () => {
+  const workflowContent = `
+name: Split GUI
+on: push
+jobs:
+  gui-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-flutter
+  gui-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-flutter
+  gui-web-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-flutter
+`
+
+  const validCompositeAction = `
+name: Set up Flutter
+runs:
+  using: composite
+  steps:
+    - name: Read Flutter version from .fvmrc
+      id: fvmrc
+      shell: bash
+      working-directory: .
+      run: |
+        echo "flutter_version=$(jq -er '.flutter' .fvmrc)" >> "$GITHUB_OUTPUT"
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: \${{ steps.fvmrc.outputs.flutter_version }}
+`
+
+  const hardcodedCompositeAction = `
+name: Set up Flutter
+runs:
+  using: composite
+  steps:
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: "3.47.9"
+`
+
+  const count = validateWorkflowFlutterWiring(
+    '.github/workflows/split.yml',
+    workflowContent,
+    () => ({
+      actionPath: '.github/actions/setup-flutter/action.yml',
+      content: validCompositeAction,
+    }),
+  )
+  assert.equal(count, 3)
+
+  assert.throws(
+    () =>
+      validateWorkflowFlutterWiring('.github/workflows/split.yml', workflowContent, () => ({
+        actionPath: '.github/actions/setup-flutter/action.yml',
+        content: hardcodedCompositeAction,
+      })),
+    /\.github\/actions\/setup-flutter\/action\.yml.*hardcodes or uses an unsupported flutter-version value "3\.47\.9".*\.fvmrc/,
   )
 })

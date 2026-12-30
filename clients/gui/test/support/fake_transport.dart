@@ -2435,6 +2435,8 @@ class FakeTransport implements SuperAgentTransport {
     ({
       String? ticketId,
       int? planId,
+      String? project,
+      String? query,
       int? limit,
       bool? includeBody,
       int? reportId,
@@ -2446,6 +2448,8 @@ class FakeTransport implements SuperAgentTransport {
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
     int? planId,
+    String? project,
+    String? query,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -2454,6 +2458,8 @@ class FakeTransport implements SuperAgentTransport {
     deliverablesCalls.add((
       ticketId: ticketId,
       planId: planId,
+      project: project,
+      query: query,
       limit: limit,
       includeBody: includeBody,
       reportId: reportId,
@@ -2469,6 +2475,42 @@ class FakeTransport implements SuperAgentTransport {
       items = items.where((d) => d.reportId == reportId);
     } else if (ticketId != null && ticketId.isNotEmpty) {
       items = items.where((d) => d.ticketId == ticketId);
+    }
+    final trimmedProject = project?.trim().toLowerCase() ?? '';
+    if (trimmedProject.isNotEmpty) {
+      items = items.where(
+        (d) =>
+            (d.project?.trim().toLowerCase() == trimmedProject) ||
+            (d.projectId?.trim().toLowerCase() == trimmedProject),
+      );
+    }
+    final trimmedQuery = query?.trim().toLowerCase() ?? '';
+    if (trimmedQuery.isNotEmpty) {
+      bool fieldContains(String? value) =>
+          value != null && value.toLowerCase().contains(trimmedQuery);
+      items = items.where((d) {
+        if (d.kind == 'handoff') return false;
+        if (fieldContains(d.title) ||
+            fieldContains(d.ticketTitle) ||
+            fieldContains(d.ticketId) ||
+            fieldContains(d.project) ||
+            fieldContains(d.role) ||
+            fieldContains(d.planTitle) ||
+            fieldContains(d.planSlug) ||
+            fieldContains(d.kind) ||
+            fieldContains(d.pr) ||
+            fieldContains(d.filePath) ||
+            fieldContains(d.body)) {
+          return true;
+        }
+        for (final f in d.files) {
+          if (fieldContains(f)) return true;
+        }
+        for (final l in d.links) {
+          if (fieldContains(l)) return true;
+        }
+        return false;
+      });
     }
     if (limit != null && limit > 0) {
       items = items.take(limit);
@@ -3181,6 +3223,18 @@ class FakeTransport implements SuperAgentTransport {
     currentDecisions = currentDecisions.where((e) => e.id != id).toList();
   }
 
+  final List<
+    ({
+      bool pendingPromotionOnly,
+      bool includeArchived,
+      bool includeContent,
+      String? query,
+    })
+  >
+  memoryRequests = [];
+  Object? memoryDetailError;
+  Future<void> Function(int id)? onMemoryDetailRequest;
+
   @override
   Future<MemoriesResponse> memories({
     String? scopeKind,
@@ -3192,21 +3246,33 @@ class FakeTransport implements SuperAgentTransport {
     String? query,
     bool pendingPromotionOnly = false,
     bool includeArchived = false,
+    bool includeContent = true,
     int? limit,
   }) async {
     calls.add('memories');
+    memoryRequests.add((
+      pendingPromotionOnly: pendingPromotionOnly,
+      includeArchived: includeArchived,
+      includeContent: includeContent,
+      query: query,
+    ));
     final filtered = currentMemories.where((m) {
       if (m.status == 'deleted') return false;
-      if (!includeArchived && status == null && m.status != 'active') {
+      if (status != null) {
+        if (m.status != status) return false;
+      } else if (pendingPromotionOnly) {
+        if (!m.hasPendingPromotion ||
+            (m.status != 'active' && m.status != 'archived')) {
+          return false;
+        }
+      } else if (!includeArchived && m.status != 'active') {
         return false;
       }
-      if (status != null && m.status != status) return false;
       if (scopeKind != null && m.scopeKind != scopeKind) return false;
       if (scopeId != null && m.scopeId != scopeId) return false;
       if (horizon != null && m.horizon != horizon) return false;
       if (trust != null && m.trust != trust) return false;
       if (keyPrefix != null && !m.key.startsWith(keyPrefix)) return false;
-      if (pendingPromotionOnly && !m.hasPendingPromotion) return false;
       if (query != null && query.trim().isNotEmpty) {
         final q = query.trim().toLowerCase();
         if (!m.key.toLowerCase().contains(q) &&
@@ -3217,10 +3283,53 @@ class FakeTransport implements SuperAgentTransport {
       }
       return true;
     }).toList();
+    final projected = includeContent
+        ? filtered
+        : filtered
+              .map(
+                (m) => MemoryEntryView(
+                  id: m.id,
+                  horizon: m.horizon,
+                  scopeKind: m.scopeKind,
+                  scopeId: m.scopeId,
+                  trust: m.trust,
+                  key: m.key,
+                  abstractText: m.abstractText,
+                  content: null,
+                  hasContent:
+                      m.hasContent ||
+                      (m.content != null && m.content!.isNotEmpty),
+                  status: m.status,
+                  sourceKind: m.sourceKind,
+                  sourceRef: m.sourceRef,
+                  promotedToId: m.promotedToId,
+                  promotionProposal: m.promotionProposal,
+                  createdBy: m.createdBy,
+                  createdAt: m.createdAt,
+                  updatedAt: m.updatedAt,
+                  expiresAt: m.expiresAt,
+                ),
+              )
+              .toList();
     return MemoriesResponse(
-      memories: filtered,
+      memories: projected,
       standardKeys: currentStandardKeys,
     );
+  }
+
+  @override
+  Future<MemoryEntryView> memoryDetail(int id) async {
+    calls.add('memories/detail:$id');
+    if (onMemoryDetailRequest != null) {
+      await onMemoryDetailRequest!(id);
+    }
+    if (memoryDetailError != null) {
+      throw memoryDetailError!;
+    }
+    for (final m in currentMemories) {
+      if (m.id == id) return m;
+    }
+    throw SuperAgentApiException(404, 'no such memory $id');
   }
 
   @override

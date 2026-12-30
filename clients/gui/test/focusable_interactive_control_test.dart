@@ -363,6 +363,130 @@ void main() {
         expect(clearCount, 1);
       },
     );
+
+    testWidgets(
+      'enforces 24x24px minimum target size by default, centers compact children, and captures corner taps',
+      (tester) async {
+        var taps = 0;
+        await tester.pumpWidget(
+          _wrapTestApp(
+            FocusableInteractiveControl(
+              key: const Key('control.minTarget.default'),
+              semanticLabel: 'Compact action',
+              onTap: () => taps++,
+              child: const SizedBox(
+                key: Key('control.minTarget.inner'),
+                width: 12,
+                height: 12,
+              ),
+            ),
+          ),
+        );
+
+        final outerRect = tester.getRect(
+          find.byKey(const Key('control.minTarget.default')),
+        );
+        final innerRect = tester.getRect(
+          find.byKey(const Key('control.minTarget.inner')),
+        );
+        expect(outerRect.width, AppVisualTokens.minTargetSize);
+        expect(outerRect.height, AppVisualTokens.minTargetSize);
+        expect(innerRect.center, outerRect.center);
+
+        // Tap inside the outer 24x24 hit area but outside the 12x12 visual child.
+        await tester.tapAt(outerRect.topLeft + const Offset(2, 2));
+        await tester.pump();
+        expect(taps, 1);
+      },
+    );
+
+    testWidgets(
+      'supports enforceMinTargetSize opt-out and custom targetAlignment',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FocusableInteractiveControl(
+                  key: const Key('control.minTarget.optOut'),
+                  enforceMinTargetSize: false,
+                  onTap: () {},
+                  child: const SizedBox(width: 14, height: 14),
+                ),
+                const SizedBox(width: 8),
+                FocusableInteractiveControl(
+                  key: const Key('control.minTarget.aligned'),
+                  targetAlignment: Alignment.centerLeft,
+                  onTap: () {},
+                  child: const SizedBox(
+                    key: Key('control.minTarget.alignedInner'),
+                    width: 12,
+                    height: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        expect(
+          tester.getSize(find.byKey(const Key('control.minTarget.optOut'))),
+          const Size(14, 14),
+        );
+
+        final alignedOuter = tester.getRect(
+          find.byKey(const Key('control.minTarget.aligned')),
+        );
+        final alignedInner = tester.getRect(
+          find.byKey(const Key('control.minTarget.alignedInner')),
+        );
+        expect(alignedOuter.width, AppVisualTokens.minTargetSize);
+        expect(alignedOuter.height, AppVisualTokens.minTargetSize);
+        expect(alignedInner.left, alignedOuter.left);
+        expect(alignedInner.center.dy, alignedOuter.center.dy);
+      },
+    );
+
+    testWidgets(
+      'preserves full stretched width inside CrossAxisAlignment.stretch columns',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapTestApp(
+            SizedBox(
+              width: 240,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FocusableInteractiveControl(
+                    key: const Key('control.stretched'),
+                    onTap: () {},
+                    child: Container(
+                      key: const Key('control.stretched.inner'),
+                      height: 16,
+                      alignment: Alignment.centerLeft,
+                      child: const Text('Full width row'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final outerSize = tester.getSize(
+          find.byKey(const Key('control.stretched')),
+        );
+        final innerSize = tester.getSize(
+          find.byKey(const Key('control.stretched.inner')),
+        );
+        expect(outerSize.width, 240.0);
+        expect(outerSize.height, AppVisualTokens.minTargetSize);
+        expect(innerSize.width, 240.0);
+        expect(innerSize.height, 16.0);
+      },
+    );
   });
 
   group('Migrated shared primitives keyboard accessibility', () {

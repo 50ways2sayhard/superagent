@@ -608,6 +608,7 @@ export interface Hub extends Inspector {
     query?: string
     pendingPromotionOnly?: boolean
     includeArchived?: boolean
+    includeContent?: boolean
     ownerLogin?: string
     limit?: number
   }): MemoryRecord[]
@@ -3816,6 +3817,7 @@ export function openHub(opts: HubOptions): Hub {
     query?: string
     pendingPromotionOnly?: boolean
     includeArchived?: boolean
+    includeContent?: boolean
     ownerLogin?: string
     limit?: number
   }): MemoryRecord[] => listAllMemories(c.db, filter)

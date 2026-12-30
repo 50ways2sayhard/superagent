@@ -45,6 +45,44 @@ class _DecisionsStageState extends State<DecisionsStage> {
   // List filter query
   String _searchQuery = '';
   final Set<int> _expandedContentIds = {};
+  InsightsBloc? _insightsBloc;
+  bool _activated = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bloc = context.read<InsightsBloc>();
+    _insightsBloc = bloc;
+    if (!_activated) {
+      _activated = true;
+      bloc.add(const InsightsDecisionsStageActivated());
+    }
+  }
+
+  @override
+  void dispose() {
+    final bloc = _insightsBloc;
+    if (bloc != null && !bloc.isClosed) {
+      bloc.add(const InsightsDecisionsStageDeactivated());
+    }
+    super.dispose();
+  }
+
+  void _onSearchQueryChanged(String q) {
+    setState(() => _searchQuery = q);
+    final parsed = parseMemorySearchQuery(q);
+    context.read<InsightsBloc>().add(
+      InsightsMemorySearchChanged(extractMemoryFreeTextTerms(parsed)),
+    );
+  }
+
+  bool _sameTermList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   Future<void> _openMemoryEditor([MemoryEntryView? memory]) {
     return showMemoryEditorDialog(
@@ -80,7 +118,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
         child: FDialog(
           style: style,
           animation: animation,
-          constraints: const BoxConstraints(minWidth: 340, maxWidth: 500),
+          constraints: responsiveDialogConstraints(
+            dialogContext,
+            minWidth: 340,
+            maxWidth: 500,
+            maxHeight: 640,
+          ),
           builder: (_, _) => _PromoteMemoryDialogShell(
             memory: m,
             projects: widget.gov.projects,
@@ -154,9 +197,51 @@ class _DecisionsStageState extends State<DecisionsStage> {
         .toList();
 
     final parsedQuery = parseMemorySearchQuery(_searchQuery);
-    final visibleMemories = insights.memories
-        .where((m) => matchesMemoryEntry(parsedQuery, m))
-        .toList();
+    final freeTextTerms = extractMemoryFreeTextTerms(parsedQuery);
+    final List<MemoryEntryView> visibleMemories;
+    if (freeTextTerms.isEmpty) {
+      visibleMemories = insights.memories
+          .where(
+            (m) => matchesMemoryEntry(
+              parsedQuery,
+              m,
+              hydratedContent: insights.resolvedMemoryContent(m),
+            ),
+          )
+          .toList();
+    } else {
+      final seenIds = <int>{};
+      final combined = <MemoryEntryView>[];
+      final serverResults =
+          _sameTermList(insights.memorySearchTerms, freeTextTerms)
+          ? insights.memorySearchResults
+          : null;
+      if (serverResults != null) {
+        for (final m in serverResults) {
+          if (seenIds.contains(m.id)) continue;
+          if (matchesMemoryQualifiers(
+            parsedQuery,
+            m,
+            hydratedContent: insights.resolvedMemoryContent(m),
+          )) {
+            seenIds.add(m.id);
+            combined.add(m);
+          }
+        }
+      }
+      for (final m in insights.memories) {
+        if (seenIds.contains(m.id)) continue;
+        if (matchesMemoryEntry(
+          parsedQuery,
+          m,
+          hydratedContent: insights.resolvedMemoryContent(m),
+        )) {
+          seenIds.add(m.id);
+          combined.add(m);
+        }
+      }
+      visibleMemories = combined;
+    }
     final visibleLegacy = insights.decisionLog
         .where((d) => matchesLegacyDecision(parsedQuery, d))
         .toList();
@@ -331,11 +416,11 @@ class _DecisionsStageState extends State<DecisionsStage> {
           suggestionKeyPrefix: 'shell.memories.suggestion',
           chipKeyPrefix: 'shell.memories.chip',
           hint: '搜索记忆，或输入 scope: trust: is:archived…',
-          onQueryChanged: (q) => setState(() => _searchQuery = q),
+          onQueryChanged: _onSearchQueryChanged,
         ),
         const SizedBox(height: 12),
 
-        if (insights.isLoading &&
+        if ((insights.isLoading || insights.isDecisionsLoading) &&
             insights.memories.isEmpty &&
             insights.decisionLog.isEmpty)
           const Padding(
@@ -371,7 +456,15 @@ class _DecisionsStageState extends State<DecisionsStage> {
                 ),
               ),
             ),
-          if (visibleMemories.isEmpty && visibleLegacy.isEmpty)
+          if (insights.isSearchingMemories &&
+              freeTextTerms.isNotEmpty &&
+              visibleMemories.isEmpty &&
+              visibleLegacy.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: AsyncLoadingIndicator(label: '正在搜索记忆…')),
+            )
+          else if (visibleMemories.isEmpty && visibleLegacy.isEmpty)
             parsedQuery.hasActiveFilters
                 ? StageEmptyCard(
                     icon: FLucideIcons.brain,
@@ -383,7 +476,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                       variant: FButtonVariant.outline,
                       size: FButtonSizeVariant.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => setState(() => _searchQuery = ''),
+                      onPress: () => _onSearchQueryChanged(''),
                       child: const Text('清除筛选'),
                     ),
                   )
@@ -499,28 +592,71 @@ class _DecisionsStageState extends State<DecisionsStage> {
                         ),
                         const SizedBox(height: 4),
                         Text(m.abstractText, style: theme.typography.body.sm),
-                        if (m.content != null && m.content!.isNotEmpty) ...[
+                        if (m.hasContent) ...[
                           const SizedBox(height: 6),
                           AnimatedDisclosure(
                             key: ValueKey('memory-content-${m.id}'),
                             expanded: _expandedContentIds.contains(m.id),
-                            builder: (_) => Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: tokens.hover,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  m.content!,
-                                  style: theme.typography.body.xs.copyWith(
-                                    height: 1.45,
+                            builder: (_) {
+                              final detailContent = insights
+                                  .resolvedMemoryContent(m);
+                              final isDetailLoading = insights
+                                  .loadingMemoryDetailIds
+                                  .contains(m.id);
+                              final detailError =
+                                  insights.memoryDetailErrors[m.id];
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: tokens.hover,
+                                    borderRadius: BorderRadius.circular(6),
                                   ),
+                                  child: isDetailLoading
+                                      ? const AsyncLoadingIndicator(
+                                          label: '正在加载详细内容…',
+                                        )
+                                      : detailError != null
+                                      ? Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                detailError,
+                                                style: theme.typography.body.xs
+                                                    .copyWith(
+                                                      color: tokens.dangerText,
+                                                    ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            FButton(
+                                              key: Key(
+                                                'shell.memories.retryDetail.${m.id}',
+                                              ),
+                                              variant: FButtonVariant.outline,
+                                              size: FButtonSizeVariant.xs,
+                                              mainAxisSize: MainAxisSize.min,
+                                              onPress: () => context
+                                                  .read<InsightsBloc>()
+                                                  .add(
+                                                    InsightsMemoryDetailRequested(
+                                                      m.id,
+                                                    ),
+                                                  ),
+                                              child: const Text('重试'),
+                                            ),
+                                          ],
+                                        )
+                                      : Text(
+                                          detailContent ?? '',
+                                          style: theme.typography.body.xs
+                                              .copyWith(height: 1.45),
+                                        ),
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           ),
                           FocusableInteractiveControl(
                             key: Key('shell.memories.contentToggle.${m.id}'),
@@ -528,13 +664,24 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               AppVisualTokens.radiusXs,
                             ),
                             expanded: _expandedContentIds.contains(m.id),
-                            onTap: () => setState(() {
-                              if (_expandedContentIds.contains(m.id)) {
-                                _expandedContentIds.remove(m.id);
-                              } else {
-                                _expandedContentIds.add(m.id);
+                            onTap: () {
+                              final wasExpanded = _expandedContentIds.contains(
+                                m.id,
+                              );
+                              setState(() {
+                                if (wasExpanded) {
+                                  _expandedContentIds.remove(m.id);
+                                } else {
+                                  _expandedContentIds.add(m.id);
+                                }
+                              });
+                              if (!wasExpanded &&
+                                  !insights.isMemoryDetailLoaded(m)) {
+                                context.read<InsightsBloc>().add(
+                                  InsightsMemoryDetailRequested(m.id),
+                                );
                               }
-                            }),
+                            },
                             child: Text(
                               _expandedContentIds.contains(m.id)
                                   ? '收起细节'
@@ -938,131 +1085,137 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
 
     return KeyedSubtree(
       key: Key('shell.memories.promoteDialog.${widget.memory.id}'),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '提炼为长期确认记忆',
-            style: theme.typography.body.md.copyWith(
-              fontWeight: FontWeight.w600,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '提炼为长期确认记忆',
+              style: theme.typography.body.md.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final opt in const [
-                (kind: 'global', label: '全局'),
-                (kind: 'project', label: '项目'),
-                (kind: 'role', label: '角色'),
-                (kind: 'worker', label: executorLabel),
-              ])
-                FButton(
-                  variant: _targetKind == opt.kind
-                      ? FButtonVariant.secondary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() {
-                    _targetKind = opt.kind;
-                    if (opt.kind == 'global') _scopeIdCtrl.clear();
-                  }),
-                  child: Text(opt.label),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final opt in const [
+                  (kind: 'global', label: '全局'),
+                  (kind: 'project', label: '项目'),
+                  (kind: 'role', label: '角色'),
+                  (kind: 'worker', label: executorLabel),
+                ])
+                  FButton(
+                    variant: _targetKind == opt.kind
+                        ? FButtonVariant.secondary
+                        : FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => setState(() {
+                      _targetKind = opt.kind;
+                      if (opt.kind == 'global') _scopeIdCtrl.clear();
+                    }),
+                    child: Text(opt.label),
+                  ),
+              ],
+            ),
+            if (_targetKind != 'global') ...[
+              const SizedBox(height: 8),
+              FTextField(
+                control: FTextFieldControl.managed(controller: _scopeIdCtrl),
+                label: const Text(memoryScopeTargetLabel),
+                hint: memoryPromoteScopeIdHint,
+              ),
+              if (quickIds.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final id in quickIds)
+                      FButton(
+                        variant: _scopeIdCtrl.text.trim() == id
+                            ? FButtonVariant.secondary
+                            : FButtonVariant.ghost,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => setState(() => _scopeIdCtrl.text = id),
+                        child: Text(id),
+                      ),
+                  ],
                 ),
+              ],
             ],
-          ),
-          if (_targetKind != 'global') ...[
             const SizedBox(height: 8),
             FTextField(
-              control: FTextFieldControl.managed(controller: _scopeIdCtrl),
-              label: const Text(memoryScopeTargetLabel),
-              hint: memoryPromoteScopeIdHint,
+              control: FTextFieldControl.managed(controller: _keyCtrl),
+              label: const Text('Key'),
             ),
-            if (quickIds.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  for (final id in quickIds)
-                    FButton(
-                      variant: _scopeIdCtrl.text.trim() == id
-                          ? FButtonVariant.secondary
-                          : FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => setState(() => _scopeIdCtrl.text = id),
-                      child: Text(id),
-                    ),
-                ],
-              ),
-            ],
-          ],
-          const SizedBox(height: 8),
-          FTextField(
-            control: FTextFieldControl.managed(controller: _keyCtrl),
-            label: const Text('Key'),
-          ),
-          const SizedBox(height: 8),
-          FTextField(
-            control: FTextFieldControl.managed(controller: _abstractCtrl),
-            label: const Text('精简摘要（≤100 字符）'),
-          ),
-          if (widget.insights.memorySaveError != null) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.dangerSurface,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                widget.insights.memorySaveError!,
-                key: Key('shell.memories.promoteError.${widget.memory.id}'),
-                style: theme.typography.body.xs.copyWith(
-                  color: tokens.dangerText,
+            const SizedBox(height: 8),
+            FTextField(
+              control: FTextFieldControl.managed(controller: _abstractCtrl),
+              label: const Text('精简摘要（≤100 字符）'),
+            ),
+            if (widget.insights.memorySaveError != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.dangerSurface,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  widget.insights.memorySaveError!,
+                  key: Key('shell.memories.promoteError.${widget.memory.id}'),
+                  style: theme.typography.body.xs.copyWith(
+                    color: tokens.dangerText,
+                  ),
                 ),
               ),
+            ],
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FButton(
+                  key: Key('shell.memories.promoteCancel.${widget.memory.id}'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: widget.insights.isSaving ? null : widget.onCancel,
+                  child: const Text('取消'),
+                ),
+                FButton(
+                  key: Key('shell.memories.promoteConfirm.${widget.memory.id}'),
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: widget.insights.isSaving
+                      ? null
+                      : () => widget.onSubmit(
+                          InsightsMemoryPromoted(
+                            id: widget.memory.id,
+                            scopeKind: _targetKind,
+                            scopeId: _targetKind == 'global'
+                                ? ''
+                                : _scopeIdCtrl.text.trim(),
+                            key: _keyCtrl.text.trim(),
+                            abstractText: _abstractCtrl.text.trim(),
+                          ),
+                        ),
+                  child: Text(widget.insights.isSaving ? '提炼中…' : '确认提炼'),
+                ),
+              ],
             ),
           ],
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              FButton(
-                key: Key('shell.memories.promoteCancel.${widget.memory.id}'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: widget.insights.isSaving ? null : widget.onCancel,
-                child: const Text('取消'),
-              ),
-              const SizedBox(width: 8),
-              FButton(
-                key: Key('shell.memories.promoteConfirm.${widget.memory.id}'),
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: widget.insights.isSaving
-                    ? null
-                    : () => widget.onSubmit(
-                        InsightsMemoryPromoted(
-                          id: widget.memory.id,
-                          scopeKind: _targetKind,
-                          scopeId: _targetKind == 'global'
-                              ? ''
-                              : _scopeIdCtrl.text.trim(),
-                          key: _keyCtrl.text.trim(),
-                          abstractText: _abstractCtrl.text.trim(),
-                        ),
-                      ),
-                child: Text(widget.insights.isSaving ? '提炼中…' : '确认提炼'),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }

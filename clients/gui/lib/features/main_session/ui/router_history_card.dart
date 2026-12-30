@@ -12,6 +12,7 @@ import '../../tickets/state/ticket_detail_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/formatting.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/motion_preferences.dart';
 import '../../../core/models/composer_reply_target.dart';
 import 'router_history_bubbles.dart';
@@ -412,16 +413,28 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
                             ),
                             const SizedBox(width: 6),
                             Expanded(
-                              child: Text(
-                                matchedTicket.statusDetail?.trim().isNotEmpty ==
-                                        true
-                                    ? matchedTicket.statusDetail!
-                                    : '执行未完成，可点击重试',
-                                style: theme.typography.body.xs.copyWith(
-                                  color: theme.colors.foreground,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                              child: Builder(
+                                builder: (_) {
+                                  final errorMessage =
+                                      matchedTicket.statusDetail
+                                              ?.trim()
+                                              .isNotEmpty ==
+                                          true
+                                      ? matchedTicket.statusDetail!
+                                      : '执行未完成，可点击重试';
+                                  return LiveStatusRegion(
+                                    label: errorMessage,
+                                    kind: LiveStatusKind.alert,
+                                    child: Text(
+                                      errorMessage,
+                                      style: theme.typography.body.xs.copyWith(
+                                        color: theme.colors.foreground,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                             const SizedBox(width: 8),

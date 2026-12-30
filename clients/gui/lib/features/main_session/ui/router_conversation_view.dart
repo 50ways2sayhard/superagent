@@ -895,41 +895,39 @@ class _RouterConversationViewState extends State<RouterConversationView> {
             child: Divider(height: 1, thickness: 1, color: tokens.hairline),
           ),
           const SizedBox(width: 10),
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: Material(
-              type: MaterialType.transparency,
-              borderRadius: BorderRadius.circular(999),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: Key('shell.quietFold.footer.${fold.foldId}'),
+          FocusableInteractiveControl(
+            key: Key('shell.quietFold.footer.${fold.foldId}'),
+            borderRadius: BorderRadius.circular(999),
+            onTap: () =>
+                _toggleQuietFold(context, fold.foldId, fromFooter: true),
+            builder: (context, hovered, _) => DecoratedBox(
+              decoration: BoxDecoration(
+                color: hovered ? tokens.hover : Colors.transparent,
                 borderRadius: BorderRadius.circular(999),
-                onTap: () =>
-                    _toggleQuietFold(context, fold.foldId, fromFooter: true),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        FLucideIcons.chevronUp,
-                        size: 13,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      FLucideIcons.chevronUp,
+                      size: 13,
+                      color: tokens.textSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '收起 ${fold.entries.length} 条后台动态',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
                         color: tokens.textSecondary,
                       ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '收起 ${fold.entries.length} 条后台动态',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),

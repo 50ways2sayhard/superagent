@@ -15,6 +15,7 @@ import '../../tickets/state/ticket_board_cubit.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/async_state_widgets.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../../core/widgets/search_result_status.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -512,7 +513,7 @@ class _PlanListCard extends StatelessWidget {
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      InkWell(
+                      FocusableInteractiveControl(
                         onTap: () {
                           Clipboard.setData(
                             ClipboardData(text: '@plan:${plan.slug}'),
@@ -521,12 +522,20 @@ class _PlanListCard extends StatelessWidget {
                               ?.showInfo('已复制 @plan:${plan.slug}');
                         },
                         borderRadius: BorderRadius.circular(6),
-                        child: chip(
-                          Text(
-                            '@plan:${plan.slug}',
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
-                              color: theme.colors.mutedForeground,
+                        builder: (context, hovered, _) => DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: hovered ? tokens.hover : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: chip(
+                            Text(
+                              '@plan:${plan.slug}',
+                              style: theme.typography.body.xs.copyWith(
+                                fontFamily: 'monospace',
+                                color: hovered
+                                    ? tokens.textPrimary
+                                    : theme.colors.mutedForeground,
+                              ),
                             ),
                           ),
                         ),

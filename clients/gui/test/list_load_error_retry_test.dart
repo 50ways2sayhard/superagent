@@ -36,6 +36,7 @@ class _ControlledListTransport extends FakeTransport {
     String? query,
     bool pendingPromotionOnly = false,
     bool includeArchived = false,
+    bool includeContent = true,
     int? limit,
   }) async {
     if (onMemories != null) return onMemories!();
@@ -49,6 +50,7 @@ class _ControlledListTransport extends FakeTransport {
       query: query,
       pendingPromotionOnly: pendingPromotionOnly,
       includeArchived: includeArchived,
+      includeContent: includeContent,
       limit: limit,
     );
   }
@@ -150,21 +152,20 @@ void main() {
     testWidgets(
       'initial 500 failure renders AsyncErrorCard instead of empty onboarding, and retry shows loading then recovers memories',
       (tester) async {
-        var memoriesAttempts = 0;
-        var decisionsAttempts = 0;
+        var failInitialLoad = true;
+        var retryAttempts = 0;
         final retryMemoriesCompleter = Completer<MemoriesResponse>();
 
         final transport = _ControlledListTransport();
         transport.onMemories = () async {
-          memoriesAttempts++;
-          if (memoriesAttempts == 1) {
+          if (failInitialLoad) {
             throw const SuperAgentApiException(500, 'internal server error');
           }
+          retryAttempts++;
           return retryMemoriesCompleter.future;
         };
         transport.onDecisionLog = () async {
-          decisionsAttempts++;
-          if (decisionsAttempts == 1) {
+          if (failInitialLoad) {
             throw const SuperAgentApiException(500, 'internal server error');
           }
           return const [];
@@ -191,10 +192,6 @@ void main() {
         );
         await _until(insights, (s) => s.hasLoaded && !s.isLoading);
 
-        expect(insights.state.loadError, isNotNull);
-        expect(insights.state.memories, isEmpty);
-        expect(insights.state.decisionLog, isEmpty);
-
         await tester.pumpWidget(
           MultiBlocProvider(
             providers: [
@@ -216,6 +213,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(insights.state.loadError, isNotNull);
+        expect(insights.state.memories, isEmpty);
+        expect(insights.state.decisionLog, isEmpty);
         expect(
           find.byKey(const Key('shell.memories.loadError')),
           findsOneWidget,
@@ -230,6 +230,7 @@ void main() {
         expect(errorCard.inlineAction, isFalse);
 
         // Tapping retry dispatches InsightsRefreshRequested and shows loading state.
+        failInitialLoad = false;
         await tester.tap(find.byKey(const Key('shell.memories.retry')));
         await tester.pump();
         await tester.pump();
@@ -252,7 +253,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(memoriesAttempts, 2);
+        expect(retryAttempts, 1);
         expect(insights.state.loadError, isNull);
         expect(insights.state.memories.length, 1);
         expect(find.byKey(const Key('shell.memories.loadError')), findsNothing);
@@ -287,6 +288,12 @@ void main() {
         unawaited(conn.close());
       });
 
+      // Activate both DecisionsStage and Observability overview so _onSynced
+      // fetches memories, decisionLog, and usage concurrently.
+      insights.add(const InsightsDecisionsStageActivated());
+      insights.add(
+        const InsightsObservabilityTabActivated(ObservabilitySubTab.overview),
+      );
       conn.add(
         const ConnectionRequested(
           hubUrl: 'http://localhost:7788',
@@ -340,9 +347,6 @@ void main() {
         );
         await _until(insights, (s) => s.hasLoaded && !s.isLoading);
 
-        expect(insights.state.memories.length, 1);
-        expect(insights.state.loadError, isNotNull);
-
         await tester.pumpWidget(
           MultiBlocProvider(
             providers: [
@@ -364,6 +368,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(insights.state.memories.length, 1);
+        expect(insights.state.loadError, isNotNull);
         expect(find.byKey(const Key('shell.memories.item.22')), findsOneWidget);
         expect(
           find.byKey(const Key('shell.memories.loadError')),

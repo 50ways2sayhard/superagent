@@ -103,6 +103,21 @@ test('blocks commit for staged .ts file with oxlint violation', () => {
   }
 })
 
+test('blocks commit for staged .ts file with oxlint warning', () => {
+  const sandbox = createGitSandbox()
+  try {
+    // Properly formatted by oxfmt, but triggers eslint(no-useless-escape) warning
+    writeFileSync(join(sandbox.root, 'src/lint-warn.ts'), 'export const re = /[\\[]/\n', 'utf8')
+    assert.equal(runGit(sandbox.root, ['add', 'src/lint-warn.ts']).status, 0)
+
+    const commit = runGit(sandbox.root, ['commit', '-m', 'test lint warning'])
+    assert.notEqual(commit.status, 0)
+    assert.match(commit.stderr, /npm run lint/)
+  } finally {
+    sandbox.cleanup()
+  }
+})
+
 test('blocks commit for unformatted staged .dart file and prints npm run gui:format', () => {
   const sandbox = createGitSandbox()
   try {

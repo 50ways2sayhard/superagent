@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -46,34 +48,21 @@ jobs:
       - name: Test
         run: npm test
 
-  gui-verify:
-    name: gui-verify
+  gui-static:
+    name: gui-static
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: clients/gui
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          flutter-version: "3.47.9"
-          channel: stable
-          cache: true
+          persist-credentials: false
 
-      - name: Cache pub dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.pub-cache
-          key: ${{ runner.os }}-pub-${{ hashFiles('clients/gui/pubspec.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-pub-
-
-      - name: Install Flutter dependencies
-        run: flutter pub get --enforce-lockfile
+      - name: Set up Flutter and dependencies
+        uses: ./.github/actions/setup-flutter
 
       - name: Format Flutter GUI
         run: dart format --output=none --set-exit-if-changed lib test
@@ -81,8 +70,70 @@ jobs:
       - name: Analyze Flutter GUI
         run: flutter analyze --no-pub
 
-      - name: Test Flutter GUI
-        run: flutter test --no-pub
+  gui-test:
+    name: gui-test (${{ matrix.shard }}/${{ matrix.total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+        total: [2]
+    defaults:
+      run:
+        working-directory: clients/gui
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter and dependencies
+        uses: ./.github/actions/setup-flutter
+
+      - name: Test Flutter GUI (shard ${{ matrix.shard }}/${{ matrix.total }})
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ matrix.total }}
+        run: |
+          set -euo pipefail
+          mapfile -t all_tests < <(LC_ALL=C find test -type f -name '*_test.dart' | LC_ALL=C sort)
+          if [ "${#all_tests[@]}" -eq 0 ]; then
+            echo "No *_test.dart files found under clients/gui/test" >&2
+            exit 1
+          fi
+
+          shard_tests=()
+          for i in "${!all_tests[@]}"; do
+            if [ $(( (i % SHARD_TOTAL) + 1 )) -eq "$SHARD_INDEX" ]; then
+              shard_tests+=("${all_tests[$i]}")
+            fi
+          done
+
+          if [ "${#shard_tests[@]}" -eq 0 ]; then
+            echo "Shard ${SHARD_INDEX}/${SHARD_TOTAL} received zero test files (total discovered: ${#all_tests[@]})" >&2
+            exit 1
+          fi
+
+          echo "Running ${#shard_tests[@]} of ${#all_tests[@]} test files on shard ${SHARD_INDEX}/${SHARD_TOTAL}:"
+          printf '  %s\n' "${shard_tests[@]}"
+          flutter test --no-pub "${shard_tests[@]}"
+
+  gui-web-build:
+    name: gui-web-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: clients/gui
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter and dependencies
+        uses: ./.github/actions/setup-flutter
 
       - name: Build Flutter web
         run: |
@@ -90,3 +141,183 @@ jobs:
           flutter build web --release --no-pub
           test -f build/web/index.html
           test -f build/web/main.dart.js
+
+  gui-verify:
+    name: gui-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [gui-static, gui-test, gui-web-build]
+    if: always()
+    steps:
+      - name: Verify GUI jobs succeeded
+        env:
+          GUI_STATIC_RESULT: ${{ needs.gui-static.result }}
+          GUI_TEST_RESULT: ${{ needs.gui-test.result }}
+          GUI_WEB_BUILD_RESULT: ${{ needs.gui-web-build.result }}
+        run: |
+          set -euo pipefail
+          echo "gui-static: ${GUI_STATIC_RESULT}"
+          echo "gui-test: ${GUI_TEST_RESULT}"
+          echo "gui-web-build: ${GUI_WEB_BUILD_RESULT}"
+          if [ "${GUI_STATIC_RESULT}" != "success" ] || [ "${GUI_TEST_RESULT}" != "success" ] || [ "${GUI_WEB_BUILD_RESULT}" != "success" ]; then
+            echo "One or more GUI verification jobs did not succeed." >&2
+            exit 1
+          fi
+
+  gui-macos-changes:
+    name: gui-macos-changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.filter.outputs.should_run }}
+    steps:
+      - name: Check out repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect macOS-relevant changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "Event is $EVENT_NAME; running macOS verification."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          should_run="false"
+          changed_files="$(git -c core.quotepath=false diff --name-only --no-renames "${BASE_SHA}...${HEAD_SHA}")"
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              clients/gui/*|.fvmrc|scripts/run-flutter.mjs|.github/workflows/ci.yml)
+                echo "Matched watched path: $path"
+                should_run="true"
+                break
+                ;;
+            esac
+          done <<< "$changed_files"
+
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+          echo "Detected macOS-relevant changes: $should_run"
+
+  gui-macos-verify:
+    name: gui-macos-verify
+    runs-on: macos-15
+    timeout-minutes: 45
+    needs: [gui-macos-changes]
+    if: needs.gui-macos-changes.outputs.should_run == 'true'
+    defaults:
+      run:
+        working-directory: clients/gui
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read Flutter version from .fvmrc
+        id: fvmrc
+        working-directory: .
+        run: |
+          set -euo pipefail
+          FLUTTER_VERSION="$(jq -er '.flutter' .fvmrc)"
+          if [[ -z "${FLUTTER_VERSION//[[:space:]]/}" ]]; then
+            echo "::error::.fvmrc must define a non-empty \"flutter\" version string"
+            exit 1
+          fi
+          echo "flutter_version=$FLUTTER_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ steps.fvmrc.outputs.flutter_version }}
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build macOS Debug app
+        run: flutter build macos --debug --no-pub
+
+      - name: Run macOS RunnerTests
+        working-directory: clients/gui/macos
+        run: |
+          set -euo pipefail
+          xcodebuild test \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build macOS Release app
+        run: flutter build macos --release --no-pub
+
+      - name: Smoke check macOS Release AOT bundle and entitlements
+        run: |
+          set -euo pipefail
+
+          APP_BUNDLE="build/macos/Build/Products/Release/SuperAgent.app"
+          ENTITLEMENTS="macos/Runner/Release.entitlements"
+
+          test -d "$APP_BUNDLE"
+          test -x "$APP_BUNDLE/Contents/MacOS/SuperAgent"
+          test -d "$APP_BUNDLE/Contents/Frameworks/App.framework"
+          test -f "$APP_BUNDLE/Contents/Frameworks/App.framework/App"
+
+          APP_BIN_INFO="$(file -L "$APP_BUNDLE/Contents/Frameworks/App.framework/App")"
+          echo "App.framework binary: $APP_BIN_INFO"
+          echo "$APP_BIN_INFO" | grep -q "Mach-O"
+          echo "$APP_BIN_INFO" | grep -q "arm64"
+
+          plutil -lint "$APP_BUNDLE/Contents/Info.plist"
+          plutil -lint "$ENTITLEMENTS"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$ENTITLEMENTS")" = "false"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$ENTITLEMENTS")" = "true"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.files.user-selected.read-only' "$ENTITLEMENTS")" = "true"
+
+  gui-macos-gate:
+    name: gui-macos-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [gui-macos-changes, gui-macos-verify]
+    if: always()
+    steps:
+      - name: Evaluate macOS verification gate
+        env:
+          CHANGES_RESULT: ${{ needs.gui-macos-changes.result }}
+          SHOULD_RUN: ${{ needs.gui-macos-changes.outputs.should_run }}
+          VERIFY_RESULT: ${{ needs.gui-macos-verify.result }}
+        run: |
+          set -euo pipefail
+
+          echo "gui-macos-changes result: $CHANGES_RESULT (should_run=$SHOULD_RUN)"
+          echo "gui-macos-verify result: $VERIFY_RESULT"
+
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::gui-macos-changes did not succeed (result=$CHANGES_RESULT)"
+            exit 1
+          fi
+
+          if [[ "$SHOULD_RUN" != "true" && "$VERIFY_RESULT" == "skipped" ]]; then
+            echo "No macOS-relevant paths changed; gui-macos-verify intentionally skipped."
+            exit 0
+          fi
+
+          if [[ "$VERIFY_RESULT" == "success" ]]; then
+            echo "gui-macos-verify passed."
+            exit 0
+          fi
+
+          echo "::error::gui-macos-verify did not pass (should_run=$SHOULD_RUN, result=$VERIFY_RESULT)"
+          exit 1

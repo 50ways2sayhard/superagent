@@ -82,9 +82,16 @@ test('an assignment that never got going before the hub went down starts over in
   let release!: () => void
   const hang = new Promise<void>((r) => (release = r))
   const stuckAgent = new ScriptedAgent(() => [])
-  stuckAgent.events = async function* (): AsyncIterable<AgentEvent> {
-    await hang
-  }
+  stuckAgent.events = (): AsyncIterable<AgentEvent> => ({
+    [Symbol.asyncIterator]() {
+      return {
+        async next() {
+          await hang
+          return { value: undefined, done: true }
+        },
+      }
+    },
+  })
   const first = openHub(options(dbPath, { agent: stuckAgent }))
   first.receive(issueComment({ body: '@superagent please fix this' }))
   await first.drain({ untilRunning: true })

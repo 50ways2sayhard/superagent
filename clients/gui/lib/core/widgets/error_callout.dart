@@ -2,11 +2,20 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'live_status_region.dart';
 
 /// Shared destructive/error callout container backed by [AppVisualTokens]
 /// (`dangerSurface`, `alertBorder`, and `dangerText`) so inline form errors
 /// and degraded-state banners meet WCAG 2.2 AA contrast in both Light and Dark
 /// themes.
+///
+/// The single-message [ErrorCallout] constructor wraps its text in a
+/// [LiveStatusRegion] with [LiveStatusKind.alert] by default (WCAG 2.2 ARIA19 /
+/// SC 4.1.3). Pass `announce: false` for static non-live error callouts.
+///
+/// [ErrorCallout.custom] omits an outer [LiveStatusRegion] so interactive
+/// controls inside custom banners remain outside `excludeSemantics: true`;
+/// wrap only the message text subtree in [LiveStatusRegion].
 class ErrorCallout extends StatelessWidget {
   final String? message;
   final Key? messageKey;
@@ -15,8 +24,11 @@ class ErrorCallout extends StatelessWidget {
   final EdgeInsetsGeometry? margin;
   final double borderRadius;
   final double? width;
+  final bool announce;
+  final ValueChanged<String>? onAnnounced;
 
-  /// Creates a single-message error callout rendered with `tokens.dangerText`.
+  /// Creates a single-message error callout rendered with `tokens.dangerText`
+  /// and announced as a live alert by default.
   const ErrorCallout({
     super.key,
     required String this.message,
@@ -25,6 +37,8 @@ class ErrorCallout extends StatelessWidget {
     this.margin,
     this.borderRadius = AppVisualTokens.radiusXs,
     this.width = double.infinity,
+    this.announce = true,
+    this.onAnnounced,
   }) : child = null;
 
   /// Creates a structured error callout with custom content (e.g. header row,
@@ -38,13 +52,15 @@ class ErrorCallout extends StatelessWidget {
     this.borderRadius = AppVisualTokens.radiusMd,
     this.width,
   }) : message = null,
-       messageKey = null;
+       messageKey = null,
+       announce = false,
+       onAnnounced = null;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    return Container(
+    final container = Container(
       width: width,
       margin: margin,
       padding: padding,
@@ -60,6 +76,15 @@ class ErrorCallout extends StatelessWidget {
             key: messageKey,
             style: theme.typography.body.xs.copyWith(color: tokens.dangerText),
           ),
+    );
+    if (child != null || !announce) {
+      return container;
+    }
+    return LiveStatusRegion(
+      label: message!,
+      kind: LiveStatusKind.alert,
+      onAnnounced: onAnnounced,
+      child: container,
     );
   }
 }

@@ -141,7 +141,58 @@ final StructuredSearchSchema kMemorySearchSchema = StructuredSearchSchema(
 StructuredSearchQuery parseMemorySearchQuery(String input) =>
     StructuredSearchQuery.parse(input, kMemorySearchSchema);
 
-bool matchesMemoryEntry(StructuredSearchQuery query, MemoryEntryView m) {
+/// Positive free-text terms that should be matched against Hub memory bodies
+/// via `memories(query: ..., includeContent: false)`.
+List<String> extractMemoryFreeTextTerms(StructuredSearchQuery query) => [
+  for (final t in query.textTokens)
+    if (!t.negated && t.term.trim().isNotEmpty) t.term.trim(),
+];
+
+bool _matchesMemoryQualifierKey(MemoryEntryView m, String key, String val) {
+  final v = val.trim().toLowerCase();
+  if (v.isEmpty) return true;
+  return switch (key) {
+    'scope' => m.scopeKind.toLowerCase() == _normalizeMemoryScope(v),
+    'target' => m.scopeId.trim().toLowerCase() == v,
+    'trust' => m.trust.toLowerCase() == _normalizeMemoryTrust(v),
+    'horizon' => m.horizon.toLowerCase() == _normalizeMemoryHorizon(v),
+    'status' => switch (_normalizeMemoryStatus(v)) {
+      'all' => true,
+      final norm => m.status.toLowerCase() == norm,
+    },
+    'is' => switch (v) {
+      'archived' || '已归档' => m.status != 'active',
+      'active' || '生效中' => m.status == 'active',
+      'confirmed' || '已确认' => m.isConfirmed,
+      'note' || '笔记' => m.trust == 'note',
+      'short' || '短期' => m.isShort,
+      'long' || '长期' => !m.isShort,
+      'pending' || '待提炼' => m.hasPendingPromotion,
+      'legacy' || '历史定论' => false,
+      _ => false,
+    },
+    _ => false,
+  };
+}
+
+String _memoryHaystack(MemoryEntryView m, {String? hydratedContent}) => [
+  m.key,
+  m.abstractText,
+  hydratedContent ?? m.content ?? '',
+  m.scopeTag,
+  m.scopeKind,
+  m.scopeId,
+  m.trust,
+  m.horizon,
+  m.status,
+  m.createdBy,
+].join(' ');
+
+bool matchesMemoryEntry(
+  StructuredSearchQuery query,
+  MemoryEntryView m, {
+  String? hydratedContent,
+}) {
   if (m.status == 'deleted') return false;
 
   final hasExplicitStatus =
@@ -154,44 +205,41 @@ bool matchesMemoryEntry(StructuredSearchQuery query, MemoryEntryView m) {
   if (!query.hasActiveFilters) return true;
 
   return query.matches(
-    matchQualifier: (key, val) {
-      final v = val.trim().toLowerCase();
-      if (v.isEmpty) return true;
-      return switch (key) {
-        'scope' => m.scopeKind.toLowerCase() == _normalizeMemoryScope(v),
-        'target' => m.scopeId.trim().toLowerCase() == v,
-        'trust' => m.trust.toLowerCase() == _normalizeMemoryTrust(v),
-        'horizon' => m.horizon.toLowerCase() == _normalizeMemoryHorizon(v),
-        'status' => switch (_normalizeMemoryStatus(v)) {
-          'all' => true,
-          final norm => m.status.toLowerCase() == norm,
-        },
-        'is' => switch (v) {
-          'archived' || '已归档' => m.status != 'active',
-          'active' || '生效中' => m.status == 'active',
-          'confirmed' || '已确认' => m.isConfirmed,
-          'note' || '笔记' => m.trust == 'note',
-          'short' || '短期' => m.isShort,
-          'long' || '长期' => !m.isShort,
-          'pending' || '待提炼' => m.hasPendingPromotion,
-          'legacy' || '历史定论' => false,
-          _ => false,
-        },
-        _ => false,
-      };
-    },
-    buildHaystack: () => [
-      m.key,
-      m.abstractText,
-      m.content ?? '',
-      m.scopeTag,
-      m.scopeKind,
-      m.scopeId,
-      m.trust,
-      m.horizon,
-      m.status,
-      m.createdBy,
-    ].join(' '),
+    matchQualifier: (key, val) => _matchesMemoryQualifierKey(m, key, val),
+    buildHaystack: () => _memoryHaystack(m, hydratedContent: hydratedContent),
+  );
+}
+
+/// Applies local status defaults, structured qualifiers, and negated text
+/// terms to a slim [MemoryEntryView] that already matched positive free-text
+/// search terms on the Hub.
+bool matchesMemoryQualifiers(
+  StructuredSearchQuery query,
+  MemoryEntryView m, {
+  String? hydratedContent,
+}) {
+  if (m.status == 'deleted') return false;
+
+  final hasExplicitStatus =
+      query.hasQualifier('status') ||
+      query.hasQualifier('is', value: 'archived');
+  if (!hasExplicitStatus && m.status != 'active') {
+    return false;
+  }
+
+  final qualifiersOnly = StructuredSearchQuery(
+    raw: query.raw,
+    schema: query.schema,
+    tokens: [
+      for (final t in query.tokens)
+        if (t.kind == StructuredTokenKind.qualifier || t.negated) t,
+    ],
+  );
+  if (!qualifiersOnly.hasActiveFilters) return true;
+
+  return qualifiersOnly.matches(
+    matchQualifier: (key, val) => _matchesMemoryQualifierKey(m, key, val),
+    buildHaystack: () => _memoryHaystack(m, hydratedContent: hydratedContent),
   );
 }
 

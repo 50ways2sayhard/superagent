@@ -1349,26 +1349,38 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           child: Row(
             children: [
               if (showBackButton)
-                InkWell(
+                FocusableInteractiveControl(
                   key: const Key('shell.fileBrowser.backToList'),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                  semanticLabel: '返回',
                   onTap: _cubit.closePreview,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          FLucideIcons.arrowLeft,
-                          size: 12,
-                          color: theme.colors.primary,
-                        ),
-                        Text(
-                          ' 返回',
-                          style: theme.typography.body.xs.copyWith(
+                  builder: (context, hovered, _) => DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: hovered
+                          ? context.visualTokens.hover
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            FLucideIcons.arrowLeft,
+                            size: 12,
                             color: theme.colors.primary,
                           ),
-                        ),
-                      ],
+                          Text(
+                            ' 返回',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

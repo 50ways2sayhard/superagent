@@ -11,6 +11,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/guarded_authoring_dialog.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
@@ -115,8 +116,10 @@ class PlanHooksPanel extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     FButton(
                       variant: FButtonVariant.outline,
@@ -124,7 +127,6 @@ class PlanHooksPanel extends StatelessWidget {
                       onPress: guard.requestClose,
                       child: const Text('取消'),
                     ),
-                    const SizedBox(width: 8),
                     FButton(
                       key: const Key('plans.hooks.addConfirm'),
                       variant: FButtonVariant.primary,
@@ -249,28 +251,27 @@ class PlanHooksPanel extends StatelessWidget {
                   hint: '目录路径（绝对路径或 ~/...）',
                 ),
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
                     for (final opt in const [
                       ('workspace', '工作区'),
                       ('temp', '临时目录'),
                       ('output', '输出目录'),
                     ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FButton(
-                          key: Key('plans.targets.addKind.${opt.$1}'),
-                          variant: kind == opt.$1
-                              ? FButtonVariant.secondary
-                              : FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () {
-                            setState(() => kind = opt.$1);
-                            guard.notifyChanged();
-                          },
-                          child: Text(opt.$2),
-                        ),
+                      FButton(
+                        key: Key('plans.targets.addKind.${opt.$1}'),
+                        variant: kind == opt.$1
+                            ? FButtonVariant.secondary
+                            : FButtonVariant.outline,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () {
+                          setState(() => kind = opt.$1);
+                          guard.notifyChanged();
+                        },
+                        child: Text(opt.$2),
                       ),
                   ],
                 ),
@@ -289,8 +290,10 @@ class PlanHooksPanel extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     FButton(
                       variant: FButtonVariant.outline,
@@ -298,7 +301,6 @@ class PlanHooksPanel extends StatelessWidget {
                       onPress: guard.requestClose,
                       child: const Text('取消'),
                     ),
-                    const SizedBox(width: 8),
                     FButton(
                       key: const Key('plans.targets.addConfirm'),
                       variant: FButtonVariant.primary,
@@ -367,8 +369,13 @@ class PlanHooksPanel extends StatelessWidget {
         context: context,
         builder: (dialogCtx, style, animation) => FDialog(
           animation: animation,
-          constraints: const BoxConstraints(maxWidth: 640, minWidth: 340),
-          builder: (innerCtx, _) => Padding(
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 340,
+            maxWidth: 640,
+            maxHeight: 540,
+          ),
+          builder: (innerCtx, _) => SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -381,8 +388,14 @@ class PlanHooksPanel extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  height: 320,
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: responsiveDialogMaxHeight(
+                      innerCtx,
+                      maxHeight: 320,
+                      reservedHeight: 140,
+                    ),
+                  ),
                   child: SingleChildScrollView(
                     child: SelectableText(
                       (log?.content.isNotEmpty ?? false)
@@ -395,8 +408,10 @@ class PlanHooksPanel extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     FButton(
                       variant: FButtonVariant.outline,

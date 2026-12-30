@@ -19,6 +19,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../file_browser/ui/code_syntax_highlighter.dart';
@@ -1846,11 +1847,15 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        statusErr,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.dangerText,
+                      child: LiveStatusRegion(
+                        label: statusErr,
+                        kind: LiveStatusKind.alert,
+                        child: Text(
+                          statusErr,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 10.5,
+                            color: tokens.dangerText,
+                          ),
                         ),
                       ),
                     ),
@@ -2421,9 +2426,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _measuredSplitBaseStyle = baseStyle;
     _measuredSplitTextScaler = textScaler;
     _measuredSplitTextDirection = textDirection;
-    _cachedSplitRowHeight =
-        math.max(20.0, math.max(formulaHeight, measuredHeight)).ceilToDouble() +
-        2.0;
+    _cachedSplitRowHeight = math.max(
+      AppVisualTokens.minTargetSize,
+      math.max(20.0, math.max(formulaHeight, measuredHeight)).ceilToDouble() +
+          2.0,
+    );
     return _cachedSplitRowHeight;
   }
 
@@ -2618,13 +2625,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
       textScaler: textScaler,
       textDirection: textDirection,
     );
-    final dividerHeight =
-        _ensureSplitRowHeight(
-          baseStyle: baseStyle,
-          textScaler: textScaler,
-          textDirection: textDirection,
-        ) -
-        2.0;
+    final dividerHeight = _ensureSplitRowHeight(
+      baseStyle: baseStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2769,7 +2774,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       textScaler: MediaQuery.textScalerOf(context),
       textDirection: Directionality.of(context),
     );
-    final dividerHeight = math.max(20.0, rowHeight - 2.0);
+    final dividerHeight = math.max(AppVisualTokens.minTargetSize, rowHeight);
 
     return Scrollbar(
       controller: _diffVerticalScrollController,
@@ -3498,18 +3503,19 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
         selected: selected,
         onTap: widget.onTap,
         child: Container(
+          constraints: BoxConstraints(minHeight: widget.dividerHeight),
           decoration: BoxDecoration(
             color: effectiveBg,
             border: selected
                 ? Border(left: BorderSide(color: tokens.textPrimary, width: 2))
                 : null,
           ),
-          padding: const EdgeInsets.symmetric(vertical: 1),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               SizedBox(
                 width: selected ? 44 : 46,
+                height: widget.dividerHeight,
                 child: Stack(
                   alignment: Alignment.centerRight,
                   children: [
@@ -3522,7 +3528,7 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
                       ),
                     ),
                     Positioned(
-                      left: 3,
+                      left: 0,
                       child: ValueListenableBuilder<bool>(
                         valueListenable: _hovered,
                         builder: (context, hovered, _) {
@@ -3668,18 +3674,19 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
         selected: selected,
         onTap: widget.onTap,
         child: Container(
+          constraints: BoxConstraints(minHeight: widget.dividerHeight),
           decoration: BoxDecoration(
             color: effectiveBg,
             border: selected
                 ? Border(left: BorderSide(color: tokens.textPrimary, width: 2))
                 : null,
           ),
-          padding: const EdgeInsets.symmetric(vertical: 1),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               SizedBox(
                 width: 44,
+                height: widget.dividerHeight,
                 child: Stack(
                   alignment: Alignment.centerRight,
                   children: [
@@ -3696,7 +3703,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
                     ),
                     if (widget.onAddComment != null)
                       Positioned(
-                        left: 2,
+                        left: 0,
                         child: ValueListenableBuilder<bool>(
                           valueListenable: _hovered,
                           builder: (context, hovered, _) {
@@ -3763,13 +3770,13 @@ class _GutterAddCommentButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    return AppTooltip(
-      message: '添加行内评审意见',
-      excludeFromSemantics: true,
-      child: FocusableInteractiveControl(
-        semanticLabel: '添加行内评审意见',
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(3),
+    return FocusableInteractiveControl(
+      semanticLabel: '添加行内评审意见',
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(3),
+      child: AppTooltip(
+        message: '添加行内评审意见',
+        excludeFromSemantics: true,
         child: Container(
           width: 16,
           height: 16,

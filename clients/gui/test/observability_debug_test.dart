@@ -152,9 +152,31 @@ void main() {
           token: 'tok-alice',
         ),
       );
+      await _until(insights, (s) => !s.isLoading && s.hasLoaded);
+      // Staged loading: connect does not eagerly probe doctor/queues/journal.
+      expect(transport.calls, isNot(contains('debug/doctor')));
+      expect(transport.calls, isNot(contains('debug/queues:all:all')));
+      expect(transport.calls, isNot(contains('debug/journal:')));
+
+      insights.add(
+        const InsightsObservabilityTabActivated(ObservabilitySubTab.health),
+      );
+      await _until(
+        insights,
+        (s) => !s.isDebugDoctorLoading && s.debugDoctor != null,
+      );
+      insights.add(
+        const InsightsObservabilityTabActivated(
+          ObservabilitySubTab.diagnostics,
+        ),
+      );
       final loaded = await _until(
         insights,
-        (s) => !s.isLoading && s.debugDoctor != null,
+        (s) =>
+            !s.isDebugQueuesLoading &&
+            !s.isDebugJournalLoading &&
+            s.debugQueues != null &&
+            s.debugJournal != null,
       );
       expect(loaded.debugDoctor?.failCount, 1);
       expect(loaded.debugQueues?.effectCounts.dead, 1);
@@ -209,6 +231,15 @@ void main() {
           const ConnectionRequested(
             hubUrl: 'http://localhost:7788',
             token: 'tok-bob',
+          ),
+        );
+        insights.add(const InsightsDecisionsStageActivated());
+        insights.add(
+          const InsightsObservabilityTabActivated(ObservabilitySubTab.health),
+        );
+        insights.add(
+          const InsightsObservabilityTabActivated(
+            ObservabilitySubTab.diagnostics,
           ),
         );
         final loaded = await _until(
@@ -315,7 +346,7 @@ void main() {
             token: 'tok-alice',
           ),
         );
-        await _until(insights, (s) => !s.isLoading && s.debugDoctor != null);
+        await _until(insights, (s) => !s.isLoading && s.hasLoaded);
 
         await tester.pumpWidget(
           MultiBlocProvider(
@@ -718,7 +749,7 @@ void main() {
             token: 'tok-alice',
           ),
         );
-        await _until(insights, (s) => !s.isLoading && s.debugQueues != null);
+        await _until(insights, (s) => !s.isLoading && s.hasLoaded);
 
         await tester.pumpWidget(
           MultiBlocProvider(
@@ -970,11 +1001,27 @@ void main() {
             token: 'tok-alice',
           ),
         );
-        await _until(insights, (s) => s.hasLoaded && !s.isLoading);
-        expect(insights.state.debugDoctor, isNotNull);
+        await _until(
+          insights,
+          (s) =>
+              s.hasLoaded &&
+              !s.isLoading &&
+              !s.isDebugQueuesLoading &&
+              !s.isDebugJournalLoading,
+        );
+        expect(insights.state.debugDoctor, isNull);
         expect(insights.state.debugQueuesError, isNotNull);
         expect(insights.state.debugJournalError, isNotNull);
         expect(insights.state.debugError, isNotNull);
+
+        insights.add(
+          const InsightsObservabilityTabActivated(ObservabilitySubTab.health),
+        );
+        await _until(
+          insights,
+          (s) => !s.isDebugDoctorLoading && s.debugDoctor != null,
+        );
+        expect(insights.state.debugDoctor, isNotNull);
 
         await tester.pumpWidget(
           MultiBlocProvider(

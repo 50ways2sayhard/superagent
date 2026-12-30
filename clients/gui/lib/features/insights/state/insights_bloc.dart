@@ -9,6 +9,9 @@ import '../../../data/repositories/insights_repository.dart';
 import '../../../data/sync/connection_session_port.dart';
 import '../../../data/sync/hub_sync_coordinator.dart';
 
+/// Workflow sub-tabs within ObservabilityStage.
+enum ObservabilitySubTab { overview, health, diagnostics }
+
 /// Decision log, layered memories, usage summary, and admin debug diagnostics
 /// of the connected Hub.
 class InsightsState extends Equatable {
@@ -18,6 +21,12 @@ class InsightsState extends Equatable {
   final List<DecisionLogEntryView> decisionLog;
   final List<MemoryEntryView> memories;
   final List<MemoryStandardKeyInfo> standardKeys;
+  final Map<int, String> memoryDetailCache;
+  final Set<int> loadingMemoryDetailIds;
+  final Map<int, String> memoryDetailErrors;
+  final List<String> memorySearchTerms;
+  final List<MemoryEntryView>? memorySearchResults;
+  final bool isSearchingMemories;
   final UsageSummaryView usage;
   final DebugDoctorView? debugDoctor;
   final DebugQueuesView? debugQueues;
@@ -34,6 +43,10 @@ class InsightsState extends Equatable {
   final String? loadError;
   final bool isLoading;
   final bool hasLoaded;
+  final bool isDecisionsLoading;
+  final bool hasDecisionsLoaded;
+  final bool isUsageLoading;
+  final bool hasUsageLoaded;
   final bool isDebugLoading;
   final bool isDebugDoctorLoading;
   final bool isDebugQueuesLoading;
@@ -53,6 +66,12 @@ class InsightsState extends Equatable {
     this.decisionLog = const [],
     this.memories = const [],
     this.standardKeys = const [],
+    this.memoryDetailCache = const {},
+    this.loadingMemoryDetailIds = const {},
+    this.memoryDetailErrors = const {},
+    this.memorySearchTerms = const [],
+    this.memorySearchResults,
+    this.isSearchingMemories = false,
     this.usage = const UsageSummaryView(),
     this.debugDoctor,
     this.debugQueues,
@@ -69,6 +88,10 @@ class InsightsState extends Equatable {
     this.loadError,
     this.isLoading = false,
     this.hasLoaded = false,
+    this.isDecisionsLoading = false,
+    this.hasDecisionsLoaded = false,
+    this.isUsageLoading = false,
+    this.hasUsageLoaded = false,
     this.isDebugLoading = false,
     this.isDebugDoctorLoading = false,
     this.isDebugQueuesLoading = false,
@@ -88,6 +111,22 @@ class InsightsState extends Equatable {
   int get pendingPromotionCount =>
       memories.where((m) => m.hasPendingPromotion).length;
 
+  /// Resolves the full body of [memory] from either its inline `content` or the
+  /// on-demand `memories/detail` hydration cache.
+  String? resolvedMemoryContent(MemoryEntryView memory) {
+    final inline = memory.content;
+    if (inline != null && inline.isNotEmpty) return inline;
+    return memoryDetailCache[memory.id];
+  }
+
+  /// Whether [memory] already has its full body available locally (either it
+  /// has no body, came inline from the Hub, or was hydrated via `memories/detail`).
+  bool isMemoryDetailLoaded(MemoryEntryView memory) {
+    if (!memory.hasContent) return true;
+    if (memory.content != null && memory.content!.isNotEmpty) return true;
+    return memoryDetailCache.containsKey(memory.id);
+  }
+
   /// First active diagnostics error across Doctor, queues, and journal panels.
   String? get debugError =>
       debugDoctorError ?? debugQueuesError ?? debugJournalError;
@@ -96,6 +135,13 @@ class InsightsState extends Equatable {
     List<DecisionLogEntryView>? decisionLog,
     List<MemoryEntryView>? memories,
     List<MemoryStandardKeyInfo>? standardKeys,
+    Map<int, String>? memoryDetailCache,
+    Set<int>? loadingMemoryDetailIds,
+    Map<int, String>? memoryDetailErrors,
+    List<String>? memorySearchTerms,
+    List<MemoryEntryView>? memorySearchResults,
+    bool clearMemorySearchResults = false,
+    bool? isSearchingMemories,
     UsageSummaryView? usage,
     DebugDoctorView? debugDoctor,
     bool clearDebugDoctor = false,
@@ -119,6 +165,10 @@ class InsightsState extends Equatable {
     bool clearLoadError = false,
     bool? isLoading,
     bool? hasLoaded,
+    bool? isDecisionsLoading,
+    bool? hasDecisionsLoaded,
+    bool? isUsageLoading,
+    bool? hasUsageLoaded,
     bool? isDebugLoading,
     bool? isDebugDoctorLoading,
     bool? isDebugQueuesLoading,
@@ -143,6 +193,15 @@ class InsightsState extends Equatable {
       decisionLog: decisionLog ?? this.decisionLog,
       memories: memories ?? this.memories,
       standardKeys: standardKeys ?? this.standardKeys,
+      memoryDetailCache: memoryDetailCache ?? this.memoryDetailCache,
+      loadingMemoryDetailIds:
+          loadingMemoryDetailIds ?? this.loadingMemoryDetailIds,
+      memoryDetailErrors: memoryDetailErrors ?? this.memoryDetailErrors,
+      memorySearchTerms: memorySearchTerms ?? this.memorySearchTerms,
+      memorySearchResults: clearMemorySearchResults
+          ? null
+          : (memorySearchResults ?? this.memorySearchResults),
+      isSearchingMemories: isSearchingMemories ?? this.isSearchingMemories,
       usage: usage ?? this.usage,
       debugDoctor: clearDebugDoctor ? null : (debugDoctor ?? this.debugDoctor),
       debugQueues: clearDebugQueues ? null : (debugQueues ?? this.debugQueues),
@@ -168,6 +227,10 @@ class InsightsState extends Equatable {
       loadError: clearLoadError ? null : (loadError ?? this.loadError),
       isLoading: isLoading ?? this.isLoading,
       hasLoaded: hasLoaded ?? this.hasLoaded,
+      isDecisionsLoading: isDecisionsLoading ?? this.isDecisionsLoading,
+      hasDecisionsLoaded: hasDecisionsLoaded ?? this.hasDecisionsLoaded,
+      isUsageLoading: isUsageLoading ?? this.isUsageLoading,
+      hasUsageLoaded: hasUsageLoaded ?? this.hasUsageLoaded,
       isDebugLoading: isDebugLoading ?? this.isDebugLoading,
       isDebugDoctorLoading: isDebugDoctorLoading ?? this.isDebugDoctorLoading,
       isDebugQueuesLoading: isDebugQueuesLoading ?? this.isDebugQueuesLoading,
@@ -199,6 +262,12 @@ class InsightsState extends Equatable {
     decisionLog,
     memories,
     standardKeys,
+    memoryDetailCache,
+    loadingMemoryDetailIds,
+    memoryDetailErrors,
+    memorySearchTerms,
+    memorySearchResults,
+    isSearchingMemories,
     usage,
     debugDoctor,
     debugQueues,
@@ -215,6 +284,10 @@ class InsightsState extends Equatable {
     loadError,
     isLoading,
     hasLoaded,
+    isDecisionsLoading,
+    hasDecisionsLoaded,
+    isUsageLoading,
+    hasUsageLoaded,
     isDebugLoading,
     isDebugDoctorLoading,
     isDebugQueuesLoading,
@@ -448,6 +521,55 @@ final class InsightsDebugBundleExported extends InsightsEvent {
   List<Object?> get props => [scope, ref, format];
 }
 
+final class InsightsDecisionsStageActivated extends InsightsEvent {
+  const InsightsDecisionsStageActivated();
+}
+
+final class InsightsDecisionsStageDeactivated extends InsightsEvent {
+  const InsightsDecisionsStageDeactivated();
+}
+
+final class InsightsObservabilityTabActivated extends InsightsEvent {
+  final ObservabilitySubTab tab;
+
+  const InsightsObservabilityTabActivated(this.tab);
+
+  @override
+  List<Object?> get props => [tab];
+}
+
+final class InsightsObservabilityStageDeactivated extends InsightsEvent {
+  const InsightsObservabilityStageDeactivated();
+}
+
+final class InsightsMemoryDetailRequested extends InsightsEvent {
+  final int id;
+
+  const InsightsMemoryDetailRequested(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+final class InsightsMemorySearchChanged extends InsightsEvent {
+  final List<String> terms;
+
+  const InsightsMemorySearchChanged(this.terms);
+
+  @override
+  List<Object?> get props => [terms];
+}
+
+final class _InsightsMemorySearchExecuted extends InsightsEvent {
+  final List<String> terms;
+  final int generation;
+
+  const _InsightsMemorySearchExecuted(this.terms, this.generation);
+
+  @override
+  List<Object?> get props => [terms, generation];
+}
+
 final class _InsightsSynced extends InsightsEvent {
   const _InsightsSynced();
 }
@@ -465,23 +587,48 @@ const _insightsChangeKinds = {'memory', 'question'};
 /// Loads the decision log, layered memories, and usage summary for the session
 /// owned by [ConnectionBloc], and records updates.
 ///
-/// Follows the connection the same way as `GovernanceBloc`: reloads when
-/// [HubConnectionState.syncGeneration] changes or `hub.changed` fires for
-/// memories/questions, resets when the session ends, and reports failures
-/// through [ConnectionErrorReported].
+/// Follows the connection the same way as `GovernanceBloc`: on Hub connect or
+/// reconnect, fetches only slim pending promotions plus any currently active
+/// stage/sub-tab slice; defers off-screen slices to view activation and
+/// hydrates full memory bodies on demand via `memories/detail`.
 class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   final ConnectionSessionPort _connection;
+  final Duration searchDebounce;
   late final HubSyncCoordinator _sync;
   bool _remoteReloadActive = false;
   bool _remoteReloadQueued = false;
 
-  InsightsBloc({required ConnectionSessionPort connection})
-    : _connection = connection,
-      super(const InsightsState()) {
+  bool _decisionsActive = false;
+  bool _decisionsLoaded = false;
+  bool _decisionsStale = false;
+
+  ObservabilitySubTab? _activeObservabilityTab;
+  bool _usageLoaded = false;
+  bool _usageStale = false;
+  bool _doctorLoaded = false;
+  bool _doctorStale = false;
+  bool _diagnosticsLoaded = false;
+  bool _diagnosticsStale = false;
+
+  Timer? _searchDebounceTimer;
+  int _searchGeneration = 0;
+
+  InsightsBloc({
+    required ConnectionSessionPort connection,
+    this.searchDebounce = const Duration(milliseconds: 250),
+  }) : _connection = connection,
+       super(const InsightsState()) {
     on<_InsightsSynced>(_onSynced);
     on<InsightsRefreshRequested>(_onRefreshRequested);
     on<_InsightsRemoteChanged>(_onRemoteChanged);
     on<_InsightsReset>(_onReset);
+    on<InsightsDecisionsStageActivated>(_onDecisionsStageActivated);
+    on<InsightsDecisionsStageDeactivated>(_onDecisionsStageDeactivated);
+    on<InsightsObservabilityTabActivated>(_onObservabilityTabActivated);
+    on<InsightsObservabilityStageDeactivated>(_onObservabilityStageDeactivated);
+    on<InsightsMemoryDetailRequested>(_onMemoryDetailRequested);
+    on<InsightsMemorySearchChanged>(_onMemorySearchChanged);
+    on<_InsightsMemorySearchExecuted>(_onMemorySearchExecuted);
     on<InsightsDecisionAdded>(_onDecisionAdded);
     on<InsightsDecisionUpdated>(_onDecisionUpdated);
     on<InsightsDecisionDeleted>(_onDecisionDeleted);
@@ -513,9 +660,20 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   InsightsRepository? get _client =>
       _connection.currentSession.repositories?.insights;
 
-  Future<MemoriesResponse> _fetchMemoriesSafe(InsightsRepository client) async {
+  Future<MemoriesResponse> _fetchMemoriesSafe(
+    InsightsRepository client, {
+    bool pendingPromotionOnly = false,
+    bool includeArchived = false,
+    bool includeContent = false,
+    String? query,
+  }) async {
     try {
-      return await client.memories(includeArchived: true);
+      return await client.memories(
+        pendingPromotionOnly: pendingPromotionOnly,
+        includeArchived: includeArchived,
+        includeContent: includeContent,
+        query: query,
+      );
     } on SuperAgentApiException catch (e) {
       if (e.status == 404 || e.status == 501) {
         return const MemoriesResponse();
@@ -554,10 +712,20 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   }
 
   Future<({MemoriesResponse? data, String? error})> _fetchMemoriesIsolated(
-    InsightsRepository client,
-  ) async {
+    InsightsRepository client, {
+    bool pendingPromotionOnly = false,
+    bool includeArchived = false,
+    bool includeContent = false,
+  }) async {
     try {
-      return (data: await client.memories(includeArchived: true), error: null);
+      return (
+        data: await client.memories(
+          pendingPromotionOnly: pendingPromotionOnly,
+          includeArchived: includeArchived,
+          includeContent: includeContent,
+        ),
+        error: null,
+      );
     } on SuperAgentApiException catch (e) {
       if (e.status == 404 || e.status == 501) {
         return (data: const MemoriesResponse(), error: null);
@@ -572,6 +740,45 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         error: formatHubError(e, fallbackPrefix: '加载记忆与定论失败'),
       );
     }
+  }
+
+  Future<List<MemoryEntryView>> _searchMemoriesOnHub(
+    InsightsRepository client,
+    List<String> terms,
+  ) async {
+    final normalized = [
+      for (final t in terms)
+        if (t.trim().isNotEmpty) t.trim(),
+    ];
+    if (normalized.isEmpty) return const [];
+    if (normalized.length == 1) {
+      final res = await _fetchMemoriesSafe(
+        client,
+        includeArchived: true,
+        includeContent: false,
+        query: normalized.first,
+      );
+      return res.memories;
+    }
+    final uniqueTerms = normalized.toSet().toList();
+    final responses = await Future.wait([
+      for (final term in uniqueTerms)
+        _fetchMemoriesSafe(
+          client,
+          includeArchived: true,
+          includeContent: false,
+          query: term,
+        ),
+    ]);
+    var intersectionIds = responses.first.memories.map((m) => m.id).toSet();
+    for (var i = 1; i < responses.length; i++) {
+      final nextIds = responses[i].memories.map((m) => m.id).toSet();
+      intersectionIds = intersectionIds.intersection(nextIds);
+      if (intersectionIds.isEmpty) return const [];
+    }
+    return responses.first.memories
+        .where((m) => intersectionIds.contains(m.id))
+        .toList();
   }
 
   Future<({DebugDoctorView? data, String? error})> _fetchDebugDoctorIsolated(
@@ -658,80 +865,458 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     final active = _client;
     if (active == null) return;
     final isAdmin = _connection.currentSession.isAdmin;
+    final loadDecisions = _decisionsActive;
+    final loadUsage = _activeObservabilityTab == ObservabilitySubTab.overview;
+    final loadDoctor =
+        isAdmin && _activeObservabilityTab == ObservabilitySubTab.health;
+    final loadDiagnostics =
+        isAdmin && _activeObservabilityTab == ObservabilitySubTab.diagnostics;
+
+    _decisionsStale = true;
+    _usageStale = true;
+    _doctorStale = true;
+    _diagnosticsStale = true;
+
     emit(
       state.copyWith(
         isLoading: true,
         clearLoadError: true,
-        isDebugDoctorLoading: isAdmin,
-        isDebugQueuesLoading: isAdmin,
-        isDebugJournalLoading: isAdmin,
+        isDecisionsLoading: loadDecisions ? true : state.isDecisionsLoading,
+        isUsageLoading: loadUsage ? true : state.isUsageLoading,
+        isDebugDoctorLoading: loadDoctor,
+        isDebugQueuesLoading: loadDiagnostics,
+        isDebugJournalLoading: loadDiagnostics,
+        memoryDetailCache: const {},
+        loadingMemoryDetailIds: const {},
+        memoryDetailErrors: const {},
+        clearMemorySearchResults: true,
       ),
     );
-    final results = await Future.wait([
-      _fetchDecisionLogIsolated(active),
-      _fetchUsageIsolated(active),
-      _fetchMemoriesIsolated(active),
-      if (isAdmin) _fetchDebugDoctorIsolated(active),
-      if (isAdmin)
-        _fetchDebugQueuesIsolated(
-          active,
-          queue: state.debugQueuesQueue,
-          state: state.debugQueuesState,
-          limit: state.debugQueuesLimit,
-        ),
-      if (isAdmin)
-        _fetchDebugJournalIsolated(
-          active,
-          kindPrefix: state.debugJournalKindPrefix,
-          ticketId: state.debugJournalTicketId,
-          limit: state.debugJournalLimit,
-        ),
-    ]);
-    if (isClosed) return;
-    final decisionsRes =
-        results[0] as ({List<DecisionLogEntryView>? data, String? error});
-    final usageRes = results[1] as ({UsageSummaryView? data, String? error});
-    final memRes = results[2] as ({MemoriesResponse? data, String? error});
-    final doctorRes = isAdmin
-        ? results[3] as ({DebugDoctorView? data, String? error})
-        : (data: null, error: null);
-    final queuesRes = isAdmin
-        ? results[4] as ({DebugQueuesView? data, String? error})
-        : (data: null, error: null);
-    final journalRes = isAdmin
-        ? results[5] as ({DebugJournalView? data, String? error})
-        : (data: null, error: null);
-    final listLoadError = memRes.error ?? decisionsRes.error;
+    final memoriesFuture = loadDecisions
+        ? _fetchMemoriesIsolated(
+            active,
+            includeArchived: true,
+            includeContent: false,
+          )
+        : _fetchMemoriesIsolated(
+            active,
+            pendingPromotionOnly: true,
+            includeContent: false,
+          );
+    final decisionsFuture = loadDecisions
+        ? _fetchDecisionLogIsolated(active)
+        : null;
+    final usageFuture = loadUsage ? _fetchUsageIsolated(active) : null;
+    final doctorFuture = loadDoctor ? _fetchDebugDoctorIsolated(active) : null;
+    final queuesFuture = loadDiagnostics
+        ? _fetchDebugQueuesIsolated(
+            active,
+            queue: state.debugQueuesQueue,
+            state: state.debugQueuesState,
+            limit: state.debugQueuesLimit,
+          )
+        : null;
+    final journalFuture = loadDiagnostics
+        ? _fetchDebugJournalIsolated(
+            active,
+            kindPrefix: state.debugJournalKindPrefix,
+            ticketId: state.debugJournalTicketId,
+            limit: state.debugJournalLimit,
+          )
+        : null;
+
+    final futures = <Future<Object?>>[
+      memoriesFuture,
+      ?decisionsFuture,
+      ?usageFuture,
+      ?doctorFuture,
+      ?queuesFuture,
+      ?journalFuture,
+    ];
+    final results = await Future.wait(futures);
+    if (isClosed || !identical(_client, active)) return;
+
+    var idx = 0;
+    final memRes = results[idx++] as ({MemoriesResponse? data, String? error});
+    final decisionsRes = decisionsFuture != null
+        ? results[idx++] as ({List<DecisionLogEntryView>? data, String? error})
+        : null;
+    final usageRes = usageFuture != null
+        ? results[idx++] as ({UsageSummaryView? data, String? error})
+        : null;
+    final doctorRes = doctorFuture != null
+        ? results[idx++] as ({DebugDoctorView? data, String? error})
+        : null;
+    final queuesRes = queuesFuture != null
+        ? results[idx++] as ({DebugQueuesView? data, String? error})
+        : null;
+    final journalRes = journalFuture != null
+        ? results[idx++] as ({DebugJournalView? data, String? error})
+        : null;
+
+    final listLoadError = memRes.error ?? decisionsRes?.error;
+    if (loadDecisions && listLoadError == null) {
+      _decisionsLoaded = true;
+      _decisionsStale = false;
+    }
+    if (loadUsage && usageRes?.error == null) {
+      _usageLoaded = true;
+      _usageStale = false;
+    }
+    if (loadDoctor) {
+      _doctorLoaded = true;
+      _doctorStale = false;
+    }
+    if (loadDiagnostics) {
+      _diagnosticsLoaded = true;
+      _diagnosticsStale = false;
+    }
+
     emit(
       state.copyWith(
-        decisionLog: decisionsRes.data,
+        decisionLog: decisionsRes?.data,
         memories: memRes.data?.memories,
         standardKeys: memRes.data?.standardKeys,
-        usage: usageRes.data,
+        usage: usageRes?.data,
         loadError: listLoadError,
         clearLoadError: listLoadError == null,
-        debugDoctor: doctorRes.data,
-        clearDebugDoctor: !isAdmin || doctorRes.data == null,
-        debugDoctorError: doctorRes.error,
-        clearDebugDoctorError: !isAdmin || doctorRes.error == null,
-        debugQueues: queuesRes.data,
-        clearDebugQueues: !isAdmin || queuesRes.data == null,
-        debugQueuesError: queuesRes.error,
-        clearDebugQueuesError: !isAdmin || queuesRes.error == null,
-        debugJournal: journalRes.data,
-        clearDebugJournal: !isAdmin || journalRes.data == null,
-        debugJournalError: journalRes.error,
-        clearDebugJournalError: !isAdmin || journalRes.error == null,
+        debugDoctor: doctorRes?.data,
+        clearDebugDoctor: !isAdmin || (loadDoctor && doctorRes?.data == null),
+        debugDoctorError: doctorRes?.error,
+        clearDebugDoctorError:
+            !isAdmin || (loadDoctor && doctorRes?.error == null),
+        debugQueues: queuesRes?.data,
+        clearDebugQueues:
+            !isAdmin || (loadDiagnostics && queuesRes?.data == null),
+        debugQueuesError: queuesRes?.error,
+        clearDebugQueuesError:
+            !isAdmin || (loadDiagnostics && queuesRes?.error == null),
+        debugJournal: journalRes?.data,
+        clearDebugJournal:
+            !isAdmin || (loadDiagnostics && journalRes?.data == null),
+        debugJournalError: journalRes?.error,
+        clearDebugJournalError:
+            !isAdmin || (loadDiagnostics && journalRes?.error == null),
         isLoading: false,
         hasLoaded: true,
+        isDecisionsLoading: false,
+        hasDecisionsLoaded: (loadDecisions && listLoadError == null)
+            ? true
+            : state.hasDecisionsLoaded,
+        isUsageLoading: false,
+        hasUsageLoaded: (loadUsage && usageRes?.error == null)
+            ? true
+            : state.hasUsageLoaded,
         isDebugDoctorLoading: false,
         isDebugQueuesLoading: false,
         isDebugJournalLoading: false,
       ),
     );
-    final firstError = listLoadError ?? usageRes.error;
+    final firstError = listLoadError ?? usageRes?.error;
     if (firstError != null) {
       _connection.reportError(firstError);
+    }
+  }
+
+  Future<void> _onDecisionsStageActivated(
+    InsightsDecisionsStageActivated event,
+    Emitter<InsightsState> emit,
+  ) async {
+    _decisionsActive = true;
+    final active = _client;
+    if (active == null) return;
+    if (_decisionsLoaded && !_decisionsStale) return;
+    emit(state.copyWith(isDecisionsLoading: true, clearLoadError: true));
+    final results = await Future.wait([
+      _fetchDecisionLogIsolated(active),
+      _fetchMemoriesIsolated(
+        active,
+        includeArchived: true,
+        includeContent: false,
+      ),
+    ]);
+    if (isClosed || !identical(_client, active)) return;
+    final decisionsRes =
+        results[0] as ({List<DecisionLogEntryView>? data, String? error});
+    final memRes = results[1] as ({MemoriesResponse? data, String? error});
+    final listLoadError = memRes.error ?? decisionsRes.error;
+    if (listLoadError == null) {
+      _decisionsLoaded = true;
+      _decisionsStale = false;
+    }
+    emit(
+      state.copyWith(
+        decisionLog: decisionsRes.data,
+        memories: memRes.data?.memories,
+        standardKeys: memRes.data?.standardKeys,
+        loadError: listLoadError,
+        clearLoadError: listLoadError == null,
+        isDecisionsLoading: false,
+        hasDecisionsLoaded: listLoadError == null
+            ? true
+            : state.hasDecisionsLoaded,
+        hasLoaded: true,
+      ),
+    );
+    if (listLoadError != null) {
+      _connection.reportError(listLoadError);
+    }
+  }
+
+  void _onDecisionsStageDeactivated(
+    InsightsDecisionsStageDeactivated event,
+    Emitter<InsightsState> emit,
+  ) {
+    _decisionsActive = false;
+    _searchDebounceTimer?.cancel();
+    _searchDebounceTimer = null;
+    _searchGeneration++;
+    if (state.memorySearchTerms.isNotEmpty ||
+        state.memorySearchResults != null ||
+        state.isSearchingMemories) {
+      emit(
+        state.copyWith(
+          memorySearchTerms: const [],
+          clearMemorySearchResults: true,
+          isSearchingMemories: false,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onObservabilityTabActivated(
+    InsightsObservabilityTabActivated event,
+    Emitter<InsightsState> emit,
+  ) async {
+    _activeObservabilityTab = event.tab;
+    final active = _client;
+    if (active == null) return;
+    final isAdmin = _connection.currentSession.isAdmin;
+
+    switch (event.tab) {
+      case ObservabilitySubTab.overview:
+        if (_usageLoaded && !_usageStale) return;
+        emit(state.copyWith(isUsageLoading: true));
+        try {
+          final usage = await active.usage();
+          if (isClosed || !identical(_client, active)) return;
+          _usageLoaded = true;
+          _usageStale = false;
+          emit(
+            state.copyWith(
+              usage: usage,
+              isUsageLoading: false,
+              hasUsageLoaded: true,
+              hasLoaded: true,
+            ),
+          );
+        } catch (e) {
+          if (isClosed || !identical(_client, active)) return;
+          emit(state.copyWith(isUsageLoading: false));
+          _connection.reportError(formatHubError(e, fallbackPrefix: '加载用量失败'));
+        }
+      case ObservabilitySubTab.health:
+        if (!isAdmin || (_doctorLoaded && !_doctorStale)) return;
+        emit(
+          state.copyWith(
+            isDebugDoctorLoading: true,
+            clearDebugDoctorError: true,
+          ),
+        );
+        final doctorRes = await _fetchDebugDoctorIsolated(active);
+        if (isClosed || !identical(_client, active)) return;
+        _doctorLoaded = true;
+        _doctorStale = false;
+        emit(
+          state.copyWith(
+            debugDoctor: doctorRes.data,
+            clearDebugDoctor: doctorRes.data == null,
+            debugDoctorError: doctorRes.error,
+            clearDebugDoctorError: doctorRes.error == null,
+            isDebugDoctorLoading: false,
+          ),
+        );
+      case ObservabilitySubTab.diagnostics:
+        if (!isAdmin || (_diagnosticsLoaded && !_diagnosticsStale)) return;
+        emit(
+          state.copyWith(
+            isDebugQueuesLoading: true,
+            isDebugJournalLoading: true,
+            clearDebugQueuesError: true,
+            clearDebugJournalError: true,
+          ),
+        );
+        final results = await Future.wait([
+          _fetchDebugQueuesIsolated(
+            active,
+            queue: state.debugQueuesQueue,
+            state: state.debugQueuesState,
+            limit: state.debugQueuesLimit,
+          ),
+          _fetchDebugJournalIsolated(
+            active,
+            kindPrefix: state.debugJournalKindPrefix,
+            ticketId: state.debugJournalTicketId,
+            limit: state.debugJournalLimit,
+          ),
+        ]);
+        if (isClosed || !identical(_client, active)) return;
+        final queuesRes =
+            results[0] as ({DebugQueuesView? data, String? error});
+        final journalRes =
+            results[1] as ({DebugJournalView? data, String? error});
+        _diagnosticsLoaded = true;
+        _diagnosticsStale = false;
+        emit(
+          state.copyWith(
+            debugQueues: queuesRes.data,
+            clearDebugQueues: queuesRes.data == null,
+            debugQueuesError: queuesRes.error,
+            clearDebugQueuesError: queuesRes.error == null,
+            debugJournal: journalRes.data,
+            clearDebugJournal: journalRes.data == null,
+            debugJournalError: journalRes.error,
+            clearDebugJournalError: journalRes.error == null,
+            isDebugQueuesLoading: false,
+            isDebugJournalLoading: false,
+          ),
+        );
+    }
+  }
+
+  void _onObservabilityStageDeactivated(
+    InsightsObservabilityStageDeactivated event,
+    Emitter<InsightsState> emit,
+  ) {
+    _activeObservabilityTab = null;
+  }
+
+  Future<void> _onMemoryDetailRequested(
+    InsightsMemoryDetailRequested event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final id = event.id;
+    if (state.memoryDetailCache.containsKey(id) ||
+        state.loadingMemoryDetailIds.contains(id)) {
+      return;
+    }
+    // If full content is already present inline (e.g. older Hub), cache it without an RPC.
+    for (final m in [...state.memories, ...?state.memorySearchResults]) {
+      if (m.id == id && m.content != null && m.content!.isNotEmpty) {
+        emit(
+          state.copyWith(
+            memoryDetailCache: {...state.memoryDetailCache, id: m.content!},
+            memoryDetailErrors: {...state.memoryDetailErrors}..remove(id),
+          ),
+        );
+        return;
+      }
+    }
+    final active = _client;
+    if (active == null) return;
+    emit(
+      state.copyWith(
+        loadingMemoryDetailIds: {...state.loadingMemoryDetailIds, id},
+        memoryDetailErrors: {...state.memoryDetailErrors}..remove(id),
+      ),
+    );
+    try {
+      final detail = await active.memoryDetail(id);
+      if (isClosed || !identical(_client, active)) return;
+      emit(
+        state.copyWith(
+          memoryDetailCache: {
+            ...state.memoryDetailCache,
+            id: detail.content ?? '',
+          },
+          loadingMemoryDetailIds: {...state.loadingMemoryDetailIds}..remove(id),
+          memoryDetailErrors: {...state.memoryDetailErrors}..remove(id),
+        ),
+      );
+    } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
+      final msg = formatHubError(e, fallbackPrefix: '加载记忆详情失败');
+      emit(
+        state.copyWith(
+          loadingMemoryDetailIds: {...state.loadingMemoryDetailIds}..remove(id),
+          memoryDetailErrors: {...state.memoryDetailErrors, id: msg},
+        ),
+      );
+    }
+  }
+
+  void _onMemorySearchChanged(
+    InsightsMemorySearchChanged event,
+    Emitter<InsightsState> emit,
+  ) {
+    final normalized = [
+      for (final t in event.terms)
+        if (t.trim().isNotEmpty) t.trim(),
+    ];
+    _searchDebounceTimer?.cancel();
+    _searchDebounceTimer = null;
+    _searchGeneration++;
+    final gen = _searchGeneration;
+
+    if (normalized.isEmpty) {
+      if (state.memorySearchTerms.isNotEmpty ||
+          state.memorySearchResults != null ||
+          state.isSearchingMemories) {
+        emit(
+          state.copyWith(
+            memorySearchTerms: const [],
+            clearMemorySearchResults: true,
+            isSearchingMemories: false,
+          ),
+        );
+      }
+      return;
+    }
+
+    emit(
+      state.copyWith(memorySearchTerms: normalized, isSearchingMemories: true),
+    );
+    if (searchDebounce <= Duration.zero) {
+      add(_InsightsMemorySearchExecuted(normalized, gen));
+    } else {
+      _searchDebounceTimer = Timer(searchDebounce, () {
+        if (!isClosed) {
+          add(_InsightsMemorySearchExecuted(normalized, gen));
+        }
+      });
+    }
+  }
+
+  Future<void> _onMemorySearchExecuted(
+    _InsightsMemorySearchExecuted event,
+    Emitter<InsightsState> emit,
+  ) async {
+    if (event.generation != _searchGeneration) return;
+    final active = _client;
+    if (active == null) {
+      emit(state.copyWith(isSearchingMemories: false));
+      return;
+    }
+    try {
+      final results = await _searchMemoriesOnHub(active, event.terms);
+      if (isClosed ||
+          !identical(_client, active) ||
+          event.generation != _searchGeneration) {
+        return;
+      }
+      emit(
+        state.copyWith(
+          memorySearchResults: results,
+          isSearchingMemories: false,
+        ),
+      );
+    } catch (_) {
+      if (isClosed ||
+          !identical(_client, active) ||
+          event.generation != _searchGeneration) {
+        return;
+      }
+      emit(state.copyWith(isSearchingMemories: false));
     }
   }
 
@@ -886,19 +1471,57 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     try {
       do {
         _remoteReloadQueued = false;
-        final decisions = await active.decisionLog();
-        final memRes = await _fetchMemoriesSafe(active);
-        if (!isClosed) {
+        if (!_decisionsActive) {
+          _decisionsStale = true;
+          final memRes = await _fetchMemoriesSafe(
+            active,
+            pendingPromotionOnly: true,
+            includeContent: false,
+          );
+          if (isClosed || !identical(_client, active)) return;
+          emit(
+            state.copyWith(
+              memories: memRes.memories,
+              standardKeys: memRes.standardKeys.isNotEmpty
+                  ? memRes.standardKeys
+                  : state.standardKeys,
+              memoryDetailCache: const {},
+              memoryDetailErrors: const {},
+            ),
+          );
+        } else {
+          final searchTerms = state.memorySearchTerms;
+          final results = await Future.wait([
+            active.decisionLog(),
+            _fetchMemoriesSafe(
+              active,
+              includeArchived: true,
+              includeContent: false,
+            ),
+            if (searchTerms.isNotEmpty)
+              _searchMemoriesOnHub(active, searchTerms),
+          ]);
+          if (isClosed || !identical(_client, active)) return;
+          final decisions = results[0] as List<DecisionLogEntryView>;
+          final memRes = results[1] as MemoriesResponse;
+          final searchResults = searchTerms.isNotEmpty
+              ? results[2] as List<MemoryEntryView>
+              : null;
+          _decisionsLoaded = true;
+          _decisionsStale = false;
           emit(
             state.copyWith(
               decisionLog: decisions,
               memories: memRes.memories,
               standardKeys: memRes.standardKeys,
               clearLoadError: true,
+              memoryDetailCache: const {},
+              memoryDetailErrors: const {},
+              memorySearchResults: searchResults,
             ),
           );
         }
-      } while (_remoteReloadQueued && !isClosed);
+      } while (_remoteReloadQueued && !isClosed && identical(_client, active));
     } catch (_) {
       // Background refresh failures shouldn't hijack an active error banner.
     } finally {
@@ -907,7 +1530,36 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   }
 
   void _onReset(_InsightsReset event, Emitter<InsightsState> emit) {
+    _searchDebounceTimer?.cancel();
+    _searchDebounceTimer = null;
+    _searchGeneration++;
+    _decisionsLoaded = false;
+    _decisionsStale = false;
+    _usageLoaded = false;
+    _usageStale = false;
+    _doctorLoaded = false;
+    _doctorStale = false;
+    _diagnosticsLoaded = false;
+    _diagnosticsStale = false;
     emit(const InsightsState());
+  }
+
+  Future<MemoriesResponse> _refreshMemoriesAfterMutation(
+    InsightsRepository active,
+  ) {
+    if (_decisionsActive || _decisionsLoaded) {
+      return _fetchMemoriesSafe(
+        active,
+        includeArchived: true,
+        includeContent: false,
+      );
+    }
+    _decisionsStale = true;
+    return _fetchMemoriesSafe(
+      active,
+      pendingPromotionOnly: true,
+      includeContent: false,
+    );
   }
 
   Future<void> _onMemorySaved(
@@ -930,7 +1582,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     }
     emit(state.copyWith(isSaving: true, clearMemorySaveError: true));
     try {
-      await active.saveMemory(
+      final saved = await active.saveMemory(
         id: event.id,
         horizon: event.horizon,
         scopeKind: event.scopeKind,
@@ -940,11 +1592,20 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         abstractText: event.abstractText,
         content: event.content,
       );
-      final memRes = await _fetchMemoriesSafe(active);
+      final memRes = await _refreshMemoriesAfterMutation(active);
+      if (isClosed || !identical(_client, active)) return;
+      final nextCache = {...state.memoryDetailCache};
+      if (event.id != null) nextCache.remove(event.id);
+      nextCache[saved.id] = saved.content ?? '';
+      final nextErrors = {...state.memoryDetailErrors}
+        ..remove(event.id)
+        ..remove(saved.id);
       emit(
         state.copyWith(
           memories: memRes.memories,
           standardKeys: memRes.standardKeys,
+          memoryDetailCache: nextCache,
+          memoryDetailErrors: nextErrors,
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'memory.save',
@@ -954,6 +1615,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: '保存记忆失败');
       emit(
         state.copyWith(
@@ -976,15 +1638,19 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     if (active == null) return;
     try {
       await active.deleteMemory(event.id);
-      final memRes = await _fetchMemoriesSafe(active);
+      final memRes = await _refreshMemoriesAfterMutation(active);
+      if (isClosed || !identical(_client, active)) return;
       emit(
         state.copyWith(
           memories: memRes.memories,
           standardKeys: memRes.standardKeys,
+          memoryDetailCache: {...state.memoryDetailCache}..remove(event.id),
+          memoryDetailErrors: {...state.memoryDetailErrors}..remove(event.id),
         ),
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       _connection.reportError(formatHubError(e, fallbackPrefix: '删除记忆失败'));
     }
   }
@@ -1017,11 +1683,14 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         abstractText: event.abstractText,
         content: event.content,
       );
-      final memRes = await _fetchMemoriesSafe(active);
+      final memRes = await _refreshMemoriesAfterMutation(active);
+      if (isClosed || !identical(_client, active)) return;
       emit(
         state.copyWith(
           memories: memRes.memories,
           standardKeys: memRes.standardKeys,
+          memoryDetailCache: {...state.memoryDetailCache}..remove(event.id),
+          memoryDetailErrors: {...state.memoryDetailErrors}..remove(event.id),
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'memory.promote',
@@ -1031,6 +1700,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: '提炼记忆失败');
       emit(
         state.copyWith(
@@ -1053,14 +1723,18 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     if (active == null) return;
     try {
       await active.dismissMemoryPromotion(event.id);
-      final memRes = await _fetchMemoriesSafe(active);
+      final memRes = await _refreshMemoriesAfterMutation(active);
+      if (isClosed || !identical(_client, active)) return;
       emit(
         state.copyWith(
           memories: memRes.memories,
           standardKeys: memRes.standardKeys,
+          memoryDetailCache: {...state.memoryDetailCache}..remove(event.id),
+          memoryDetailErrors: {...state.memoryDetailErrors}..remove(event.id),
         ),
       );
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       _connection.reportError(formatHubError(e, fallbackPrefix: '忽略提炼建议失败'));
     }
   }
@@ -1216,6 +1890,8 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
 
   @override
   Future<void> close() async {
+    _searchDebounceTimer?.cancel();
+    _searchDebounceTimer = null;
     await _sync.dispose();
     return super.close();
   }

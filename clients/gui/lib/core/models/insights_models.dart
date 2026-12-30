@@ -807,6 +807,7 @@ class MemoryEntryView extends Equatable {
   final String key;
   final String abstractText;
   final String? content;
+  final bool hasContent;
   final String
   status; // 'active' | 'superseded' | 'archived' | 'promoted' | 'deleted'
   final String sourceKind;
@@ -827,6 +828,7 @@ class MemoryEntryView extends Equatable {
     required this.key,
     required this.abstractText,
     this.content,
+    bool? hasContent,
     this.status = 'active',
     this.sourceKind = 'human',
     this.sourceRef,
@@ -836,7 +838,7 @@ class MemoryEntryView extends Equatable {
     this.createdAt = 0,
     this.updatedAt = 0,
     this.expiresAt,
-  });
+  }) : hasContent = hasContent ?? (content != null && content != '');
 
   String get scopeTag => scopeKind == 'global' || scopeId.isEmpty
       ? scopeKind
@@ -848,6 +850,13 @@ class MemoryEntryView extends Equatable {
 
   factory MemoryEntryView.fromJson(Map<String, dynamic> json) {
     final content = (json['content'] as String?)?.trim();
+    final normalizedContent = content != null && content.isNotEmpty
+        ? content
+        : null;
+    final rawHasContent = json['hasContent'];
+    final hasContent = rawHasContent is bool
+        ? rawHasContent
+        : normalizedContent != null;
     final rawProposal = json['promotionProposal'];
     return MemoryEntryView(
       id: (json['id'] as num?)?.toInt() ?? 0,
@@ -857,7 +866,8 @@ class MemoryEntryView extends Equatable {
       trust: json['trust'] as String? ?? 'confirmed',
       key: json['key'] as String? ?? '',
       abstractText: json['abstract'] as String? ?? '',
-      content: content != null && content.isNotEmpty ? content : null,
+      content: normalizedContent,
+      hasContent: hasContent,
       status: json['status'] as String? ?? 'active',
       sourceKind: json['sourceKind'] as String? ?? 'human',
       sourceRef: json['sourceRef'] as String?,
@@ -882,6 +892,7 @@ class MemoryEntryView extends Equatable {
     key,
     abstractText,
     content,
+    hasContent,
     status,
     sourceKind,
     sourceRef,

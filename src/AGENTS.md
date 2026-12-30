@@ -110,7 +110,7 @@ node --test test/hub/client-api.test.ts
 node --test test/e2e/m6.test.ts
 ```
 
-> CI 门禁（[`../.github/workflows/ci.yml`](../.github/workflows/ci.yml)）：每个针对 `master` 的 PR 与 `master` 推送均会在 Node.js `24` 上运行 `backend-verify` 作业（依次执行 `npm ci`、`npm run typecheck`、`npm run lint`、`npm test`），与 `gui-verify` 并行上报状态。
+> CI 门禁（[`../.github/workflows/ci.yml`](../.github/workflows/ci.yml)）：每个针对 `master` 的 PR 与 `master` 推送均会在 Node.js `24` 上运行 `backend-verify` 作业（依次执行 `npm ci`、`npm run format:ts:check`、`npm run typecheck`、`npm run lint`、`npm test`），与并行拆分的 GUI 作业（`gui-static`、2 分片 `gui-test`、`gui-web-build`）及其汇总门禁 `gui-verify` 并行上报状态。
 
 - `test/architecture.test.ts`：模块边界守卫。
 - `test/hub/`：通过 `receive` / `drain`、真实 HTTP/WS 与纯函数测试 Hub 端到端行为。
