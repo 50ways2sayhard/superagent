@@ -2431,12 +2431,21 @@ class FakeTransport implements SuperAgentTransport {
     }
   }
 
-  final List<({String? ticketId, int? limit, bool? includeBody, int? reportId})>
+  final List<
+    ({
+      String? ticketId,
+      int? planId,
+      int? limit,
+      bool? includeBody,
+      int? reportId,
+    })
+  >
   deliverablesCalls = [];
 
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -2444,6 +2453,7 @@ class FakeTransport implements SuperAgentTransport {
     calls.add('deliverables:${ticketId ?? '*'}');
     deliverablesCalls.add((
       ticketId: ticketId,
+      planId: planId,
       limit: limit,
       includeBody: includeBody,
       reportId: reportId,
@@ -2452,6 +2462,9 @@ class FakeTransport implements SuperAgentTransport {
       throw deliverablesError!;
     }
     Iterable<DeliverableView> items = currentDeliverables;
+    if (planId != null) {
+      items = items.where((d) => d.planId == null || d.planId == planId);
+    }
     if (reportId != null) {
       items = items.where((d) => d.reportId == reportId);
     } else if (ticketId != null && ticketId.isNotEmpty) {
@@ -3617,9 +3630,19 @@ class FakeTransport implements SuperAgentTransport {
     }).toList();
   }
 
+  final List<({Object planRef, bool includeArtifactBodies})>
+  planDetailRequests = [];
+
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
     calls.add('plans/detail:$planRef');
+    planDetailRequests.add((
+      planRef: planRef,
+      includeArtifactBodies: includeArtifactBodies,
+    ));
     final found = _findPlan(planRef);
     if (found == null) {
       throw SuperAgentApiException(404, 'no such plan $planRef');

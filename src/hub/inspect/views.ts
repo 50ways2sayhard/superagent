@@ -1763,8 +1763,9 @@ function matchesDeliverableQuery(d: DeliverableView, q: string): boolean {
 function matchesDeliverableFilter(
   d: DeliverableView,
   filter: NormalizedDeliverableFilter,
+  allowHandoff = false,
 ): boolean {
-  if (d.kind === 'handoff') return false
+  if (!allowHandoff && d.kind === 'handoff') return false
   if (filter.project !== undefined) {
     const p = d.project?.toLowerCase() ?? ''
     const pid = d.projectId?.toLowerCase() ?? ''
@@ -2538,7 +2539,7 @@ function deliverablesWithBoundedBatches(
   }
 }
 
-function projectDeliverableViews(
+export function projectDeliverableViews(
   items: DeliverableView[],
   includeBody: boolean,
 ): DeliverableView[] {
@@ -2616,71 +2617,123 @@ function deliverablesCore(
       planId: filter.planId,
       initiator: scopedInitiator,
     })
-    if (!targetRow) return []
-    const ticketRows = listDeliverableReportRows(c.db, {
-      ticketId: targetRow.ticketId,
-      planId: filter.planId,
-      initiator: scopedInitiator,
-    })
-    let extracted = extractDeliverablesFromRows(c, ticketRows, projectIndex, reportCache)
-    const directMatch = extracted.find((d) => d.reportId === filter.reportId)
-    if (directMatch?.pr) {
-      const prRows = listDeliverableReportRowsForPrs(c.db, [normalizePrUrl(directMatch.pr)], {
+    if (targetRow) {
+      const ticketRows = listDeliverableReportRows(c.db, {
+        ticketId: targetRow.ticketId,
         planId: filter.planId,
         initiator: scopedInitiator,
-        excludeTicketIds: [targetRow.ticketId],
       })
-      if (prRows.length > 0) {
-        const seenIds = new Set<number>(ticketRows.map((r) => r.id))
-        const combinedRows = [...ticketRows]
-        const siblingTicketIds = new Set<string>()
-        for (const r of prRows) {
-          if (!seenIds.has(r.id)) {
-            seenIds.add(r.id)
-            combinedRows.push(r)
-          }
-          if (r.ticketId !== targetRow.ticketId) {
-            siblingTicketIds.add(r.ticketId)
-          }
-        }
-        if (siblingTicketIds.size > 0) {
-          for (const r of listDeliverableReportRowsForTickets(c.db, [...siblingTicketIds], {
-            planId: filter.planId,
-            initiator: scopedInitiator,
-          })) {
+      let extracted = extractDeliverablesFromRows(c, ticketRows, projectIndex, reportCache)
+      const directMatch = extracted.find((d) => d.reportId === filter.reportId)
+      if (directMatch?.pr) {
+        const prRows = listDeliverableReportRowsForPrs(c.db, [normalizePrUrl(directMatch.pr)], {
+          planId: filter.planId,
+          initiator: scopedInitiator,
+          excludeTicketIds: [targetRow.ticketId],
+        })
+        if (prRows.length > 0) {
+          const seenIds = new Set<number>(ticketRows.map((r) => r.id))
+          const combinedRows = [...ticketRows]
+          const siblingTicketIds = new Set<string>()
+          for (const r of prRows) {
             if (!seenIds.has(r.id)) {
               seenIds.add(r.id)
               combinedRows.push(r)
             }
+            if (r.ticketId !== targetRow.ticketId) {
+              siblingTicketIds.add(r.ticketId)
+            }
           }
+          if (siblingTicketIds.size > 0) {
+            for (const r of listDeliverableReportRowsForTickets(c.db, [...siblingTicketIds], {
+              planId: filter.planId,
+              initiator: scopedInitiator,
+            })) {
+              if (!seenIds.has(r.id)) {
+                seenIds.add(r.id)
+                combinedRows.push(r)
+              }
+            }
+          }
+          combinedRows.sort((a, b) => b.at - a.at || b.id - a.id)
+          extracted = extractDeliverablesFromRows(c, combinedRows, projectIndex, reportCache)
         }
-        combinedRows.sort((a, b) => b.at - a.at || b.id - a.id)
-        extracted = extractDeliverablesFromRows(c, combinedRows, projectIndex, reportCache)
+      }
+      const isFormalDeliverable = extracted.some((d) => d.reportId === filter.reportId)
+      if (filter.curated === false) {
+        const refs = listPlanArtifactDedupRefs(c.db, {
+          planId: filter.planId,
+          initiator: scopedInitiator,
+          excludeHandoff: true,
+        })
+        const curatedReportIds = new Set<number>()
+        const curatedPrs = new Set<string>()
+        for (const ref of refs) {
+          if (typeof ref.sourceReportId === 'number') curatedReportIds.add(ref.sourceReportId)
+          if (ref.pr) curatedPrs.add(normalizePrUrl(ref.pr))
+        }
+        extracted = extracted.filter((d) => {
+          if (curatedReportIds.has(d.reportId)) return false
+          if (d.pr && curatedPrs.has(normalizePrUrl(d.pr))) return false
+          return true
+        })
+      }
+      if (isFormalDeliverable) {
+        return extracted
+          .filter(
+            (d) => d.reportId === filter.reportId && matchesDeliverableFilter(d, normalizedFilter),
+          )
+          .slice(0, effectiveLimit ?? 1)
       }
     }
-    if (filter.curated === false) {
-      const refs = listPlanArtifactDedupRefs(c.db, {
+
+    // Fallback: single-report lookup also supports step process reports (including waiting/blocked/failed/dropped
+    // and ready handoff/earlier step reports) while enforcing the exact same ticket/plan/initiator scoping.
+    const processRow =
+      targetRow ??
+      getDeliverableReportRowById(c.db, filter.reportId, {
+        ticketId: filter.ticketId,
         planId: filter.planId,
         initiator: scopedInitiator,
-        excludeHandoff: true,
+        includeStepProcessReports: true,
       })
-      const curatedReportIds = new Set<number>()
-      const curatedPrs = new Set<string>()
-      for (const ref of refs) {
-        if (typeof ref.sourceReportId === 'number') curatedReportIds.add(ref.sourceReportId)
-        if (ref.pr) curatedPrs.add(normalizePrUrl(ref.pr))
-      }
-      extracted = extracted.filter((d) => {
-        if (curatedReportIds.has(d.reportId)) return false
-        if (d.pr && curatedPrs.has(normalizePrUrl(d.pr))) return false
-        return true
-      })
-    }
-    return extracted
-      .filter(
-        (d) => d.reportId === filter.reportId && matchesDeliverableFilter(d, normalizedFilter),
+    if (!processRow) return []
+    const processTicketRows = listStepProcessReportRowsForTickets(c.db, [processRow.ticketId], {
+      planId: filter.planId,
+      initiator: scopedInitiator,
+    })
+    for (const ticket of collectAuthoritativeTicketRows(c, processTicketRows, projectIndex)) {
+      const matchedRow = ticket.rows.find((r) => r.id === filter.reportId)
+      if (!matchedRow) continue
+      const view = buildDeliverableView(
+        matchedRow,
+        ticket.role,
+        ticket.ticketTitle,
+        true,
+        ticket.meta,
       )
-      .slice(0, effectiveLimit ?? 1)
+      if (!view) return []
+      if (filter.curated === false) {
+        const refs = listPlanArtifactDedupRefs(c.db, {
+          planId: filter.planId,
+          initiator: scopedInitiator,
+          excludeHandoff: true,
+        })
+        if (
+          refs.some(
+            (ref) =>
+              ref.sourceReportId === view.reportId ||
+              (Boolean(ref.pr) &&
+                Boolean(view.pr) &&
+                normalizePrUrl(ref.pr!) === normalizePrUrl(view.pr!)),
+          )
+        ) {
+          return []
+        }
+      }
+      return matchesDeliverableFilter(view, normalizedFilter, true) ? [view] : []
+    }
+    return []
   }
 
   if (filter.ticketId !== undefined) {
@@ -3014,7 +3067,7 @@ export function countPlanExecutionArtifactsFromBatch(
 export function stepReportsForTickets(
   c: InspectCtx,
   ticketIds: string[],
-  opts?: { excludeReportIds?: Set<number>; excludePrUrls?: Set<string> },
+  opts?: { excludeReportIds?: Set<number>; excludePrUrls?: Set<string>; includeBody?: boolean },
 ): DeliverableView[] {
   const collected: DeliverableView[] = []
   for (const ticket of collectAuthoritativeTicketRows(
@@ -3030,7 +3083,7 @@ export function stepReportsForTickets(
     }
   }
   collected.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
-  return collected
+  return projectDeliverableViews(collected, opts?.includeBody !== false)
 }
 
 export function fallbackTitle(rawText: string, shortName: string, ticketId: string): string {

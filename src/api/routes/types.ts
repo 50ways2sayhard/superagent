@@ -402,7 +402,10 @@ export interface ClientApiDeps {
     includeArchived?: boolean
     initiator?: string
   }): PlanSummaryView[]
-  getPlan?(planRef: number | string): PlanDetailView | null
+  getPlan?(
+    planRef: number | string,
+    opts?: { includeArtifactBodies?: boolean },
+  ): PlanDetailView | null
   getPlanOwner?(planRef: number | string): { id: number; initiator: string } | null
   createPlan?(
     input: CreatePlanInput,

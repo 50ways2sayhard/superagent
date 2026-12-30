@@ -306,6 +306,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   });
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -549,7 +550,10 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? status,
     bool includeArchived = false,
   });
-  Future<PlanDetailView> planDetail(Object planRef);
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  });
   Future<PlanDetailView> createPlan({
     required String title,
     String? slug,
@@ -1895,12 +1899,14 @@ class SuperAgentClient implements SuperAgentTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
   }) async {
     final data = await call('deliverables', {
       if (ticketId != null && ticketId.trim().isNotEmpty) 'ticketId': ticketId,
+      'planId': ?planId,
       'limit': ?limit,
       'includeBody': ?includeBody,
       'reportId': ?reportId,
@@ -2619,8 +2625,14 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
-    final data = await call('plans/detail', _planRefBody(planRef));
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
+    final data = await call('plans/detail', {
+      ..._planRefBody(planRef),
+      'includeArtifactBodies': includeArtifactBodies,
+    });
     return PlanDetailView.fromJson(
       data['plan'] as Map<String, dynamic>? ?? const {},
     );

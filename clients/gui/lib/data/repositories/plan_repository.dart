@@ -8,7 +8,10 @@ abstract interface class PlanRepository {
     String? status,
     bool includeArchived = false,
   });
-  Future<PlanDetailView> planDetail(Object planRef);
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  });
   Future<PlanDetailView> createPlan({
     required String title,
     String? slug,
@@ -136,8 +139,13 @@ class TransportPlanRepository implements PlanRepository {
   );
 
   @override
-  Future<PlanDetailView> planDetail(Object planRef) =>
-      _transport.planDetail(planRef);
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) => _transport.planDetail(
+    planRef,
+    includeArtifactBodies: includeArtifactBodies,
+  );
 
   @override
   Future<PlanDetailView> createPlan({
