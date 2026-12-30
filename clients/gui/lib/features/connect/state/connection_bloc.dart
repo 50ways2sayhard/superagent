@@ -1361,15 +1361,25 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
     Emitter<HubConnectionState> emit,
   ) async {
     final active = _client;
-    if (active == null || !state.isConnected) return;
+    if (active == null || !state.isConnected || state.isTogglingPause) return;
+    emit(state.copyWith(isTogglingPause: true));
     try {
       final nextPause = !state.isPaused;
       await active.setPaused(pause: nextPause, reason: event.reason);
       final status = await active.status();
-      emit(state.copyWith(hubStatus: status, clearError: true));
-    } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       emit(
         state.copyWith(
+          hubStatus: status,
+          isTogglingPause: false,
+          clearError: true,
+        ),
+      );
+    } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
+      emit(
+        state.copyWith(
+          isTogglingPause: false,
           errorMessage: formatHubError(e, fallbackPrefix: '切换暂停状态失败'),
         ),
       );

@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/role_avatar.dart';
+import '../../../core/theme/app_visual_tokens.dart';
 
 class TelegramReactionPill extends StatelessWidget {
   final String roleLabel;
@@ -19,13 +20,13 @@ class TelegramReactionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final isDark = theme.colors.brightness == Brightness.dark;
     final trimmedAvatar = avatar?.trim() ?? '';
     final isImage = isImageAvatarUrl(trimmedAvatar);
     final emojiPrefix = !isImage && trimmedAvatar.isNotEmpty
         ? trimmedAvatar
         : '🫡';
-    final labelColor = theme.colors.foreground.withValues(alpha: 0.82);
+    final tokens = context.visualTokens;
+    final labelColor = tokens.textPrimary;
     final labelStyle = theme.typography.body.xs.copyWith(
       fontSize: 11,
       color: labelColor,
@@ -36,8 +37,8 @@ class TelegramReactionPill extends StatelessWidget {
       key: pillKey,
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: theme.colors.foreground.withValues(alpha: isDark ? 0.10 : 0.07),
-        borderRadius: BorderRadius.circular(999),
+        color: tokens.selectionHighlight,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
       ),
       child: isImage
           ? Row(
@@ -116,7 +117,6 @@ class _TelegramReplyQuoteState extends State<TelegramReplyQuote> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final isDark = theme.colors.brightness == Brightness.dark;
     final clickable = widget.onTap != null;
     final activeHover = clickable && _hovered;
     final singleLine = stripMarkdownForPreview(widget.preview);
@@ -127,7 +127,7 @@ class _TelegramReplyQuoteState extends State<TelegramReplyQuote> {
             text: '${widget.author}\n',
             style: theme.typography.body.xs.copyWith(
               fontWeight: FontWeight.w600,
-              color: theme.colors.foreground.withValues(alpha: 0.85),
+              color: context.visualTokens.textPrimary,
               height: 1.45,
             ),
           ),
@@ -145,10 +145,10 @@ class _TelegramReplyQuoteState extends State<TelegramReplyQuote> {
     );
 
     const quoteRadius = BorderRadius.only(
-      topLeft: Radius.circular(2),
-      bottomLeft: Radius.circular(2),
-      topRight: Radius.circular(6),
-      bottomRight: Radius.circular(6),
+      topLeft: Radius.circular(AppVisualTokens.radiusMicro),
+      bottomLeft: Radius.circular(AppVisualTokens.radiusMicro),
+      topRight: Radius.circular(AppVisualTokens.radiusXs),
+      bottomRight: Radius.circular(AppVisualTokens.radiusXs),
     );
     return FocusableInteractiveControl(
       key: widget.quoteKey,
@@ -167,7 +167,7 @@ class _TelegramReplyQuoteState extends State<TelegramReplyQuote> {
         decoration: BoxDecoration(
           borderRadius: quoteRadius,
           color: activeHover
-              ? theme.colors.foreground.withValues(alpha: isDark ? 0.07 : 0.05)
+              ? context.visualTokens.subtleTint
               : Colors.transparent,
         ),
         child: IntrinsicHeight(
@@ -184,10 +184,12 @@ class _TelegramReplyQuoteState extends State<TelegramReplyQuote> {
                 ),
                 width: 2.5,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(2),
-                  color: theme.colors.mutedForeground.withValues(
-                    alpha: activeHover ? 0.82 : 0.42,
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radiusMicro,
                   ),
+                  color: activeHover
+                      ? context.visualTokens.textSecondary
+                      : context.visualTokens.borderFocus,
                 ),
               ),
               const SizedBox(width: 8),

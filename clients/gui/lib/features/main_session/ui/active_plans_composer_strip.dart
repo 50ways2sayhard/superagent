@@ -166,7 +166,7 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip>
     required int overflowCount,
   }) {
     final popoverWidth = (maxWidth - 28).clamp(240.0, 452.0);
-    final pillRadius = BorderRadius.circular(999);
+    final pillRadius = BorderRadius.circular(AppVisualTokens.radiusFull);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),

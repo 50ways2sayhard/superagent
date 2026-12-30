@@ -13,6 +13,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Opens the modal dialog for bulk-importing MCP servers from a standard
 /// `mcpServers` JSON block (Claude Code / Cursor format).
@@ -307,14 +308,29 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       hint: _sampleHint,
                       minLines: 7,
                       maxLines: 10,
-                      style: .delta(
-                        contentTextStyle: .delta([
-                          .all(.delta(fontFamily: 'monospace')),
-                        ]),
-                        hintTextStyle: .delta([
-                          .all(.delta(fontFamily: 'monospace')),
-                        ]),
-                      ),
+                      style: () {
+                        final monoStyle = buildMonoTextStyle();
+                        return FTextFieldStyleDelta.delta(
+                          contentTextStyle: .delta([
+                            .all(
+                              .delta(
+                                fontFamily: monoStyle.fontFamily,
+                                fontFamilyFallback:
+                                    monoStyle.fontFamilyFallback,
+                              ),
+                            ),
+                          ]),
+                          hintTextStyle: .delta([
+                            .all(
+                              .delta(
+                                fontFamily: monoStyle.fontFamily,
+                                fontFamilyFallback:
+                                    monoStyle.fontFamilyFallback,
+                              ),
+                            ),
+                          ]),
+                        );
+                      }(),
                     ),
                     if (_syntaxError != null || _previewError != null) ...[
                       const SizedBox(height: 10),
@@ -574,8 +590,8 @@ class _PreviewEntryRow extends StatelessWidget {
                     entry.endpoint,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       color: tokens.textSecondary,
                     ),
                   ),

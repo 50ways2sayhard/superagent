@@ -11,6 +11,7 @@ import '../../../core/widgets/status_indicators.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Resolves synthetic pinned `plan_doc` and `summary` artifact bodies locally
 /// from [plan.bodyMarkdown] and [plan.completionSummary] when `plans/detail`
@@ -237,7 +238,9 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                   const SizedBox(height: 6),
                   FocusableInteractiveControl(
                     key: const Key('plans.detail.artifacts.stepReportsToggle'),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
                     expanded: _stepReportsExpanded,
                     onTap: () => setState(
                       () => _stepReportsExpanded = !_stepReportsExpanded,
@@ -249,7 +252,9 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.softCard,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
                         border: Border.all(color: tokens.borderSubtle),
                       ),
                       child: Row(
@@ -344,17 +349,23 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Material(
                         type: MaterialType.transparency,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
                           key: Key('plans.detail.task.${t.id}'),
                           onTap: () => widget.onOpenTicket(t.id),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
                           child: Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
                               color: tokens.canvas,
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusSm,
+                              ),
                               border: Border.all(color: tokens.hairline),
                             ),
                             child: Column(
@@ -399,12 +410,11 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                                           '@${t.role}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontFamily: 'monospace',
-                                                fontSize: 11,
-                                                color: tokens.textTertiary,
-                                              ),
+                                          style: buildMonoTextStyle(
+                                            base: theme.typography.body.xs,
+                                            fontSize: 11,
+                                            color: tokens.textTertiary,
+                                          ),
                                         ),
                                       ),
                                     if (t.isBacklog) ...[

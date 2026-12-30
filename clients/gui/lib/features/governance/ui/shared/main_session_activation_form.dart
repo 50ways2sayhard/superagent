@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/config/model_presets.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../state/governance_bloc.dart';
 
@@ -426,14 +427,7 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (isSaving) ...[
-                        SizedBox(
-                          width: 13,
-                          height: 13,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.8,
-                            color: tokens.actionDisabledFg,
-                          ),
-                        ),
+                        const ButtonLoadingSpinner(dimension: 13),
                         const SizedBox(width: 8),
                       ],
                       Text(

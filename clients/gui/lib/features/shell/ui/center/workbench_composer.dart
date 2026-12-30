@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/platform/directory_picker.dart';
 import '../../../../core/platform/image_picker.dart';
 import '../../../../core/platform/pasteboard_images.dart';
@@ -37,6 +38,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/message_image_thumbnails.dart';
 import '../../../../core/widgets/modal_overlay_shell.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Holds composer draft state across section switches (so prefill/focus from
 /// `ProjectsStage` survives mounting `WorkbenchComposer`) and exposes the
@@ -2618,12 +2620,11 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                       destinationBadge,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: context.theme.typography.body.xs
-                                          .copyWith(
-                                            fontFamily: 'monospace',
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                      style: buildMonoTextStyle(
+                                        base: context.theme.typography.body.xs,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -2918,7 +2919,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                           '插入图片、文件或 @提及',
                                                       borderRadius:
                                                           BorderRadius.circular(
-                                                            999,
+                                                            AppVisualTokens
+                                                                .radiusFull,
                                                           ),
                                                       constraints:
                                                           const BoxConstraints.tightFor(
@@ -3040,7 +3042,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                         ? '发送消息 (Enter)'
                                                         : '请输入消息内容'),
                                               borderRadius:
-                                                  BorderRadius.circular(999),
+                                                  BorderRadius.circular(
+                                                    AppVisualTokens.radiusFull,
+                                                  ),
                                               constraints:
                                                   const BoxConstraints.tightFor(
                                                     width: 32,
@@ -3143,7 +3147,7 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
         padding: const EdgeInsets.only(left: 9, right: 2),
         decoration: BoxDecoration(
           color: _hovered ? tokens.active : tokens.hover,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -3153,7 +3157,7 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
               key: const Key('shell.composer.projectScopePill'),
               onTap: widget.onTap,
               semanticLabel: '切换项目范围：${widget.scope}',
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
@@ -3344,7 +3348,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
           ] else if (target.ticketId != null) ...[
             const SizedBox(width: 8),
             AppTooltip(
-              message: target.isFork ? '点击切换为在原工单继续' : '点击切换为引用发起新任务 (Fork)',
+              message: target.isFork ? '点击切换为在原工单继续' : composerForkReplyTooltip,
               child: FButton(
                 key: const Key('shell.composerReplyModeToggle'),
                 variant: target.isFork
@@ -3363,7 +3367,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                 onPress: widget.onToggleReplyMode,
                 child: Text(
                   target.isFork
-                      ? '新建任务 (Fork)'
+                      ? composerForkReplyLabel
                       : widget.targetTicketInactive
                       ? '重开并继续'
                       : '同工单继续',
@@ -3461,7 +3465,9 @@ class _ComposerImageStaging extends StatelessWidget {
                       children: [
                         Positioned.fill(
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
+                            ),
                             child: Container(
                               color: theme.colors.secondary,
                               child: Image.memory(
@@ -3499,9 +3505,7 @@ class _ComposerImageStaging extends StatelessWidget {
                                 height: 20,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: theme.colors.background.withValues(
-                                    alpha: 0.82,
-                                  ),
+                                  color: context.visualTokens.elevatedSubtle,
                                   border: Border.all(
                                     color: context.visualTokens.borderSubtle,
                                   ),
@@ -3543,7 +3547,7 @@ class _ComposerDropOverlay extends StatelessWidget {
       child: Container(
         key: const Key('shell.composerDropOverlay'),
         decoration: BoxDecoration(
-          color: tokens.statusInfoSurface.withValues(alpha: 0.82),
+          color: tokens.statusInfoSurface,
           borderRadius: BorderRadius.circular(AppVisualTokens.radius2xl),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -3558,7 +3562,7 @@ class _ComposerDropOverlay extends StatelessWidget {
                   height: 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: tokens.statusInfo.withValues(alpha: 0.14),
+                    color: AppVisualTokens.accentSurface(tokens.statusInfo),
                   ),
                   child: Icon(
                     FLucideIcons.fileUp,

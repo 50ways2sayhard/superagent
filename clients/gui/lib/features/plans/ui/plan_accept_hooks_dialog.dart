@@ -86,7 +86,9 @@ class PlanHookPreviewChecklist extends StatelessWidget {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: tokens.canvas,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
                     border: Border.all(
                       color: h.requiresApproval
                           ? tokens.statusWarningBorder

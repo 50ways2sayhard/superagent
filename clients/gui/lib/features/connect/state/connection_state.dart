@@ -33,6 +33,9 @@ class HubConnectionState extends Equatable {
   /// Whether a manual/scheduled health probe is currently in flight while disconnected.
   final bool checkingHealth;
 
+  /// Whether a Hub pause/resume toggle request is currently in flight.
+  final bool isTogglingPause;
+
   /// Whether the active transport currently holds a live WebSocket channel.
   final bool isWebSocketConnected;
 
@@ -72,6 +75,7 @@ class HubConnectionState extends Equatable {
     this.hubReachable = true,
     this.webSocketState = WebSocketConnectionState.disconnected,
     this.checkingHealth = false,
+    this.isTogglingPause = false,
     this.isWebSocketConnected = false,
     this.isForeground = true,
     this.syncGeneration = 0,
@@ -151,6 +155,7 @@ class HubConnectionState extends Equatable {
     bool? hubReachable,
     WebSocketConnectionState? webSocketState,
     bool? checkingHealth,
+    bool? isTogglingPause,
     bool? isWebSocketConnected,
     bool? isForeground,
     int? syncGeneration,
@@ -186,6 +191,7 @@ class HubConnectionState extends Equatable {
       hubReachable: hubReachable ?? this.hubReachable,
       webSocketState: webSocketState ?? this.webSocketState,
       checkingHealth: checkingHealth ?? this.checkingHealth,
+      isTogglingPause: isTogglingPause ?? this.isTogglingPause,
       isWebSocketConnected: isWebSocketConnected ?? this.isWebSocketConnected,
       isForeground: isForeground ?? this.isForeground,
       syncGeneration: syncGeneration ?? this.syncGeneration,
@@ -229,6 +235,7 @@ class HubConnectionState extends Equatable {
     hubReachable,
     webSocketState,
     checkingHealth,
+    isTogglingPause,
     isWebSocketConnected,
     isForeground,
     syncGeneration,

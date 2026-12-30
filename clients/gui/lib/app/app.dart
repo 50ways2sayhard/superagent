@@ -292,8 +292,7 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
             home: BlocBuilder<ConnectionBloc, HubConnectionState>(
               buildWhen: _shouldRebuildRootHome,
               builder: (context, conn) {
-                final titleColor = Theme.of(context).colorScheme.primary
-                    .withValues(alpha: 1.0);
+                final titleColor = context.visualTokens.actionBg;
                 if (conn.isConnected && !conn.switchingHub) {
                   return const LobeShellView();
                 }
@@ -731,8 +730,8 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 child: SingleChildScrollView(
                                   child: SelectableText(
                                     conn.localLogTail!,
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontFamily: 'monospace',
+                                    style: buildMonoTextStyle(
+                                      base: theme.typography.body.xs,
                                     ),
                                   ),
                                 ),

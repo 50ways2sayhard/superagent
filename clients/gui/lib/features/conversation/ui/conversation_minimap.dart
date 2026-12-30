@@ -5,6 +5,7 @@ import '../../../core/widgets/accessible_hover_focus_popover.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 
 /// Raw chronological conversation item fed into [buildMinimapTurns].
 class MinimapRawEntry {
@@ -169,13 +170,34 @@ class _TurnDraft {
 /// of circular turn dots with active-turn tracking and a floating hover
 /// preview card.
 class ConversationMinimap extends StatefulWidget {
+  static const double maxPreviewCardWidth = 300.0;
+  static const double minPreviewCardWidth = 120.0;
+
+  /// Clamps the hover preview card width so it fits inside narrow viewports
+  /// and split panes alongside the minimap rail and edge margins.
+  static double previewCardWidthFor(double availableWidth) {
+    if (availableWidth.isNaN || availableWidth <= 0) {
+      return 0.0;
+    }
+    if (!availableWidth.isFinite) {
+      return maxPreviewCardWidth;
+    }
+    final upper = availableWidth < maxPreviewCardWidth
+        ? availableWidth
+        : maxPreviewCardWidth;
+    final lower = minPreviewCardWidth < upper ? minPreviewCardWidth : upper;
+    return (availableWidth - 64.0).clamp(lower, upper);
+  }
+
   final List<MinimapTurn> turns;
   final ScrollController? scrollController;
+  final double? maxPreviewWidth;
 
   const ConversationMinimap({
     super.key,
     required this.turns,
     this.scrollController,
+    this.maxPreviewWidth,
   });
 
   @override
@@ -254,9 +276,28 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
     }
   }
 
-  Widget _buildPreviewCard(BuildContext context, MinimapTurn turn) {
+  double _resolvedPreviewWidth(BuildContext context) {
+    final viewportClamped = ConversationMinimap.previewCardWidthFor(
+      MediaQuery.sizeOf(context).width,
+    );
+    final explicitMax = widget.maxPreviewWidth;
+    if (explicitMax == null || !explicitMax.isFinite) {
+      return viewportClamped;
+    }
+    final clampedExplicit = explicitMax <= 0
+        ? 0.0
+        : explicitMax.clamp(0.0, ConversationMinimap.maxPreviewCardWidth);
+    return clampedExplicit < viewportClamped
+        ? clampedExplicit
+        : viewportClamped;
+  }
+
+  Widget _buildPreviewCard(
+    BuildContext context,
+    MinimapTurn turn,
+    double cardWidth,
+  ) {
     final theme = context.theme;
-    const cardWidth = 300.0;
     final surface = context.visualTokens.elevated;
 
     return Material(
@@ -267,7 +308,7 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: surface,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
           border: Border.all(color: context.visualTokens.borderSubtle),
           boxShadow: context.visualTokens.popoverShadow,
         ),
@@ -307,7 +348,10 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
                     children: [
                       Flexible(
                         child: Text(
-                          '${turn.turnNumber} of ${turn.totalTurns}',
+                          formatConversationTurnCounter(
+                            turn.turnNumber,
+                            turn.totalTurns,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.typography.body.xs.copyWith(
@@ -406,15 +450,16 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
             : isActive
             ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.55)!
             : tokens.borderSubtle;
+        final previewWidth = _resolvedPreviewWidth(context);
         return AccessibleHoverFocusPopover(
           group: _popoverGroup,
           triggerHovered: hovered,
           triggerFocused: focused,
           placement: AccessiblePopoverPlacement.left,
           spacing: 12,
-          estimatedWidth: 300,
+          estimatedWidth: previewWidth,
           estimatedHeight: 136,
-          overlayBuilder: (ctx) => _buildPreviewCard(ctx, turn),
+          overlayBuilder: (ctx) => _buildPreviewCard(ctx, turn, previewWidth),
           // Compact 10.5px pitch (4px vertical padding around a 2.5px bar =
           // 8px gap between adjacent ticks) with fixed slot height so hover
           // thickening never shifts neighboring ticks; keep 24px hit width.
@@ -433,7 +478,9 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
                 height: height,
                 decoration: BoxDecoration(
                   color: color,
-                  borderRadius: BorderRadius.circular(1.5),
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radiusMicro,
+                  ),
                 ),
               ),
             ),

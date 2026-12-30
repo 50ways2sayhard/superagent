@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_visual_tokens.dart';
 import 'board_shortcut_isolation_scope.dart';
 import 'focusable_interactive_control.dart';
 
@@ -205,10 +206,7 @@ class _ModalOverlayShellState extends State<ModalOverlayShell> {
   Widget build(BuildContext context) {
     final shouldBlock = widget.active && widget.blockBackground;
     final showOverlay = widget.active || widget.mountOverlayWhenInactive;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scrimColor =
-        widget.scrimColor ??
-        Colors.black.withValues(alpha: isDark ? 0.56 : 0.34);
+    final scrimColor = widget.scrimColor ?? context.visualTokens.scrim;
 
     final backgroundBlocked =
         shouldBlock || ModalOverlayShell.isBackgroundBlockedOf(context);

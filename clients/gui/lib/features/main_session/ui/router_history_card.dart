@@ -2,26 +2,27 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
+import '../../../core/models/composer_reply_target.dart';
 import '../../../core/models/hub_models.dart';
-import '../../connect/state/connection_bloc.dart';
-import '../../governance/state/governance_bloc.dart';
-import '../state/main_session_bloc.dart';
-import '../state/service_notice.dart';
-import '../../tickets/state/ticket_board_cubit.dart';
-import '../../tickets/state/ticket_detail_bloc.dart';
-import '../../tickets/ui/shared/ticket_actions.dart';
+import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/formatting.dart';
 import '../../../core/widgets/live_status_region.dart';
-import '../../../core/widgets/motion_preferences.dart';
-import '../../../core/models/composer_reply_target.dart';
-import 'router_history_bubbles.dart';
-import '../../../core/theme/app_visual_tokens.dart';
+import '../../connect/state/connection_bloc.dart';
+import '../../conversation/state/conversation_timeline.dart';
+import '../../conversation/ui/conversation_bubble.dart';
+import '../../governance/state/governance_bloc.dart';
+import '../../tickets/state/ticket_board_cubit.dart';
+import '../../tickets/state/ticket_detail_bloc.dart';
+import '../../tickets/ui/shared/ticket_actions.dart';
+import '../state/main_session_bloc.dart';
+import '../state/service_notice.dart';
 
-/// A card showing one routed ask and its outcome. While the dispatched ticket
-/// is in a `working/*` phase it animates: a rotating loader beside the bot
-/// icon, a pulsing border highlight, and a live phase badge.
-class RouterHistoryCard extends StatefulWidget {
+/// A card showing one routed ask and its outcome, mapped onto the shared
+/// [ConversationBubble] renderer so live and settled turns share identical
+/// reading width, Markdown rendering, and 32px turn spacing.
+class RouterHistoryCard extends StatelessWidget {
   final RouterChatEntry item;
   final HubConnectionState conn;
   final GovernanceState gov;
@@ -79,104 +80,21 @@ class RouterHistoryCard extends StatefulWidget {
   });
 
   @override
-  State<RouterHistoryCard> createState() => _RouterHistoryCardState();
-}
-
-class _RouterHistoryCardState extends State<RouterHistoryCard>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _spin;
-
-  @override
-  void initState() {
-    super.initState();
-    _spin = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
-  }
-
-  bool _computeSpinActive() {
-    final item = widget.item;
-    final matchedTicket = widget.board.tickets
-        .where((t) => t.id == item.ticketId)
-        .firstOrNull;
-    final phase = matchedTicket?.phase;
-    final isWorking =
-        (phase?.isWorking ?? false) && !widget.supersededByLaterTurn;
-    final roleItems =
-        widget.turnRoleItems ??
-        (item.ticketId == null
-            ? const <ConversationItemView>[]
-            : widget.session.conversationItems
-                  .where((c) => c.isRole && c.ticketId == item.ticketId)
-                  .toList());
-    final hasTicketRoleStream =
-        item.ticketId != null &&
-        widget.session.conversationItems.any(
-          (c) => c.isRole && c.ticketId == item.ticketId,
-        );
-    final fallbackPreview =
-        (!hasTicketRoleStream &&
-            item.replyPreview != null &&
-            item.replyPreview!.isNotEmpty &&
-            !isAckOrServiceNotice(item.replyPreview!, item.ticketId))
-        ? item.replyPreview
-        : null;
-    final rawPreview = roleItems.isNotEmpty
-        ? roleItems.last.text
-        : fallbackPreview;
-    final hasReply = rawPreview != null && rawPreview.isNotEmpty;
-    final isRouting =
-        item.ticketId == null && item.outcomeError == null && !hasReply;
-    return isWorking || isRouting;
-  }
-
-  void _syncSpin(bool spinActive) {
-    final shouldAnimate = spinActive && shouldRunRepeatingMotion(context);
-    if (shouldAnimate && !_spin.isAnimating) {
-      _spin.repeat();
-    } else if (!shouldAnimate && (_spin.isAnimating || _spin.value != 0)) {
-      _spin
-        ..stop()
-        ..value = 0;
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncSpin(_computeSpinActive());
-  }
-
-  @override
-  void didUpdateWidget(covariant RouterHistoryCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncSpin(_computeSpinActive());
-  }
-
-  @override
-  void dispose() {
-    _spin.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final item = widget.item;
-    final matchedTicket = widget.board.tickets
+    final tokens = context.visualTokens;
+    final matchedTicket = board.tickets
         .where((t) => t.id == item.ticketId)
         .firstOrNull;
     final phase = matchedTicket?.phase;
-    final isWorking =
-        (phase?.isWorking ?? false) && !widget.supersededByLaterTurn;
+    final isWorking = (phase?.isWorking ?? false) && !supersededByLaterTurn;
     final isInactive = phase?.isInactive ?? false;
     final canArchive = phase?.canArchive ?? false;
     final roleItems =
-        widget.turnRoleItems ??
+        turnRoleItems ??
         (item.ticketId == null
             ? const <ConversationItemView>[]
-            : widget.session.conversationItems
+            : session.conversationItems
                   .where((c) => c.isRole && c.ticketId == item.ticketId)
                   .toList());
     final assignedRole =
@@ -186,7 +104,7 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
         assignedRole != null && assignedRole.trim().isNotEmpty;
     final responderName = hasCustomRole ? assignedRole.trim() : 'SuperAgent';
     final responderAvatar = hasCustomRole
-        ? widget.gov.avatarForRole(responderName)
+        ? gov.avatarForRole(responderName)
         : null;
     final secondaryVerdicts = [
       for (final r in roleItems)
@@ -194,11 +112,14 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
             r.role != assignedRole &&
             r.verdict != null &&
             r.verdict!.isNotEmpty)
-          r,
+          (
+            label: formatSecondaryReviewVerdict(r.role!, r.verdict!),
+            danger: r.verdict == 'changes',
+          ),
     ];
     final hasTicketRoleStream =
         item.ticketId != null &&
-        widget.session.conversationItems.any(
+        session.conversationItems.any(
           (c) => c.isRole && c.ticketId == item.ticketId,
         );
     final fallbackPreview =
@@ -223,11 +144,11 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
     final latestQuestionCard = roleItems.isNotEmpty
         ? roleItems.last.questionCard
         : null;
-    final hasStructuredCard =
+    final hasPrimaryCard =
         latestTaskCard != null ||
-        latestPlanCard != null ||
         latestPlanNotice != null ||
         latestQuestionCard != null;
+    final hasStructuredCard = hasPrimaryCard || latestPlanCard != null;
     final hasReply = rawPreview != null && rawPreview.isNotEmpty;
     final distinctTitle = matchedTicket?.displayTitle.trim();
     final showDistinctTitle =
@@ -237,11 +158,11 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
         distinctTitle != item.text.trim();
     final isRouting =
         item.ticketId == null && item.outcomeError == null && !hasReply;
-    final spinActive = isWorking || isRouting;
+    final progressLive = isWorking || isRouting;
 
     // Quoting any text inside this turn (the user ask or the agent reply)
     // replies to the turn result, matching the reply button behavior.
-    final seed = widget.quoteTargetSeed;
+    final seed = quoteTargetSeed;
     final quoteTarget = seed != null && hasReply && seed.conversationId != null
         ? ComposerReplyTarget(
             conversationId: seed.conversationId,
@@ -253,220 +174,300 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
             jumpTargetId: seed.jumpTargetId,
           )
         : null;
-    return AnimatedBuilder(
-      animation: _spin,
-      builder: (context, _) {
-        final isDark = theme.colors.brightness == Brightness.dark;
-        final t = _spin.value;
-        final baseBorder = context.visualTokens.borderSubtle;
-        final activeBorder = Color.lerp(
-          baseBorder,
-          Color.lerp(
-            context.visualTokens.borderFocus,
-            theme.colors.primary,
-            isDark ? 0.22 : 0.18,
-          )!,
-          isDark ? 0.55 : 0.68,
-        )!;
-        // Gentle border pulse while the spin animation is running; steady
-        // active highlight when spin is active under reduced motion; settled
-        // otherwise.
-        final Color borderColor;
-        if (_spin.isAnimating) {
-          final pulse = (0.5 - (t - 0.5).abs()) * 2;
-          borderColor = Color.lerp(baseBorder, activeBorder, pulse)!;
-        } else if (spinActive) {
-          borderColor = activeBorder;
-        } else {
-          borderColor = baseBorder;
-        }
-        final userAuthor = widget.userAuthor ?? widget.conn.user?.login ?? '你';
-        final userTimeText = formatMessageTime(widget.userAt ?? item.at);
-        final replyTimeText = roleItems.isNotEmpty
-            ? formatMessageTime(roleItems.last.at)
-            : null;
 
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final maxWidth = constraints.maxWidth.isFinite
-                ? constraints.maxWidth
-                : 720.0;
-            final replyMax = (maxWidth * 0.84).clamp(260.0, 720.0);
-            return Container(
-              key: Key('shell.routerHistory.${item.requestId}'),
-              margin: const EdgeInsets.only(bottom: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  () {
-                    final userBubble = RouterHistoryUserBubble(
-                      item: item,
-                      userAuthor: userAuthor,
-                      highlighted: widget.userHighlighted,
-                      quoteAuthor: widget.userQuoteAuthor,
-                      quotePreview: widget.userQuotePreview,
-                      onQuoteTap: widget.onUserQuoteTap,
-                      hasCustomRole: hasCustomRole,
-                      responderName: responderName,
-                      responderAvatar: responderAvatar,
-                      userTimeText: userTimeText,
-                      images: widget.userImages,
-                      quoteTarget: quoteTarget,
-                    );
-                    final wrap = widget.wrapTarget;
-                    return wrap != null
-                        ? wrap('routerHistory:${item.requestId}', userBubble)
-                        : userBubble;
-                  }(),
-                  const SizedBox(height: 10),
-                  RouterHistoryReplyBubble(
-                    item: item,
-                    maxWidth: replyMax,
-                    spinActive: spinActive,
-                    borderColor: borderColor,
-                    hasCustomRole: hasCustomRole,
-                    responderName: responderName,
-                    responderAvatar: responderAvatar,
-                    replyTimeText: replyTimeText,
-                    secondaryVerdicts: secondaryVerdicts,
-                    showDistinctTitle: showDistinctTitle,
-                    distinctTitle: distinctTitle,
-                    lastRoleItemId: roleItems.isNotEmpty
-                        ? roleItems.last.id
-                        : null,
-                    ticketId: matchedTicket?.id,
-                    isEnded: isInactive,
-                    canArchive: canArchive,
-                    isWorking: isWorking,
-                    isLatestTaskTurn: widget.isLatestTaskTurn,
-                    onStopTicket: matchedTicket == null || !isWorking
-                        ? null
-                        : () => context.read<TicketDetailBloc>().add(
-                            TicketStopRequested(ticketId: matchedTicket.id),
-                          ),
-                    onCloseTicket: matchedTicket == null
-                        ? null
-                        : () => closeTicketWithGuard(
-                            context,
-                            ticket: matchedTicket,
-                            ticketId: matchedTicket.id,
-                            reason: (hasReply && !isWorking)
-                                ? 'satisfied'
-                                : null,
-                          ),
-                    onArchiveTicket: matchedTicket == null || !canArchive
-                        ? null
-                        : () => archiveTicketWithUndo(
-                            context,
-                            ticket: matchedTicket,
-                            ticketId: matchedTicket.id,
-                            reason: (hasReply && !isWorking)
-                                ? 'satisfied'
-                                : null,
-                          ),
-                    onOpenTicket: matchedTicket == null
-                        ? null
-                        : () =>
-                              openTicketInRightPanel(context, matchedTicket.id),
-                    onReplyToResult: widget.onReplyToResult,
-                    wrapReplyTarget: widget.wrapTarget == null
-                        ? null
-                        : (child) => widget.wrapTarget!(
-                            'routerReply:${item.requestId}',
-                            child,
-                          ),
-                    replyHighlighted: widget.replyHighlighted,
-                    userAuthor: userAuthor,
-                    onJumpToOrigin: widget.onJumpToOrigin,
-                    activities: widget.activities,
-                    phase: phase,
-                    retryAt: matchedTicket?.retryAt,
-                    retryAttempt: matchedTicket?.retryAttempt,
-                    isRouting: isRouting,
-                    rawPreview: rawPreview,
-                    taskCard: latestTaskCard,
-                    planCard: latestPlanCard,
-                    planNotice: latestPlanNotice,
-                    questionCard: latestQuestionCard,
-                    planCardSuperseded: widget.planCardSuperseded,
-                    quoteTarget: quoteTarget,
-                  ),
-                  if (!isWorking &&
-                      !isInactive &&
-                      matchedTicket != null &&
-                      matchedTicket.canRetry)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: ErrorCallout.custom(
-                        key: Key('shell.routerCard.error.${item.requestId}'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
+    final effectiveUserAuthor = userAuthor ?? conn.user?.login ?? '你';
+    final effectiveUserAt = userAt ?? item.at ?? 0;
+    final source = item.triggerId?.split(':').first;
+
+    final userItem = ConversationItemView(
+      id: 0,
+      speaker: 'person',
+      author: effectiveUserAuthor,
+      source: source,
+      triggerId: item.triggerId,
+      text: item.text,
+      at: effectiveUserAt,
+      images: userImages,
+    );
+
+    final lastRoleItem = roleItems.isNotEmpty ? roleItems.last : null;
+    final replyItem = ConversationItemView(
+      id: lastRoleItem?.id ?? 0,
+      speaker: hasCustomRole ? 'role' : 'router',
+      author: hasCustomRole ? responderName : 'router',
+      role: hasCustomRole ? responderName : null,
+      origin: hasPrimaryCard
+          ? ConversationOrigin.forwarded
+          : lastRoleItem?.origin,
+      originMeta: lastRoleItem?.originMeta,
+      ticketId: matchedTicket?.id ?? item.ticketId,
+      text: rawPreview ?? '',
+      at: lastRoleItem?.at ?? 0,
+      taskCard: latestTaskCard,
+      planCard: latestPlanCard,
+      planNotice: latestPlanNotice,
+      questionCard: latestQuestionCard,
+    );
+
+    final retryAt = matchedTicket?.retryAt;
+    final retryAttempt = matchedTicket?.retryAttempt;
+    final showRetryNotice =
+        !hasReply && !progressLive && !isInactive && retryAt != null;
+    final showOutcomeError = !hasReply && item.outcomeError != null;
+    final Widget? preBodySlot = (showRetryNotice || showOutcomeError)
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showRetryNotice)
+                Row(
+                  key: Key('shell.routerRetryNotice.${item.requestId}'),
+                  children: [
+                    Icon(
+                      FLucideIcons.clock,
+                      size: 12,
+                      color: tokens.textTertiary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        () {
+                          final time = formatMessageTime(retryAt);
+                          final attemptText = retryAttempt != null
+                              ? '第 ${retryAttempt + 1} 次'
+                              : '自动';
+                          return time != null
+                              ? '执行出错，等待$attemptText重试（$time）'
+                              : '执行出错，等待$attemptText重试';
+                        }(),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: tokens.textTertiary,
                         ),
-                        borderRadius: AppVisualTokens.radiusMd,
-                        child: Row(
-                          children: [
-                            Icon(
-                              FLucideIcons.triangleAlert,
-                              size: 14,
-                              color: context.visualTokens.dangerText,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Builder(
-                                builder: (_) {
-                                  final errorMessage =
-                                      matchedTicket.statusDetail
-                                              ?.trim()
-                                              .isNotEmpty ==
-                                          true
-                                      ? matchedTicket.statusDetail!
-                                      : '执行未完成，可点击重试';
-                                  return LiveStatusRegion(
-                                    label: errorMessage,
-                                    kind: LiveStatusKind.alert,
-                                    child: Text(
-                                      errorMessage,
-                                      style: theme.typography.body.xs.copyWith(
-                                        color: theme.colors.foreground,
-                                      ),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            FButton(
-                              key: Key(
-                                'shell.routerCard.retry.${matchedTicket.id}',
-                              ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
-                              mainAxisSize: MainAxisSize.min,
-                              prefix: const Icon(
-                                FLucideIcons.rotateCw,
-                                size: 12,
-                              ),
-                              onPress: () =>
-                                  context.read<TicketDetailBloc>().add(
-                                    TicketRetryRequested(
-                                      ticketId: matchedTicket.id,
-                                    ),
-                                  ),
-                              child: const Text('重试'),
-                            ),
-                          ],
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              if (showRetryNotice && showOutcomeError)
+                const SizedBox(height: 10),
+              if (showOutcomeError)
+                Row(
+                  key: Key('shell.routerOutcomeError.${item.requestId}'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        FLucideIcons.triangleAlert,
+                        size: 14,
+                        color: tokens.dangerText,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        item.outcomeError!,
+                        style: theme.typography.body.sm.copyWith(
+                          color: tokens.dangerText,
+                          height: 1.45,
                         ),
                       ),
                     ),
-                ],
+                  ],
+                ),
+            ],
+          )
+        : null;
+
+    final Widget? replyFooterMeta = showDistinctTitle
+        ? Text(
+            distinctTitle,
+            style: TextStyle(fontSize: 11.5, color: tokens.textTertiary),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          )
+        : (item.outcomeError != null
+              ? Text(
+                  '分单失败',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: tokens.dangerText,
+                    fontWeight: FontWeight.w500,
+                  ),
+                )
+              : null);
+
+    final ticketId = matchedTicket?.id;
+    final showStopAction = ticketId != null && isWorking && isLatestTaskTurn;
+    final showCloseAction = ticketId != null && !isInactive && isLatestTaskTurn;
+    final showArchiveAction =
+        ticketId != null && canArchive && isLatestTaskTurn;
+
+    final userBubble = ConversationBubble(
+      item: userItem,
+      bubbleKey: Key('shell.routerUserMsg.${item.requestId}'),
+      timeKey: Key('shell.routerUserTime.${item.requestId}'),
+      copyButtonKey: Key('shell.routerUser.copy.${item.requestId}'),
+      imagesKey: Key('shell.routerUserImages.${item.requestId}'),
+      highlighted: userHighlighted,
+      claimedRole: hasCustomRole ? responderName : null,
+      claimedRoleAvatar: responderAvatar,
+      reactionKey: Key('shell.routerReaction.${item.requestId}'),
+      quoteKey: Key('shell.routerUserQuote.${item.requestId}'),
+      quoteAuthor: userQuoteAuthor,
+      quotePreview: userQuotePreview,
+      onQuoteTap: onUserQuoteTap,
+      personLeadingBadge: item.scope != null
+          ? FBadge(variant: FBadgeVariant.outline, child: Text(item.scope!))
+          : null,
+      quoteTarget: quoteTarget,
+    );
+
+    final replyBubble = ConversationBubble(
+      item: replyItem,
+      avatar: responderAvatar,
+      bubbleKey: Key('shell.routerReplyBody.${item.requestId}'),
+      timeKey: Key('shell.routerReplyTime.${item.requestId}'),
+      copyButtonKey: Key('shell.routerReply.copy.${item.requestId}'),
+      highlighted: replyHighlighted,
+      emphasizeError: item.outcomeError != null,
+      wrapBody: wrapTarget == null
+          ? null
+          : (body) => wrapTarget!('routerReply:${item.requestId}', body),
+      quoteKey: Key('shell.routerQuote.${item.requestId}'),
+      quoteAuthor: effectiveUserAuthor,
+      quotePreview: hasStructuredCard ? null : item.text,
+      onQuoteTap: onJumpToOrigin,
+      progressScopeKey: 'router:${item.requestId}',
+      progressActivities: activities,
+      progressLive: progressLive,
+      progressEmptyLiveLabel: liveStatusLabel(phase, isRouting: isRouting),
+      progressHasFinalReply: hasReply || hasStructuredCard,
+      preBodySlot: preBodySlot,
+      extraBadges: secondaryVerdicts,
+      footerSlot: replyFooterMeta,
+      planCardSuperseded: planCardSuperseded,
+      quoteTarget: quoteTarget,
+      compactTicketLink: ticketId != null,
+      openTicketButtonKey: ticketId != null
+          ? Key('shell.routerOpenTicket.$ticketId')
+          : null,
+      onOpenTicket: ticketId != null
+          ? () => openTicketInRightPanel(context, ticketId)
+          : null,
+      replyButtonKey: Key('shell.routerReply.${item.requestId}'),
+      onReply: (hasReply && onReplyToResult != null)
+          ? () => onReplyToResult!(responderName, rawPreview)
+          : null,
+      stopTicketId: showStopAction ? ticketId : null,
+      stopTicketButtonKey: showStopAction
+          ? Key('shell.routerStopTicket.$ticketId')
+          : null,
+      onStopTicket: showStopAction
+          ? () => context.read<TicketDetailBloc>().add(
+              TicketStopRequested(ticketId: ticketId),
+            )
+          : null,
+      closeTicketId: showCloseAction ? ticketId : null,
+      closeTicketButtonKey: showCloseAction
+          ? Key('shell.routerCloseTicket.$ticketId')
+          : null,
+      onCloseTicket: showCloseAction
+          ? () => closeTicketWithGuard(
+              context,
+              ticket: matchedTicket,
+              ticketId: ticketId,
+              reason: (hasReply && !isWorking) ? 'satisfied' : null,
+            )
+          : null,
+      archiveTicketId: showArchiveAction ? ticketId : null,
+      archiveTicketButtonKey: showArchiveAction
+          ? Key('shell.routerArchiveTicket.$ticketId')
+          : null,
+      onArchiveTicket: showArchiveAction
+          ? () => archiveTicketWithUndo(
+              context,
+              ticket: matchedTicket,
+              ticketId: ticketId,
+              reason: (hasReply && !isWorking) ? 'satisfied' : null,
+            )
+          : null,
+    );
+
+    return Container(
+      key: Key('shell.routerHistory.${item.requestId}'),
+      margin: const EdgeInsets.only(bottom: 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          wrapTarget != null
+              ? wrapTarget!('routerHistory:${item.requestId}', userBubble)
+              : userBubble,
+          const SizedBox(height: 10),
+          replyBubble,
+          if (!isWorking &&
+              !isInactive &&
+              matchedTicket != null &&
+              matchedTicket.canRetry)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: ErrorCallout.custom(
+                key: Key('shell.routerCard.error.${item.requestId}'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                borderRadius: AppVisualTokens.radiusMd,
+                child: Row(
+                  children: [
+                    Icon(
+                      FLucideIcons.triangleAlert,
+                      size: 14,
+                      color: tokens.dangerText,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Builder(
+                        builder: (_) {
+                          final errorMessage =
+                              matchedTicket.statusDetail?.trim().isNotEmpty ==
+                                  true
+                              ? matchedTicket.statusDetail!
+                              : '执行未完成，可点击重试';
+                          return LiveStatusRegion(
+                            label: errorMessage,
+                            kind: LiveStatusKind.alert,
+                            child: Text(
+                              errorMessage,
+                              style: theme.typography.body.xs.copyWith(
+                                color: theme.colors.foreground,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FButton(
+                      key: Key('shell.routerCard.retry.${matchedTicket.id}'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: const Icon(FLucideIcons.rotateCw, size: 12),
+                      onPress: () => context.read<TicketDetailBloc>().add(
+                        TicketRetryRequested(ticketId: matchedTicket.id),
+                      ),
+                      child: const Text('重试'),
+                    ),
+                  ],
+                ),
               ),
-            );
-          },
-        );
-      },
+            ),
+        ],
+      ),
     );
   }
 }

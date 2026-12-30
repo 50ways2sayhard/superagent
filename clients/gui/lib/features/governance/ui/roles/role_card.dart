@@ -73,7 +73,7 @@ class RoleCard extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? tokens.panel
             : tokens.canvas,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
         border: Border.all(color: tokens.borderSubtle),
       ),
       key: Key('shell.roles.card.${role.name}'),
@@ -136,7 +136,7 @@ class RoleCard extends StatelessWidget {
                 role.prompt.trim(),
                 style: theme.typography.body.xs.copyWith(
                   height: 1.6,
-                  color: theme.colors.foreground.withValues(alpha: 0.85),
+                  color: tokens.textSecondary,
                 ),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,

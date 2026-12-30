@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/dart_source_utils.dart';
+
 final Directory _libDir = Directory('lib');
 final Directory _testDir = Directory('test');
 
@@ -1118,5 +1120,327 @@ void main() {
       ),
       isEmpty,
     );
+  });
+
+  test('feature ui and adapter layers reject forbidden English chrome and legacy jargon', () {
+    final scopeRe = RegExp(r'^features/[^/]+/(?:ui|adapter)/');
+    final forbiddenPatterns = <({String label, RegExp pattern})>[
+      (label: 'Auto-verify', pattern: RegExp(r'Auto-verify')),
+      (label: 'Verified badge', pattern: RegExp(r'''['"]Verified['"]''')),
+      (label: 'MANAGED SERVICES', pattern: RegExp(r'MANAGED SERVICES')),
+      (label: 'Edit launch.json', pattern: RegExp(r'Edit launch\.json')),
+      (label: 'Dev Servers', pattern: RegExp(r'Dev Servers')),
+      (label: 'Server Logs', pattern: RegExp(r'Server Logs')),
+      (
+        label: 'English log line counter',
+        pattern: RegExp(r'\$\{[^}]+\}\s+lines\b'),
+      ),
+      (
+        label: 'English turn counter',
+        pattern: RegExp(r'\$\{[^}]+\}\s+of\s+\$\{[^}]+\}'),
+      ),
+      (label: '@router fallback', pattern: RegExp(r'@router\b')),
+      (label: 'raw key hint', pattern: RegExp(r'可选\s*key\b')),
+      (label: '(Fork) suffix', pattern: RegExp(r'\(Fork\)')),
+      (label: 'legacy 总控 jargon', pattern: RegExp(r'总控')),
+    ];
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    List<String> findViolations(String source, String rel) {
+      final cleanedLines = stripLineComments(source).split('\n');
+      final found = <String>[];
+      for (var i = 0; i < cleanedLines.length; i++) {
+        final line = cleanedLines[i];
+        if (line.isEmpty) continue;
+        for (final entry in forbiddenPatterns) {
+          if (entry.pattern.hasMatch(line)) {
+            found.add('$rel:${i + 1} (${entry.label})');
+          }
+        }
+      }
+      return found;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      if (!scopeRe.hasMatch(rel)) continue;
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use centralized Simplified Chinese labels from lib/core/ui_labels.dart instead of hardcoded English chrome or legacy internal jargon (see clients/gui/DESIGN.md).',
+    );
+
+    // Self-checks: verify forbidden literals are caught while comments and API identifiers pass.
+    expect(
+      findViolations(
+        "const Text('Auto-verify');\nconst Text('Verified');\nconst Text('新建任务 (Fork)');\nconst Text('将由总控自动分派');",
+        'features/example/ui/sample.dart',
+      ),
+      [
+        'features/example/ui/sample.dart:1 (Auto-verify)',
+        'features/example/ui/sample.dart:2 (Verified badge)',
+        'features/example/ui/sample.dart:3 ((Fork) suffix)',
+        'features/example/ui/sample.dart:4 (legacy 总控 jargon)',
+      ],
+    );
+    expect(
+      findViolations(
+        "// Auto-verify Dev Servers Server Logs 总控\n/// Verified (Fork) @router\nfinal isVerified = method == 'squash';",
+        'features/example/adapter/sample.dart',
+      ),
+      isEmpty,
+    );
+  });
+
+  group('strict zero-exception design token compliance', () {
+    bool isThemeTokenDefinition(String rel) => rel.startsWith('core/theme/');
+    bool isFontDefinition(String rel) =>
+        rel == 'core/platform/system_fonts.dart';
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    List<String> scanPattern(String source, String rel, RegExp pattern) {
+      final cleaned = stripDartComments(source);
+      return [
+        for (final m in pattern.allMatches(cleaned))
+          '$rel:${lineOfOffset(cleaned, m.start)}',
+      ];
+    }
+
+    test('raw numeric BorderRadius.circular, Radius.circular, and Radius.elliptical are forbidden outside lib/core/theme/', () {
+      // Scans every `(Border)Radius.circular(...)` and `Radius.elliptical(...)`
+      // call with balanced-parenthesis argument extraction and flags any raw
+      // numeric literal (including nested ternaries and arithmetic such as
+      // `radiusSm - 1`), while ignoring digits inside identifiers like
+      // `AppVisualTokens.radius2xs` / `radius2xl`.
+      final radiusCallRe = RegExp(
+        r'\b(?:(?:Border)?Radius\.circular|Radius\.elliptical)\s*\(',
+      );
+      final rawNumberRe = RegExp(
+        r'(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_])',
+      );
+
+      List<String> scanRawRadius(String source, String rel) {
+        final cleaned = stripDartComments(source);
+        final hits = <String>[];
+        for (final m in radiusCallRe.allMatches(cleaned)) {
+          var i = m.end;
+          var depth = 1;
+          while (i < cleaned.length && depth > 0) {
+            final ch = cleaned[i];
+            if (ch == '(') {
+              depth++;
+            } else if (ch == ')') {
+              depth--;
+            }
+            i++;
+          }
+          final argSlice = cleaned.substring(
+            m.end,
+            depth == 0 ? i - 1 : cleaned.length,
+          );
+          if (rawNumberRe.hasMatch(argSlice)) {
+            hits.add('$rel:${lineOfOffset(cleaned, m.start)}');
+          }
+        }
+        return hits;
+      }
+
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isThemeTokenDefinition(rel)) continue;
+        violations.addAll(scanRawRadius(file.readAsStringSync(), rel));
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Use AppVisualTokens.radius* constants (or AppVisualTokens.innerRadius) '
+            'instead of raw numeric BorderRadius.circular(...), Radius.circular(...), '
+            'or Radius.elliptical(...) calls.',
+      );
+
+      expect(scanRawRadius('BorderRadius.circular(8)', 'a.dart'), ['a.dart:1']);
+      expect(scanRawRadius('const Radius.circular(6)', 'b.dart'), ['b.dart:1']);
+      expect(scanRawRadius('const Radius.elliptical(4, 6)', 'e.dart'), [
+        'e.dart:1',
+      ]);
+      expect(
+        scanRawRadius('BorderRadius.circular(a ? (b ? 6 : 8) : 10)', 'f.dart'),
+        ['f.dart:1'],
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.radiusSm - 1)',
+          'g.dart',
+        ),
+        ['g.dart:1'],
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.radius2xs) /* BorderRadius.circular(8) */',
+          'c.dart',
+        ),
+        isEmpty,
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.innerRadius(AppVisualTokens.radius2xl)) // Radius.circular(4)',
+          'd.dart',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('inline .withValues(alpha:) and .withOpacity() overrides are forbidden outside lib/core/theme/', () {
+      final inlineAlphaRe = RegExp(r'\.(?:withValues\s*\(|withOpacity\s*\()');
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isThemeTokenDefinition(rel)) continue;
+        violations.addAll(
+          scanPattern(file.readAsStringSync(), rel, inlineAlphaRe),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'DESIGN.md forbids inline .withValues(alpha: ...) / .withOpacity(...) '
+            'color overrides outside lib/core/theme/. Use semantic AppVisualTokens '
+            'surfaces, borders, scrims, or static accent helpers.',
+      );
+
+      expect(
+        scanPattern(
+          'tokens.hover.withValues(alpha: 0.5)',
+          'a.dart',
+          inlineAlphaRe,
+        ),
+        ['a.dart:1'],
+      );
+      expect(
+        scanPattern('tokens.hover.withOpacity(0.5)', 'b.dart', inlineAlphaRe),
+        ['b.dart:1'],
+      );
+      expect(
+        scanPattern(
+          'tokens.hoverSubtle // tokens.hover.withOpacity(0.5)',
+          'c.dart',
+          inlineAlphaRe,
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      'raw BoxShadow( definitions are forbidden outside lib/core/theme/',
+      () {
+        final rawShadowRe = RegExp(r'\bBoxShadow\s*\(');
+        final violations = <String>[];
+        for (final file in _dartFiles(_libDir)) {
+          final rel = _relToLib(file.path);
+          if (isThemeTokenDefinition(rel)) continue;
+          violations.addAll(
+            scanPattern(file.readAsStringSync(), rel, rawShadowRe),
+          );
+        }
+
+        expect(
+          violations,
+          isEmpty,
+          reason:
+              'Use AppVisualTokens elevation shadow tokens (floatingShadow, '
+              'popoverShadow, cardShadow, segmentShadow) instead of raw BoxShadow(...).',
+        );
+
+        expect(scanPattern('BoxShadow(blurRadius: 8)', 'a.dart', rawShadowRe), [
+          'a.dart:1',
+        ]);
+        expect(
+          scanPattern('boxShadow: tokens.popoverShadow', 'b.dart', rawShadowRe),
+          isEmpty,
+        );
+      },
+    );
+
+    test('raw non-transparent Colors.* references are forbidden outside lib/core/theme/', () {
+      final rawColorRe = RegExp(r'\bColors\.(?!transparent\b)[a-zA-Z0-9_]+');
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isThemeTokenDefinition(rel)) continue;
+        violations.addAll(
+          scanPattern(file.readAsStringSync(), rel, rawColorRe),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Use AppVisualTokens color tokens (or Colors.transparent) instead '
+            'of raw Colors.* overrides.',
+      );
+
+      expect(scanPattern('color: Colors.black', 'a.dart', rawColorRe), [
+        'a.dart:1',
+      ]);
+      expect(
+        scanPattern('color: Colors.transparent', 'b.dart', rawColorRe),
+        isEmpty,
+      );
+    });
+
+    test("literal 'monospace' fontFamily overrides are forbidden outside lib/core/platform/system_fonts.dart", () {
+      final literalMonoRe = RegExp(r'''['"]monospace['"]''');
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        if (isFontDefinition(rel)) continue;
+        violations.addAll(
+          scanPattern(file.readAsStringSync(), rel, literalMonoRe),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            "Use buildMonoTextStyle() instead of hardcoding fontFamily: 'monospace' "
+            'so user monoFontFamily preferences and CJK fallbacks remain intact.',
+      );
+
+      expect(
+        scanPattern(
+          "TextStyle(fontFamily: 'monospace')",
+          'a.dart',
+          literalMonoRe,
+        ),
+        ['a.dart:1'],
+      );
+      expect(
+        scanPattern(
+          'buildMonoTextStyle(fontSize: 12)',
+          'b.dart',
+          literalMonoRe,
+        ),
+        isEmpty,
+      );
+    });
   });
 }

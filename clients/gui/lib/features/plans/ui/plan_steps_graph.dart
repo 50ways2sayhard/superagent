@@ -428,7 +428,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
     if (widget.fillAvailableSpace) {
       graphBody = Expanded(
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
           child: AccessibleInteractiveViewer(
             key: const Key('plans.detail.stepsGraph.viewer'),
             constrained: false,
@@ -497,7 +497,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
       ),
       decoration: BoxDecoration(
         color: tokens.card,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Column(
@@ -577,7 +577,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
       focusableWhenReadOnly: true,
       button: selectable,
       disabledMouseCursor: SystemMouseCursors.basic,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       selected: isSelected,
       onHoverChanged: (hovered) {
         if (hovered) {
@@ -616,7 +616,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: tokens.elevated,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
               border: Border.all(color: tokens.borderSubtle),
               boxShadow: tokens.popoverShadow,
             ),
@@ -632,7 +632,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: cardColor,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
             border: Border.all(
               color: borderColor,
               width: isSelected
@@ -659,7 +659,9 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
                       ),
                       decoration: BoxDecoration(
                         color: theme.colors.secondary,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                       ),
                       child: Text(
                         step.stepKey,

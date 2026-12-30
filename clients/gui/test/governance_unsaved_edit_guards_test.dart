@@ -2062,12 +2062,15 @@ void main() {
         await tester.tap(find.byKey(const Key('hooks.editor.save')));
         await tester.pump();
 
-        // Unrelated mutation finishes first (isSaving -> false, nonce advances),
-        // followed by a background reload (isSaving: false, no nonce advance).
+        // Unrelated mutation finishes first (nonce advances while hook save is
+        // still in flight and HooksStage shows its StageSavingIndicator),
+        // followed by a background reload (no nonce advance).
         blocs.gov.add(const GovernanceCronJobRunNow('daily-standup'));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
         blocs.gov.add(const GovernanceHooksReloadRequested());
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
 
         // Modal must still be open and awaiting its own save (not misclassified
         // as _GovernanceReset).

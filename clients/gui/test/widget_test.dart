@@ -31,6 +31,7 @@ import 'package:superagent_gui/core/widgets/app_tooltip.dart';
 import 'package:superagent_gui/core/widgets/person_bubble_shell.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
 import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
+import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/plugin_editor_section.dart';
 import 'package:superagent_gui/features/governance/ui/roles/role_editor_card.dart';
 import 'package:superagent_gui/features/main_session/ui/live_working_reply_card.dart';
@@ -728,9 +729,12 @@ void main() {
         detail.add(const TicketPanelOpened('T-102'));
         layoutCubit.openInspector();
         // Bounded pumps: live steps and the working indicator shimmer, so
-        // the frame schedule never settles.
+        // the frame schedule never settles. Pump an extra frame past the
+        // 420ms Right Dock slide-in animation (the first pump after forward()
+        // only establishes elapsed=0).
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 500));
 
         final liveProgress = find.byKey(
           const Key('shell.rightPanel.liveProgress.T-102'),
@@ -2686,7 +2690,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2787,7 +2791,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2950,7 +2954,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2978,7 +2982,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -3007,7 +3011,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -8360,7 +8364,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('自动分配'), findsOneWidget);
-        expect(find.text('将由总控自动分派'), findsNothing);
+        expect(find.text('将由主会话自动分派'), findsNothing);
         // Menu items stay hidden until the trigger opens the popover.
         expect(
           find.byKey(const Key('shell.composer.routeRole.coder')),
@@ -9030,7 +9034,7 @@ void main() {
           find.byKey(const Key('shell.conversation.minimap.preview')),
           findsOneWidget,
         );
-        expect(find.text('1 of 10'), findsOneWidget);
+        expect(find.text('第 1 / 10 轮'), findsOneWidget);
         expect(
           find.textContaining('Turn 1 prompt: implement feature #1'),
           findsOneWidget,
@@ -11232,18 +11236,43 @@ void main() {
         // destructive proposal still shows its '破坏性操作' warning while pending.
         expect(find.text('需确认'), findsNothing);
         expect(find.text('破坏性操作'), findsOneWidget);
-        // Left-side status icon reflects pending state (no right-side status pill).
-        final pendingIcon1 = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_confirm_1')),
+        // EditorialMetaHeader surfaces the status label directly alongside StatusIcon.
+        void expectProposalStatus(
+          String proposalId, {
+          required String label,
+          required StatusTone tone,
+          required IconData icon,
+        }) {
+          final cardFinder = find.byKey(
+            Key('shell.controlProposal.$proposalId'),
+          );
+          final statusText = tester.widget<Text>(
+            find.byKey(Key('shell.controlProposal.status.$proposalId')),
+          );
+          expect(statusText.data, label);
+          final statusIconFinder = find.descendant(
+            of: cardFinder,
+            matching: find.byType(StatusIcon),
+          );
+          expect(tester.widget<StatusIcon>(statusIconFinder).tone, tone);
+          final renderedIcon = tester.widget<Icon>(
+            find.descendant(of: statusIconFinder, matching: find.byType(Icon)),
+          );
+          expect(renderedIcon.icon, icon);
+        }
+
+        expectProposalStatus(
+          'prop_confirm_1',
+          label: '待确认',
+          tone: StatusTone.attention,
+          icon: FLucideIcons.circleAlert,
         );
-        expect(pendingIcon1.icon, FLucideIcons.circleDot);
-        expect(pendingIcon1.semanticLabel, '待确认');
-        final pendingIcon2 = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_cancel_2')),
+        expectProposalStatus(
+          'prop_cancel_2',
+          label: '待确认',
+          tone: StatusTone.attention,
+          icon: FLucideIcons.triangleAlert,
         );
-        expect(pendingIcon2.icon, FLucideIcons.triangleAlert);
-        expect(pendingIcon2.semanticLabel, '待确认');
-        expect(find.text('待确认'), findsNothing);
         // Proposal with sourceTicketId shows provenance chip; proposal without omits it.
         expect(
           find.byKey(
@@ -11259,7 +11288,7 @@ void main() {
           findsNothing,
         );
 
-        // Tap confirm on prop_confirm_1 -> calls confirmProposal & updates status badge.
+        // Tap confirm on prop_confirm_1 -> calls confirmProposal & updates status label + icon.
         await tester.tap(
           find.byKey(const Key('shell.controlProposal.confirm.prop_confirm_1')),
         );
@@ -11270,14 +11299,14 @@ void main() {
           findsNothing,
         );
         expect(find.text('需确认'), findsNothing);
-        final appliedIcon = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_confirm_1')),
+        expectProposalStatus(
+          'prop_confirm_1',
+          label: '已应用',
+          tone: StatusTone.success,
+          icon: FLucideIcons.circleCheck,
         );
-        expect(appliedIcon.icon, FLucideIcons.circleCheck);
-        expect(appliedIcon.semanticLabel, '已应用');
-        expect(find.text('已应用'), findsNothing);
 
-        // Tap cancel on prop_cancel_2 -> calls cancelProposal & hides buttons & risk badge.
+        // Tap cancel on prop_cancel_2 -> calls cancelProposal & hides buttons, risk badge & updates icon.
         await tester.tap(
           find.byKey(const Key('shell.controlProposal.cancel.prop_cancel_2')),
         );
@@ -11288,12 +11317,12 @@ void main() {
           findsNothing,
         );
         expect(find.text('破坏性操作'), findsNothing);
-        final cancelledIcon = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_cancel_2')),
+        expectProposalStatus(
+          'prop_cancel_2',
+          label: '已取消',
+          tone: StatusTone.muted,
+          icon: FLucideIcons.circleX,
         );
-        expect(cancelledIcon.icon, FLucideIcons.circleX);
-        expect(cancelledIcon.semanticLabel, '已取消');
-        expect(find.text('已取消'), findsNothing);
 
         // Unauthorized open_terminal with runCommand (no proposalId) must NOT enqueue pendingCommand.
         fake.emitUiAction(
@@ -13083,7 +13112,7 @@ void main() {
           findsNothing,
         );
         expect(
-          find.descendant(of: detailFinder, matching: find.text('将由总控自动分派')),
+          find.descendant(of: detailFinder, matching: find.text('将由主会话自动分派')),
           findsNothing,
         );
 

@@ -657,7 +657,7 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: tokens.hover,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               border: Border.all(color: tokens.borderSubtle),
             ),
             child: Column(
