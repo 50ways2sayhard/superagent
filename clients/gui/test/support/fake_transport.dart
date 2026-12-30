@@ -6,6 +6,8 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/protocol/superagent_client.dart';
 
+import 'fake_repositories.dart';
+
 class FakeTransport implements SuperAgentTransport {
   @override
   final String clientSessionId = 'fake-gui-session';
@@ -1627,6 +1629,42 @@ class FakeTransport implements SuperAgentTransport {
     final hit = filePreviews[path];
     if (hit != null) return hit;
     throw const SuperAgentApiException(400, 'file not found');
+  }
+
+  Future<FsFileWriteResultView> Function(
+    String path,
+    String content,
+    int expectedMtimeMs,
+    bool force,
+  )?
+  onWriteFile;
+  final List<({String path, String content, int expectedMtimeMs, bool force})>
+  writeFileCalls = [];
+
+  @override
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  }) async {
+    calls.add('writeFile:$path');
+    writeFileCalls.add((
+      path: path,
+      content: content,
+      expectedMtimeMs: expectedMtimeMs,
+      force: force,
+    ));
+    if (onWriteFile != null) {
+      return onWriteFile!(path, content, expectedMtimeMs, force);
+    }
+    return simulateFakeWriteFile(
+      filePreviews: filePreviews,
+      path: path,
+      content: content,
+      expectedMtimeMs: expectedMtimeMs,
+      force: force,
+    );
   }
 
   final Map<String, GitStatusView> gitStatuses = {};

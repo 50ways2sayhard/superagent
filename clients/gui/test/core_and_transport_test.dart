@@ -2621,5 +2621,53 @@ void main() {
       expect(seenBodies[0]['limit'], 1);
       expect(items.single.body, 'Plan 1 curated body');
     });
+
+    test(
+      'writeFile posts fs/write with expectedMtimeMs and optional force',
+      () async {
+        final seenBodies = <Map<String, dynamic>>[];
+        final mockHttp = MockClient((req) async {
+          expect(req.method, 'POST');
+          expect(req.url.path, '/api/v1/fs/write');
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          seenBodies.add(body);
+          return http.Response(
+            jsonEncode({
+              'path': body['path'],
+              'sizeBytes': (body['content'] as String).length,
+              'mtimeMs': 1700000005000,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+        final client = SuperAgentClient(
+          baseUrl: 'http://127.0.0.1:9999',
+          token: 'tok',
+          httpClient: mockHttp,
+        );
+
+        final res1 = await client.writeFile(
+          path: '/repo/app/README.md',
+          content: 'updated',
+          expectedMtimeMs: 1700000001000,
+        );
+        expect(seenBodies[0]['path'], '/repo/app/README.md');
+        expect(seenBodies[0]['content'], 'updated');
+        expect(seenBodies[0]['expectedMtimeMs'], 1700000001000);
+        expect(seenBodies[0].containsKey('force'), isFalse);
+        expect(res1.path, '/repo/app/README.md');
+        expect(res1.sizeBytes, 7);
+        expect(res1.mtimeMs, 1700000005000);
+
+        await client.writeFile(
+          path: '/repo/app/README.md',
+          content: 'forced',
+          expectedMtimeMs: 1700000001000,
+          force: true,
+        );
+        expect(seenBodies[1]['force'], isTrue);
+      },
+    );
   });
 }

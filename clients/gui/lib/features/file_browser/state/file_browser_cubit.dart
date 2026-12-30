@@ -83,6 +83,13 @@ class FileBrowserState extends Equatable {
   final FileBrowserError? searchError;
   final bool narrowViewingSearch;
 
+  final bool isEditing;
+  final String? draftContent;
+  final bool autoSaveEnabled;
+  final bool saving;
+  final bool hasConflict;
+  final FileBrowserError? saveError;
+
   const FileBrowserState({
     this.currentDir,
     this.listings = const {},
@@ -100,7 +107,27 @@ class FileBrowserState extends Equatable {
     this.searching = false,
     this.searchError,
     this.narrowViewingSearch = false,
+    this.isEditing = false,
+    this.draftContent,
+    this.autoSaveEnabled = false,
+    this.saving = false,
+    this.hasConflict = false,
+    this.saveError,
   });
+
+  /// Whether the currently previewed file supports inline UTF-8 editing.
+  bool get canEdit =>
+      preview != null &&
+      preview!.isText &&
+      !preview!.truncated &&
+      preview!.content != null &&
+      previewError == null;
+
+  /// Whether the active editor draft differs from the last loaded/saved content.
+  bool get isDirty =>
+      isEditing &&
+      draftContent != null &&
+      draftContent != (preview?.content ?? '');
 
   /// The parent directory the user may navigate to, or null when already at
   /// (or the parent lies outside) the root boundary.
@@ -139,6 +166,14 @@ class FileBrowserState extends Equatable {
     FileBrowserError? searchError,
     bool clearSearchError = false,
     bool? narrowViewingSearch,
+    bool? isEditing,
+    String? draftContent,
+    bool clearDraftContent = false,
+    bool? autoSaveEnabled,
+    bool? saving,
+    bool? hasConflict,
+    FileBrowserError? saveError,
+    bool clearSaveError = false,
   }) {
     return FileBrowserState(
       currentDir: clearCurrentDir ? null : (currentDir ?? this.currentDir),
@@ -163,6 +198,14 @@ class FileBrowserState extends Equatable {
       searching: searching ?? this.searching,
       searchError: clearSearchError ? null : (searchError ?? this.searchError),
       narrowViewingSearch: narrowViewingSearch ?? this.narrowViewingSearch,
+      isEditing: isEditing ?? this.isEditing,
+      draftContent: clearDraftContent
+          ? null
+          : (draftContent ?? this.draftContent),
+      autoSaveEnabled: autoSaveEnabled ?? this.autoSaveEnabled,
+      saving: saving ?? this.saving,
+      hasConflict: hasConflict ?? this.hasConflict,
+      saveError: clearSaveError ? null : (saveError ?? this.saveError),
     );
   }
 
@@ -184,17 +227,26 @@ class FileBrowserState extends Equatable {
     searching,
     searchError,
     narrowViewingSearch,
+    isEditing,
+    draftContent,
+    autoSaveEnabled,
+    saving,
+    hasConflict,
+    saveError,
   ];
 }
 
-/// Owns directory listings, file preview loading, root boundary clamping, and
-/// debounced workspace search for a single File Browser tab.
+/// Owns directory listings, file preview loading, inline text editing, root
+/// boundary clamping, and debounced workspace search for a single File Browser
+/// tab.
 class FileBrowserCubit extends Cubit<FileBrowserState> {
   final ConnectionSessionPort? _sessionPort;
   final WorkspaceFsRepository? _explicitRepo;
   final Duration searchDebounceDuration;
+  final Duration autoSaveDebounceDuration;
 
   Timer? _searchDebounce;
+  Timer? _autoSaveDebounce;
   int _searchSeq = 0;
   String _lastSearchQuery = '';
 
@@ -202,6 +254,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
     ConnectionSessionPort? sessionPort,
     WorkspaceFsRepository? fsRepository,
     this.searchDebounceDuration = const Duration(milliseconds: 300),
+    this.autoSaveDebounceDuration = const Duration(milliseconds: 1200),
   }) : assert(
          sessionPort != null || fsRepository != null,
          'Either sessionPort or fsRepository must be provided',
@@ -364,16 +417,25 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
     final repo = _repo;
     if (repo == null) return null;
     if (!force &&
+        !state.previewLoading &&
         state.selectedFilePath == path &&
-        state.preview?.path == path) {
+        state.preview != null &&
+        state.previewError == null) {
       return state.preview;
     }
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = null;
     emit(
       state.copyWith(
         selectedFilePath: path,
         previewLoading: true,
         clearPreviewError: true,
         narrowViewingSearch: false,
+        isEditing: false,
+        clearDraftContent: true,
+        saving: false,
+        hasConflict: false,
+        clearSaveError: true,
       ),
     );
     try {
@@ -523,14 +585,238 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
   }
 
   void closePreview() {
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = null;
     emit(
       state.copyWith(
         clearSelectedFilePath: true,
         clearPreview: true,
         previewLoading: false,
         clearPreviewError: true,
+        isEditing: false,
+        clearDraftContent: true,
+        saving: false,
+        hasConflict: false,
+        clearSaveError: true,
       ),
     );
+  }
+
+  /// Enters inline edit mode for the currently loaded non-truncated text file.
+  void enterEditMode() {
+    if (!state.canEdit) return;
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = null;
+    emit(
+      state.copyWith(
+        isEditing: true,
+        draftContent: state.preview!.content!,
+        saving: false,
+        hasConflict: false,
+        clearSaveError: true,
+      ),
+    );
+  }
+
+  /// Updates the active editor draft and schedules debounced Auto save when
+  /// enabled.
+  void updateDraft(String content) {
+    if (!state.isEditing) return;
+    if (content == state.draftContent) return;
+    emit(
+      state.copyWith(draftContent: content, clearSaveError: !state.hasConflict),
+    );
+    if (state.autoSaveEnabled &&
+        !state.hasConflict &&
+        content != (state.preview?.content ?? '')) {
+      _scheduleAutoSave();
+    } else {
+      _autoSaveDebounce?.cancel();
+      _autoSaveDebounce = null;
+    }
+  }
+
+  void _scheduleAutoSave() {
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = Timer(autoSaveDebounceDuration, () {
+      if (isClosed || !state.isEditing || !state.autoSaveEnabled) return;
+      if (!state.isDirty || state.saving || state.hasConflict) return;
+      unawaited(saveDraft());
+    });
+  }
+
+  /// Toggles debounced Auto save. Turning it on while dirty schedules a save.
+  void setAutoSave(bool enabled) {
+    if (state.autoSaveEnabled == enabled) return;
+    emit(state.copyWith(autoSaveEnabled: enabled));
+    if (enabled && state.isDirty && !state.saving && !state.hasConflict) {
+      _scheduleAutoSave();
+    } else if (!enabled) {
+      _autoSaveDebounce?.cancel();
+      _autoSaveDebounce = null;
+    }
+  }
+
+  /// Cancels inline edit mode and discards any unsaved draft.
+  void cancelEdit() {
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = null;
+    emit(
+      state.copyWith(
+        isEditing: false,
+        clearDraftContent: true,
+        saving: false,
+        hasConflict: false,
+        clearSaveError: true,
+      ),
+    );
+  }
+
+  void clearSaveError() {
+    if (state.saveError == null) return;
+    emit(state.copyWith(clearSaveError: true));
+  }
+
+  /// Reloads the active file from disk, clearing edit/conflict state.
+  Future<FsFilePreviewView?> reloadFromDisk() async {
+    final path = state.selectedFilePath;
+    if (path == null) return null;
+    return loadPreview(path, force: true);
+  }
+
+  /// Persists the current draft to disk via `fs/write`, guarding against
+  /// concurrent modifications with `expectedMtimeMs` unless [force] is true.
+  Future<bool> saveDraft({bool force = false}) async {
+    final repo = _repo;
+    final selectedPath = state.selectedFilePath;
+    final preview = state.preview;
+    final draft = state.draftContent;
+    if (repo == null ||
+        !state.isEditing ||
+        selectedPath == null ||
+        preview == null ||
+        draft == null ||
+        state.saving) {
+      return false;
+    }
+    final previewPath = preview.path;
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = null;
+    emit(state.copyWith(saving: true, clearSaveError: true));
+    try {
+      final result = await repo.writeFile(
+        path: previewPath,
+        content: draft,
+        expectedMtimeMs: preview.mtimeMs,
+        force: force,
+      );
+      if (isClosed ||
+          state.selectedFilePath != selectedPath ||
+          state.preview?.path != previewPath) {
+        return false;
+      }
+      final updatedPreview = FsFilePreviewView(
+        path: result.path.isNotEmpty ? result.path : previewPath,
+        name: result.name.isNotEmpty ? result.name : preview.name,
+        sizeBytes: result.sizeBytes,
+        mtimeMs: result.mtimeMs,
+        kind: preview.kind,
+        encoding: preview.encoding,
+        mime: preview.mime,
+        content: draft,
+        truncated: false,
+      );
+      final updatedListings = _updateListingEntrySize(state.listings, {
+        updatedPreview.path,
+        selectedPath,
+      }, result.sizeBytes);
+      emit(
+        state.copyWith(
+          preview: updatedPreview,
+          listings: updatedListings,
+          saving: false,
+          hasConflict: false,
+          clearSaveError: true,
+        ),
+      );
+      if (state.autoSaveEnabled && state.isDirty) {
+        _scheduleAutoSave();
+      }
+      return true;
+    } catch (e) {
+      if (isClosed ||
+          state.selectedFilePath != selectedPath ||
+          state.preview?.path != previewPath) {
+        return false;
+      }
+      if (e is SuperAgentApiException &&
+          (e.status == 409 || e.details?['code'] == 'FILE_CONFLICT')) {
+        emit(
+          state.copyWith(
+            saving: false,
+            hasConflict: true,
+            saveError: const FileBrowserError(
+              message: '文件已在外部被修改，请重新加载或强制覆盖',
+              retryable: false,
+              code: 'FILE_CONFLICT',
+            ),
+          ),
+        );
+        return false;
+      }
+      emit(
+        state.copyWith(
+          saving: false,
+          saveError: FileBrowserError.fromException(
+            e,
+            fallbackPrefix: '保存文件失败',
+          ),
+        ),
+      );
+      return false;
+    }
+  }
+
+  Map<String, FsListingView> _updateListingEntrySize(
+    Map<String, FsListingView> listings,
+    Set<String> filePaths,
+    int sizeBytes,
+  ) {
+    var changed = false;
+    final next = <String, FsListingView>{};
+    for (final entry in listings.entries) {
+      final listing = entry.value;
+      var listingChanged = false;
+      final updatedEntries = <FsEntryView>[];
+      for (final item in listing.entries) {
+        if (filePaths.contains(item.path) && item.sizeBytes != sizeBytes) {
+          listingChanged = true;
+          changed = true;
+          updatedEntries.add(
+            FsEntryView(
+              name: item.name,
+              path: item.path,
+              kind: item.kind,
+              isGit: item.isGit,
+              sizeBytes: sizeBytes,
+            ),
+          );
+        } else {
+          updatedEntries.add(item);
+        }
+      }
+      next[entry.key] = listingChanged
+          ? FsListingView(
+              path: listing.path,
+              home: listing.home,
+              parent: listing.parent,
+              isGit: listing.isGit,
+              entries: updatedEntries,
+              truncated: listing.truncated,
+            )
+          : listing;
+    }
+    return changed ? next : listings;
   }
 
   void navigateTo(
@@ -550,6 +836,8 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
           )
         : state.rootBoundary;
     _searchDebounce?.cancel();
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = null;
     _searchSeq++;
     _lastSearchQuery = '';
     emit(
@@ -565,6 +853,11 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
         searching: false,
         clearSearchError: true,
         narrowViewingSearch: false,
+        isEditing: false,
+        clearDraftContent: true,
+        saving: false,
+        hasConflict: false,
+        clearSaveError: true,
       ),
     );
     unawaited(loadDir(dir));
@@ -574,6 +867,8 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
   Future<void> close() async {
     _searchDebounce?.cancel();
     _searchDebounce = null;
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = null;
     return super.close();
   }
 }

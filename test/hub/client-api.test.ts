@@ -2,11 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -1731,6 +1733,164 @@ test('fs/entries and fs/read do not leak host path existence to non-admins', asy
   // Inside-project missing files still yield honest 400s.
   const missing = await h.call('/api/v1/fs/read', { path: join(projDir, 'nope.txt') }, h.tokens.bob)
   assert.equal(missing.status, 400)
+})
+
+test('fs/write writes UTF-8 text with mtime conflict guard, size limit, and project/symlink boundaries', async (t) => {
+  const projDir = tempDir('sa-write-proj-')
+  const outsideDir = tempDir('sa-write-outside-')
+  mkdirSync(join(projDir, 'adir'), { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  const helloPath = join(projDir, 'hello.txt')
+  writeFileSync(helloPath, 'hello v1\n')
+  chmodSync(helloPath, 0o640)
+  const initialStat = statSync(helloPath)
+  writeFileSync(join(outsideDir, 'host.txt'), 'host v1\n')
+  symlinkSync(join(outsideDir, 'host.txt'), join(projDir, 'escape.txt'))
+
+  const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  // GET /api/v1/fs/write is rejected with 405 Method Not Allowed (POST-only).
+  const getWrite = await fetch(`${h.url}/api/v1/fs/write`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${h.tokens.bob}` },
+  })
+  assert.equal(getWrite.status, 405)
+
+  // Read initial mtimeMs.
+  const initial = await h.call('/api/v1/fs/read', { path: helloPath }, h.tokens.bob)
+  assert.equal(initial.status, 200)
+  const initialMtime = initial.body.mtimeMs
+
+  // Missing expectedMtimeMs (without force) rejected with 400.
+  const missingMtime = await h.call(
+    '/api/v1/fs/write',
+    { path: helloPath, content: 'hello v2\n' },
+    h.tokens.bob,
+  )
+  assert.equal(missingMtime.status, 400)
+
+  // Valid write with matching expectedMtimeMs succeeds atomically (temp sibling + rename),
+  // preserves permissions, and leaves no temporary sibling files behind.
+  const written = await h.call(
+    '/api/v1/fs/write',
+    { path: helloPath, content: 'hello 世界 v2\n', expectedMtimeMs: initialMtime },
+    h.tokens.bob,
+  )
+  assert.equal(written.status, 200)
+  assert.equal(written.body.name, 'hello.txt')
+  const expectedV2Size = Buffer.byteLength('hello 世界 v2\n', 'utf8')
+  assert.equal(written.body.sizeBytes, expectedV2Size)
+  assert.equal(typeof written.body.mtimeMs, 'number')
+  assert.equal(readFileSync(helloPath, 'utf8'), 'hello 世界 v2\n')
+  const afterStat = statSync(helloPath)
+  assert.notEqual(afterStat.ino, initialStat.ino, 'expected atomic rename to replace inode')
+  assert.equal(afterStat.mode & 0o777, 0o640, 'expected file permissions to be preserved')
+  assert.deepEqual(
+    readdirSync(projDir).filter((name) => name.includes('.superagent-tmp-')),
+    [],
+    'expected no leftover temp files after atomic write',
+  )
+
+  // Stale expectedMtimeMs returns HTTP 409 FILE_CONFLICT with currentMtimeMs & currentSizeBytes without overwriting disk.
+  const conflict = await h.call(
+    '/api/v1/fs/write',
+    { path: helloPath, content: 'stale overwrite\n', expectedMtimeMs: initialMtime - 5000 },
+    h.tokens.bob,
+  )
+  assert.equal(conflict.status, 409)
+  assert.equal(conflict.body.code, 'FILE_CONFLICT')
+  assert.equal(typeof conflict.body.currentMtimeMs, 'number')
+  assert.equal(conflict.body.currentSizeBytes, expectedV2Size)
+  assert.equal(readFileSync(helloPath, 'utf8'), 'hello 世界 v2\n')
+
+  // Explicit force: true overwrites despite stale expectedMtimeMs.
+  const forced = await h.call(
+    '/api/v1/fs/write',
+    {
+      path: helloPath,
+      content: 'forced v3\n',
+      expectedMtimeMs: initialMtime - 5000,
+      force: true,
+    },
+    h.tokens.bob,
+  )
+  assert.equal(forced.status, 200)
+  assert.equal(readFileSync(helloPath, 'utf8'), 'forced v3\n')
+
+  // Exceeding 512 KiB size limit is rejected with 413 FILE_TOO_LARGE.
+  const tooLarge = await h.call(
+    '/api/v1/fs/write',
+    { path: helloPath, content: 'a'.repeat(512 * 1024 + 1), expectedMtimeMs: forced.body.mtimeMs },
+    h.tokens.bob,
+  )
+  assert.equal(tooLarge.status, 413)
+  assert.equal(tooLarge.body.code, 'FILE_TOO_LARGE')
+
+  // Directories and non-existent files are rejected with 400.
+  const dirWrite = await h.call(
+    '/api/v1/fs/write',
+    { path: join(projDir, 'adir'), content: 'x', expectedMtimeMs: 1 },
+    h.tokens.bob,
+  )
+  assert.equal(dirWrite.status, 400)
+  const missingWrite = await h.call(
+    '/api/v1/fs/write',
+    { path: join(projDir, 'nope.txt'), content: 'x', expectedMtimeMs: 1 },
+    h.tokens.bob,
+  )
+  assert.equal(missingWrite.status, 400)
+
+  // Non-admin cannot write outside projects (no existence oracle).
+  const outside = await h.call(
+    '/api/v1/fs/write',
+    { path: join(outsideDir, 'host.txt'), content: 'nope', expectedMtimeMs: 1 },
+    h.tokens.bob,
+  )
+  assert.equal(outside.status, 403)
+  assert.equal(outside.body.code, 'CUSTOM_PATH_FORBIDDEN')
+
+  // Symlink resolving outside owning project root fails with 403 CUSTOM_PATH_FORBIDDEN for both non-admin and admin.
+  for (const token of [h.tokens.bob, undefined]) {
+    const escape = await h.call(
+      '/api/v1/fs/write',
+      { path: join(projDir, 'escape.txt'), content: 'escaped', expectedMtimeMs: 1, force: true },
+      token,
+    )
+    assert.equal(escape.status, 403)
+    assert.equal(escape.body.code, 'CUSTOM_PATH_FORBIDDEN')
+  }
+  assert.equal(readFileSync(join(outsideDir, 'host.txt'), 'utf8'), 'host v1\n')
+})
+
+test('fs/write blocks sensitive files with 403 SENSITIVE_FILE_BLOCKED for both non-admins and admins', async (t) => {
+  const projDir = tempDir('sa-write-sens-')
+  mkdirSync(projDir, { recursive: true })
+  writeFileSync(join(projDir, '.env'), 'SECRET=1\n')
+  writeFileSync(join(projDir, 'auth.json'), '{"token":"x"}\n')
+  writeFileSync(join(projDir, 'server.key'), 'KEY\n')
+  writeFileSync(join(projDir, 'hub.db'), 'DB\n')
+  symlinkSync(join(projDir, '.env'), join(projDir, 'alias.txt'))
+
+  const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  for (const rel of ['.env', 'auth.json', 'server.key', 'hub.db', 'alias.txt']) {
+    for (const token of [h.tokens.bob, undefined]) {
+      const res = await h.call(
+        '/api/v1/fs/write',
+        { path: join(projDir, rel), content: 'pwned', expectedMtimeMs: 1, force: true },
+        token,
+      )
+      assert.equal(res.status, 403, `expected 403 for ${rel}`)
+      assert.equal(
+        res.body.code,
+        'SENSITIVE_FILE_BLOCKED',
+        `expected SENSITIVE_FILE_BLOCKED for ${rel}`,
+      )
+    }
+  }
+  assert.equal(readFileSync(join(projDir, '.env'), 'utf8'), 'SECRET=1\n')
 })
 
 test('fs/read, fs/entries, and fs/search block sensitive files and symlinks for non-admins', async (t) => {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -6,6 +7,48 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/storage/router_history_storage.dart';
 import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/data/sync/connection_session_port.dart';
+
+/// Shared in-memory `fs/write` simulation used by both [FakeWorkspaceFsRepository]
+/// and `FakeTransport`.
+FsFileWriteResultView simulateFakeWriteFile({
+  required Map<String, FsFilePreviewView> filePreviews,
+  required String path,
+  required String content,
+  required int expectedMtimeMs,
+  bool force = false,
+}) {
+  final existing = filePreviews[path];
+  if (existing != null && !force && existing.mtimeMs != expectedMtimeMs) {
+    throw SuperAgentApiException(
+      409,
+      'file has been modified on disk since last read',
+      {
+        'code': 'FILE_CONFLICT',
+        'currentMtimeMs': existing.mtimeMs,
+        'currentSizeBytes': existing.sizeBytes,
+      },
+    );
+  }
+  final nextMtime = (existing?.mtimeMs ?? expectedMtimeMs) + 1000;
+  final nextSize = utf8.encode(content).length;
+  final name = existing?.name ?? path.split('/').last;
+  filePreviews[path] = FsFilePreviewView(
+    path: path,
+    name: name,
+    sizeBytes: nextSize,
+    mtimeMs: nextMtime,
+    kind: 'text',
+    encoding: 'utf8',
+    content: content,
+    truncated: false,
+  );
+  return FsFileWriteResultView(
+    path: path,
+    name: name,
+    sizeBytes: nextSize,
+    mtimeMs: nextMtime,
+  );
+}
 
 /// Lightweight fake [WorkspaceFsRepository] for focused unit tests without
 /// pulling in the full `FakeTransport`.
@@ -18,6 +61,16 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
 
   final List<({String? path, bool showHidden})> listFsEntriesCalls = [];
   final List<({String path, int? maxBytes})> readFileCalls = [];
+  Future<FsFilePreviewView> Function(String path, {int? maxBytes})? onReadFile;
+  final List<({String path, String content, int expectedMtimeMs, bool force})>
+  writeFileCalls = [];
+  Future<FsFileWriteResultView> Function(
+    String path,
+    String content,
+    int expectedMtimeMs,
+    bool force,
+  )?
+  onWriteFile;
   final List<({String? project, String? path, String? query, int limit})>
   searchFilesCalls = [];
 
@@ -85,11 +138,40 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
   }) async {
     readFileCalls.add((path: path, maxBytes: maxBytes));
     if (nextError != null) throw nextError!;
+    if (onReadFile != null) {
+      return onReadFile!(path, maxBytes: maxBytes);
+    }
     final found = filePreviews[path];
     if (found == null) {
       throw const SuperAgentApiException(404, 'file not found');
     }
     return found;
+  }
+
+  @override
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  }) async {
+    writeFileCalls.add((
+      path: path,
+      content: content,
+      expectedMtimeMs: expectedMtimeMs,
+      force: force,
+    ));
+    if (nextError != null) throw nextError!;
+    if (onWriteFile != null) {
+      return onWriteFile!(path, content, expectedMtimeMs, force);
+    }
+    return simulateFakeWriteFile(
+      filePreviews: filePreviews,
+      path: path,
+      content: content,
+      expectedMtimeMs: expectedMtimeMs,
+      force: force,
+    );
   }
 
   final Map<String, GitStatusView> gitStatuses = {};

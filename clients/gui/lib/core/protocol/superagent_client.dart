@@ -175,6 +175,13 @@ abstract class SuperAgentTransport implements HubRpcChannel {
 
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
 
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  });
+
   Future<GitRefsView> gitRefs({
     required String path,
     String? query,
@@ -1648,6 +1655,22 @@ class SuperAgentClient implements SuperAgentTransport {
       if (maxBytes != null) 'maxBytes': maxBytes,
     });
     return FsFilePreviewView.fromJson(data);
+  }
+
+  @override
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  }) async {
+    final data = await call('fs/write', {
+      'path': path.trim(),
+      'content': content,
+      'expectedMtimeMs': expectedMtimeMs,
+      if (force) 'force': true,
+    });
+    return FsFileWriteResultView.fromJson(data);
   }
 
   @override

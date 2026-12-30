@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 bool get isExternalEditorSupported =>
@@ -24,6 +25,40 @@ Future<bool> _tryStart(String executable, List<String> arguments) async {
   } catch (_) {
     return false;
   }
+}
+
+Future<bool> _tryRun(
+  String executable,
+  List<String> arguments, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  Process? process;
+  try {
+    process = await Process.start(executable, arguments);
+    unawaited(process.stdout.drain<void>());
+    unawaited(process.stderr.drain<void>());
+    final exitCode = await process.exitCode.timeout(timeout);
+    return exitCode == 0;
+  } catch (_) {
+    process?.kill();
+    return false;
+  }
+}
+
+/// Builds `dbus-send` arguments for `org.freedesktop.FileManager1.ShowItems`,
+/// percent-encoding commas so `dbus-send` does not split `array:string:` paths.
+List<String> buildLinuxRevealDbusArgs(String target) {
+  final uri = Uri.file(target).toString().replaceAll(',', '%2C');
+  return [
+    '--session',
+    '--print-reply',
+    '--dest=org.freedesktop.FileManager1',
+    '--type=method_call',
+    '/org/freedesktop/FileManager1',
+    'org.freedesktop.FileManager1.ShowItems',
+    'array:string:$uri',
+    'string:',
+  ];
 }
 
 Future<bool> openPathInExternalEditor(String path) async {
@@ -58,6 +93,25 @@ Future<bool> openPathInExternalEditor(String path) async {
   }
   if (Platform.isWindows) {
     return _tryStart('explorer', [target]);
+  }
+  return false;
+}
+
+Future<bool> revealPathInFileManager(String path) async {
+  final target = path.trim();
+  if (target.isEmpty || !isExternalEditorSupported) return false;
+
+  if (Platform.isMacOS) {
+    return _tryStart('open', ['-R', target]);
+  }
+  if (Platform.isWindows) {
+    return _tryStart('explorer', ['/select,$target']);
+  }
+  if (Platform.isLinux) {
+    final dbusOk = await _tryRun('dbus-send', buildLinuxRevealDbusArgs(target));
+    if (dbusOk) return true;
+    final parent = File(target).parent.path;
+    return _tryStart('xdg-open', [parent]);
   }
   return false;
 }
