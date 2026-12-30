@@ -11,8 +11,13 @@ import {
   listUserFacingMainConversationTexts,
   listUserFacingMainConversationTextsSince,
 } from '../../src/hub/repos/conversations.ts'
+import { insertProposal, listProposalActorsByIds } from '../../src/hub/repos/control-proposals.ts'
 import { metrics } from '../../src/hub/inspect/usage.ts'
-import { appendConversation, readConversationPage } from '../../src/hub/store/conversation.ts'
+import {
+  appendConversation,
+  conversationItemByIdForOwner,
+  readConversationPage,
+} from '../../src/hub/store/conversation.ts'
 import { tempDir } from '../support/tmp.ts'
 
 function explainDetails(db: Db, sql: string, params: (string | number)[] = []): string[] {
@@ -1053,5 +1058,401 @@ test('metrics() works on a { readOnly: true } legacy DB without materialized con
     assert.equal(cold.attention.humanReadChars, 'legacy assistant reply'.length)
   } finally {
     ro.close()
+  }
+})
+
+test('listProposalActorsByIds selects only id and actor without parsing JSON blobs', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 1_700_000_000_000
+    insertProposal(db, {
+      id: 'prop-actor-1',
+      triggerId: 'tr-1',
+      actor: 'bob',
+      domain: 'roles',
+      action: 'save',
+      riskLevel: 'L1',
+      summary: 'bob proposal',
+      diff: { items: [] },
+      payload: { key: 'value' },
+      createdAt: now,
+      expiresAt: now + 60_000,
+    })
+    // Corrupt JSON columns on a second row to prove listProposalActorsByIds does not read/parse them.
+    db.prepare(
+      `INSERT INTO control_proposal (
+        id, trigger_id, actor, domain, action, risk_level, summary,
+        diff_json, payload_json, status, result_json, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'applied', ?, ?, ?)`,
+    ).run(
+      'prop-actor-2',
+      'tr-2',
+      'alice',
+      'roles',
+      'save',
+      'L1',
+      'alice proposal',
+      '{not-valid-json',
+      '{not-valid-json',
+      '{not-valid-json',
+      now,
+      now + 60_000,
+    )
+
+    const seenSql: string[] = []
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      seenSql.push(sql)
+      return origPrepare(sql)
+    }) as typeof db.prepare
+
+    try {
+      assert.equal(listProposalActorsByIds(db, []).size, 0)
+      assert.equal(seenSql.length, 0)
+
+      const actors = listProposalActorsByIds(db, [
+        'prop-actor-1',
+        'prop-actor-2',
+        'prop-missing',
+        'prop-actor-1',
+      ])
+      assert.equal(actors.size, 2)
+      assert.equal(actors.get('prop-actor-1'), 'bob')
+      assert.equal(actors.get('prop-actor-2'), 'alice')
+      assert.equal(actors.has('prop-missing'), false)
+      assert.equal(seenSql.length, 1)
+      assert.match(seenSql[0], /SELECT id, actor FROM control_proposal WHERE id IN \(/i)
+      assert.equal(seenSql[0].includes('diff_json'), false)
+      assert.equal(seenSql[0].includes('payload_json'), false)
+      assert.equal(seenSql[0].includes('result_json'), false)
+    } finally {
+      db.prepare = origPrepare
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('readConversationPage with ownerLogin batch-prefetches entity owners across all 5 tables with bounded SQLite statements', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 1_700_000_000_000
+    const perTable = 50 // 250 unique entities across ticket, plan, trigger, control_proposal, user_question
+    const expectedOwnedIds: number[] = []
+
+    db.exec('BEGIN')
+    const insTicket = db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, mandate, follows, placement, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    const insPlan = db.prepare(
+      `INSERT INTO plan (id, slug, title, body_markdown, status, version, initiator, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    const insTrigger = db.prepare(
+      `INSERT INTO trigger (id, thread_id, data, disposition, received_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    const insQuestion = db.prepare(
+      `INSERT INTO user_question (id, caller_kind, target_kind, initiator, questions_json, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+
+    for (let i = 1; i <= perTable; i++) {
+      const owner = i % 2 === 0 ? 'bob' : 'alice'
+      const ticketId = `T-OWN-${i}`
+      insTicket.run(
+        ticketId,
+        `t-own-${i}`,
+        `gui:${owner}`,
+        JSON.stringify({ title: `Ticket ${i}` }),
+        '[]',
+        JSON.stringify({ initiator: owner }),
+        now + i,
+      )
+      insPlan.run(i, `plan-own-${i}`, `Plan ${i}`, `# Plan ${i}`, 0, 1, owner, now + i, now + i)
+      insTrigger.run(
+        `tr-own-${i}`,
+        'gui:main',
+        JSON.stringify({ id: `tr-own-${i}`, actor: { login: owner } }),
+        'accepted',
+        now + i,
+      )
+      insertProposal(db, {
+        id: `prop-own-${i}`,
+        triggerId: `tr-own-${i}`,
+        actor: owner,
+        domain: 'roles',
+        action: 'save',
+        riskLevel: 'L1',
+        summary: `Proposal ${i}`,
+        diff: { items: [] },
+        payload: {},
+        createdAt: now + i,
+        expiresAt: now + 600_000,
+      })
+      insQuestion.run(
+        `q-own-${i}`,
+        'role',
+        'human',
+        owner,
+        JSON.stringify([{ id: 'q1', prompt: 'Pick' }]),
+        'pending',
+        now + i,
+      )
+
+      const id1 = appendConversation(db, () => now + i * 10 + 1, {
+        speaker: 'role',
+        author: 'coder',
+        text: `ticket msg ${i}`,
+        to: 'main',
+        ticketId,
+      })!
+      const id2 = appendConversation(db, () => now + i * 10 + 2, {
+        speaker: 'router',
+        author: 'router',
+        text: `plan notice ${i}`,
+        to: 'main',
+        planNotice: {
+          planId: i,
+          slug: `plan-own-${i}`,
+          title: `Plan ${i}`,
+          status: 'drafting',
+          noticeKind: 'info',
+          summary: `Plan ${i}`,
+          completedTaskCount: 0,
+          totalTaskCount: 0,
+        },
+      })!
+      const id3 = appendConversation(db, () => now + i * 10 + 3, {
+        speaker: 'router',
+        author: 'router',
+        text: `trigger msg ${i}`,
+        to: 'main',
+        triggerId: `tr-own-${i}`,
+      })!
+      const id4 = appendConversation(db, () => now + i * 10 + 4, {
+        speaker: 'router',
+        author: 'router',
+        text: `proposal msg ${i}`,
+        to: 'main',
+        proposalCard: {
+          proposalId: `prop-own-${i}`,
+          domain: 'roles',
+          action: 'save',
+          riskLevel: 'L1',
+          summary: `Proposal ${i}`,
+          diff: { items: [] },
+          status: 'pending',
+          createdAt: now + i,
+          expiresAt: now + 600_000,
+        },
+      })!
+      const id5 = appendConversation(db, () => now + i * 10 + 5, {
+        speaker: 'router',
+        author: 'router',
+        text: `question msg ${i}`,
+        to: 'main',
+        questionCard: {
+          questionId: `q-own-${i}`,
+          callerKind: 'role',
+          targetKind: 'human',
+          questions: [{ id: 'q1', prompt: 'Pick' }],
+          status: 'pending',
+          createdAt: now + i,
+        },
+      })!
+      if (owner === 'bob') {
+        expectedOwnedIds.push(id1, id2, id3, id4, id5)
+      }
+    }
+
+    // Edge cases: missing IDs (negative cache), mixed-ownership aggregated cards (fail-closed),
+    // all-owned aggregated cards, ticket-over-plan precedence, and originMeta.
+    appendConversation(db, () => now + 10_001, {
+      speaker: 'role',
+      author: 'coder',
+      text: 'missing ticket 1',
+      to: 'main',
+      ticketId: 'T-MISSING-CACHE',
+    })
+    appendConversation(db, () => now + 10_002, {
+      speaker: 'role',
+      author: 'coder',
+      text: 'missing ticket 2',
+      to: 'main',
+      ticketId: 'T-MISSING-CACHE',
+    })
+    // Mixed-ownership taskCards (bob's T-OWN-2 + alice's T-OWN-1) -> must fail closed.
+    appendConversation(db, () => now + 10_003, {
+      speaker: 'router',
+      author: 'router',
+      text: 'mixed task cards',
+      to: 'main',
+      taskCards: [
+        {
+          ticketId: 'T-OWN-2',
+          title: 'Bob',
+          phase: 'working',
+          event: 'dispatched',
+          summary: 'bob',
+        },
+        {
+          ticketId: 'T-OWN-1',
+          title: 'Alice',
+          phase: 'working',
+          event: 'dispatched',
+          summary: 'alice',
+        },
+      ],
+    })
+    // Ticket-over-plan precedence: alice's ticket inside bob's plan -> must fail closed.
+    appendConversation(db, () => now + 10_004, {
+      speaker: 'router',
+      author: 'router',
+      text: 'ticket over plan leak',
+      to: 'main',
+      taskCard: {
+        ticketId: 'T-OWN-1',
+        planId: 2,
+        title: 'Alice ticket on Bob plan',
+        phase: 'working',
+        event: 'dispatched',
+        summary: 'leak',
+      },
+    })
+    // All-owned aggregated cards (bob's T-OWN-2, T-OWN-4, prop-own-2) -> must be visible.
+    const allOwnedAggId = appendConversation(db, () => now + 10_005, {
+      speaker: 'router',
+      author: 'router',
+      text: 'all owned aggregated',
+      to: 'main',
+      taskCards: [
+        {
+          ticketId: 'T-OWN-2',
+          title: 'Bob 2',
+          phase: 'working',
+          event: 'dispatched',
+          summary: 'bob 2',
+        },
+        {
+          ticketId: 'T-OWN-4',
+          title: 'Bob 4',
+          phase: 'working',
+          event: 'dispatched',
+          summary: 'bob 4',
+        },
+      ],
+      proposalCards: [
+        {
+          proposalId: 'prop-own-2',
+          domain: 'roles',
+          action: 'save',
+          riskLevel: 'L1',
+          summary: 'bob prop',
+          diff: { items: [] },
+          status: 'pending',
+          createdAt: now,
+          expiresAt: now + 600_000,
+        },
+      ],
+    })!
+    expectedOwnedIds.push(allOwnedAggId)
+
+    // originMeta-only ownership (bob's originPlanId = 2) -> must be visible.
+    const originOwnedId = appendConversation(db, () => now + 10_006, {
+      speaker: 'router',
+      author: 'router',
+      text: 'origin plan owned',
+      to: 'main',
+      origin: 'child_report',
+      originMeta: { planId: 2, summary: 'bob plan report' },
+    })!
+    expectedOwnedIds.push(originOwnedId)
+    db.exec('COMMIT')
+
+    // Instrument db.prepare to count queries and verify no full-row ownership lookups occur.
+    const seenSql: string[] = []
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      seenSql.push(sql)
+      return origPrepare(sql)
+    }) as typeof db.prepare
+
+    let page: ReturnType<typeof readConversationPage>
+    try {
+      page = readConversationPage(db, { to: 'main', limit: 50, ownerLogin: 'bob', now })
+    } finally {
+      db.prepare = origPrepare
+    }
+
+    assert.equal(page.items.length, 50)
+    assert.equal(page.hasMore, true)
+    assert.equal(page.remainingOlder, expectedOwnedIds.length - 50)
+    assert.deepEqual(
+      page.items.map((it) => it.id),
+      expectedOwnedIds.slice(-50),
+    )
+    assert.ok(
+      seenSql.length <= 40,
+      `expected bounded batch query count <= 40 for 250+ unique entities, got ${seenSql.length}`,
+    )
+    assert.equal(
+      seenSql.some((s) => /SELECT \* FROM (plan|control_proposal|trigger)\b/i.test(s)),
+      false,
+      'ownership checks must not execute SELECT * on plan, control_proposal, or trigger',
+    )
+
+    // Forward scan (`after > 0`) should also use bounded batch queries and return exact owned IDs.
+    const forwardSql: string[] = []
+    db.prepare = ((sql: string) => {
+      forwardSql.push(sql)
+      return origPrepare(sql)
+    }) as typeof db.prepare
+    let forwardPage: ReturnType<typeof readConversationPage>
+    try {
+      forwardPage = readConversationPage(db, {
+        to: 'main',
+        after: expectedOwnedIds[49],
+        limit: 50,
+        ownerLogin: 'bob',
+        now,
+      })
+    } finally {
+      db.prepare = origPrepare
+    }
+    assert.equal(forwardPage.items.length, 50)
+    assert.equal(forwardPage.hasMore, true)
+    assert.equal(forwardPage.remainingOlder, 0)
+    assert.deepEqual(
+      forwardPage.items.map((it) => it.id),
+      expectedOwnedIds.slice(50, 100),
+    )
+    assert.ok(
+      forwardSql.length <= 35,
+      `expected bounded forward-scan query count <= 35, got ${forwardSql.length}`,
+    )
+
+    // Single-item lookup should also avoid SELECT * on plan/control_proposal/trigger.
+    const singleSql: string[] = []
+    db.prepare = ((sql: string) => {
+      singleSql.push(sql)
+      return origPrepare(sql)
+    }) as typeof db.prepare
+    try {
+      const ownedItem = conversationItemByIdForOwner(db, allOwnedAggId, 'bob')
+      assert.equal(ownedItem?.id, allOwnedAggId)
+      const deniedItem = conversationItemByIdForOwner(db, allOwnedAggId, 'alice')
+      assert.equal(deniedItem, undefined)
+    } finally {
+      db.prepare = origPrepare
+    }
+    assert.equal(
+      singleSql.some((s) => /SELECT \* FROM (plan|control_proposal|trigger)\b/i.test(s)),
+      false,
+      'conversationItemByIdForOwner must not execute SELECT * on plan, control_proposal, or trigger',
+    )
+  } finally {
+    db.close()
   }
 })
