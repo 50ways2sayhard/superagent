@@ -39,6 +39,8 @@ class ConversationBubble extends StatelessWidget {
   final VoidCallback? onQuoteTap;
   final Key? replyButtonKey;
   final VoidCallback? onReply;
+  final Key? rewindButtonKey;
+  final VoidCallback? onRewindToHere;
 
   /// Optional metadata widget placed at the trailing side of the bottom
   /// action/time bar (e.g. plan-channel step/ticket source link).
@@ -84,6 +86,8 @@ class ConversationBubble extends StatelessWidget {
     this.onQuoteTap,
     this.replyButtonKey,
     this.onReply,
+    this.rewindButtonKey,
+    this.onRewindToHere,
     this.footerSlot,
     this.quoteTarget,
     this.closeTicketId,
@@ -318,6 +322,17 @@ class ConversationBubble extends StatelessWidget {
               timeText: timeText,
               timeKey: Key('shell.conversation.time.${item.id}'),
               actions: [
+                if (onRewindToHere != null)
+                  AppIconButton(
+                    key:
+                        rewindButtonKey ??
+                        Key('shell.conversation.rewind.${item.id}'),
+                    semanticLabel: '回退到此处',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: onRewindToHere,
+                    child: const Icon(FLucideIcons.history, size: 13),
+                  ),
                 if (onReply != null)
                   AppIconButton(
                     key: replyButtonKey,
@@ -613,6 +628,17 @@ class ConversationBubble extends StatelessWidget {
                                 FLucideIcons.messageCircleReply,
                                 size: 13,
                               ),
+                            ),
+                          if (onRewindToHere != null)
+                            AppIconButton(
+                              key:
+                                  rewindButtonKey ??
+                                  Key('shell.conversation.rewind.${item.id}'),
+                              semanticLabel: '回退到此处',
+                              variant: FButtonVariant.ghost,
+                              size: FButtonSizeVariant.xs,
+                              onPress: onRewindToHere,
+                              child: const Icon(FLucideIcons.history, size: 13),
                             ),
                           if (compactTicketLink && item.ticketId != null)
                             AppIconButton(

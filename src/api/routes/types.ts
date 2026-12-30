@@ -14,8 +14,10 @@ import type {
 import type { HubBuildInfo } from '../../protocol/health.ts'
 import type {
   HookConfig,
+  HookEvent,
   HookRunStatus,
   HookRunView,
+  HookTestResult,
   PlanHookEntry,
   PlanTargetKind,
   PlanTargetRecord,
@@ -51,7 +53,11 @@ import type { SessionContextSnapshot } from '../../hub/session/context-inspect.t
 import type { DecisionLogEntry, DecisionLogKind } from '../../hub/services/decision-log.ts'
 import type { Disposition } from '../../hub/engine/intake.ts'
 import type { HubChangeEvent } from '../../hub/engine/context.ts'
-import type { ListCheckpointsResult, RewindTicketResult } from '../../hub/engine/checkpoints.ts'
+import type {
+  DiffCheckpointResult,
+  ListCheckpointsResult,
+  RewindTicketResult,
+} from '../../hub/engine/checkpoints.ts'
 import type { User, Users } from '../../hub/store/users.ts'
 import type { ClientApiQueries } from '../../hub/store/client-queries.ts'
 import type { MainSessionModel } from '../../hub/session/main-session.ts'
@@ -458,6 +464,10 @@ export interface ClientApiDeps {
     runId: string,
     by: { login: string; admin: boolean },
   ): { ok: true; run: HookRunView } | { ok: false; status: number; error: string }
+  testHook?(
+    input: { id?: string; hook?: HookConfig; event?: HookEvent },
+    by: { login: string; admin: boolean },
+  ): Promise<{ ok: true; result: HookTestResult } | { ok: false; status: number; error: string }>
   savePlanHook?(
     planRef: number | string,
     input: SavePlanHookInput,
@@ -595,6 +605,11 @@ export interface ClientApiDeps {
     ticketId: string,
     by: { login: string; admin: boolean; scope?: string },
   ): Promise<ListCheckpointsResult>
+  diffCheckpoint?(
+    ticketId: string,
+    checkpointId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ): Promise<DiffCheckpointResult>
   rewindTicket?(
     ticketId: string,
     checkpointId: string | undefined,

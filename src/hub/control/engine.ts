@@ -33,6 +33,15 @@ import {
   type HookVisibility,
 } from '../../protocol/hooks.ts'
 import { listFsEntries, readFilePreview, searchFiles } from '../shared/fs-browse.ts'
+import { detectRepoRoot, isValidGitRef } from '../shared/git-diff.ts'
+import {
+  cleanGitDiffTargets,
+  diffTargetDedupeKey,
+  type GitCompareMode,
+  type GitDiffScope,
+  type GitDiffTarget,
+} from '../../protocol/git-diff.ts'
+import { listPlanArtifacts } from '../repos/plans.ts'
 import { validateCronJob, type CronJob } from '../services/cron.ts'
 import type { Ctx } from '../engine/context.ts'
 import { journal } from '../store/journal.ts'
@@ -48,7 +57,7 @@ import { FEEDBACK_LABELS, type FeedbackLabel } from '../inspect/replay.ts'
 import { analyzeRunArchive } from '../inspect/run-analysis.ts'
 import { buildL0Brief, readTicketDelta } from '../inspect/brief.ts'
 import { activeSnoozeMap } from '../services/snooze.ts'
-import type { TicketView } from '../inspect/views.ts'
+import type { TicketFilter, TicketView } from '../inspect/views.ts'
 import type { MainSessionModel } from '../session/main-session.ts'
 import { paused } from '../services/pause.ts'
 import {
@@ -78,14 +87,14 @@ import {
   type MemoryTrust,
 } from '../services/memory.ts'
 import { getMemoryById } from '../repos/memory.ts'
-import { getHookRunById } from '../repos/hooks.ts'
+import { getHookRunById, listPlanTargets } from '../repos/hooks.ts'
 import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { SessionContextSnapshot } from '../session/context-inspect.ts'
 import type { ModelCatalog } from '../../config/models.ts'
 import { listRecentAssignmentsForTicket } from '../repos/assignments.ts'
 import { getDeadEffectById, getDeadOutboxById, listSentOutboxForTicket } from '../repos/effects.ts'
+import { maxJournalAtByTicket } from '../repos/journal.ts'
 import {
-  getTicketLastActiveAt,
   getTicketPlacementRaw,
   listClientSubscribedThreads,
   listRecentTicketInputs,
@@ -557,6 +566,7 @@ export interface ControlEngine {
       action:
         | 'open_file'
         | 'open_directory'
+        | 'open_diff'
         | 'open_terminal'
         | 'open_ticket'
         | 'open_plan'
@@ -568,6 +578,13 @@ export interface ControlEngine {
       endLine?: number
       cwd?: string
       runCommand?: string
+      scope?: GitDiffScope
+      sourceRef?: string
+      targetRef?: string
+      compareMode?: GitCompareMode
+      label?: string
+      prUrl?: string
+      targets?: GitDiffTarget[]
       ticketId?: string
       openInspector?: boolean
       inspectorTab?: 'tasks' | 'artifacts' | 'roles' | 'context'
@@ -660,7 +677,7 @@ function clamp(n: number | undefined, fallback: number, min: number, max: number
 function allowedFileRootsFor(
   c: Ctx,
   caller: Pick<ControlCaller, 'login' | 'admin'>,
-  allTickets: TicketView[],
+  visibleTickets: TicketView[],
 ): string[] {
   const roots = new Set<string>()
   for (const p of c.projects) {
@@ -675,8 +692,8 @@ function allowedFileRootsFor(
     if (caller.admin) {
       roots.add(scratchRoot)
     } else {
-      for (const t of allTickets) {
-        if (!t.project && canAccessTicket(c.db, t.id, caller)) {
+      for (const t of visibleTickets) {
+        if (!t.project) {
           roots.add(join(scratchRoot, t.shortName))
         }
       }
@@ -749,6 +766,21 @@ function compactText(raw: string | null | undefined, maxLen: number): string | u
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean
 }
 
+const LIVE_PHASES_FILTER =
+  'working,working/queued,idle,person/review,person/blocked,person/failed,person/answer'
+const WORKING_PHASES_FILTER = 'working,working/queued'
+const NEEDS_PERSON_PHASES_FILTER = 'person/review,person/blocked,person/failed,person/answer'
+
+function phaseFilterForGroup(
+  group: 'needs_person' | 'working' | 'ended' | 'archived' | 'all',
+): string | undefined {
+  if (group === 'needs_person') return NEEDS_PERSON_PHASES_FILTER
+  if (group === 'working') return 'working,working/queued,idle'
+  if (group === 'ended') return 'ended'
+  if (group === 'archived') return 'archived'
+  return undefined
+}
+
 function isTicketActive(t: TicketView): boolean {
   return t.phase !== 'ended' && t.phase !== 'archived'
 }
@@ -766,8 +798,16 @@ function matchesPhaseGroup(
   return true
 }
 
-function ticketLastActiveAt(c: Ctx, ticketId: string): number {
-  return getTicketLastActiveAt(c.db, ticketId)
+function ticketLastActiveMap(c: Ctx, tickets: readonly TicketView[]): Map<string, number> {
+  const maxJournalAt = maxJournalAtByTicket(
+    c.db,
+    tickets.map((t) => t.id),
+  )
+  const out = new Map<string, number>()
+  for (const t of tickets) {
+    out.set(t.id, maxJournalAt.get(t.id) ?? t.createdAt ?? 0)
+  }
+  return out
 }
 
 function summarizeTicket(t: TicketView, lastActiveAt?: number) {
@@ -873,6 +913,18 @@ function inferProviderKind(
 export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
   const authorize: ControlEngine['authorize'] = (triggerId, opts) =>
     authorizeControlTrigger(c.db, triggerId, opts)
+
+  const listVisibleTickets = (
+    caller: Pick<ControlCaller, 'login' | 'admin'>,
+    opts?: Omit<TicketFilter, 'initiator'>,
+  ): TicketView[] => {
+    if (caller.admin) {
+      return deps.inspect.tickets(opts)
+    }
+    const login = caller.login.trim()
+    if (!login) return []
+    return deps.inspect.tickets({ ...opts, initiator: login })
+  }
 
   const currentDomainHash = (domain: string, payload?: Record<string, unknown>): string | null => {
     if (domain === 'projects') return computeBaseHash(c.projects)
@@ -2561,15 +2613,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const allTickets = deps.inspect
-        .tickets(args.action === 'get' ? { includeArchived: true } : undefined)
-        .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
       const allPlans = listPlans(c, { includeArchived: false })
 
       if (args.action === 'list') {
+        const liveTickets = listVisibleTickets(auth.caller, { phase: LIVE_PHASES_FILTER })
         const projects = c.projects.map((p) => {
-          const activeTicketCount = allTickets.filter(
-            (t) => isTicketActive(t) && (t.project === p.name || (p.id && t.projectId === p.id)),
+          const activeTicketCount = liveTickets.filter(
+            (t) => t.project === p.name || (p.id && t.projectId === p.id),
           ).length
           const activePlanCount = allPlans.filter(
             (pl) =>
@@ -2598,9 +2648,14 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const proj = findProjectByRef(c.projects, { id: targetName, name: targetName })
       if (!proj) return { ok: false, error: `project not found: ${targetName}` }
 
-      const matchingTickets = allTickets
-        .filter((t) => t.project === proj.name || (proj.id && t.projectId === proj.id))
-        .sort((a, b) => ticketLastActiveAt(c, b.id) - ticketLastActiveAt(c, a.id))
+      const matchingTickets = listVisibleTickets(auth.caller, {
+        includeArchived: true,
+        project: proj.name,
+      }).filter((t) => t.project === proj.name || (proj.id && t.projectId === proj.id))
+      const lastActiveById = ticketLastActiveMap(c, matchingTickets)
+      matchingTickets.sort(
+        (a, b) => (lastActiveById.get(b.id) ?? 0) - (lastActiveById.get(a.id) ?? 0),
+      )
       const matchingPlans = allPlans.filter(
         (pl) => pl.project === proj.name || (proj.id && pl.projectId === proj.id),
       )
@@ -2910,9 +2965,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const activeTickets = deps.inspect
-        .tickets()
-        .filter((t) => isTicketActive(t) && canAccessTicket(c.db, t.id, auth.caller))
+      const activeTickets = listVisibleTickets(auth.caller, { phase: LIVE_PHASES_FILTER })
 
       if (args.action === 'list') {
         const roles = c.roles.map((r) => ({
@@ -4098,9 +4151,12 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const limit = clamp(args.limit, 15, 1, MAX_LIST_LIMIT)
 
         const includeArchived = group === 'all' || group === 'archived'
-        const matched = deps.inspect
-          .tickets(includeArchived ? { includeArchived: true } : undefined)
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+        const phaseFilter = phaseFilterForGroup(group)
+        const candidates = listVisibleTickets(auth.caller, {
+          ...(includeArchived ? { includeArchived: true } : {}),
+          ...(phaseFilter ? { phase: phaseFilter } : {}),
+          ...(projectFilter ? { project: projectFilter } : {}),
+        })
           .filter((t) => matchesPhaseGroup(t, group))
           .filter((t) => {
             if (!projectFilter) return true
@@ -4110,13 +4166,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           })
           .filter((t) => (!roleFilter ? true : t.role?.toLowerCase() === roleFilter))
           .filter((t) => (args.planId !== undefined ? t.planId === args.planId : true))
-          .map((t) => ({ ticket: t, lastActiveAt: ticketLastActiveAt(c, t.id) }))
-          .filter(({ lastActiveAt }) => {
-            if (args.sinceMs !== undefined && lastActiveAt < args.sinceMs) return false
-            if (args.untilMs !== undefined && lastActiveAt > args.untilMs) return false
-            return true
-          })
-          .filter(({ ticket: t }) => {
+          .filter((t) => {
             if (!query) return true
             const hay = [
               t.id,
@@ -4129,6 +4179,14 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               .join(' ')
               .toLowerCase()
             return hay.includes(query)
+          })
+        const lastActiveById = ticketLastActiveMap(c, candidates)
+        const matched = candidates
+          .map((t) => ({ ticket: t, lastActiveAt: lastActiveById.get(t.id) ?? 0 }))
+          .filter(({ lastActiveAt }) => {
+            if (args.sinceMs !== undefined && lastActiveAt < args.sinceMs) return false
+            if (args.untilMs !== undefined && lastActiveAt > args.untilMs) return false
+            return true
           })
           .sort((a, b) => b.lastActiveAt - a.lastActiveAt || b.ticket.id.localeCompare(a.ticket.id))
 
@@ -4343,9 +4401,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         data: e.data,
       }))
 
+      const lastActiveAt = ticketLastActiveMap(c, [ticket]).get(ticket.id) ?? 0
+
       return {
         ok: true,
-        ticket: summarizeTicket(ticket, ticketLastActiveAt(c, ticket.id)),
+        ticket: summarizeTicket(ticket, lastActiveAt),
         why: whyView,
         usage: usageView,
         traceTotal: traceView.entries.length,
@@ -4361,18 +4421,37 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       if (args.action === 'overview') {
         const st = deps.inspect.status()
         const p = paused(c.db)
-        const visibleTickets = deps.inspect
-          .tickets({ includeArchived: true })
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
-        const working = visibleTickets
-          .filter((t) => t.phase === 'working' || t.phase === 'working/queued')
-          .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
-        const needsPerson = visibleTickets
-          .filter((t) => t.phase.startsWith('person/'))
-          .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
+        const initiator = auth.caller.admin ? undefined : auth.caller.login
+        const phaseCounts = deps.inspect.ticketPhaseCounts(
+          initiator !== undefined ? { initiator } : undefined,
+        )
+        const workingSlice = listVisibleTickets(auth.caller, {
+          phase: WORKING_PHASES_FILTER,
+          limit: 15,
+        })
+        const needsPersonSlice = listVisibleTickets(auth.caller, {
+          phase: NEEDS_PERSON_PHASES_FILTER,
+          limit: 15,
+        })
+        const overviewLastActive = ticketLastActiveMap(c, [...workingSlice, ...needsPersonSlice])
+        const working = workingSlice.map((t) =>
+          summarizeTicket(t, overviewLastActive.get(t.id) ?? 0),
+        )
+        const needsPerson = needsPersonSlice.map((t) =>
+          summarizeTicket(t, overviewLastActive.get(t.id) ?? 0),
+        )
+        const healthTicketIds = auth.caller.admin
+          ? []
+          : [...new Set(st.items.map((item) => item.ticketId).filter((id): id is string => !!id))]
+        const visibleTicketIds =
+          auth.caller.admin || healthTicketIds.length === 0
+            ? undefined
+            : new Set(
+                listVisibleTickets(auth.caller, { ticketIds: healthTicketIds }).map((t) => t.id),
+              )
         const healthItems = st.items.filter((item) => {
-          if (!item.ticketId) return true
-          return canAccessTicket(c.db, item.ticketId, auth.caller)
+          if (!item.ticketId || auth.caller.admin) return true
+          return visibleTicketIds?.has(item.ticketId) ?? false
         })
         const cronJobs = deps.listCronJobs()
 
@@ -4383,16 +4462,16 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ? { paused: true, by: p.by, ...(p.reason ? { reason: p.reason } : {}) }
             : { paused: false },
           counts: {
-            working: working.length,
-            needsPerson: needsPerson.length,
-            ended: visibleTickets.filter((t) => t.phase === 'ended').length,
-            archived: visibleTickets.filter((t) => t.phase === 'archived').length,
+            working: phaseCounts.working,
+            needsPerson: phaseCounts.needsPerson,
+            ended: phaseCounts.ended,
+            archived: phaseCounts.archived,
             healthItems: healthItems.length,
             cronTotal: cronJobs.length,
             cronEnabled: cronJobs.filter((j) => j.enabled !== false).length,
           },
-          working: working.slice(0, 15),
-          needsPerson: needsPerson.slice(0, 15),
+          working,
+          needsPerson,
           healthItems: healthItems.slice(0, 20),
         }
       }
@@ -4408,17 +4487,21 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
 
         const rawUsage = deps.inspect.usage()
         const projectFilter = stripAt(args.project)?.toLowerCase()
+        const usageTicketIds = rawUsage.tickets.map((tu) => tu.ticketId)
         const visibleIds = new Set(
-          deps.inspect
-            .tickets({ includeArchived: true })
-            .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
-            .filter((t) =>
-              !projectFilter
-                ? true
-                : t.project?.toLowerCase() === projectFilter ||
-                  t.scope?.toLowerCase() === projectFilter,
-            )
-            .map((t) => t.id),
+          usageTicketIds.length === 0
+            ? []
+            : listVisibleTickets(auth.caller, {
+                ticketIds: usageTicketIds,
+                ...(projectFilter ? { project: projectFilter } : {}),
+              })
+                .filter((t) =>
+                  !projectFilter
+                    ? true
+                    : t.project?.toLowerCase() === projectFilter ||
+                      t.scope?.toLowerCase() === projectFilter,
+                )
+                .map((t) => t.id),
         )
         const filteredTickets = rawUsage.tickets.filter((tu) => visibleIds.has(tu.ticketId))
         const aggregated = {
@@ -4803,8 +4886,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const allTickets = deps.inspect.tickets({ includeArchived: true })
-      const allowedRoots = allowedFileRootsFor(c, auth.caller, allTickets)
+      const visibleTickets =
+        !auth.caller.admin && Boolean(c.executor.scratchRoot?.trim())
+          ? listVisibleTickets(auth.caller, { includeArchived: true })
+          : []
+      const allowedRoots = allowedFileRootsFor(c, auth.caller, visibleTickets)
 
       if (args.action === 'search') {
         const limit = clamp(args.limit, 20, 1, MAX_LIST_LIMIT)
@@ -4922,8 +5008,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const allTickets = deps.inspect.tickets({ includeArchived: true })
-      const allowedRoots = allowedFileRootsFor(c, auth.caller, allTickets)
+      const visibleTickets =
+        !auth.caller.admin && Boolean(c.executor.scratchRoot?.trim())
+          ? listVisibleTickets(auth.caller, { includeArchived: true })
+          : []
+      const allowedRoots = allowedFileRootsFor(c, auth.caller, visibleTickets)
 
       const emit = (
         kind: UiActionKind,
@@ -5078,6 +5167,157 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           delivered,
           ...(actionId ? { actionId } : {}),
           ...payload,
+          ...(cliFallback ? { cliFallback } : {}),
+        }
+      }
+
+      if (args.action === 'open_diff') {
+        const projectHint = stripAt(args.project)
+        const rawTargets: GitDiffTarget[] = []
+        if (Array.isArray(args.targets) && args.targets.length > 0) {
+          rawTargets.push(...args.targets)
+        } else {
+          let singlePath: string | undefined
+          if (args.path?.trim()) {
+            singlePath = resolveCandidateFilePath(c, args.path, projectHint)
+          } else if (projectHint) {
+            const proj = findProjectByRef(c.projects, { id: projectHint, name: projectHint })
+            if (proj?.kind === 'local' && proj.path?.trim()) {
+              singlePath = resolve(expandHome(proj.path.trim()))
+            }
+          } else if (allowedRoots.length > 0) {
+            singlePath = allowedRoots[0]
+          }
+          if (!singlePath) {
+            return {
+              ok: false,
+              error: 'targets or path (or local project) is required for open_diff',
+            }
+          }
+          rawTargets.push({
+            repoPath: singlePath,
+            ...(args.scope ? { scope: args.scope } : {}),
+            ...(args.sourceRef ? { sourceRef: args.sourceRef } : {}),
+            ...(args.targetRef ? { targetRef: args.targetRef } : {}),
+            ...(args.compareMode ? { compareMode: args.compareMode } : {}),
+            ...(args.label ? { label: args.label } : {}),
+            ...(args.prUrl ? { prUrl: args.prUrl } : {}),
+          })
+        }
+        const cleaned = cleanGitDiffTargets(rawTargets)
+        if (cleaned.length === 0) {
+          return {
+            ok: false,
+            error: 'no valid diff targets (check repoPath, scope, sourceRef, and targetRef)',
+          }
+        }
+        // Resolve optional planRef (forwarding planId for both admins and non-admins)
+        // and build extra authorized roots for non-admins from accessible plans/tickets.
+        let resolvedPlanId: number | undefined
+        const extraDiffRoots = new Set<string>()
+        if (args.planRef?.trim()) {
+          const detail = getPlanDetail(c, stripPlanRef(args.planRef) ?? args.planRef.trim())
+          if (detail && (auth.caller.admin || detail.initiator === auth.caller.login)) {
+            resolvedPlanId = detail.id
+          }
+          if (!auth.caller.admin && detail && detail.initiator === auth.caller.login) {
+            for (const art of listPlanArtifacts(c.db, detail.id)) {
+              for (const dt of art.diffTargets ?? []) extraDiffRoots.add(dt.repoPath)
+            }
+            for (const pt of listPlanTargets(c.db, detail.id)) {
+              if (pt.kind === 'workspace' && pt.path.trim()) extraDiffRoots.add(pt.path.trim())
+            }
+          }
+        }
+        if (!auth.caller.admin) {
+          const reqTicketId = args.ticketId?.trim()
+          if (reqTicketId && canAccessTicket(c.db, reqTicketId, auth.caller)) {
+            const placement = getTicketPlacementRaw<{
+              workspace?: { kind?: string; path?: string }
+            }>(c.db, reqTicketId)
+            if (placement?.workspace?.kind === 'local' && placement.workspace.path?.trim()) {
+              extraDiffRoots.add(placement.workspace.path.trim())
+            }
+            for (const deliv of deps.inspect.deliverables({ ticketId: reqTicketId })) {
+              for (const dt of deliv.diffTargets ?? []) extraDiffRoots.add(dt.repoPath)
+            }
+          }
+        }
+        const effectiveAllowedRoots = [...allowedRoots, ...extraDiffRoots]
+        const verified: GitDiffTarget[] = []
+        const seen = new Set<string>()
+        for (const t of cleaned) {
+          if (t.sourceRef && t.sourceRef !== 'HEAD' && !isValidGitRef(t.sourceRef)) {
+            return { ok: false, error: `invalid sourceRef: ${t.sourceRef}` }
+          }
+          if (t.targetRef && !isValidGitRef(t.targetRef)) {
+            return { ok: false, error: `invalid targetRef: ${t.targetRef}` }
+          }
+          const candidate = resolveCandidateFilePath(c, t.repoPath, projectHint)
+          let realPath: string
+          if (auth.caller.admin) {
+            if (!existsSync(candidate)) {
+              return { ok: false, code: 'NOT_FOUND', error: `directory not found: ${t.repoPath}` }
+            }
+            const realCheck = await checkAllowedFilePath(candidate, [candidate])
+            if (!realCheck.ok) return { ...realCheck }
+            realPath = realCheck.realPath
+          } else {
+            const check = await checkAllowedFilePath(candidate, effectiveAllowedRoots)
+            if (!check.ok) return { ...check }
+            realPath = check.realPath
+          }
+          const repoRoot = await detectRepoRoot(realPath)
+          if (!repoRoot) {
+            return { ok: false, error: `path is not a git repository: ${t.repoPath}` }
+          }
+          const rootCheck = auth.caller.admin
+            ? null
+            : await checkAllowedFilePath(repoRoot, effectiveAllowedRoots)
+          const normalizedRepoPath = auth.caller.admin || rootCheck?.ok ? repoRoot : realPath
+          const norm: GitDiffTarget = { ...t, repoPath: normalizedRepoPath }
+          const dedupe = diffTargetDedupeKey(norm)
+          if (!seen.has(dedupe)) {
+            seen.add(dedupe)
+            verified.push(norm)
+          }
+        }
+        const project = projectHint || resolveProjectNameForPath(c, verified[0].repoPath)
+        const chipLabel =
+          args.label?.trim() ||
+          (verified.length === 1
+            ? `Diff · ${verified[0].label || basename(verified[0].repoPath)}`
+            : `Diff · ${verified.length} 个仓库`)
+        const payload: Record<string, unknown> = {
+          targets: verified,
+          rootPath: verified[0].repoPath,
+          ...(project ? { project } : {}),
+          ...(chipLabel ? { label: chipLabel } : {}),
+          ...(resolvedPlanId ? { planId: resolvedPlanId } : {}),
+          ...(args.ticketId?.trim() ? { ticketId: args.ticketId.trim() } : {}),
+        }
+        const { delivered, actionId } = emit('open_diff', chipLabel, payload, true)
+        const cliHints = verified.map((t) => {
+          if (t.scope === 'compare' && t.targetRef) {
+            const sep = t.compareMode === 'two-dot' ? '..' : '...'
+            return `git -C ${JSON.stringify(t.repoPath)} diff ${t.targetRef}${sep}${t.sourceRef || 'HEAD'}`
+          }
+          return `git -C ${JSON.stringify(t.repoPath)} status`
+        })
+        const cliFallback =
+          auth.caller.source === 'cli' || (delivered === 0 && !auth.caller.clientSessionId)
+            ? {
+                mode: 'cli_fallback',
+                commands: cliHints,
+                hint: `GUI 未连接，可在终端运行：\n${cliHints.join('\n')}`,
+              }
+            : undefined
+        return {
+          ok: true,
+          delivered,
+          ...(actionId ? { actionId } : {}),
+          targets: verified,
+          rootPath: verified[0].repoPath,
           ...(cliFallback ? { cliFallback } : {}),
         }
       }

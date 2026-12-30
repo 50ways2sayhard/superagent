@@ -6,6 +6,8 @@ import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, resolve, sep } from 'node:path'
 import { expandHome } from '../../../config/path.ts'
 import type { ContextItem, DeliverableKind, Report } from '../../../protocol/assignment.ts'
+import { diffTargetDedupeKey, type GitDiffTarget } from '../../../protocol/git-diff.ts'
+import { verifyGitDiffTargetsSync } from '../../shared/git-diff.ts'
 import type {
   HookRunView,
   PlanTargetRecord,
@@ -246,6 +248,7 @@ export interface PlanDetailView extends PlanSummaryView {
   tasks: TicketView[]
   artifacts: DeliverableView[]
   stepReports: DeliverableView[]
+  diffTargets?: GitDiffTarget[]
   roleDetails: PlanRoleSummary[]
   timeline: PlanTimelineEntry[]
   hooks?: ResolvedPlanHookView[]
@@ -760,6 +763,22 @@ export function notePlanStatus(c: Ctx, planId: number): PlanStatus | undefined {
             ...(resolvedProj.projectId ? { projectId: resolvedProj.projectId } : {}),
             ...(resolvedProj.projectName ? { project: resolvedProj.projectName } : {}),
           }
+          const planDiffTargets = collectPlanDiffTargetsFromDb(c, row)
+          const diffUiLink =
+            planDiffTargets.length > 0
+              ? {
+                  kind: 'open_diff' as const,
+                  label:
+                    planDiffTargets.length === 1
+                      ? `查看 Diff · ${planDiffTargets[0].label || basename(planDiffTargets[0].repoPath)}`
+                      : `查看 Diff (${planDiffTargets.length} 个仓库)`,
+                  payload: {
+                    targets: planDiffTargets,
+                    rootPath: planDiffTargets[0].repoPath,
+                    planId: row.id,
+                  },
+                }
+              : null
           appendConversation(
             c.db,
             c.now,
@@ -781,6 +800,7 @@ export function notePlanStatus(c: Ctx, planId: number): PlanStatus | undefined {
                   label: '查看结项总结',
                   payload: { planId: row.id, slug: row.slug },
                 },
+                ...(diffUiLink ? [diffUiLink] : []),
               ],
               text: `计划「${row.title}」（@plan:${row.slug}）${noticeSummary}`,
             },
@@ -2687,6 +2707,24 @@ export function completePlanForAcceptance(
     journal(c, 'plan.status_changed', {}, { planId, from: status, to: 'pending_acceptance' })
     const speakerRole = args.byRole ?? row.orchestratorRole ?? undefined
     const card = buildPlanCard(c, planId)
+    const planDiffTargets = collectPlanDiffTargetsFromDb(c, row)
+    const diffUiLinks =
+      planDiffTargets.length > 0
+        ? [
+            {
+              kind: 'open_diff' as const,
+              label:
+                planDiffTargets.length === 1
+                  ? `查看 Diff · ${planDiffTargets[0].label || basename(planDiffTargets[0].repoPath)}`
+                  : `查看 Diff (${planDiffTargets.length} 个仓库)`,
+              payload: {
+                targets: planDiffTargets,
+                rootPath: planDiffTargets[0].repoPath,
+                planId,
+              },
+            },
+          ]
+        : []
     appendConversation(
       c.db,
       c.now,
@@ -2705,6 +2743,7 @@ export function completePlanForAcceptance(
         },
         status: 'waiting',
         ...(card ? { planCard: card } : {}),
+        ...(diffUiLinks.length > 0 ? { uiLinks: diffUiLinks } : {}),
         text: `计划「${row.title}」（@plan:${row.slug}）已就绪等待验收：${summary.slice(0, 260)}`,
       },
       c.notifyChange,
@@ -2719,7 +2758,14 @@ export function completePlanForAcceptance(
   })
 }
 
-export const PLAN_ARTIFACT_KINDS: PlanArtifactKind[] = ['document', 'report', 'pr', 'file', 'link']
+export const PLAN_ARTIFACT_KINDS: PlanArtifactKind[] = [
+  'document',
+  'report',
+  'pr',
+  'diff',
+  'file',
+  'link',
+]
 
 export interface PublishPlanArtifactInput {
   key?: string
@@ -2729,8 +2775,44 @@ export interface PublishPlanArtifactInput {
   pr?: string
   filePath?: string
   links?: string[]
+  diff?: GitDiffTarget
+  diffs?: GitDiffTarget[]
   ticketId?: string
   reportId?: number
+}
+
+function mergeDiffTargets(
+  curatedRows: readonly PlanArtifactRecord[],
+  executionArtifacts: readonly DeliverableView[],
+): GitDiffTarget[] {
+  const out: GitDiffTarget[] = []
+  const seen = new Set<string>()
+  const push = (t: GitDiffTarget) => {
+    const k = diffTargetDedupeKey(t)
+    if (seen.has(k)) return
+    seen.add(k)
+    out.push(t)
+  }
+  for (const row of curatedRows) {
+    for (const t of row.diffTargets ?? []) push(t)
+  }
+  for (const art of executionArtifacts) {
+    for (const t of art.diffTargets ?? []) push(t)
+  }
+  return out
+}
+
+function collectPlanDiffTargetsFromDb(
+  c: Pick<Ctx, 'db' | 'now'>,
+  row: Pick<PlanRecord, 'id' | 'slug' | 'title' | 'projectName' | 'projectId' | 'planningTicketId'>,
+): GitDiffTarget[] {
+  const curatedRows = listPlanArtifacts(c.db, row.id)
+  const ticketRows = listPlanTickets(c.db, row.id)
+  const execTicketIds = (
+    row.planningTicketId ? ticketRows.filter((t) => t.id !== row.planningTicketId) : ticketRows
+  ).map((t) => t.id)
+  const executionArtifacts = collectPlanExecutionArtifacts(c, row, execTicketIds, curatedRows)
+  return mergeDiffTargets(curatedRows, executionArtifacts)
 }
 
 export function publishPlanArtifact(
@@ -2760,6 +2842,7 @@ export function publishPlanArtifact(
   let reportBody: string | undefined
   let reportPr: string | undefined
   let reportLinks: string[] = []
+  let reportDiffTargets: GitDiffTarget[] = []
 
   if (sourceReportId !== undefined) {
     const repRow = getReportWithTicketPlan(c.db, sourceReportId)
@@ -2788,6 +2871,7 @@ export function publishPlanArtifact(
       reportLinks = Array.isArray(parsed.deliverable?.links)
         ? parsed.deliverable!.links.map((x) => String(x).trim()).filter(Boolean)
         : []
+      reportDiffTargets = Array.isArray(parsed.diffTargets) ? parsed.diffTargets : []
     } catch {
       // Ignore malformed JSON; caller fields may still supply explicit metadata.
     }
@@ -2869,10 +2953,37 @@ export function publishPlanArtifact(
     resolvedFilePath = realTarget
   }
 
+  const rawDiffList = [
+    ...(args.diff ? [args.diff] : []),
+    ...(Array.isArray(args.diffs) ? args.diffs : []),
+    ...reportDiffTargets,
+  ]
+  const verifiedDiffRes = verifyGitDiffTargetsSync(rawDiffList)
+  const verifiedDiffs = verifiedDiffRes.verified
+  if (rawDiffList.length > 0 && verifiedDiffs.length === 0) {
+    return {
+      ok: false,
+      error: `invalid diff targets: ${verifiedDiffRes.errors.join('; ') || 'check repoPath and branch refs'}`,
+    }
+  }
+  if (verifiedDiffRes.errors.length > 0 && (args.diff || args.diffs?.length)) {
+    return {
+      ok: false,
+      error: `invalid diff targets: ${verifiedDiffRes.errors.join('; ')}`,
+    }
+  }
+
+  const diffTitleFallback =
+    verifiedDiffs.length === 1
+      ? verifiedDiffs[0].label || basename(verifiedDiffs[0].repoPath)
+      : verifiedDiffs.length > 1
+        ? `代码变更 (${verifiedDiffs.length} 个仓库)`
+        : ''
   const title = (
     args.title?.trim() ||
     reportTitle ||
-    (resolvedFilePath ? basename(resolvedFilePath) : '')
+    (resolvedFilePath ? basename(resolvedFilePath) : '') ||
+    diffTitleFallback
   ).trim()
   const body = args.body !== undefined ? args.body.trim() || null : (reportBody ?? null)
   const pr = args.pr !== undefined ? args.pr.trim() || null : (reportPr ?? null)
@@ -2883,18 +2994,29 @@ export function publishPlanArtifact(
   ]
 
   if (!title) {
-    return { ok: false, error: 'title is required (or provide reportId/filePath with a title)' }
-  }
-  if (!body && !pr && !resolvedFilePath && links.length === 0) {
     return {
       ok: false,
-      error: 'artifact must provide at least one of body, pr, filePath, or links',
+      error: 'title is required (or provide reportId/filePath/diff/diffs with a title)',
+    }
+  }
+  if (!body && !pr && !resolvedFilePath && links.length === 0 && verifiedDiffs.length === 0) {
+    return {
+      ok: false,
+      error: 'artifact must provide at least one of body, pr, diff/diffs, filePath, or links',
     }
   }
 
   const kind: PlanArtifactKind =
     args.kind ??
-    (pr ? 'pr' : resolvedFilePath ? 'file' : !body && links.length > 0 ? 'link' : 'document')
+    (pr
+      ? 'pr'
+      : verifiedDiffs.length > 0
+        ? 'diff'
+        : resolvedFilePath
+          ? 'file'
+          : !body && links.length > 0
+            ? 'link'
+            : 'document')
 
   let key: string
   if (args.key !== undefined) {
@@ -2905,6 +3027,8 @@ export function publishPlanArtifact(
     key = trimmed
   } else if (pr) {
     key = `pr:${normalizePrUrl(pr)}`
+  } else if (verifiedDiffs.length > 0) {
+    key = `diff:${slugifyText(verifiedDiffs[0].key || verifiedDiffs[0].label || basename(verifiedDiffs[0].repoPath))}`
   } else if (sourceReportId !== undefined) {
     key = `report:${sourceReportId}`
   } else if (resolvedFilePath) {
@@ -2931,6 +3055,7 @@ export function publishPlanArtifact(
       pr,
       filePath: resolvedFilePath ?? null,
       links,
+      ...(verifiedDiffs.length > 0 ? { diffTargets: verifiedDiffs } : {}),
       sourceTicketId: sourceTicketId ?? null,
       sourceReportId: sourceReportId ?? null,
       role,
@@ -3424,6 +3549,7 @@ export function getPlanDetail(
   const hookRuns = listPlanHookRuns(c, planId, 50)
   const targets = listPlanTargets(c.db, planId)
   const hookVars = getPlanHookVars(c.db, planId)
+  const diffTargets = mergeDiffTargets(curatedRows, executionArtifacts)
 
   return {
     ...summary,
@@ -3435,6 +3561,7 @@ export function getPlanDetail(
     tasks,
     artifacts,
     stepReports,
+    ...(diffTargets.length > 0 ? { diffTargets } : {}),
     roleDetails: [...roleMap.values()],
     timeline,
     hooks,

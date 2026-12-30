@@ -652,7 +652,12 @@ export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEve
         )
         const ticketId = assignmentTicket(c, assignmentId)
         if (outcome.run?.checkpointId && typeof outcome.run.filesChanged === 'boolean') {
-          updateCheckpointFilesChanged(c.db, outcome.run.checkpointId, outcome.run.filesChanged)
+          updateCheckpointFilesChanged(
+            c.db,
+            outcome.run.checkpointId,
+            outcome.run.filesChanged,
+            outcome.run.changedFileCount,
+          )
         }
         releaseWorkerSlotInTx(c, assignmentId)
         for (const row of settledRows) {

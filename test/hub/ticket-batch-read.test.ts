@@ -1446,3 +1446,354 @@ test('tickets() scopes fallback input lookups to untitled tickets and preserves 
     db.close()
   }
 })
+
+test('tickets(opts) pre-hydration filtering matches reference full-hydration filtering across initiator, phase, project/scope, search, and limit', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 7_000_000
+    const projects = [
+      { id: 'proj-alpha', name: 'alpha', kind: 'local' as const, path: '/tmp/alpha' },
+      { id: 'proj-beta', name: 'beta', kind: 'local' as const, path: '/tmp/beta' },
+    ]
+    tx(db, () => {
+      // 1. Live working ticket matched via projectId -> resolved name 'alpha', explicit title
+      insertTicketRow(db, {
+        id: 'T-EQ-1',
+        shortName: 'alpha-work',
+        createdAt: 1_000,
+        placement: { initiator: 'alice', projectId: 'proj-alpha', role: 'coder' },
+      })
+      setState(db, 'ticket_title:T-EQ-1', 'Implement Alpha Cache')
+      insertAssignmentRow(db, { id: 'A-EQ-1', ticketId: 'T-EQ-1', status: 'running' })
+
+      // 2. Live person/review ticket matched via inferred repoScopeFromUrl, fallback input title
+      insertTicketRow(db, {
+        id: 'T-EQ-2',
+        shortName: 'repo-scope-task',
+        createdAt: 2_000,
+        placement: { initiator: 'alice' },
+        follows: [
+          {
+            threadId: 'gh:1',
+            url: 'https://github.com/acme/widgets/issues/42',
+            closed: false,
+          },
+        ],
+      })
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        'T-EQ-2',
+        'tr-eq-2',
+        JSON.stringify({ text: '@superagent Fix widget pagination bug' }),
+      )
+      insertAssignmentRow(db, { id: 'A-EQ-2', ticketId: 'T-EQ-2', status: 'ended' })
+      insertReportRow(db, { ticketId: 'T-EQ-2', assignmentId: 'A-EQ-2', status: 'ready' })
+
+      // 3. Live idle (backlog) ticket for bob, explicit scope override, fallback shortName title
+      insertTicketRow(db, {
+        id: 'T-EQ-3',
+        shortName: 'cleanup-stale_jobs',
+        createdAt: 3_000,
+        placement: { initiator: 'bob', project: 'beta', scope: 'custom/scope' },
+      })
+      setState(db, 'ticket_backlog:T-EQ-3', '1')
+
+      // 4. Ended ticket for alice on beta with explicit empty title
+      insertTicketRow(db, {
+        id: 'T-EQ-4',
+        shortName: 'ended-beta',
+        createdAt: 4_000,
+        ended: { reason: 'done' },
+        placement: { initiator: 'alice', project: 'beta' },
+      })
+      setState(db, 'ticket_title:T-EQ-4', '')
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        'T-EQ-4',
+        'tr-eq-4',
+        JSON.stringify({ title: 'Should Not Match Empty Explicit Title' }),
+      )
+
+      // 5. Archived ticket for alice on alpha with fallback input title
+      insertTicketRow(db, {
+        id: 'T-EQ-5',
+        shortName: 'archived-alpha',
+        createdAt: 5_000,
+        ended: { reason: 'done' },
+        archived: { by: 'alice', at: 5_500 },
+        placement: { initiator: 'alice', project: 'alpha' },
+      })
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        'T-EQ-5',
+        'tr-eq-5',
+        JSON.stringify({ title: 'Archived Alpha Migration' }),
+      )
+
+      // 6. Live person/answer ticket for bob on alpha
+      insertTicketRow(db, {
+        id: 'T-EQ-6',
+        shortName: 'bob-question',
+        createdAt: 6_000,
+        placement: { initiator: 'bob', projectId: 'proj-alpha' },
+      })
+      setState(db, 'ticket_stopped:T-EQ-6', JSON.stringify({ reason: 'paused' }))
+      setState(db, 'ticket_title:T-EQ-6', 'Waiting For Clarification')
+    })
+
+    const insp = inspector({ db, now: () => now, projects })
+    const allHydrated = insp.tickets({ includeArchived: true })
+
+    // Reference implementation: post-hydration filter over full TicketView list
+    const referenceFilter = (opts: Parameters<typeof insp.tickets>[0] = {}) => {
+      const requestedPhases = opts.phase?.trim()
+        ? new Set(
+            opts.phase
+              .split(',')
+              .map((p) => p.trim())
+              .filter(Boolean),
+          )
+        : undefined
+      let list =
+        opts.ticketIds !== undefined
+          ? [...new Set(opts.ticketIds.filter(Boolean))]
+              .map((id) => allHydrated.find((t) => t.id === id))
+              .filter((t): t is NonNullable<typeof t> => t !== undefined)
+          : allHydrated.filter(
+              (t) =>
+                opts.includeArchived === true ||
+                Boolean(requestedPhases?.has('archived')) ||
+                t.phase !== 'archived',
+            )
+      if (opts.initiator !== undefined) {
+        const target = opts.initiator.trim()
+        list = target
+          ? list.filter((t) => {
+              const raw = db.prepare('SELECT placement FROM ticket WHERE id = ?').get(t.id) as {
+                placement: string | null
+              }
+              const parsed = raw.placement
+                ? (JSON.parse(raw.placement) as { initiator?: string })
+                : undefined
+              return parsed?.initiator?.trim() === target
+            })
+          : []
+      }
+      if (requestedPhases && requestedPhases.size > 0) {
+        list = list.filter((t) => requestedPhases.has(t.phase))
+      }
+      if (opts.project?.trim()) {
+        const target = opts.project.trim().toLowerCase()
+        list = list.filter(
+          (t) =>
+            t.project?.toLowerCase() === target ||
+            t.projectId?.toLowerCase() === target ||
+            t.scope?.toLowerCase() === target,
+        )
+      }
+      if (opts.search?.trim()) {
+        const q = opts.search.trim().toLowerCase()
+        list = list.filter(
+          (t) =>
+            t.id.toLowerCase().includes(q) ||
+            (t.title?.toLowerCase().includes(q) ?? false) ||
+            t.shortName.toLowerCase().includes(q),
+        )
+      }
+      if (opts.limit !== undefined) {
+        list = opts.limit > 0 ? list.slice(0, opts.limit) : []
+      }
+      return list
+    }
+
+    const cases: Parameters<typeof insp.tickets>[0][] = [
+      {},
+      { includeArchived: true },
+      { initiator: 'alice' },
+      { initiator: 'alice', includeArchived: true },
+      { initiator: '   ' },
+      { phase: 'working' },
+      { phase: 'working,person/review' },
+      { phase: 'ended' },
+      { phase: 'archived' },
+      { phase: 'ended,archived' },
+      { phase: 'working,archived' },
+      { phase: 'nonexistent-phase' },
+      { project: 'alpha' },
+      { project: 'PROJ-ALPHA', includeArchived: true },
+      { project: 'acme/widgets' },
+      { project: 'custom/scope' },
+      { search: 'widget pagination' },
+      { search: 'cleanup stale jobs' },
+      { search: 'T-EQ-1' },
+      { search: 'Should Not Match' },
+      { search: 'migration', includeArchived: true },
+      { project: 'alpha', includeArchived: true, limit: 1 },
+      { search: 'alpha', includeArchived: true, limit: 1 },
+      { initiator: 'alice', phase: 'working,person/review,archived', search: 'eq', limit: 2 },
+      { ticketIds: ['T-EQ-5', 'T-EQ-2', 'T-EQ-1'], project: 'alpha' },
+      { ticketIds: ['T-EQ-5', 'T-EQ-2', 'T-EQ-1'], phase: 'archived,working', limit: 1 },
+      { limit: 0 },
+      { limit: -5 },
+    ]
+
+    for (const opts of cases) {
+      assert.deepStrictEqual(
+        insp.tickets(opts),
+        referenceFilter(opts),
+        `Mismatch for opts=${JSON.stringify(opts)}`,
+      )
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('tickets({ phase: "working", limit: 10 }) and tickets({ project: "project-0", limit: 10 }) scope aggregation queries to matched IDs instead of scanning archived history', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 8_000_000
+    const projects = Array.from({ length: 10 }, (_, i) => ({
+      id: `proj-${i}`,
+      name: `project-${i}`,
+      kind: 'local' as const,
+      path: `/tmp/project-${i}`,
+    }))
+    tx(db, () => {
+      for (let i = 0; i < 120; i++) {
+        const id = `T-REG-${String(i + 1).padStart(4, '0')}`
+        const isLive = i < 20
+        const isArchived = i >= 20
+        insertTicketRow(db, {
+          id,
+          shortName: `task-${i + 1}`,
+          createdAt: 10_000 + i * 10,
+          ended: isArchived ? { reason: 'done' } : null,
+          archived: isArchived ? { by: 'alice', at: 20_000 + i } : null,
+          placement: { initiator: 'alice', project: `project-${i % 10}` },
+        })
+        setState(db, `ticket_title:${id}`, `Title ${id}`)
+        const aid = `A-${id}`
+        insertAssignmentRow(db, {
+          id: aid,
+          ticketId: id,
+          status: isLive && i < 15 ? 'running' : 'ended',
+          createdAt: 10_005 + i * 10,
+        })
+        db.prepare(
+          'INSERT INTO activity (ticket_id, assignment_id, kind, text, at) VALUES (?, ?, ?, ?, ?)',
+        ).run(id, aid, 'text', `step ${id}`, 10_006 + i * 10)
+      }
+    })
+
+    const insp = inspector({ db, now: () => now, projects })
+
+    // 1. phase: 'working', limit: 10 (even with includeArchived: true)
+    const workingRun = countPrepares(db, () =>
+      insp.tickets({ includeArchived: true, phase: 'working', limit: 10 }),
+    )
+    assert.equal(workingRun.result.length, 10)
+    assert.ok(workingRun.result.every((t) => t.phase === 'working'))
+    // Ticket query must be lifecycle-scoped to live rows
+    assert.ok(
+      workingRun.sqls.some((s) => /FROM ticket WHERE ended IS NULL AND archived IS NULL/i.test(s)),
+      `expected lifecycle-scoped live ticket query, got: ${workingRun.sqls.join(' ; ')}`,
+    )
+    // hub_state must use getStatesByKeys (IN (...)), never full-table prefix scan (LIKE)
+    assert.ok(
+      !workingRun.sqls.some((s) => /FROM hub_state WHERE key LIKE/i.test(s)),
+      `expected scoped hub_state key lookup instead of LIKE prefix scan`,
+    )
+    // activity, journal, and usage aggregations must be scoped with ticket_id IN (...)
+    for (const table of ['activity', 'journal']) {
+      const tableSqls = workingRun.sqls.filter((s) =>
+        new RegExp(`\\bFROM\\s+${table}\\b`, 'i').test(s),
+      )
+      assert.ok(tableSqls.length > 0, `expected queries on ${table}`)
+      assert.ok(
+        tableSqls.every((s) => /ticket_id\s+IN\s*\(/i.test(s)),
+        `expected all ${table} queries to be scoped by ticket_id IN (...), got: ${tableSqls.join(' ; ')}`,
+      )
+    }
+
+    // 2. project: 'project-0', limit: 10 (with includeArchived: true)
+    const projectRun = countPrepares(db, () =>
+      insp.tickets({ includeArchived: true, project: 'project-0', limit: 10 }),
+    )
+    assert.equal(projectRun.result.length, 10)
+    assert.ok(projectRun.result.every((t) => t.project === 'project-0'))
+    assert.ok(
+      !projectRun.sqls.some((s) => /FROM hub_state WHERE key LIKE/i.test(s)),
+      `expected scoped hub_state lookup for project filter`,
+    )
+    const activitySqls = projectRun.sqls.filter((s) => /\bFROM\s+activity\b/i.test(s))
+    assert.ok(
+      activitySqls.length > 0 && activitySqls.every((s) => /ticket_id\s+IN\s*\(/i.test(s)),
+      `expected scoped activity query for project filter, got: ${activitySqls.join(' ; ')}`,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('ticketPhaseCounts() matches legacy hub.ts loop counts and skips hydrating archived/ended tickets', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 9_000_000
+    tx(db, () => {
+      seedDiverseTickets(db, 100, now)
+    })
+
+    const insp = inspector({ db, now: () => now })
+    const allTickets = insp.tickets({ includeArchived: true })
+    const legacyCounts = (list: typeof allTickets) => {
+      const working = list.filter(
+        (t) => t.phase === 'working' || t.phase === 'working/queued',
+      ).length
+      const needsPerson = list.filter((t) => t.phase.startsWith('person/')).length
+      const idle = list.filter((t) => t.phase === 'idle').length
+      const ended = list.filter((t) => t.phase === 'ended').length
+      const archived = list.filter((t) => t.phase === 'archived').length
+      return {
+        total: list.length,
+        open: list.length - ended - archived,
+        working,
+        needsPerson,
+        idle,
+        ended,
+        archived,
+      }
+    }
+
+    // Unscoped counts match legacy loop and avoid activity/journal/usage/input hydration queries
+    const run = countPrepares(db, () => insp.ticketPhaseCounts())
+    assert.deepStrictEqual(run.result, legacyCounts(allTickets))
+    assert.ok(
+      !run.sqls.some((s) => /\bFROM\s+(activity|journal|input)\b/i.test(s)),
+      `ticketPhaseCounts() must not hydrate activity/journal/input tables, got: ${run.sqls.join(' ; ')}`,
+    )
+    assert.ok(
+      !run.sqls.some((s) => /FROM hub_state WHERE key LIKE/i.test(s)),
+      `ticketPhaseCounts() must use scoped hub_state key lookups`,
+    )
+
+    // Initiator-scoped counts match legacy filtered loop
+    const aliceTickets = insp.tickets({ includeArchived: true, initiator: 'alice' })
+    assert.deepStrictEqual(
+      insp.ticketPhaseCounts({ initiator: 'alice' }),
+      legacyCounts(aliceTickets),
+    )
+
+    const bobTickets = insp.tickets({ includeArchived: true, initiator: 'bob' })
+    assert.deepStrictEqual(insp.ticketPhaseCounts({ initiator: 'bob' }), legacyCounts(bobTickets))
+
+    assert.deepStrictEqual(insp.ticketPhaseCounts({ initiator: '   ' }), {
+      total: 0,
+      open: 0,
+      working: 0,
+      needsPerson: 0,
+      idle: 0,
+      ended: 0,
+      archived: 0,
+    })
+  } finally {
+    db.close()
+  }
+})

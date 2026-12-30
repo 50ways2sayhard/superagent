@@ -1,7 +1,16 @@
 // Role layer (§8, §10): Router → Role Session → Worker → (Reviewer Role → Review Worker) → Role Session → Router.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -4152,4 +4161,121 @@ test('role-owned ticket --profile switch resets role session without --fresh and
     .prepare('SELECT value FROM hub_state WHERE key = ?')
     .get(`ticket_profile_override:${ticketId}`)
   assert.equal(stale, undefined)
+})
+
+test('role report persists multi-repo diffTargets onto DeliverableView, emits open_diff uiLink, and rejects all-invalid diffTargets', async (t) => {
+  const repoA = mkdtempSync(join(tmpdir(), 'sa-role-diff-a-'))
+  const repoB = mkdtempSync(join(tmpdir(), 'sa-role-diff-b-'))
+  const nonGit = mkdtempSync(join(tmpdir(), 'sa-role-diff-nongit-'))
+  t.after(() => {
+    rmSync(repoA, { recursive: true, force: true })
+    rmSync(repoB, { recursive: true, force: true })
+    rmSync(nonGit, { recursive: true, force: true })
+  })
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  }
+  for (const dir of [repoA, repoB]) {
+    execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+    writeFileSync(join(dir, 'file.ts'), 'export const v = 1\n')
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+  }
+  const realA = realpathSync(repoA)
+  const realB = realpathSync(repoB)
+
+  const dbPath = tempDbPath()
+  const github = new FakeGitHub()
+  const main = new ScriptedMainSession()
+  main.routeRole = 'coder'
+  let invalidReportRes: { ok: boolean; error?: string } | undefined
+  let validReportRes: { ok: boolean; error?: string } | undefined
+  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+    if (card.role !== 'coder') return
+    if (card.kind === 'dispatch') {
+      const res = engine.spawn(card.ticketId, card.role, { prompt: 'Run multi-repo change' })
+      assert.equal(res.ok, true)
+      return
+    }
+    if (card.kind === 'worker_report') {
+      invalidReportRes = engine.report(card.ticketId, card.role, {
+        status: 'ready',
+        summary: 'bad diff',
+        diffTargets: [{ repoPath: nonGit, scope: 'compare', sourceRef: 'feat', targetRef: 'main' }],
+      })
+      validReportRes = engine.report(card.ticketId, card.role, {
+        status: 'ready',
+        summary: 'Multi-repo changes ready',
+        deliverable: {
+          kind: 'handoff',
+          title: 'Multi-repo handoff',
+          body: 'Updated both repos.',
+        },
+        diffTargets: [
+          {
+            label: 'Repo A',
+            repoPath: repoA,
+            scope: 'compare',
+            sourceRef: 'feat/a',
+            targetRef: 'main',
+          },
+          {
+            label: 'Repo B',
+            repoPath: repoB,
+            scope: 'compare',
+            sourceRef: 'feat/b',
+            targetRef: 'main',
+          },
+        ],
+      })
+    }
+  })
+  const dummyAgent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'ok' }])
+  const hub = openHub({
+    dbPath,
+    allowlist: ['alice'],
+    sources: [githubSource({ botLogin: 'superagent', repos: ['acme/*'], client: github })],
+    mainSession: main,
+    roleSessions,
+    executor: new Runner({
+      agents: { 'w-coder': dummyAgent, 'w-rev': dummyAgent, 'w-res': dummyAgent },
+      profiles: PROFILES,
+      workRoot: dbPath + '.work',
+    }),
+    settings: { ...SETTINGS, review: undefined },
+    roles: ROLES,
+    timing: { relayWaitMs: 0 },
+  })
+  t.after(async () => {
+    await hub.close()
+  })
+
+  hub.receive(issueComment({ issue: 6201, commentId: 6201, body: '@superagent multi repo' }))
+  await hub.drain()
+  const ticketId = hub.tickets()[0].id
+
+  assert.equal(invalidReportRes?.ok, false)
+  assert.match(invalidReportRes?.error ?? '', /invalid diffTargets/)
+  assert.equal(validReportRes?.ok, true)
+
+  const deliverables = hub.deliverables({ ticketId })
+  assert.equal(deliverables.length, 1)
+  assert.equal(deliverables[0].diffTargets?.length, 2)
+  assert.deepEqual(
+    deliverables[0].diffTargets?.map((d) => d.repoPath),
+    [realA, realB],
+  )
+
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const conv = readConversationPage(db)
+  const linkMsg = conv.items.find((m) => m.uiLinks?.some((l) => l.kind === 'open_diff'))
+  assert.ok(linkMsg, 'expected conversation item with aggregated open_diff uiLink')
+  const openDiffLink = linkMsg.uiLinks!.find((l) => l.kind === 'open_diff')!
+  assert.equal((openDiffLink.payload.targets as unknown[]).length, 2)
+  assert.equal(openDiffLink.payload.rootPath, realA)
 })

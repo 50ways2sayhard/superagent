@@ -22,6 +22,8 @@ class GovernanceState extends Equatable {
   final bool hooksConfigurable;
   final bool hooksSupported;
   final List<HookRunView> hookRuns;
+  final String? testingHookId;
+  final HookTestResultView? lastHookTestResult;
   final List<IntegrationView> integrations;
   final List<IntegrationDriverView> integrationDrivers;
   final List<InstalledPluginView> installedPlugins;
@@ -63,6 +65,8 @@ class GovernanceState extends Equatable {
     this.hooksConfigurable = false,
     this.hooksSupported = true,
     this.hookRuns = const [],
+    this.testingHookId,
+    this.lastHookTestResult,
     this.integrations = const [],
     this.integrationDrivers = const [],
     this.installedPlugins = const [],
@@ -178,6 +182,10 @@ class GovernanceState extends Equatable {
     bool? hooksConfigurable,
     bool? hooksSupported,
     List<HookRunView>? hookRuns,
+    String? testingHookId,
+    bool clearTestingHookId = false,
+    HookTestResultView? lastHookTestResult,
+    bool clearLastHookTestResult = false,
     List<IntegrationView>? integrations,
     List<IntegrationDriverView>? integrationDrivers,
     List<InstalledPluginView>? installedPlugins,
@@ -226,6 +234,12 @@ class GovernanceState extends Equatable {
       hooksConfigurable: hooksConfigurable ?? this.hooksConfigurable,
       hooksSupported: hooksSupported ?? this.hooksSupported,
       hookRuns: hookRuns ?? this.hookRuns,
+      testingHookId: clearTestingHookId
+          ? null
+          : (testingHookId ?? this.testingHookId),
+      lastHookTestResult: clearLastHookTestResult
+          ? null
+          : (lastHookTestResult ?? this.lastHookTestResult),
       integrations: integrations ?? this.integrations,
       integrationDrivers: integrationDrivers ?? this.integrationDrivers,
       installedPlugins: installedPlugins ?? this.installedPlugins,
@@ -288,6 +302,8 @@ class GovernanceState extends Equatable {
     hooksConfigurable,
     hooksSupported,
     hookRuns,
+    testingHookId,
+    lastHookTestResult,
     integrations,
     integrationDrivers,
     installedPlugins,
@@ -503,6 +519,17 @@ final class GovernanceHooksReloadRequested extends GovernanceEvent {
   const GovernanceHooksReloadRequested();
 }
 
+final class GovernanceHookTested extends GovernanceEvent {
+  final String? id;
+  final HookConfigView? hook;
+  final String? event;
+
+  const GovernanceHookTested({this.id, this.hook, this.event});
+
+  @override
+  List<Object?> get props => [id, hook, event];
+}
+
 final class GovernanceIntegrationSaved extends GovernanceEvent {
   final IntegrationView integration;
   final String? renameFrom;
@@ -635,6 +662,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   final Set<String> _pendingRemoteKinds = <String>{};
   Timer? _remoteChangeDebounceTimer;
   bool _remoteReloadActive = false;
+  int _hookTestSeq = 0;
 
   GovernanceBloc({
     required ConnectionSessionPort connection,
@@ -672,6 +700,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     on<GovernanceHookRunsRequested>(_onHookRunsRequested);
     on<GovernanceHookRunRetried>(_onHookRunRetried);
     on<GovernanceHooksReloadRequested>(_onHooksReloadRequested);
+    on<GovernanceHookTested>(_onHookTested);
     on<GovernanceIntegrationSaved>(_onIntegrationSaved);
     on<GovernanceIntegrationDeleted>(_onIntegrationDeleted);
     on<GovernanceIntegrationTested>(_onIntegrationTested);
@@ -746,6 +775,20 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     final active = _client;
     if (active == null) return null;
     return active.hookRunLog(runId, tailBytes: tailBytes);
+  }
+
+  /// Dry-runs a draft lifecycle Hook directly for caller-scoped surfaces such as
+  /// `HookEditorDialog`, without mutating `GovernanceState.lastHookTestResult`.
+  Future<HookTestResultView> testHookDraft({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return active.testHook(id: id, hook: hook, event: event);
   }
 
   Future<PluginInstallPreviewView> previewPluginInstall({
@@ -1736,6 +1779,12 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         event.hook,
         renameFrom: event.renameFrom,
       );
+      final matchesInFlight =
+          state.testingHookId == event.hook.id ||
+          (event.renameFrom != null && state.testingHookId == event.renameFrom);
+      if (matchesInFlight) {
+        _hookTestSeq++;
+      }
       emit(
         state.copyWith(
           hooks: hooks,
@@ -1744,6 +1793,8 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           lastSaveAction: 'hook.save',
           lastSaveTargetId: event.hook.id,
           clearSaveError: true,
+          clearLastHookTestResult: true,
+          clearTestingHookId: matchesInFlight,
         ),
       );
       _connection.clearError();
@@ -1770,6 +1821,10 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     emit(state.copyWith(isSaving: true, clearSaveError: true));
     try {
       final hooks = await active.deleteHook(event.id);
+      final matchesInFlight = state.testingHookId == event.id;
+      if (matchesInFlight) {
+        _hookTestSeq++;
+      }
       emit(
         state.copyWith(
           hooks: hooks,
@@ -1778,6 +1833,8 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           lastSaveAction: 'hook.delete',
           lastSaveTargetId: event.id,
           clearSaveError: true,
+          clearLastHookTestResult: true,
+          clearTestingHookId: matchesInFlight,
         ),
       );
       _connection.clearError();
@@ -1876,6 +1933,73 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       _connection.emitLocalChange(const HubChangeEvent(kind: 'hook_run'));
     } catch (e) {
       _reportError(e, '重试 Hook 失败');
+    }
+  }
+
+  Future<void> _onHookTested(
+    GovernanceHookTested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final seq = ++_hookTestSeq;
+    final active = _client;
+    final targetId = event.id ?? event.hook?.id ?? '__draft__';
+    if (active == null) {
+      emit(
+        state.copyWith(
+          clearTestingHookId: true,
+          lastHookTestResult: HookTestResultView(
+            ok: false,
+            hookId: event.id ?? event.hook?.id ?? '',
+            hookName: event.hook?.name ?? event.id ?? '',
+            event: event.event ?? 'plan.completed',
+            cwd: '',
+            status: 'failed',
+            durationMs: 0,
+            timedOut: false,
+            error: '未连接到 Hub，无法测试$hookTabLabel',
+          ),
+        ),
+      );
+      return;
+    }
+    emit(
+      state.copyWith(
+        testingHookId: targetId,
+        clearLastHookTestResult: true,
+        clearSaveError: true,
+      ),
+    );
+    try {
+      final res = await active.testHook(
+        id: event.id,
+        hook: event.hook,
+        event: event.event,
+      );
+      if (isClosed || !identical(_client, active) || seq != _hookTestSeq) {
+        return;
+      }
+      emit(state.copyWith(clearTestingHookId: true, lastHookTestResult: res));
+      _connection.clearError();
+    } catch (e) {
+      if (isClosed || !identical(_client, active) || seq != _hookTestSeq) {
+        return;
+      }
+      emit(
+        state.copyWith(
+          clearTestingHookId: true,
+          lastHookTestResult: HookTestResultView(
+            ok: false,
+            hookId: event.id ?? event.hook?.id ?? '',
+            hookName: event.hook?.name ?? event.id ?? '',
+            event: event.event ?? 'plan.completed',
+            cwd: '',
+            status: 'failed',
+            durationMs: 0,
+            timedOut: false,
+            error: formatHubError(e, fallbackPrefix: '测试$hookTabLabel失败'),
+          ),
+        ),
+      );
     }
   }
 

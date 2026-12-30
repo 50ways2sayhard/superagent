@@ -3,6 +3,7 @@ import {
   DEFAULT_HOOK_PRIORITY,
   DEFAULT_HOOK_TIMEOUT_MS,
   HOOK_RUN_STATUSES,
+  isHookEvent,
   sanitizeHookVars,
   type HookConfig,
   type HookEvent,
@@ -161,6 +162,36 @@ export const hooksRoutes: Record<string, RouteDef> = {
       if (!runId) return fail(400, 'runId is required')
       const res = d.retryHookRun(runId, user)
       return res.ok ? { run: res.run } : fail(res.status, res.error)
+    },
+  },
+  'hooks/test': {
+    admin: true,
+    run: async (d, user, b) => {
+      if (!d.testHook) return fail(501, 'hook testing is not enabled on this hub')
+      const id = requireNonEmpty(b?.id)
+      if (b?.event !== undefined && b?.event !== null && typeof b.event !== 'string') {
+        return fail(400, 'event must be a string')
+      }
+      const rawEvent = requireNonEmpty(b?.event)
+      if (rawEvent && !isHookEvent(rawEvent)) {
+        return fail(400, `invalid hook event "${rawEvent}"`)
+      }
+      if (b?.hook !== undefined && b?.hook !== null) {
+        if (typeof b.hook !== 'object' || Array.isArray(b.hook)) {
+          return fail(400, 'hook must be a plain object')
+        }
+      }
+      const hook = b?.hook && typeof b.hook === 'object' ? parseHookConfigInput(b.hook) : undefined
+      if (!id && !hook) return fail(400, 'id or hook config is required')
+      const res = await d.testHook(
+        {
+          ...(id ? { id } : {}),
+          ...(hook ? { hook } : {}),
+          ...(rawEvent ? { event: rawEvent as HookEvent } : {}),
+        },
+        user,
+      )
+      return res.ok ? { result: res.result } : fail(res.status, res.error)
     },
   },
   'plans/hooks/save': {

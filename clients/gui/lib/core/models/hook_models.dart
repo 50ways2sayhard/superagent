@@ -474,3 +474,71 @@ class HookRunLogView extends Equatable {
   @override
   List<Object?> get props => [runId, logPath, content, truncated];
 }
+
+class HookTestResultView extends Equatable {
+  final bool ok;
+  final String hookId;
+  final String hookName;
+  final String event;
+  final String cwd;
+  final String status; // 'succeeded' | 'failed' | 'timed_out'
+  final int? exitCode;
+  final int durationMs;
+  final bool timedOut;
+  final String stdout;
+  final String stderr;
+  final String? summary;
+  final String? error;
+
+  const HookTestResultView({
+    required this.ok,
+    required this.hookId,
+    required this.hookName,
+    required this.event,
+    required this.cwd,
+    required this.status,
+    this.exitCode,
+    required this.durationMs,
+    this.timedOut = false,
+    this.stdout = '',
+    this.stderr = '',
+    this.summary,
+    this.error,
+  });
+
+  factory HookTestResultView.fromJson(Map<String, dynamic> json) {
+    final status = json['status'] as String? ?? 'failed';
+    return HookTestResultView(
+      ok: json['ok'] as bool? ?? (status == 'succeeded'),
+      hookId: json['hookId'] as String? ?? '',
+      hookName: json['hookName'] as String? ?? '',
+      event: json['event'] as String? ?? 'plan.completed',
+      cwd: json['cwd'] as String? ?? '',
+      status: status,
+      exitCode: (json['exitCode'] as num?)?.toInt(),
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      timedOut: json['timedOut'] as bool? ?? (status == 'timed_out'),
+      stdout: json['stdout'] as String? ?? '',
+      stderr: json['stderr'] as String? ?? '',
+      summary: json['summary'] as String?,
+      error: json['error'] as String?,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    ok,
+    hookId,
+    hookName,
+    event,
+    cwd,
+    status,
+    exitCode,
+    durationMs,
+    timedOut,
+    stdout,
+    stderr,
+    summary,
+    error,
+  ];
+}

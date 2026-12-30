@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import 'fs_models.dart';
+
 class ContextSectionView extends Equatable {
   final String id;
   final String label;
@@ -159,10 +161,12 @@ class DeliverableView extends Equatable {
   final bool? _hasBody;
   final List<String> links;
   final List<String> files;
+  final List<GitDiffTarget> diffTargets;
   final String? pr;
   final int at;
 
   bool get hasBody => _hasBody ?? (body != null && body!.trim().isNotEmpty);
+  bool get hasDiffTargets => diffTargets.isNotEmpty;
 
   const DeliverableView({
     required this.reportId,
@@ -186,6 +190,7 @@ class DeliverableView extends Equatable {
     bool? hasBody,
     this.links = const [],
     this.files = const [],
+    this.diffTargets = const [],
     this.pr,
     required this.at,
     // ignore: prefer_initializing_formals
@@ -194,6 +199,7 @@ class DeliverableView extends Equatable {
   factory DeliverableView.fromJson(Map<String, dynamic> json) {
     final rawLinks = json['links'] as List<dynamic>? ?? const [];
     final rawFiles = json['files'] as List<dynamic>? ?? const [];
+    final rawDiffTargets = json['diffTargets'] as List<dynamic>? ?? const [];
     final rawSource = json['sourceSession'];
     final sourceSessionKind = rawSource is Map<String, dynamic>
         ? rawSource['kind'] as String?
@@ -238,6 +244,11 @@ class DeliverableView extends Equatable {
           .map((e) => e.toString().trim())
           .where((e) => e.isNotEmpty)
           .toList(),
+      diffTargets: rawDiffTargets
+          .whereType<Map<String, dynamic>>()
+          .map(GitDiffTarget.fromJson)
+          .where((t) => t.repoPath.isNotEmpty)
+          .toList(),
       pr: json['pr'] as String?,
       at: (json['at'] as num?)?.toInt() ?? 0,
     );
@@ -266,6 +277,7 @@ class DeliverableView extends Equatable {
       hasBody: hasBody ?? (body != null && body.trim().isNotEmpty),
       links: links,
       files: files,
+      diffTargets: diffTargets,
       pr: pr,
       at: at,
     );

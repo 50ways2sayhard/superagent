@@ -869,16 +869,35 @@ export function isTicketLongLived(db: Db, ticketId: string): boolean {
   return !!row?.l
 }
 
+export type TicketLifecycleScope = 'all' | 'non_archived' | 'live' | 'ended' | 'archived' | 'closed'
+
+const TICKET_INSPECT_SELECT =
+  "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket"
+
+export function listTicketInspectRowsByLifecycle(
+  db: Db,
+  scope: TicketLifecycleScope,
+): TicketInspectRow[] {
+  let where = ''
+  if (scope === 'non_archived') where = ' WHERE archived IS NULL'
+  else if (scope === 'live') where = ' WHERE ended IS NULL AND archived IS NULL'
+  else if (scope === 'ended') where = ' WHERE ended IS NOT NULL AND archived IS NULL'
+  else if (scope === 'archived') where = ' WHERE archived IS NOT NULL'
+  else if (scope === 'closed') where = ' WHERE archived IS NOT NULL OR ended IS NOT NULL'
+  const rows = db
+    .prepare(`${TICKET_INSPECT_SELECT}${where} ORDER BY created_at, id`)
+    .all() as unknown as RawInspectTicketRow[]
+  return rows.map(mapInspectTicketRow)
+}
+
 export function listTicketInspectRows(
   db: Db,
   opts?: { includeArchived?: boolean },
 ): TicketInspectRow[] {
-  const sql =
-    opts?.includeArchived === true
-      ? "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket ORDER BY created_at, id"
-      : "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket WHERE archived IS NULL ORDER BY created_at, id"
-  const rows = db.prepare(sql).all() as unknown as RawInspectTicketRow[]
-  return rows.map(mapInspectTicketRow)
+  return listTicketInspectRowsByLifecycle(
+    db,
+    opts?.includeArchived === true ? 'all' : 'non_archived',
+  )
 }
 
 export function getTicketInspectRow(db: Db, ticketId: string): TicketInspectRow | undefined {
@@ -1172,26 +1191,34 @@ export function listTicketInputsWithTriggers(
   db: Db,
   ticketId: string,
   afterId?: number,
-): { id: number; item: ContextItem; receivedAt: number | null; triggerData: string | null }[] {
+): {
+  id: number
+  item: ContextItem
+  assignmentId: string | null
+  receivedAt: number | null
+  triggerData: string | null
+}[] {
   const rows = (afterId !== undefined
     ? db
         .prepare(
-          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
+          'SELECT i.id, i.item, i.assignment_id, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
         )
         .all(ticketId, afterId)
     : db
         .prepare(
-          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
+          'SELECT i.id, i.item, i.assignment_id, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
         )
         .all(ticketId)) as unknown as {
     id: number
     item: string
+    assignment_id: string | null
     received_at: number | null
     trigger_data: string | null
   }[]
   return rows.map((r) => ({
     id: r.id,
     item: JSON.parse(r.item) as ContextItem,
+    assignmentId: r.assignment_id,
     receivedAt: r.received_at,
     triggerData: r.trigger_data,
   }))

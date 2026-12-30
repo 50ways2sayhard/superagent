@@ -35,4 +35,10 @@ abstract interface class UiPreferencesStorage {
 
   double? loadMonoFontSize();
   Future<void> saveMonoFontSize(double size);
+
+  bool? loadOsNotificationsEnabled();
+  Future<void> saveOsNotificationsEnabled(bool enabled);
+
+  bool? loadDockBadgeEnabled();
+  Future<void> saveDockBadgeEnabled(bool enabled);
 }

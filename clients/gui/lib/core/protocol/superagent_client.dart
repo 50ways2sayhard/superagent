@@ -151,17 +151,36 @@ abstract class SuperAgentTransport implements HubRpcChannel {
 
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
 
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  });
+
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   });
 
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   });
 
   Future<GitMutationResultView> gitStage({
@@ -253,6 +272,10 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Future<void> archiveTicket({required String ticketId, String? reason});
   Future<void> unarchiveTicket({required String ticketId});
   Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId);
+  Future<TicketCheckpointDiff> ticketCheckpointDiff({
+    required String ticketId,
+    required String checkpointId,
+  });
   Future<TicketRewindResult> rewindTicket({
     required String ticketId,
     String? checkpointId,
@@ -322,6 +345,11 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   });
   Future<HookRunLogView> hookRunLog(String runId, {int? tailBytes});
   Future<HookRunView> retryHookRun(String runId);
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  });
   Future<({List<ResolvedPlanHookView> hooks})> savePlanHook({
     required Object planRef,
     required String hookId,
@@ -725,17 +753,25 @@ class SuperAgentClient implements SuperAgentTransport {
     });
   }
 
-  Duration _resolveRequestTimeout(Map<String, dynamic> body) {
+  /// Minimum RPC timeout for `hooks/test`, comfortably above Hub's 30s
+  /// interactive dry-run cap plus 1.5s process-group SIGKILL grace period.
+  static const Duration hookTestRequestTimeout = Duration(seconds: 45);
+
+  Duration _resolveRequestTimeout(String op, Map<String, dynamic> body) {
+    var resolved = requestTimeout;
+    if (op == 'hooks/test' && hookTestRequestTimeout > resolved) {
+      resolved = hookTestRequestTimeout;
+    }
     final rawWaitMs = body['waitMs'];
     if (rawWaitMs is num && rawWaitMs > 0) {
       final waitBound =
           Duration(milliseconds: rawWaitMs.toInt()) +
           AppDefaults.defaultLongPollTimeoutBuffer;
-      if (waitBound > requestTimeout) {
-        return waitBound;
+      if (waitBound > resolved) {
+        resolved = waitBound;
       }
     }
-    return requestTimeout;
+    return resolved;
   }
 
   @override
@@ -890,7 +926,7 @@ class SuperAgentClient implements SuperAgentTransport {
     _pending[id] = completer;
     channel.sink.add(jsonEncode({'id': id, 'op': op, 'body': body}));
     return completer.future.timeout(
-      _resolveRequestTimeout(body),
+      _resolveRequestTimeout(op, body),
       onTimeout: () {
         _pending.remove(id);
         throw const SuperAgentApiException(408, 'WebSocket request timed out');
@@ -902,7 +938,7 @@ class SuperAgentClient implements SuperAgentTransport {
     String op,
     Map<String, dynamic> body,
   ) async {
-    final timeout = _resolveRequestTimeout(body);
+    final timeout = _resolveRequestTimeout(op, body);
     final http.Response response;
     try {
       response = await _http
@@ -1416,16 +1452,49 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    final data = await call('fs/git-refs', {
+      'path': path.trim(),
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'limit': ?limit,
+      'planId': ?planId,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
+    });
+    return GitRefsView.fromJson(data);
+  }
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     final data = await call('fs/git-status', {
       if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
       'scope': scope,
       if (baseRef != null && baseRef.trim().isNotEmpty)
         'baseRef': baseRef.trim(),
+      if (sourceRef != null && sourceRef.trim().isNotEmpty)
+        'sourceRef': sourceRef.trim(),
+      if (targetRef != null && targetRef.trim().isNotEmpty)
+        'targetRef': targetRef.trim(),
+      if (compareMode != null && compareMode.trim().isNotEmpty)
+        'compareMode': compareMode.trim(),
+      'planId': ?planId,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
     });
     return GitStatusView.fromJson(data);
   }
@@ -1434,15 +1503,32 @@ class SuperAgentClient implements SuperAgentTransport {
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     final data = await call('fs/diff', {
       'path': path.trim(),
       'filePath': filePath.trim(),
+      if (oldPath != null && oldPath.trim().isNotEmpty)
+        'oldPath': oldPath.trim(),
       'scope': scope,
       if (baseRef != null && baseRef.trim().isNotEmpty)
         'baseRef': baseRef.trim(),
+      if (sourceRef != null && sourceRef.trim().isNotEmpty)
+        'sourceRef': sourceRef.trim(),
+      if (targetRef != null && targetRef.trim().isNotEmpty)
+        'targetRef': targetRef.trim(),
+      if (compareMode != null && compareMode.trim().isNotEmpty)
+        'compareMode': compareMode.trim(),
+      'planId': ?planId,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
     });
     return GitFileDiffView.fromJson(data);
   }
@@ -1668,6 +1754,18 @@ class SuperAgentClient implements SuperAgentTransport {
   Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) async {
     final json = await call('tickets/checkpoints', {'ticketId': ticketId});
     return TicketCheckpointsSnapshot.fromJson(json);
+  }
+
+  @override
+  Future<TicketCheckpointDiff> ticketCheckpointDiff({
+    required String ticketId,
+    required String checkpointId,
+  }) async {
+    final json = await call('tickets/checkpoint-diff', {
+      'ticketId': ticketId,
+      'checkpointId': checkpointId,
+    });
+    return TicketCheckpointDiff.fromJson(json);
   }
 
   @override
@@ -2039,6 +2137,23 @@ class SuperAgentClient implements SuperAgentTransport {
     final data = await call('hooks/retry', {'runId': runId});
     return HookRunView.fromJson(
       data['run'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  @override
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) async {
+    final data = await call('hooks/test', {
+      if (id != null && id.trim().isNotEmpty) 'id': id.trim(),
+      if (hook != null) 'hook': hook.toJson(),
+      if (event != null && event.trim().isNotEmpty) 'event': event.trim(),
+    });
+    final raw = data['result'];
+    return HookTestResultView.fromJson(
+      raw is Map<String, dynamic> ? raw : data,
     );
   }
 

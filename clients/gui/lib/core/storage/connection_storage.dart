@@ -43,6 +43,9 @@ class ConnectionStorage
       'superagent.ui.main_session_quiet_mode';
   static const _monoFontFamilyKey = 'superagent.ui.mono_font_family';
   static const _monoFontSizeKey = 'superagent.ui.mono_font_size';
+  static const _osNotificationsEnabledKey =
+      'superagent.ui.os_notifications_enabled';
+  static const _dockBadgeEnabledKey = 'superagent.ui.dock_badge_enabled';
   static const _routerHistoryLimit = AppDefaults.defaultRouterHistoryLimit;
   static const defaultHubUrl = AppDefaults.defaultHubUrl;
 
@@ -260,6 +263,21 @@ class ConnectionStorage
   @override
   Future<void> saveMonoFontSize(double size) =>
       _prefs.setDouble(_monoFontSizeKey, size);
+
+  @override
+  bool? loadOsNotificationsEnabled() =>
+      _prefs.getBool(_osNotificationsEnabledKey);
+
+  @override
+  Future<void> saveOsNotificationsEnabled(bool enabled) =>
+      _prefs.setBool(_osNotificationsEnabledKey, enabled);
+
+  @override
+  bool? loadDockBadgeEnabled() => _prefs.getBool(_dockBadgeEnabledKey);
+
+  @override
+  Future<void> saveDockBadgeEnabled(bool enabled) =>
+      _prefs.setBool(_dockBadgeEnabledKey, enabled);
 
   @override
   List<RouterChatEntry> loadRouterHistory(String hubUrl) {
