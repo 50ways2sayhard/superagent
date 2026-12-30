@@ -1107,12 +1107,18 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                   );
                 },
                 onSubmitOverride:
-                    ({required text, required images, required replyTarget}) {
+                    ({
+                      required text,
+                      draftText,
+                      required images,
+                      required replyTarget,
+                    }) {
                       context.read<PlansBloc>().add(
                         PlanMessageSubmitted(
                           planId: plan.id,
                           planSlug: plan.slug,
                           text: text,
+                          draftText: draftText,
                           project: plan.project,
                           images: images,
                           replyTarget: replyTarget,

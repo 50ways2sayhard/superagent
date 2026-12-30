@@ -78,7 +78,7 @@ import type {
 } from '../../hub/services/snooze.ts'
 import { resolveAttachedFiles, type AttachedFile } from '../../hub/shared/files.ts'
 import { parseImagesInput, saveImageAttachments } from '../../hub/shared/images.ts'
-import { extractFileMentions } from '../../hub/shared/mentions.ts'
+import { extractFileMentions, stripSkillAppendix } from '../../hub/shared/mentions.ts'
 import type {
   CreatePlanInput,
   PlanActivityEntry,
@@ -819,7 +819,7 @@ export function guiReplyMeta(
     ? d.queries.conversationItemById(id)
     : d.queries.conversationItemByIdForOwner(id, user.login)
   if (!target) return user.admin ? { replyToId: id } : {}
-  const clean = target.text.replace(/\s+/g, ' ').trim()
+  const clean = stripSkillAppendix(target.text).replace(/\s+/g, ' ').trim()
   const preview = clean.length > 200 ? `${clean.slice(0, 199)}…` : clean
   return {
     replyToId: id,

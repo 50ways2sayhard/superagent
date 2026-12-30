@@ -101,6 +101,7 @@ sealed class MainSessionEvent extends Equatable {
 /// project scope.
 final class MainSessionAskSubmitted extends MainSessionEvent {
   final String text;
+  final String? draftText;
   final String? scope;
   final String? requestId;
   final int? replyToId;
@@ -109,6 +110,7 @@ final class MainSessionAskSubmitted extends MainSessionEvent {
 
   const MainSessionAskSubmitted({
     required this.text,
+    this.draftText,
     this.scope,
     this.requestId,
     this.replyToId,
@@ -117,13 +119,22 @@ final class MainSessionAskSubmitted extends MainSessionEvent {
   });
 
   @override
-  List<Object?> get props => [text, scope, requestId, replyToId, fork, images];
+  List<Object?> get props => [
+    text,
+    draftText,
+    scope,
+    requestId,
+    replyToId,
+    fork,
+    images,
+  ];
 }
 
 /// Replies on [ticketId] (reopening it first when [reopen]).
 final class MainSessionReplySubmitted extends MainSessionEvent {
   final String ticketId;
   final String text;
+  final String? draftText;
   final bool reopen;
   final String? requestId;
   final int? replyToId;
@@ -133,6 +144,7 @@ final class MainSessionReplySubmitted extends MainSessionEvent {
   const MainSessionReplySubmitted({
     required this.ticketId,
     required this.text,
+    this.draftText,
     this.reopen = false,
     this.requestId,
     this.replyToId,
@@ -144,6 +156,7 @@ final class MainSessionReplySubmitted extends MainSessionEvent {
   List<Object?> get props => [
     ticketId,
     text,
+    draftText,
     reopen,
     requestId,
     replyToId,
@@ -919,10 +932,13 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
     final epoch = _sessionEpoch;
     final reqId = event.requestId ?? _nextRequestId('gui-ask');
     final scope = event.scope ?? _board.state.selectedProjectScope;
+    final displayText = event.draftText?.trim().isNotEmpty == true
+        ? event.draftText!.trim()
+        : text;
     final optimisticEntry = RouterChatEntry(
       requestId: reqId,
       triggerId: 'pending:$reqId',
-      text: text,
+      text: displayText,
       scope: scope,
       disposition: 'sending',
       replyToId: event.replyToId,
@@ -996,7 +1012,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       final updatedEntry = RouterChatEntry(
         requestId: reqId,
         triggerId: asked.triggerId,
-        text: text,
+        text: displayText,
         scope: scope,
         disposition: effectiveDisposition,
         ticketId: ticketId,
@@ -1037,7 +1053,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       emit(
         state.copyWith(
           sending: false,
-          failedDraftText: text,
+          failedDraftText: displayText,
           failedDraftNonce: ++_failedDraftNonce,
           routerHistory: [
             for (final item in state.routerHistory)
@@ -1145,10 +1161,13 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       );
     } catch (e) {
       if (isClosed || epoch != _sessionEpoch) return;
+      final restoreText = event.draftText?.trim().isNotEmpty == true
+          ? event.draftText!.trim()
+          : text;
       emit(
         state.copyWith(
           sending: false,
-          failedDraftText: text,
+          failedDraftText: restoreText,
           failedDraftNonce: ++_failedDraftNonce,
         ),
       );

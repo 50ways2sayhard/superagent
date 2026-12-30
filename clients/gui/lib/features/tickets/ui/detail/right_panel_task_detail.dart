@@ -582,11 +582,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               );
             },
             onSubmitOverride:
-                ({required text, required images, required replyTarget}) {
+                ({
+                  required text,
+                  draftText,
+                  required images,
+                  required replyTarget,
+                }) {
                   context.read<MainSessionBloc>().add(
                     MainSessionReplySubmitted(
                       ticketId: t.id,
                       text: text,
+                      draftText: draftText,
                       reopen: t.phase.isInactive,
                       replyToId: replyTarget?.conversationId,
                       to: t.id,

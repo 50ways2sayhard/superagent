@@ -5,6 +5,7 @@ import {
   consumeRoleTokenEnd,
   isMentionBoundary,
   isMentionStart,
+  stripSkillAppendix,
 } from './mentions.ts'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import {
@@ -30,20 +31,21 @@ export {
 // Extract projects explicitly mentioned with `@<name>` in order of appearance.
 // Longest names are checked first so `@app-web` wins over `@app`.
 export function extractProjectMentions(text: string, projects: ProjectConfig[]): ProjectConfig[] {
-  if (!text || !projects.length) return []
+  const scan = stripSkillAppendix(text)
+  if (!scan || !projects.length) return []
   const ordered = [...projects].sort((a, b) => b.name.length - a.name.length)
   const matches: { index: number; project: ProjectConfig }[] = []
   const seen = new Set<string>()
 
-  for (let i = 0; i < text.length; i++) {
-    if (!isMentionStart(text, i)) continue
+  for (let i = 0; i < scan.length; i++) {
+    if (!isMentionStart(scan, i)) continue
     const skipEnd =
-      consumeFileTokenEnd(text, i) ?? consumeRoleTokenEnd(text, i) ?? consumePlanTokenEnd(text, i)
+      consumeFileTokenEnd(scan, i) ?? consumeRoleTokenEnd(scan, i) ?? consumePlanTokenEnd(scan, i)
     if (skipEnd !== null) {
       i = Math.max(i, skipEnd - 1)
       continue
     }
-    const rest = text.slice(i + 1)
+    const rest = scan.slice(i + 1)
     const restLower = rest.toLowerCase()
     const hit =
       ordered.find(

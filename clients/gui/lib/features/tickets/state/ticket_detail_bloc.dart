@@ -551,8 +551,13 @@ final class TicketCheckpointDiffRequested extends TicketDetailEvent {
 final class TicketRewindRequested extends TicketDetailEvent {
   final String ticketId;
   final String? checkpointId;
+  final Completer<TicketRewindResult>? completer;
 
-  const TicketRewindRequested({required this.ticketId, this.checkpointId});
+  const TicketRewindRequested({
+    required this.ticketId,
+    this.checkpointId,
+    this.completer,
+  });
 
   @override
   List<Object?> get props => [ticketId, checkpointId];
@@ -1689,6 +1694,30 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     }
   }
 
+  /// Rewinds [ticketId] to [checkpointId] (or the latest checkpoint when null)
+  /// and returns the [TicketRewindResult] for inline caller feedback.
+  Future<TicketRewindResult> rewindTicketNow({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    if (state.rewinding) {
+      throw const SuperAgentApiException(409, '正在回退检查点，请稍候');
+    }
+    final completer = Completer<TicketRewindResult>();
+    add(
+      TicketRewindRequested(
+        ticketId: ticketId,
+        checkpointId: checkpointId,
+        completer: completer,
+      ),
+    );
+    return completer.future;
+  }
+
   Future<void> _onCheckpointDiffRequested(
     TicketCheckpointDiffRequested event,
     Emitter<TicketDetailState> emit,
@@ -1762,22 +1791,49 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit,
   ) async {
     final active = _client;
-    if (active == null || state.rewinding) return;
+    if (active == null) {
+      event.completer?.completeError(
+        const SuperAgentApiException(503, '尚未连接到 Hub'),
+      );
+      return;
+    }
+    if (state.rewinding) {
+      event.completer?.completeError(
+        const SuperAgentApiException(409, '正在回退检查点，请稍候'),
+      );
+      return;
+    }
     _invalidateCheckpointDiffs();
     emit(state.copyWith(rewinding: true, clearCheckpointsError: true));
     try {
-      await active.rewindTicket(
+      final result = await active.rewindTicket(
         ticketId: event.ticketId,
         checkpointId: event.checkpointId,
       );
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
       final snapshot = await active.checkpoints(event.ticketId);
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
       await Future.wait([
         _board.refresh(active),
         if (state.openTicketId == event.ticketId)
           _reload(active, event.ticketId, emit),
       ]);
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
       _invalidateCheckpointDiffs();
       _connection.clearError();
       if (state.openTicketId == event.ticketId) {
@@ -1824,22 +1880,29 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           ),
         );
       }
-    } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
-      final msg = formatHubError(e, fallbackPrefix: '回退检查点失败');
-      _connection.reportError(msg);
-      emit(
-        state.copyWith(
-          rewinding: false,
-          checkpointsError: state.openTicketId == event.ticketId ? msg : null,
-          actionOutcomeNonce: state.actionOutcomeNonce + 1,
-          lastActionOutcome: TicketActionOutcome.failure(
-            kind: TicketActionKind.rewind,
-            ticketId: event.ticketId,
-            errorMessage: msg,
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.complete(result);
+      }
+    } catch (e, st) {
+      if (!isClosed && identical(_client, active)) {
+        final msg = formatHubError(e, fallbackPrefix: '回退检查点失败');
+        _connection.reportError(msg);
+        emit(
+          state.copyWith(
+            rewinding: false,
+            checkpointsError: state.openTicketId == event.ticketId ? msg : null,
+            actionOutcomeNonce: state.actionOutcomeNonce + 1,
+            lastActionOutcome: TicketActionOutcome.failure(
+              kind: TicketActionKind.rewind,
+              ticketId: event.ticketId,
+              errorMessage: msg,
+            ),
           ),
-        ),
-      );
+        );
+      }
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.completeError(e, st);
+      }
     }
   }
 

@@ -6,7 +6,12 @@ import { randomUUID } from 'node:crypto'
 import type { Trigger } from '../../domain/trigger.ts'
 import { appendConversation, attachPersonTicketId } from '../store/conversation.ts'
 import type { Candidate } from '../session/main-session.ts'
-import { extractPlanMentions, extractRoleMentions, parseSlashCommand } from '../shared/mentions.ts'
+import {
+  extractPlanMentions,
+  extractRoleMentions,
+  parseSlashCommand,
+  stripSkillAppendix,
+} from '../shared/mentions.ts'
 import { exportSyncedPlanDoc } from '../orchestration/plans/plan-sessions.ts'
 import {
   createPlanRecordInTx,
@@ -447,7 +452,7 @@ export function applyDecision(
       : { strength: 'explicit', basis: 'addressed', initiator, triggerId: trigger.id }
     let boundPlanId: number | undefined =
       typeof r.planId === 'number' ? resolvePlanId(c.db, r.planId) : undefined
-    if (boundPlanId === undefined && trigger.text.includes('@plan:')) {
+    if (boundPlanId === undefined && stripSkillAppendix(trigger.text).includes('@plan:')) {
       const planRows = listPlanIdAndSlugs(c.db)
       const mentionedPlan = extractPlanMentions(trigger.text, planRows)[0]
       if (mentionedPlan) boundPlanId = mentionedPlan.id
@@ -730,7 +735,7 @@ export function summarizeTicketTitle(
   ticketId: string,
   ruleId?: string,
 ): string {
-  const cleaned = rawText
+  const cleaned = stripSkillAppendix(rawText)
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/`{1,3}[\s\S]*?`{1,3}/g, ' ')
     .split(/\r?\n/)
@@ -794,7 +799,7 @@ export function buildReadableShortName(
   isTaken: (name: string) => boolean,
 ): string {
   const datePrefix = new Date(nowMs).toISOString().slice(0, 10)
-  const cleaned = rawText
+  const cleaned = stripSkillAppendix(rawText)
     .replace(/^\/plan\b/i, '')
     .replace(/@(?:plan:|file:)?[\w./:-]+/g, ' ')
     .replace(/https?:\/\/\S+/g, ' ')

@@ -442,6 +442,7 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               projects: b.state.projects,
                               roles: b.state.roles,
                               defaultRole: b.state.defaultRole,
+                              skills: b.state.skills,
                             ),
                           );
                           return BoardStage(
@@ -458,6 +459,7 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               projects: govSlice.projects,
                               roles: govSlice.roles,
                               defaultRole: govSlice.defaultRole,
+                              skills: govSlice.skills,
                             ),
                             isAdmin: context.select(
                               (ConnectionBloc b) => b.state.user?.admin == true,
@@ -596,6 +598,7 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                             (ConnectionBloc b) => (
                               hubUrl: b.state.hubUrl,
                               isConnected: b.state.isConnected,
+                              user: b.state.user,
                             ),
                           );
                           final govSlice = context.select(
@@ -603,6 +606,7 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               projects: b.state.projects,
                               roles: b.state.roles,
                               defaultRole: b.state.defaultRole,
+                              skills: b.state.skills,
                             ),
                           );
                           final boardSlice = context.select(
@@ -629,11 +633,13 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               phase: connSlice.isConnected
                                   ? HubConnectionPhase.connected
                                   : HubConnectionPhase.disconnected,
+                              user: connSlice.user,
                             ),
                             gov: GovernanceState(
                               projects: govSlice.projects,
                               roles: govSlice.roles,
                               defaultRole: govSlice.defaultRole,
+                              skills: govSlice.skills,
                             ),
                             board: TicketBoardState(
                               tickets: boardSlice.tickets,
