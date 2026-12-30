@@ -53,8 +53,7 @@ function installRemediation() {
     missing: ['gh'],
     installCommand: 'brew install gh',
     docUrl: 'https://cli.github.com',
-    summary:
-      'Local gh CLI not found. Install gh or switch to device_code, token, or webhook_only mode.',
+    summary: '未找到本机 gh 命令，请先安装或切换为 device_code / token / webhook_only 模式。',
   }
 }
 
@@ -62,7 +61,7 @@ function webhookRemediation() {
   return {
     missing: ['webhookSecret'],
     summary:
-      'Configure webhookSecret (or explicitly enable allowUnauthenticated) for GitHub webhook_only mode.',
+      '未配置 webhookSecret（webhook_only 模式下默认关闭 Webhook 接收），请配置 webhookSecret 或显式开启 allowUnauthenticated。',
   }
 }
 
@@ -71,14 +70,12 @@ function authRemediation() {
     typeof config.authMode === 'string' && config.authMode.trim() ? config.authMode.trim() : 'gh'
   if (mode === 'device_code') {
     return {
-      summary:
-        'GitHub Device Flow authorization is incomplete. Sign in with device code to continue.',
+      summary: '尚未完成 GitHub Device Flow 授权，请点击「去登录」进行设备码认证。',
     }
   }
   return {
     loginCommand: 'gh auth login',
-    summary:
-      'GitHub is not authorized or credentials have expired. Sign in and retry the health check.',
+    summary: 'GitHub 未授权或登录态失效，请完成登录后重新检测。',
   }
 }
 
@@ -147,13 +144,13 @@ async function handleStartup() {
     typeof config.authMode === 'string' && config.authMode.trim() ? config.authMode.trim() : 'gh'
   if (authMode === 'webhook_only') {
     if (hasWebhookSecret()) {
-      updateStatus('connected', 'Webhook-only mode (signature verification enabled)')
+      updateStatus('connected', '仅被动 Webhook 模式（已开启验签）')
     } else if (config.allowUnauthenticated === true) {
-      updateStatus('connected', 'Webhook-only mode (unauthenticated requests allowed)')
+      updateStatus('connected', '仅被动 Webhook 模式（已显式允许未验签请求）')
     } else {
       updateStatus(
         'setup_required',
-        'Webhook-only mode requires webhookSecret (or allowUnauthenticated: true)',
+        '仅被动 Webhook 模式（未配置 webhookSecret，Webhook 接收默认关闭）',
         webhookRemediation(),
       )
     }
@@ -180,8 +177,8 @@ async function handleStartup() {
   updateStatus(
     'connected',
     probe.mode === 'gh'
-      ? `Local gh signed in${probe.login ? ` · @${probe.login}` : ''}`
-      : `Signed in${probe.login ? ` · @${probe.login}` : ''}`,
+      ? `本机 gh 已登录${probe.login ? ` · @${probe.login}` : ''}`
+      : `已登录${probe.login ? ` · @${probe.login}` : ''}`,
   )
   startPollingIfConfigured()
 }
@@ -262,7 +259,7 @@ async function handleRequest(msg) {
             ok: false,
             state: 'setup_required',
             summary:
-              'GitHub webhookSecret is not configured (webhook ingestion is disabled in webhook_only mode). Set webhookSecret or enable allowUnauthenticated.',
+              'GitHub 未配置 webhookSecret（webhook_only 模式下默认关闭 Webhook 接收，请配置 webhookSecret 或显式开启 allowUnauthenticated）',
             remediation: webhookRemediation(),
             details: {
               ...probe,
@@ -275,7 +272,7 @@ async function handleRequest(msg) {
         sendResult(id, {
           ok: false,
           state: 'setup_required',
-          summary: `GitHub CLI not installed: ${probe.error || 'gh not found'}`,
+          summary: `GitHub CLI 未安装：${probe.error || 'gh not found'}`,
           remediation: installRemediation(),
           details: probe,
         })
@@ -285,7 +282,7 @@ async function handleRequest(msg) {
         sendResult(id, {
           ok: false,
           state: 'auth_required',
-          summary: `GitHub authentication failed: ${probe.error || 'auth required'}`,
+          summary: `GitHub 鉴权失败：${probe.error || 'auth required'}`,
           remediation: authRemediation(),
           details: probe,
         })
@@ -294,7 +291,7 @@ async function handleRequest(msg) {
       sendResult(id, {
         ok: false,
         state: 'error',
-        summary: `GitHub health check failed: ${probe.error || 'unknown error'}`,
+        summary: `GitHub 检查失败：${probe.error || 'unknown error'}`,
         details: probe,
       })
       return
@@ -302,9 +299,9 @@ async function handleRequest(msg) {
     const summary =
       probe.mode === 'webhook_only'
         ? hasWebhookSecret()
-          ? 'GitHub ready (webhook_only, signature verification enabled)'
-          : 'GitHub ready (webhook_only, unauthenticated requests allowed)'
-        : `GitHub ready (${probe.mode}${probe.login ? ` · @${probe.login}` : ''})`
+          ? 'GitHub 就绪（webhook_only · 验签已开启）'
+          : 'GitHub 就绪（webhook_only · 已显式允许未验签请求）'
+        : `GitHub 就绪（${probe.mode}${probe.login ? ` · @${probe.login}` : ''}）`
     sendResult(id, {
       ok: true,
       state: 'ok',
@@ -365,7 +362,7 @@ async function handleRequest(msg) {
         mode: 'external_cli',
         sessionId: `gh-cli-${Date.now()}`,
         loginCommand: 'gh auth login',
-        message: 'Run gh auth login in your terminal to authenticate, then re-test the connection.',
+        message: '请在终端运行 gh auth login 完成授权，完成后点击「重新检测连接」。',
       })
       return
     }
@@ -417,7 +414,7 @@ async function handleRequest(msg) {
   if (method === 'auth/logout') {
     credentials = null
     stopPolling()
-    sendResult(id, { ok: true, message: 'Cleared GitHub Vault credentials.' })
+    sendResult(id, { ok: true, message: '已清除 GitHub Vault 凭据。' })
     return
   }
 

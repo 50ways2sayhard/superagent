@@ -296,20 +296,17 @@ test('lark-cli external plugin handles ready marker, inbound event, reply fallba
   await waitFor(() => mgr.getStatus('lark-ext').state === 'connected', 5_000, 'lark-ext connected')
   const status = mgr.getStatus('lark-ext')
   assert.equal(status.pluginMeta?.sourceName, 'lark')
-  assert.equal(status.pluginMeta?.display?.label, 'Lark')
-  assert.doesNotMatch(status.detail ?? '', /[\u4e00-\u9fff]/)
+  assert.equal(status.pluginMeta?.display?.label, '飞书')
 
   const testRes = await mgr.testConnection(cfg)
   assert.equal(testRes.ok, true)
   assert.match(testRes.summary, /cli_fake_fake-lark-cli/)
-  assert.doesNotMatch(testRes.summary, /[\u4e00-\u9fff]/)
 
   // auth/begin returns external_cli login command for GUI wizard
   const authBegin = await mgr.beginAuth('lark-ext')
   assert.equal(authBegin.ok, true)
   assert.equal(authBegin.mode, 'external_cli')
   assert.match(authBegin.loginCommand ?? '', /lark-cli auth login/)
-  assert.doesNotMatch(authBegin.message ?? '', /[\u4e00-\u9fff]/)
 
   // Inbound message
   writeFileSync(
@@ -548,12 +545,10 @@ test('lark-cli external plugin reports setup_required with remediation when bina
   assert.equal(st.state, 'setup_required')
   assert.deepEqual(st.remediation?.missing, ['lark-cli'])
   assert.match(st.remediation?.installCommand ?? '', /brew install/)
-  assert.doesNotMatch(st.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
 
   const testRes = await mgr.testConnection(cfg)
   assert.equal(testRes.ok, false)
   assert.equal(testRes.details?.state, 'setup_required')
-  assert.doesNotMatch(testRes.summary, /[\u4e00-\u9fff]/)
   assert.match(
     (testRes.details?.remediation as { installCommand?: string } | undefined)?.installCommand ?? '',
     /brew install/,

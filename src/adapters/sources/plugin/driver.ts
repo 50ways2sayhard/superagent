@@ -56,9 +56,9 @@ import { compileArtifactPatterns, pluginSource, type CompiledArtifactResolver } 
 
 export const PLUGIN_DRIVER_DESCRIPTOR: IntegrationDriverDescriptor = {
   kind: 'plugin',
-  displayName: 'External Plugin (sa-ext/v1)',
+  displayName: '外置扩展插件 (sa-ext/v1)',
   description:
-    'Runs external channel, event stream, or webhook transform plugins in any language over stdio JSON-RPC 2.0 with zero-restart hotplug.',
+    '通过标准 stdio JSON-RPC 2.0 协议运行任意语言的外置渠道、事件流或 Webhook 转换插件（零重启热插拔）。',
   modes: ['stream', 'webhook'],
   supportsToolCall: false,
   supportsWebhook: true,

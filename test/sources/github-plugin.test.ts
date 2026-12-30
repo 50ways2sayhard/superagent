@@ -424,13 +424,8 @@ process.stdout.write(JSON.stringify({ login: 'cli-octocat' }) + '\\n')
   )
   await waitFor(() => mgr.getStatus('gh-wh-optin').state === 'connected', 'gh-wh-optin connected')
 
-  const ghMissingStatus = mgr.getStatus('gh-missing')
-  assert.doesNotMatch(ghMissingStatus.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
-
   const ghWhClosedStatus = mgr.getStatus('gh-wh-closed')
   assert.deepEqual(ghWhClosedStatus.remediation?.missing, ['webhookSecret'])
-  assert.doesNotMatch(ghWhClosedStatus.detail ?? '', /[\u4e00-\u9fff]/)
-  assert.doesNotMatch(ghWhClosedStatus.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
 
   const ghWhClosedHealth = await mgr.testConnection(ghWhClosedCfg)
   assert.equal(ghWhClosedHealth.ok, false)
@@ -440,17 +435,13 @@ process.stdout.write(JSON.stringify({ login: 'cli-octocat' }) + '\\n')
     ['webhookSecret'],
   )
   assert.match(ghWhClosedHealth.summary, /webhookSecret/i)
-  assert.doesNotMatch(ghWhClosedHealth.summary, /[\u4e00-\u9fff]/)
 
   const ghWhOptInHealth = await mgr.testConnection(ghWhOptInCfg)
   assert.equal(ghWhOptInHealth.ok, true)
   assert.equal(ghWhOptInHealth.details?.state, 'ok')
-  assert.doesNotMatch(ghWhOptInHealth.summary, /[\u4e00-\u9fff]/)
 
   const ghCliHealth = await mgr.testConnection(ghCliOkCfg)
   assert.equal(ghCliHealth.ok, true)
-  assert.doesNotMatch(ghCliHealth.summary, /[\u4e00-\u9fff]/)
-  assert.doesNotMatch(mgr.getStatus('gh-cli-ok').detail ?? '', /[\u4e00-\u9fff]/)
 
   // Mode-gated webhookTransform: gh CLI mode without secret and webhook_only without secret/opt-in return 404
   assert.equal(mgr.getStatus('gh-cli-ok').callbackUrl, undefined)

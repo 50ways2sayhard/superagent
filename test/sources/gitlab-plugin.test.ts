@@ -268,7 +268,6 @@ test('gitlab plugin handles missing glab, auth_required, polling transitions, MR
     'gl-missing setup_required',
   )
   assert.match(mgr.getStatus('gl-missing').remediation?.installCommand ?? '', /brew install glab/)
-  assert.doesNotMatch(mgr.getStatus('gl-missing').remediation?.summary ?? '', /[\u4e00-\u9fff]/)
 
   // 2) Authenticated glab -> connected + baseline silent -> poll detects merge & @mention note + reply + webhook + artifactPatterns
   const glCfg = validateIntegrationConfig({
@@ -301,8 +300,6 @@ test('gitlab plugin handles missing glab, auth_required, polling transitions, MR
   assert.equal(authBegin.ok, true)
   assert.equal(authBegin.mode, 'external_cli')
   assert.match(authBegin.loginCommand ?? '', /glab auth login --hostname git\.example\.com/)
-  assert.doesNotMatch(authBegin.message ?? '', /[\u4e00-\u9fff]/)
-  assert.doesNotMatch(mgr.getStatus('gl-live').detail ?? '', /[\u4e00-\u9fff]/)
 
   // Wait until at least two notes polls run so poll #1 is guaranteed to have
   // finished seeding the baseline before we mutate state.json (prevents load flakiness).
@@ -428,8 +425,6 @@ test('gitlab plugin handles missing glab, auth_required, polling transitions, MR
 
   const glWhClosedStatus = mgr.getStatus('gl-wh-closed')
   assert.deepEqual(glWhClosedStatus.remediation?.missing, ['webhookSecret'])
-  assert.doesNotMatch(glWhClosedStatus.detail ?? '', /[\u4e00-\u9fff]/)
-  assert.doesNotMatch(glWhClosedStatus.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
 
   const glWhClosedHealth = await mgr.testConnection(glWhClosedCfg)
   assert.equal(glWhClosedHealth.ok, false)
@@ -439,12 +434,10 @@ test('gitlab plugin handles missing glab, auth_required, polling transitions, MR
     ['webhookSecret'],
   )
   assert.match(glWhClosedHealth.summary, /webhookSecret/i)
-  assert.doesNotMatch(glWhClosedHealth.summary, /[\u4e00-\u9fff]/)
 
   const glWhOptInHealth = await mgr.testConnection(glWhOptInCfg)
   assert.equal(glWhOptInHealth.ok, true)
   assert.equal(glWhOptInHealth.details?.state, 'ok')
-  assert.doesNotMatch(glWhOptInHealth.summary, /[\u4e00-\u9fff]/)
 
   assert.equal(mgr.getStatus('gl-unauth').callbackUrl, undefined)
   const glUnauthWh = await mgr.handleWebhook(glUnauthCfg, {

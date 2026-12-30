@@ -8,7 +8,6 @@ import { join, resolve } from 'node:path'
 import { parse as parseCliOpts } from '../../clients/cli/options.ts'
 import { UsageError } from '../../clients/cli/client.ts'
 import { plugin as runPluginCmd } from '../../clients/cli/commands/plugin.ts'
-import { PLUGIN_DRIVER_DESCRIPTOR } from '../../src/adapters/sources/plugin/driver.ts'
 import { serve } from '../../src/server/serve.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -557,17 +556,13 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
 )
 
 test(
-  'superagent plugin test fails with setup_required and English copy for unconfigured webhook plugin',
+  'superagent plugin test fails with setup_required for unconfigured webhook plugin',
   { timeout: 15_000 },
   async () => {
-    assert.doesNotMatch(PLUGIN_DRIVER_DESCRIPTOR.displayName, /[\u4e00-\u9fff]/)
-    assert.doesNotMatch(PLUGIN_DRIVER_DESCRIPTOR.description, /[\u4e00-\u9fff]/)
-
     const textRes = await runCli(['plugin', 'test', WEBHOOK_PLUGIN_DIR])
     assert.equal(textRes.code, 1)
     assert.match(textRes.stdout, /^FAIL webhook /m)
     assert.match(textRes.stdout, /secret/i)
-    assert.doesNotMatch(textRes.stdout, /[\u4e00-\u9fff]/)
 
     const jsonRes = await runCli(['plugin', 'test', WEBHOOK_PLUGIN_DIR, '--json'])
     assert.equal(jsonRes.code, 1)
@@ -584,7 +579,5 @@ test(
     assert.equal(parsed.health.ok, false)
     assert.equal(parsed.health.state, 'setup_required')
     assert.deepEqual(parsed.health.remediation?.missing, ['secret'])
-    assert.doesNotMatch(parsed.health.summary, /[\u4e00-\u9fff]/)
-    assert.doesNotMatch(parsed.health.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
   },
 )

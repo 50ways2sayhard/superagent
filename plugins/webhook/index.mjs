@@ -48,7 +48,7 @@ function webhookRemediation() {
   return {
     missing: ['secret'],
     summary:
-      'Configure secret (or explicitly enable allowUnauthenticated) so inbound webhook requests are accepted.',
+      '未配置验签密钥 secret（默认拒绝未验签请求），请配置 secret 或显式开启 allowUnauthenticated。',
   }
 }
 
@@ -120,15 +120,15 @@ async function handleRequest(msg) {
       sendResult(id, {
         ok: false,
         state: 'setup_required',
-        summary: `Generic webhook secret is not configured (header: ${effectiveHeader()}; rejecting unauthenticated requests with HTTP 401). Set secret or enable allowUnauthenticated.`,
+        summary: `通用 Webhook 未配置验签密钥（请求头 ${effectiveHeader()}，默认拒绝未验签请求，请配置 secret 或显式开启 allowUnauthenticated）`,
         remediation: webhookRemediation(),
         details,
       })
       return
     }
     const summary = secretConfigured
-      ? `Generic webhook ready (header: ${effectiveHeader()}, signature verification enabled)`
-      : `Generic webhook ready (header: ${effectiveHeader()}, unauthenticated requests allowed)`
+      ? `通用 Webhook 就绪（请求头 ${effectiveHeader()}，验签已开启）`
+      : `通用 Webhook 就绪（请求头 ${effectiveHeader()}，已显式允许未验签请求）`
     sendResult(id, {
       ok: true,
       state: 'ok',

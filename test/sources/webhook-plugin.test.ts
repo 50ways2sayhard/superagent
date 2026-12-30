@@ -183,8 +183,6 @@ test('generic webhook plugin connects, exposes callbackUrl, and transforms webho
 
   const openStatus = mgr.getStatus('wh-open')
   assert.deepEqual(openStatus.remediation?.missing, ['secret'])
-  assert.doesNotMatch(openStatus.detail ?? '', /[\u4e00-\u9fff]/)
-  assert.doesNotMatch(openStatus.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
 
   const openHealth = await mgr.testConnection(openCfg)
   assert.equal(openHealth.ok, false)
@@ -194,17 +192,14 @@ test('generic webhook plugin connects, exposes callbackUrl, and transforms webho
     ['secret'],
   )
   assert.match(openHealth.summary, /secret/i)
-  assert.doesNotMatch(openHealth.summary, /[\u4e00-\u9fff]/)
 
   const configuredHealth = await mgr.testConnection(cfg)
   assert.equal(configuredHealth.ok, true)
   assert.equal(configuredHealth.details?.state, 'ok')
-  assert.doesNotMatch(configuredHealth.summary, /[\u4e00-\u9fff]/)
 
   const optInHealth = await mgr.testConnection(optInCfg)
   assert.equal(optInHealth.ok, true)
   assert.equal(optInHealth.details?.state, 'ok')
-  assert.doesNotMatch(optInHealth.summary, /[\u4e00-\u9fff]/)
 
   const openRejected = await mgr.handleWebhook(openCfg, {
     method: 'POST',
