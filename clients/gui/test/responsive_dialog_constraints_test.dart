@@ -13,6 +13,7 @@ import 'package:superagent_gui/core/widgets/layout_primitives.dart';
 import 'package:superagent_gui/core/widgets/live_status_region.dart';
 import 'package:superagent_gui/core/widgets/mermaid_code_block.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/integration_editor_dialog.dart';
@@ -22,11 +23,13 @@ import 'package:superagent_gui/features/governance/ui/integrations/plugin_logs_d
 import 'package:superagent_gui/features/governance/ui/integrations/plugins_stage.dart';
 import 'package:superagent_gui/features/governance/ui/shared/governance_editor_dialog.dart';
 import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
+import 'package:superagent_gui/features/insights/ui/decisions_stage.dart';
 import 'package:superagent_gui/features/insights/ui/memory_editor_dialog.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/main_session/ui/active_plans_composer_strip.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/plans/ui/plan_editor_dialog.dart';
+import 'package:superagent_gui/features/plans/ui/plan_hooks_panel.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/center/composer_routing_bar.dart';
 import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
@@ -38,6 +41,7 @@ import 'package:superagent_gui/features/terminal/ui/terminal_tab.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/board/board_create_task_dialog.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/checkpoint_rewind_dialog.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dialog.dart';
 
 import 'support/fake_transport.dart';
@@ -1369,5 +1373,501 @@ void main() {
       );
       expect(navSize.height, greaterThan(36.0));
     });
+  });
+
+  group('Eight migrated feature dialogs on narrow & desktop viewports', () {
+    const narrowViewports = [Size(320, 568), Size(320, 400)];
+    const desktopViewport = Size(1280, 900);
+
+    const samplePr = PullRequestInfoView(
+      number: 42,
+      title: 'Migrate feature dialogs to responsive constraints',
+      url: 'https://github.com/org/repo/pull/42',
+      state: 'OPEN',
+      isDraft: false,
+      mergeable: 'MERGEABLE',
+      headRefName: 'feat/responsive-dialogs',
+      baseRefName: 'master',
+      checksTotal: 3,
+      checksPassed: 2,
+      checksFailed: 1,
+      checksPending: 0,
+      checks: [],
+    );
+
+    const sampleTicket = TicketSummary(
+      id: 'T-rw-1',
+      shortName: 'rw-1',
+      title: 'Checkpoint rewind reflow test',
+      phase: TicketPhase.personReview,
+    );
+
+    const sampleRun = HookRunView(
+      id: '99',
+      hookId: 'hook-plan-1',
+      hookName: 'verify-build',
+      sourceScope: 'plan',
+      event: 'plan.completed',
+      entityId: '1',
+      command: 'echo ok',
+      cwd: '/tmp/demo',
+      status: 'succeeded',
+      startedAt: 1000,
+      logPath: '/tmp/hook-99.log',
+    );
+
+    const samplePlan = PlanDetailView(
+      id: 1,
+      slug: 'plan-hooks-reflow',
+      title: 'Plan Hooks Reflow',
+      status: PlanStatus.executing,
+      project: 'demo',
+      hookRuns: [sampleRun],
+    );
+
+    const sampleMemory = MemoryEntryView(
+      id: 41,
+      horizon: 'short',
+      scopeKind: 'plan',
+      scopeId: '1',
+      trust: 'note',
+      key: 'dialog.reflow',
+      abstractText: 'All feature dialogs must reflow at 320px width',
+    );
+
+    Future<void> pumpPlanHooksPanel(
+      WidgetTester tester, {
+      required Size viewport,
+    }) async {
+      final blocs = await _createDialogBlocs(tester);
+      tester.view.physicalSize = viewport;
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      });
+
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: blocs.conn),
+            BlocProvider.value(value: blocs.plans),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.light().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: const Scaffold(body: PlanHooksPanel(plan: samplePlan)),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pumpDecisionsStage(
+      WidgetTester tester, {
+      required Size viewport,
+    }) async {
+      final blocs = await _createDialogBlocs(tester);
+      final scrollController = ScrollController();
+      addTearDown(scrollController.dispose);
+      tester.view.physicalSize = viewport;
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      });
+
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: blocs.conn),
+            BlocProvider.value(value: blocs.gov),
+            BlocProvider.value(value: blocs.insights),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.light().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: Scaffold(
+                body: DecisionsStage(
+                  conn: const HubConnectionState(
+                    phase: HubConnectionPhase.connected,
+                    user: HubUser(login: 'admin', admin: true),
+                  ),
+                  gov: const GovernanceState(
+                    projects: [
+                      ProjectView(
+                        name: 'demo',
+                        kind: 'local',
+                        path: '/tmp/demo',
+                        ownerRole: 'coder',
+                      ),
+                    ],
+                  ),
+                  insights: const InsightsState(memories: [sampleMemory]),
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final viewport in narrowViewports) {
+      testWidgets('showCommitAndPushDialog fits within $viewport', (
+        tester,
+      ) async {
+        await _pumpDialogHost(
+          tester,
+          viewport: viewport,
+          onOpen: (ctx) =>
+              () => showCommitAndPushDialog(
+                ctx,
+                branch: 'feat/responsive-dialogs',
+                uncommittedCount: 3,
+              ),
+        );
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'showCommitAndPushDialog',
+        );
+      });
+
+      testWidgets('showCreatePrDialog fits within $viewport', (tester) async {
+        await _pumpDialogHost(
+          tester,
+          viewport: viewport,
+          onOpen: (ctx) =>
+              () => showCreatePrDialog(
+                ctx,
+                branch: 'feat/responsive-dialogs',
+                defaultBaseRef: 'master',
+              ),
+        );
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'showCreatePrDialog',
+        );
+      });
+
+      testWidgets('showMergePrConfirmDialog fits within $viewport', (
+        tester,
+      ) async {
+        await _pumpDialogHost(
+          tester,
+          viewport: viewport,
+          onOpen: (ctx) =>
+              () => showMergePrConfirmDialog(ctx, pr: samplePr),
+        );
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'showMergePrConfirmDialog',
+        );
+      });
+
+      testWidgets('showCheckpointRewindDialog fits within $viewport', (
+        tester,
+      ) async {
+        final blocs = await _createDialogBlocs(tester);
+        blocs.detail.emit(
+          TicketDetailState(
+            ticket: sampleTicket,
+            checkpointsIsGitWorkspace: true,
+            checkpointsHasUncommittedChanges: true,
+            checkpoints: const [
+              TicketCheckpointView(
+                id: 'cp_turn_1',
+                ticketId: 'T-rw-1',
+                assignmentId: 'A-1',
+                ref: 'refs/superagent/checkpoints/T-rw-1/cp_turn_1',
+                kind: 'turn',
+                filesChanged: true,
+                changedFileCount: 3,
+                promptSnippet: 'Implement responsive dialog constraints',
+                createdAt: 1730000000000,
+              ),
+              TicketCheckpointView(
+                id: 'cp_turn_0',
+                ticketId: 'T-rw-1',
+                assignmentId: 'A-0',
+                ref: 'refs/superagent/checkpoints/T-rw-1/cp_turn_0',
+                kind: 'turn',
+                filesChanged: false,
+                changedFileCount: 0,
+                createdAt: 1729999000000,
+              ),
+            ],
+            checkpointDiffs: const {
+              'cp_turn_1': TicketCheckpointDiff(
+                ticketId: 'T-rw-1',
+                checkpointId: 'cp_turn_1',
+                totalAdditions: 25,
+                totalDeletions: 9,
+                files: [
+                  CheckpointDiffFile(
+                    path: 'lib/features/git_diff/ui/git_pr_action_bar.dart',
+                    status: 'modified',
+                    additions: 12,
+                    deletions: 4,
+                    diff: '@@ -1,2 +1,2 @@\n-old line\n+new line\n',
+                  ),
+                  CheckpointDiffFile(
+                    path: 'lib/features/plans/ui/plan_hooks_panel.dart',
+                    status: 'modified',
+                    additions: 8,
+                    deletions: 3,
+                    diff: '@@ -1,2 +1,2 @@\n-a\n+b\n',
+                  ),
+                  CheckpointDiffFile(
+                    path: 'lib/features/insights/ui/decisions_stage.dart',
+                    status: 'modified',
+                    additions: 5,
+                    deletions: 2,
+                    diff: '@@ -1,2 +1,2 @@\n-x\n+y\n',
+                  ),
+                ],
+              ),
+            },
+          ),
+        );
+
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+        });
+
+        await tester.pumpWidget(
+          BlocProvider.value(
+            value: blocs.detail,
+            child: MaterialApp(
+              theme: ThemeData.light().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: systemCjkLightDesktopTheme,
+                child: Scaffold(
+                  body: Builder(
+                    builder: (ctx) => Center(
+                      child: FButton(
+                        key: const Key('test.openRewind'),
+                        onPress: () => showCheckpointRewindDialog(
+                          ctx,
+                          ticket: sampleTicket,
+                        ),
+                        child: const Text('Open'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('test.openRewind')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'showCheckpointRewindDialog',
+        );
+      });
+
+      testWidgets('PlanHooksPanel addCustomHook dialog fits within $viewport', (
+        tester,
+      ) async {
+        await pumpPlanHooksPanel(tester, viewport: viewport);
+        await tester.tap(find.byKey(const Key('plans.hooks.addButton')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'PlanHooksPanel._addCustomHook',
+        );
+      });
+
+      testWidgets('PlanHooksPanel addTarget dialog fits within $viewport', (
+        tester,
+      ) async {
+        await pumpPlanHooksPanel(tester, viewport: viewport);
+        await tester.ensureVisible(
+          find.byKey(const Key('plans.targets.addButton')),
+        );
+        await tester.tap(find.byKey(const Key('plans.targets.addButton')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'PlanHooksPanel._addTarget',
+        );
+      });
+
+      testWidgets('PlanHooksPanel showLog dialog fits within $viewport', (
+        tester,
+      ) async {
+        await pumpPlanHooksPanel(tester, viewport: viewport);
+        await tester.ensureVisible(find.text('日志'));
+        await tester.tap(find.text('日志'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'PlanHooksPanel._showLog',
+        );
+      });
+
+      testWidgets('DecisionsStage promote dialog fits within $viewport', (
+        tester,
+      ) async {
+        await pumpDecisionsStage(tester, viewport: viewport);
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.memories.moreMenu.41')),
+        );
+        await tester.tap(find.byKey(const Key('shell.memories.moreMenu.41')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.memories.openPromote.41')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        _expectWithinViewport(
+          tester,
+          find.byType(FDialog),
+          viewport,
+          label: 'DecisionsStage._openPromoteDialog',
+        );
+      });
+    }
+
+    testWidgets(
+      'all eight dialogs preserve desktop min/max widths on 1280x900',
+      (tester) async {
+        void expectDesktopWidths(double minWidth, double maxWidth) {
+          final dialog = tester.widget<FDialog>(find.byType(FDialog));
+          expect(dialog.constraints.minWidth, minWidth);
+          expect(dialog.constraints.maxWidth, maxWidth);
+        }
+
+        await _pumpDialogHost(
+          tester,
+          viewport: desktopViewport,
+          onOpen: (ctx) =>
+              () => showCommitAndPushDialog(
+                ctx,
+                branch: 'feat/responsive-dialogs',
+                uncommittedCount: 2,
+              ),
+        );
+        expectDesktopWidths(360, 460);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        await _pumpDialogHost(
+          tester,
+          viewport: desktopViewport,
+          onOpen: (ctx) =>
+              () => showCreatePrDialog(
+                ctx,
+                branch: 'feat/responsive-dialogs',
+                defaultBaseRef: 'master',
+              ),
+        );
+        expectDesktopWidths(380, 480);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        await _pumpDialogHost(
+          tester,
+          viewport: desktopViewport,
+          onOpen: (ctx) =>
+              () => showMergePrConfirmDialog(ctx, pr: samplePr),
+        );
+        expectDesktopWidths(360, 440);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        await _pumpDialogHost(
+          tester,
+          viewport: desktopViewport,
+          onOpen: (ctx) =>
+              () => showCheckpointRewindDialog(ctx, ticket: sampleTicket),
+        );
+        expectDesktopWidths(280, 840);
+        await tester.tap(find.byKey(const Key('shell.rewindDialog.close')));
+        await tester.pumpAndSettle();
+
+        await pumpPlanHooksPanel(tester, viewport: desktopViewport);
+        await tester.tap(find.byKey(const Key('plans.hooks.addButton')));
+        await tester.pumpAndSettle();
+        expectDesktopWidths(340, 480);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('plans.targets.addButton')));
+        await tester.pumpAndSettle();
+        expectDesktopWidths(320, 460);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('日志'));
+        await tester.pumpAndSettle();
+        expectDesktopWidths(340, 640);
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+
+        await pumpDecisionsStage(tester, viewport: desktopViewport);
+        await tester.tap(find.byKey(const Key('shell.memories.moreMenu.41')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.memories.openPromote.41')),
+        );
+        await tester.pumpAndSettle();
+        expectDesktopWidths(340, 500);
+      },
+    );
   });
 }

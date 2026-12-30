@@ -359,7 +359,8 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pumpAndSettle();
 
-      expect(fake.deliverablesCalls.length, 2);
+      expect(fake.deliverablesCalls.where((c) => c.query == null).length, 2);
+      expect(fake.deliverablesCalls.where((c) => c.query == 'OAuth').length, 1);
       await tester.enterText(
         find.byKey(const Key('shell.quickSearch.input')),
         'Freshly Published',
@@ -625,14 +626,18 @@ void main() {
       expect(debugQuickSearchBuildCount, 1);
       expect(find.text('在「产物库」中筛选「oauth」'), findsOneWidget);
 
-      // 7. Narrowing the query DOES recompute and resets selection to 0.
+      // 7. Narrowing the query DOES recompute and resets selection to 0:
+      //    once immediately for local matches, and once more when the debounced
+      //    Hub remoteDeliverables response arrives and invalidates the cache.
       debugResetQuickSearchBuildCount();
       await tester.enterText(
         find.byKey(const Key('shell.quickSearch.input')),
         'T-199',
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
       expect(debugQuickSearchBuildCount, 1);
+      await tester.pumpAndSettle();
+      expect(debugQuickSearchBuildCount, 2);
       expect(isRowSelected('shell.quickSearch.item.ticket.T-199'), isTrue);
 
       // 8. Shrinking the ticket dataset while selection is at the end clamps selection

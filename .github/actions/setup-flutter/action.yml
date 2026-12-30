@@ -1,23 +1,28 @@
 name: Set up Flutter
-description: Set up Flutter 3.47.9, restore pub cache, and install locked dependencies for clients/gui
+description: Read Flutter version from .fvmrc, set up Flutter, and install locked dependencies for clients/gui
 
 runs:
   using: composite
   steps:
+    - name: Read Flutter version from .fvmrc
+      id: fvmrc
+      shell: bash
+      working-directory: .
+      run: |
+        set -euo pipefail
+        FLUTTER_VERSION="$(jq -er '.flutter' .fvmrc)"
+        if [[ -z "${FLUTTER_VERSION//[[:space:]]/}" ]]; then
+          echo "::error::.fvmrc must define a non-empty \"flutter\" version string"
+          exit 1
+        fi
+        echo "flutter_version=$FLUTTER_VERSION" >> "$GITHUB_OUTPUT"
+
     - name: Set up Flutter
       uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
       with:
-        flutter-version: "3.47.9"
+        flutter-version: ${{ steps.fvmrc.outputs.flutter_version }}
         channel: stable
         cache: true
-
-    - name: Cache pub dependencies
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.pub-cache
-        key: ${{ runner.os }}-pub-${{ hashFiles('clients/gui/pubspec.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-pub-
 
     - name: Install Flutter dependencies
       shell: bash

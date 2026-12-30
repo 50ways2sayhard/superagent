@@ -179,13 +179,106 @@ final StructuredSearchSchema kArtifactSearchSchema = StructuredSearchSchema(
 StructuredSearchQuery parseArtifactSearchQuery(String input) =>
     StructuredSearchQuery.parse(input, kArtifactSearchSchema);
 
+/// Extracts positive (non-negated) free-text terms from [query] joined by a
+/// single space for forwarding to the Hub `deliverables` full-text search
+/// endpoint, or `null` when no positive free-text terms are present.
+String? extractDeliverableRemoteSearchQuery(StructuredSearchQuery query) {
+  final terms = <String>[
+    for (final t in query.tokens)
+      if (t.kind == StructuredTokenKind.text &&
+          !t.negated &&
+          t.term.trim().isNotEmpty)
+        t.term.trim(),
+  ];
+  if (terms.isEmpty) return null;
+  return terms.join(' ');
+}
+
+/// A deliverable matched by local metadata and/or Hub full-text body search.
+class ArtifactSearchMatch {
+  final DeliverableView deliverable;
+  final bool matchedByBody;
+
+  const ArtifactSearchMatch({
+    required this.deliverable,
+    this.matchedByBody = false,
+  });
+}
+
+/// Merges local summary matches with Hub full-text search results by
+/// `reportId`, applying structured qualifiers and negated tokens locally
+/// without discarding Hub body-only hits.
+List<ArtifactSearchMatch> mergeArtifactSearchMatches({
+  required StructuredSearchQuery query,
+  required List<DeliverableView> localArtifacts,
+  required List<DeliverableView> remoteArtifacts,
+  required String? Function(DeliverableView) resolveProject,
+  String? projectScope,
+}) {
+  final normalizedScope = projectScope?.trim().toLowerCase() ?? '';
+  final matches = <ArtifactSearchMatch>[];
+  final seenReportIds = <int>{};
+
+  bool inScope(DeliverableView d, String? resolvedProject) {
+    if (normalizedScope.isEmpty) return true;
+    return (resolvedProject?.trim().toLowerCase() ?? '') == normalizedScope;
+  }
+
+  for (final d in localArtifacts) {
+    if (d.kind == 'handoff') continue;
+    final proj = resolveProject(d);
+    if (!inScope(d, proj)) continue;
+    if (matchesArtifactSearchQuery(query, d, resolvedProject: proj)) {
+      if (seenReportIds.add(d.reportId)) {
+        matches.add(ArtifactSearchMatch(deliverable: d, matchedByBody: false));
+      }
+    }
+  }
+
+  if (remoteArtifacts.isNotEmpty &&
+      extractDeliverableRemoteSearchQuery(query) != null) {
+    for (final d in remoteArtifacts) {
+      if (d.kind == 'handoff') continue;
+      if (seenReportIds.contains(d.reportId)) continue;
+      final proj = resolveProject(d);
+      if (!inScope(d, proj)) continue;
+      if (!matchesArtifactSearchQuery(
+        query,
+        d,
+        resolvedProject: proj,
+        matchPositiveTextTerms: false,
+      )) {
+        continue;
+      }
+      final matchedLocalMetadata = matchesArtifactSearchQuery(
+        query,
+        d,
+        resolvedProject: proj,
+        matchPositiveTextTerms: true,
+      );
+      if (seenReportIds.add(d.reportId)) {
+        matches.add(
+          ArtifactSearchMatch(
+            deliverable: d,
+            matchedByBody: !matchedLocalMetadata,
+          ),
+        );
+      }
+    }
+  }
+
+  return matches;
+}
+
 bool matchesArtifactSearchQuery(
   StructuredSearchQuery query,
   DeliverableView d, {
   String? resolvedProject,
+  bool matchPositiveTextTerms = true,
 }) {
   if (d.kind == 'handoff') return false;
   return query.matches(
+    matchPositiveTextTerms: matchPositiveTextTerms,
     matchQualifier: (key, val) =>
         _matchesArtifactQualifier(d, key, val, resolvedProject),
     buildHaystack: () {

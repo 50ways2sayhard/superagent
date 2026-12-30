@@ -57,6 +57,14 @@ function installRemediation() {
   }
 }
 
+function webhookRemediation() {
+  return {
+    missing: ['webhookSecret'],
+    summary:
+      '未配置 webhookSecret（webhook_only 模式下默认关闭 Webhook 接收），请配置 webhookSecret 或显式开启 allowUnauthenticated。',
+  }
+}
+
 function authRemediation() {
   const mode =
     typeof config.authMode === 'string' && config.authMode.trim() ? config.authMode.trim() : 'gh'
@@ -140,7 +148,11 @@ async function handleStartup() {
     } else if (config.allowUnauthenticated === true) {
       updateStatus('connected', '仅被动 Webhook 模式（已显式允许未验签请求）')
     } else {
-      updateStatus('connected', '仅被动 Webhook 模式（未配置 webhookSecret，Webhook 接收默认关闭）')
+      updateStatus(
+        'setup_required',
+        '仅被动 Webhook 模式（未配置 webhookSecret，Webhook 接收默认关闭）',
+        webhookRemediation(),
+      )
     }
     return
   }
@@ -242,6 +254,21 @@ async function handleRequest(msg) {
     const probe = await probeGitHub(config, secrets, credentials)
     if (!probe.ok) {
       if (probe.setupRequired) {
+        if (probe.mode === 'webhook_only') {
+          sendResult(id, {
+            ok: false,
+            state: 'setup_required',
+            summary:
+              'GitHub 未配置 webhookSecret（webhook_only 模式下默认关闭 Webhook 接收，请配置 webhookSecret 或显式开启 allowUnauthenticated）',
+            remediation: webhookRemediation(),
+            details: {
+              ...probe,
+              webhookTransform: isWebhookTransformEnabled(),
+              webhookSecretConfigured: hasWebhookSecret(),
+            },
+          })
+          return
+        }
         sendResult(id, {
           ok: false,
           state: 'setup_required',
@@ -273,9 +300,7 @@ async function handleRequest(msg) {
       probe.mode === 'webhook_only'
         ? hasWebhookSecret()
           ? 'GitHub 就绪（webhook_only · 验签已开启）'
-          : config.allowUnauthenticated === true
-            ? 'GitHub 就绪（webhook_only · 已显式允许未验签请求）'
-            : 'GitHub 未配置 webhookSecret（webhook_only 模式下默认关闭 Webhook 接收，请配置 webhookSecret 或显式开启 allowUnauthenticated）'
+          : 'GitHub 就绪（webhook_only · 已显式允许未验签请求）'
         : `GitHub 就绪（${probe.mode}${probe.login ? ` · @${probe.login}` : ''}）`
     sendResult(id, {
       ok: true,

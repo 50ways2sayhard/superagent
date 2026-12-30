@@ -587,4 +587,292 @@ void main() {
       reason: 'Provide a native Forui label:/semanticsLabel: or wrap the control in Semantics(label: ...) so assistive technology can identify every form control (WCAG 2.2 SC 4.1.2 / 3.3.2).',
     );
   });
+
+  test('FDialog( calls in lib/ never pass a raw BoxConstraints(minWidth: ...) (use responsiveDialogConstraints)', () {
+    final fDialogRe = RegExp(r'\bFDialog\s*\(');
+    final rawConstraintsRe = RegExp(
+      r'\bconstraints\s*:\s*(?:const\s+)?BoxConstraints\s*\(',
+    );
+    final minWidthRe = RegExp(r'\bminWidth\s*:');
+    final violations = <String>[];
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    bool isTopLevelInArgs(String args, int offset) {
+      var depth = 0;
+      for (var i = 0; i < offset; i++) {
+        final ch = args[i];
+        if (ch == '(' || ch == '[' || ch == '{') {
+          depth++;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          depth--;
+        }
+      }
+      return depth == 0;
+    }
+
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      final cleaned = stripLineComments(file.readAsStringSync());
+      for (final m in fDialogRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final args = cleaned.substring(openParen + 1, closeParen);
+        for (final cm in rawConstraintsRe.allMatches(args)) {
+          if (!isTopLevelInArgs(args, cm.start)) continue;
+          final bcOpen = cm.end - 1;
+          final bcClose = findMatchingParen(args, bcOpen);
+          final bcArgs = args.substring(bcOpen + 1, bcClose);
+          if (minWidthRe.hasMatch(bcArgs)) {
+            violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+          }
+        }
+      }
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use responsiveDialogConstraints(...) from lib/core/widgets/layout_primitives.dart instead of raw BoxConstraints(minWidth: ...) on FDialog so modals reflow cleanly at 320px width (WCAG 2.2 SC 1.4.10).',
+    );
+  });
+
+  test('icon-only FocusableInteractiveControl in lib/ requires semanticLabel or enclosing Semantics(label:)', () {
+    final controlRe = RegExp(r'\bFocusableInteractiveControl\s*\(');
+    final directIconChildRe = RegExp(r'\bchild\s*:\s*(?:const\s+)?Icon\s*\(');
+    final semanticLabelRe = RegExp(r'\bsemanticLabel\s*:');
+    final semanticsRe = RegExp(r'\bSemantics\s*\(');
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    bool hasEnclosingLabeledSemantics(String s, int offset) {
+      final windowStart = offset > 800 ? offset - 800 : 0;
+      final prefix = s.substring(windowStart, offset);
+      for (final sm in semanticsRe.allMatches(prefix)) {
+        final semOpen = windowStart + sm.end - 1;
+        final semClose = findMatchingParen(s, semOpen);
+        if (semClose > offset) {
+          final semHeader = s.substring(semOpen + 1, offset);
+          if (RegExp(r'\blabel\s*:').hasMatch(semHeader)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    List<String> findViolations(String source, String rel) {
+      final cleaned = stripLineComments(source);
+      final found = <String>[];
+      for (final m in controlRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final args = cleaned.substring(openParen + 1, closeParen);
+        if (!directIconChildRe.hasMatch(args)) continue;
+        final hasDirectLabel = semanticLabelRe.hasMatch(args);
+        if (!hasDirectLabel &&
+            !hasEnclosingLabeledSemantics(cleaned, m.start)) {
+          found.add('$rel:${lineOfOffset(cleaned, m.start)}');
+        }
+      }
+      return found;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use AppIconButton.compact or provide semanticLabel:/enclosing Semantics(label: ...) on icon-only FocusableInteractiveControl (WCAG 2.2 SC 1.1.1 / 2.4.6).',
+    );
+
+    // Verify the guardrail catches unlabeled icon-only regressions.
+    expect(
+      findViolations(
+        'FocusableInteractiveControl(onTap: () {}, child: const Icon(FLucideIcons.plus))',
+        'features/example/unlabeled.dart',
+      ),
+      ['features/example/unlabeled.dart:1'],
+    );
+    expect(
+      findViolations(
+        'Semantics(label: "Zoom in", child: FocusableInteractiveControl(onTap: () {}, child: const Icon(FLucideIcons.plus)))',
+        'features/example/labeled.dart',
+      ),
+      isEmpty,
+    );
+  });
+
+  test('raw InkWell triggers paired with AnimatedDisclosure in lib/ require expanded semantics', () {
+    final disclosureRe = RegExp(r'\bAnimatedDisclosure\s*\(');
+    final inkWellRe = RegExp(r'\bInkWell\s*\(');
+    final semanticsRe = RegExp(r'\bSemantics\s*\(');
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingDelimiter(
+      String s,
+      int openIndex,
+      String open,
+      String close,
+    ) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == open) {
+          depth++;
+        } else if (ch == close) {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int findEnclosingOpenBracket(String s, int offset) {
+      var depth = 0;
+      for (var i = offset - 1; i >= 0; i--) {
+        final ch = s[i];
+        if (ch == ']') {
+          depth++;
+        } else if (ch == '[') {
+          if (depth == 0) return i;
+          depth--;
+        }
+      }
+      return -1;
+    }
+
+    bool hasEnclosingExpandedSemantics(String s, int offset) {
+      final windowStart = offset > 800 ? offset - 800 : 0;
+      final prefix = s.substring(windowStart, offset);
+      for (final sm in semanticsRe.allMatches(prefix)) {
+        final semOpen = windowStart + sm.end - 1;
+        final semClose = findMatchingDelimiter(s, semOpen, '(', ')');
+        if (semClose > offset) {
+          final semHeader = s.substring(semOpen + 1, offset);
+          if (RegExp(r'\bexpanded\s*:').hasMatch(semHeader)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    List<String> findViolations(String source, String rel) {
+      final cleaned = stripLineComments(source);
+      final found = <String>{};
+      for (final dm in disclosureRe.allMatches(cleaned)) {
+        final openBracket = findEnclosingOpenBracket(cleaned, dm.start);
+        if (openBracket < 0) continue;
+        final closeBracket = findMatchingDelimiter(
+          cleaned,
+          openBracket,
+          '[',
+          ']',
+        );
+        final discOpen = dm.end - 1;
+        final discClose = findMatchingDelimiter(cleaned, discOpen, '(', ')');
+
+        void scanRange(int start, int end) {
+          if (start >= end) return;
+          final slice = cleaned.substring(start, end);
+          for (final im in inkWellRe.allMatches(slice)) {
+            final absOffset = start + im.start;
+            if (!hasEnclosingExpandedSemantics(cleaned, absOffset)) {
+              found.add('$rel:${lineOfOffset(cleaned, absOffset)}');
+            }
+          }
+        }
+
+        scanRange(openBracket + 1, dm.start);
+        scanRange(discClose + 1, closeBracket);
+      }
+      return found.toList()..sort();
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use FocusableInteractiveControl(expanded: ...) instead of raw InkWell when toggling an AnimatedDisclosure so assistive technology announces expanded state (WCAG 2.2 SC 4.1.2).',
+    );
+
+    // Verify the guardrail catches raw InkWell disclosures even with a visual chevron.
+    expect(
+      findViolations(
+        'Column(children: [InkWell(onTap: () {}, child: AnimatedDisclosureChevron(expanded: _open)), AnimatedDisclosure(expanded: _open, builder: (_) => const SizedBox())])',
+        'features/example/disclosure.dart',
+      ),
+      ['features/example/disclosure.dart:1'],
+    );
+    expect(
+      findViolations(
+        'Column(children: [Semantics(expanded: _open, child: InkWell(onTap: () {}, child: const Text("More"))), AnimatedDisclosure(expanded: _open, builder: (_) => const SizedBox())])',
+        'features/example/disclosure_semantic.dart',
+      ),
+      isEmpty,
+    );
+  });
 }
