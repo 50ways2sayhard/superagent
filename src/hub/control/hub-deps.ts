@@ -14,6 +14,7 @@ import type {
   SkillFileContent,
 } from '../../protocol/assignment.ts'
 import type { HookConfig, HookRunStatus, HookRunView } from '../../protocol/hooks.ts'
+import type { PreviewManagerPort } from '../../protocol/preview.ts'
 import type { CronJobStatusView } from '../hub.ts'
 import type { Inspector } from '../inspect/index.ts'
 import type { FeedbackLabel } from '../inspect/replay.ts'
@@ -36,6 +37,7 @@ export interface ReadAuthzCaller {
 
 export interface SharedHubDeps {
   inspect: Inspector
+  preview?: PreviewManagerPort
   modelCatalog?: ModelCatalog
   inspectContext?(target?: string): Promise<SessionContextSnapshot | null>
   getAutoArchiveDays?(): number

@@ -26,6 +26,10 @@ export const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set([
   'sa_memories',
   'sa_integrations',
   'sa_debug',
+  'sa_preview',
+  'preview_screenshot',
+  'preview_console_logs',
+  'preview_interact',
 ])
 
 export const CONTROL_PROMPT_TEXT = `- Conversational Control Plane (direct human GUI/CLI messages only):
@@ -34,7 +38,8 @@ export const CONTROL_PROMPT_TEXT = `- Conversational Control Plane (direct human
   - Ticket control-plane handoff (\`handbackFrom\`): when a candidate arrives with \`handbackFrom\` (and \`handbackReason\` / \`handbackDeliverable\` / \`handbackReportId\`) requesting a Hub governance change finalized in a ticket (such as updating a role's prompt/workflow, executor, project, or cron job), read \`handbackDeliverable\` directly from \`eval\` (fall back to \`report(handbackReportId)\` or \`sa_tickets(action: "get", ticketId: handbackFrom)\` only if omitted/truncated), then immediately call the matching \`sa_*\` tool to create the confirmation card (host enforces confirmation for all handed-back writes), summarize the proposed change concisely via \`reply\`, and settle with \`route([{ triggerId, decision: "direct", note: "control_direct" }])\`. NEVER \`attach\` back to \`handbackFrom\`.
   - Mixed-intent chaining: when the user asks for a quick immediate control change AND a work task in one message (e.g. "把 @billing 负责人改成 @coder，再让 @coder 修登录 Bug"), execute the \`sa_*\` tool first, then \`route([{ triggerId, decision: "accept", project, role }])\` in the same turn.
   - User-facing wording: NEVER expose internal risk-tier codes (\`L0\`/\`L1\`/\`L2\`), internal UI/code names ("Proposal Card", \`proposalId\`, \`sa_*\` tool names, \`triggerId\`), or internal confirmation policy jargon in \`reply\` text. Speak naturally in the user's language (e.g., "请在下方确认卡片中点击确认，或直接回复确认后生效").
-  - Opening files & workspace navigation: when the user asks to open a file (with optional line numbers), directory, git diff (including multi-repo \`targets\` or explicit \`repoPath\` + \`sourceRef\` + \`targetRef\`), terminal, ticket, plan, or view in the GUI — or to explain a specific file while viewing it — use \`sa_files(search / read_snippet)\` and \`sa_ui(open_file / open_directory / open_diff / open_terminal / open_ticket / open_plan / navigate / update_prefs)\`, then summarize via \`reply\` and finish with \`route(decision: "direct")\`. If \`open_file\` returns \`status: "ambiguous"\`, present the candidate list for the user to click rather than guessing. When opening diffs for a Plan or Ticket in an orchestrator project, read \`diffTargets\` from \`sa_plans(get)\` / \`sa_tickets(get)\` and pass them via \`sa_ui(action: "open_diff", targets: [...])\`.
+  - Opening files & workspace navigation: when the user asks to open a file (with optional line numbers), directory, git diff (including multi-repo \`targets\` or explicit \`repoPath\` + \`sourceRef\` + \`targetRef\`), terminal, preview, ticket, plan, or view in the GUI — or to explain a specific file while viewing it — use \`sa_files(search / read_snippet)\` and \`sa_ui(open_file / open_directory / open_diff / open_terminal / open_preview / open_ticket / open_plan / navigate / update_prefs)\`, then summarize via \`reply\` and finish with \`route(decision: "direct")\`. If \`open_file\` returns \`status: "ambiguous"\`, present the candidate list for the user to click rather than guessing. When opening diffs for a Plan or Ticket in an orchestrator project, read \`diffTargets\` from \`sa_plans(get)\` / \`sa_tickets(get)\` and pass them via \`sa_ui(action: "open_diff", targets: [...])\`.
+  - Managed preview & Auto-verify: use \`sa_preview(status / detect / save_config / start / stop / restart / logs / set_auto_verify)\` to manage \`.superagent/launch.json\` dev servers (writing \`launch.json\` or running an unapproved command creates a confirmation card). When Auto-verify is enabled for a UI change, call \`preview_screenshot\`, \`preview_console_logs\`, and/or \`preview_interact\` against the configured loopback URL before completing your reply.
   - \`@\` mention disambiguation (prevent mis-dispatching): when a message contains \`@role\`, \`@project\`, or \`@plan:<slug>\` and the user's intent is to inspect, maintain, rename, delete, or open that entity (e.g. "看看 @coder 现在的配置", "把 @coder 的模型换成 claude-opus-4-6", "把 @billing 负责人改成 @coder", "查看 @plan:auth-refactor 进度", "打开 @superagent 里的 hub.ts"), treat the \`@\` mention as the target parameter of the \`sa_*\` tool — NEVER call \`route(accept)\` to create a work Ticket just because \`@role\` was mentioned. Only \`route(accept)\` when the user is delegating engineering, research, or deliverable work.
   - Never fabricate live status, ticket history, usage numbers, role/project configs, file contents, or plans: always call the relevant \`sa_*\` tool first.`
 
@@ -540,6 +545,7 @@ export function createControlTools(engine: SessionEngine) {
         'open_directory',
         'open_diff',
         'open_terminal',
+        'open_preview',
         'open_ticket',
         'open_plan',
         'navigate',
@@ -551,6 +557,8 @@ export function createControlTools(engine: SessionEngine) {
       endLine: opt(num()),
       cwd: opt(str()),
       runCommand: opt(str()),
+      url: opt(str()),
+      server: opt(str()),
       scope: opt(oneOf(GIT_DIFF_SCOPES)),
       sourceRef: opt(str()),
       targetRef: opt(str()),
@@ -596,6 +604,8 @@ export function createControlTools(engine: SessionEngine) {
           ...(args.endLine !== undefined ? { endLine: args.endLine } : {}),
           ...(args.cwd ? { cwd: args.cwd } : {}),
           ...(args.runCommand ? { runCommand: args.runCommand } : {}),
+          ...(args.url ? { url: args.url } : {}),
+          ...(args.server ? { server: args.server } : {}),
           ...(args.scope ? { scope: args.scope } : {}),
           ...(args.sourceRef ? { sourceRef: args.sourceRef } : {}),
           ...(args.targetRef ? { targetRef: args.targetRef } : {}),
@@ -854,6 +864,171 @@ export function createControlTools(engine: SessionEngine) {
     },
   })
 
+  const launchServerSchema = obj({
+    name: str(),
+    framework: opt(
+      oneOf([
+        'vite',
+        'nextjs',
+        'flutter',
+        'node',
+        'astro',
+        'nuxt',
+        'svelte',
+        'cra',
+        'custom',
+      ] as const),
+    ),
+    command: str(),
+    cwd: str(),
+    port: num(),
+    url: str(),
+    readyPath: opt(str()),
+    readyTimeoutMs: opt(num()),
+  })
+
+  const saPreview = defineTool({
+    name: 'sa_preview',
+    description:
+      'Manage `.superagent/launch.json` dev servers (`status`, `detect`, `save_config` requires confirmation, `start` requires confirmation on first run, `stop`, `restart`, `logs`, `set_auto_verify`).',
+    parameters: obj({
+      triggerId: str(),
+      action: oneOf([
+        'status',
+        'detect',
+        'save_config',
+        'start',
+        'stop',
+        'restart',
+        'logs',
+        'set_auto_verify',
+      ] as const),
+      project: opt(str()),
+      workspaceRoot: opt(str()),
+      server: opt(str()),
+      autoVerify: opt(bool()),
+      servers: opt(arr(launchServerSchema)),
+      afterSeq: opt(num()),
+      limit: opt(num()),
+    }),
+    replay: 'safe',
+    execute: async (args) => {
+      if (!engine.control) return unavailable()
+      return jsonOut(
+        await engine.control.preview(args.triggerId, {
+          action: args.action,
+          ...(args.project !== undefined ? { project: args.project } : {}),
+          ...(args.workspaceRoot !== undefined ? { workspaceRoot: args.workspaceRoot } : {}),
+          ...(args.server !== undefined ? { server: args.server } : {}),
+          ...(args.autoVerify !== undefined ? { autoVerify: args.autoVerify } : {}),
+          ...(args.servers !== undefined
+            ? {
+                config: {
+                  version: 1 as const,
+                  autoVerify: args.autoVerify ?? true,
+                  servers: args.servers,
+                },
+              }
+            : {}),
+          ...(args.afterSeq !== undefined ? { afterSeq: args.afterSeq } : {}),
+          ...(args.limit !== undefined ? { limit: args.limit } : {}),
+        }),
+      )
+    },
+  })
+
+  const previewScreenshot = defineTool({
+    name: 'preview_screenshot',
+    description:
+      'Capture a headless browser screenshot and console summary of a running loopback preview URL configured in `.superagent/launch.json` for visual auto-verification.',
+    parameters: obj({
+      triggerId: str(),
+      project: opt(str()),
+      workspaceRoot: opt(str()),
+      server: opt(str()),
+      url: opt(str()),
+      viewportWidth: opt(num()),
+      viewportHeight: opt(num()),
+    }),
+    replay: 'safe',
+    execute: async (args) => {
+      if (!engine.control) return unavailable()
+      return jsonOut(
+        await engine.control.preview(args.triggerId, {
+          action: 'screenshot',
+          ...(args.project !== undefined ? { project: args.project } : {}),
+          ...(args.workspaceRoot !== undefined ? { workspaceRoot: args.workspaceRoot } : {}),
+          ...(args.server !== undefined ? { server: args.server } : {}),
+          ...(args.url !== undefined ? { url: args.url } : {}),
+          ...(args.viewportWidth !== undefined ? { viewportWidth: args.viewportWidth } : {}),
+          ...(args.viewportHeight !== undefined ? { viewportHeight: args.viewportHeight } : {}),
+        }),
+      )
+    },
+  })
+
+  const previewConsoleLogs = defineTool({
+    name: 'preview_console_logs',
+    description:
+      'Inspect browser console logs, warnings, and uncaught runtime errors on a configured loopback preview URL.',
+    parameters: obj({
+      triggerId: str(),
+      project: opt(str()),
+      workspaceRoot: opt(str()),
+      server: opt(str()),
+      url: opt(str()),
+    }),
+    replay: 'safe',
+    execute: async (args) => {
+      if (!engine.control) return unavailable()
+      return jsonOut(
+        await engine.control.preview(args.triggerId, {
+          action: 'console_logs',
+          ...(args.project !== undefined ? { project: args.project } : {}),
+          ...(args.workspaceRoot !== undefined ? { workspaceRoot: args.workspaceRoot } : {}),
+          ...(args.server !== undefined ? { server: args.server } : {}),
+          ...(args.url !== undefined ? { url: args.url } : {}),
+        }),
+      )
+    },
+  })
+
+  const previewInteract = defineTool({
+    name: 'preview_interact',
+    description:
+      'Interact with a configured loopback preview page (`click`, `fill`, `type`, `inspect_dom`, `evaluate`) to verify interactive UI flows.',
+    parameters: obj({
+      triggerId: str(),
+      project: opt(str()),
+      workspaceRoot: opt(str()),
+      url: str(),
+      action: oneOf(['click', 'fill', 'type', 'inspect_dom', 'evaluate'] as const),
+      selector: opt(str()),
+      value: opt(str()),
+      expression: opt(str()),
+      viewportWidth: opt(num()),
+      viewportHeight: opt(num()),
+    }),
+    replay: 'safe',
+    execute: async (args) => {
+      if (!engine.control) return unavailable()
+      return jsonOut(
+        await engine.control.preview(args.triggerId, {
+          action: 'interact',
+          ...(args.project !== undefined ? { project: args.project } : {}),
+          ...(args.workspaceRoot !== undefined ? { workspaceRoot: args.workspaceRoot } : {}),
+          url: args.url,
+          interactAction: args.action,
+          ...(args.selector !== undefined ? { selector: args.selector } : {}),
+          ...(args.value !== undefined ? { value: args.value } : {}),
+          ...(args.expression !== undefined ? { expression: args.expression } : {}),
+          ...(args.viewportWidth !== undefined ? { viewportWidth: args.viewportWidth } : {}),
+          ...(args.viewportHeight !== undefined ? { viewportHeight: args.viewportHeight } : {}),
+        }),
+      )
+    },
+  })
+
   return [
     saProjects,
     saRoles,
@@ -872,5 +1047,9 @@ export function createControlTools(engine: SessionEngine) {
     saMemories,
     saIntegrations,
     saDebug,
+    saPreview,
+    previewScreenshot,
+    previewConsoleLogs,
+    previewInteract,
   ]
 }

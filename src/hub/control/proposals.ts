@@ -47,6 +47,7 @@ const ADMIN_ONLY_PROPOSAL_DOMAINS = new Set([
   'integrations',
   'status',
   'terminal',
+  'preview',
   'memories',
 ])
 

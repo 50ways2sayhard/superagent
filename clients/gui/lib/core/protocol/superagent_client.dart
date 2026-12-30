@@ -621,6 +621,57 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     Object planRef, {
     int after = 0,
   });
+  Future<WorkspacePreviewStateView> previewState({
+    String? project,
+    String? path,
+  });
+  Future<PreviewDetectResultView> previewDetect({
+    String? project,
+    String? path,
+  });
+  Future<WorkspacePreviewStateView> previewSaveConfig({
+    String? project,
+    String? path,
+    required LaunchConfigView config,
+    required bool confirmed,
+  });
+  Future<WorkspacePreviewStateView> previewSetAutoVerify({
+    String? project,
+    String? path,
+    required bool enabled,
+  });
+  Future<WorkspacePreviewStateView> previewStartServer({
+    String? project,
+    String? path,
+    required String server,
+    bool confirmed = false,
+  });
+  Future<WorkspacePreviewStateView> previewStopServer({
+    String? project,
+    String? path,
+    required String server,
+  });
+  Future<WorkspacePreviewStateView> previewRestartServer({
+    String? project,
+    String? path,
+    required String server,
+  });
+  Future<PreviewLogsResultView> previewLogs({
+    String? project,
+    String? path,
+    String? server,
+    int? afterSeq,
+    int? limit,
+  });
+  Future<PreviewVerifyResultView> previewVerify({
+    String? project,
+    String? path,
+    String mode = 'screenshot',
+    String? server,
+    String? url,
+    int? viewportWidth,
+    int? viewportHeight,
+  });
   @override
   Future<void> close();
 }
@@ -3144,6 +3195,145 @@ class SuperAgentClient implements SuperAgentTransport {
   Future<bool> cancelWatch({required String id, String kind = 'watch'}) async {
     final data = await call('watches/cancel', {'id': id, 'kind': kind});
     return data['cancelled'] as bool? ?? false;
+  }
+
+  Map<String, dynamic> _previewWorkspaceArgs({
+    String? project,
+    String? path,
+  }) => {
+    if (project != null && project.trim().isNotEmpty) 'project': project.trim(),
+    if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+  };
+
+  @override
+  Future<WorkspacePreviewStateView> previewState({
+    String? project,
+    String? path,
+  }) async {
+    final data = await call(
+      'preview/state',
+      _previewWorkspaceArgs(project: project, path: path),
+    );
+    return WorkspacePreviewStateView.fromJson(data);
+  }
+
+  @override
+  Future<PreviewDetectResultView> previewDetect({
+    String? project,
+    String? path,
+  }) async {
+    final data = await call(
+      'preview/detect',
+      _previewWorkspaceArgs(project: project, path: path),
+    );
+    return PreviewDetectResultView.fromJson(data);
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewSaveConfig({
+    String? project,
+    String? path,
+    required LaunchConfigView config,
+    required bool confirmed,
+  }) async {
+    final data = await call('preview/save-config', {
+      ..._previewWorkspaceArgs(project: project, path: path),
+      'config': config.toJson(),
+      'confirmed': confirmed,
+    });
+    return WorkspacePreviewStateView.fromJson(data);
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewSetAutoVerify({
+    String? project,
+    String? path,
+    required bool enabled,
+  }) async {
+    final data = await call('preview/auto-verify', {
+      ..._previewWorkspaceArgs(project: project, path: path),
+      'enabled': enabled,
+    });
+    return WorkspacePreviewStateView.fromJson(data);
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewStartServer({
+    String? project,
+    String? path,
+    required String server,
+    bool confirmed = false,
+  }) async {
+    final data = await call('preview/start', {
+      ..._previewWorkspaceArgs(project: project, path: path),
+      'server': server,
+      'confirmed': confirmed,
+    });
+    return WorkspacePreviewStateView.fromJson(data);
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewStopServer({
+    String? project,
+    String? path,
+    required String server,
+  }) async {
+    final data = await call('preview/stop', {
+      ..._previewWorkspaceArgs(project: project, path: path),
+      'server': server,
+    });
+    return WorkspacePreviewStateView.fromJson(data);
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewRestartServer({
+    String? project,
+    String? path,
+    required String server,
+  }) async {
+    final data = await call('preview/restart', {
+      ..._previewWorkspaceArgs(project: project, path: path),
+      'server': server,
+    });
+    return WorkspacePreviewStateView.fromJson(data);
+  }
+
+  @override
+  Future<PreviewLogsResultView> previewLogs({
+    String? project,
+    String? path,
+    String? server,
+    int? afterSeq,
+    int? limit,
+  }) async {
+    final data = await call('preview/logs', {
+      ..._previewWorkspaceArgs(project: project, path: path),
+      if (server != null && server.trim().isNotEmpty) 'server': server.trim(),
+      'afterSeq': ?afterSeq,
+      'limit': ?limit,
+    });
+    return PreviewLogsResultView.fromJson(data);
+  }
+
+  @override
+  Future<PreviewVerifyResultView> previewVerify({
+    String? project,
+    String? path,
+    String mode = 'screenshot',
+    String? server,
+    String? url,
+    int? viewportWidth,
+    int? viewportHeight,
+  }) async {
+    final data = await call('preview/verify', {
+      ..._previewWorkspaceArgs(project: project, path: path),
+      'mode': mode,
+      if (server != null && server.trim().isNotEmpty) 'server': server.trim(),
+      if (url != null && url.trim().isNotEmpty) 'url': url.trim(),
+      'viewportWidth': ?viewportWidth,
+      'viewportHeight': ?viewportHeight,
+    });
+    return PreviewVerifyResultView.fromJson(data);
   }
 
   @override

@@ -230,6 +230,38 @@ class UiActionCoordinator {
         }
         return;
 
+      case 'open_preview':
+        final rawUrl = (payload['url'] as String?)?.trim();
+        if (rawUrl != null &&
+            rawUrl.isNotEmpty &&
+            !isLoopbackPreviewUrl(rawUrl)) {
+          ActionToastScope.maybeOf(context)
+              ?.showError('预览仅支持本地回环地址（localhost / 127.0.0.1 / [::1]）');
+          return;
+        }
+        final project = (payload['project'] as String?)?.trim();
+        final serverName = (payload['server'] as String?)?.trim();
+        final rawPath =
+            (payload['path'] as String?)?.trim() ??
+            (payload['rootPath'] as String?)?.trim();
+        final rootPath = (rawPath != null && rawPath.isNotEmpty)
+            ? rawPath
+            : _projectRootFor(context, projectName: project);
+        layoutCubit?.openInspector(sizeClass: sizeClass);
+        final opened = dockCubit?.openPreviewTab(
+          rootPath: rootPath,
+          projectName: (project != null && project.isNotEmpty) ? project : null,
+          url: (rawUrl != null && rawUrl.isNotEmpty) ? rawUrl : null,
+          serverName: (serverName != null && serverName.isNotEmpty)
+              ? serverName
+              : null,
+        );
+        final toastLabel = action.label?.trim();
+        if (opened != null && toastLabel != null && toastLabel.isNotEmpty) {
+          ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $toastLabel');
+        }
+        return;
+
       case 'open_ticket':
         final ticketId = (payload['ticketId'] as String?)?.trim() ?? '';
         if (ticketId.isEmpty) return;
