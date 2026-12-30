@@ -307,7 +307,8 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pumpAndSettle();
 
-      expect(fake.deliverablesCalls.length, 2);
+      expect(fake.deliverablesCalls.where((c) => c.query == null).length, 2);
+      expect(fake.deliverablesCalls.where((c) => c.query == 'OAuth').length, 1);
       await tester.enterText(
         find.byKey(const Key('shell.quickSearch.input')),
         'Freshly Published',
