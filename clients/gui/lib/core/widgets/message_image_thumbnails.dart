@@ -149,7 +149,9 @@ class _ImageThumb extends StatelessWidget {
           border: Border.all(color: borderColor),
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+          borderRadius: BorderRadius.circular(
+            AppVisualTokens.innerRadius(AppVisualTokens.radiusMd),
+          ),
           child: bytes.isEmpty
               ? Center(
                   child: Icon(

@@ -239,7 +239,7 @@ class RouterHistoryReplyBubble extends StatelessWidget {
     final hasReply = rawPreview != null && rawPreview!.isNotEmpty;
     final hasError = item.outcomeError != null;
     final bodyRadius = BorderRadius.circular(
-      hasError ? AppVisualTokens.radiusLg : AppVisualTokens.radiusLg,
+      hasError ? AppVisualTokens.radiusLg : AppVisualTokens.radiusCard,
     );
 
     final hasQuote =

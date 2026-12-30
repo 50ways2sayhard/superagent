@@ -19,6 +19,7 @@ import 'package:superagent_gui/features/governance/ui/integrations/mcp_stage.dar
 import 'package:superagent_gui/features/plans/ui/plan_steps_graph.dart';
 import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart';
 
+import 'support/dart_source_utils.dart';
 import 'support/fake_transport.dart';
 
 final Directory _libDir = Directory('lib');
@@ -69,152 +70,7 @@ List<File> _dartFiles(Directory dir) {
   return out;
 }
 
-/// Strips `//` line comments and (possibly nested) `/* ... */` block comments
-/// from Dart source while preserving string literals (including URLs containing
-/// `://` and nested quotes inside `${...}` interpolations) and line numbers.
-String _stripComments(String source) {
-  final out = StringBuffer();
-  _scanDart(source, 0, out, stopAtBrace: false);
-  return out.toString();
-}
-
-int _scanDart(
-  String source,
-  int i,
-  StringBuffer out, {
-  required bool stopAtBrace,
-}) {
-  final n = source.length;
-  var braceDepth = 0;
-  while (i < n) {
-    final c = source[i];
-    final next = i + 1 < n ? source[i + 1] : '';
-
-    if (stopAtBrace) {
-      if (c == '{') {
-        braceDepth++;
-        out.write(c);
-        i++;
-        continue;
-      }
-      if (c == '}') {
-        out.write(c);
-        i++;
-        if (braceDepth == 0) {
-          return i;
-        }
-        braceDepth--;
-        continue;
-      }
-    }
-
-    // Raw string literals: r'...', r"...", r'''...''', r"""...""".
-    if (c == 'r' && (next == "'" || next == '"')) {
-      final quote = next;
-      final isTriple =
-          i + 3 < n && source[i + 2] == quote && source[i + 3] == quote;
-      final delimLen = isTriple ? 3 : 1;
-      out.write(source.substring(i, i + 1 + delimLen));
-      i += 1 + delimLen;
-      while (i < n) {
-        if (isTriple) {
-          if (i + 2 < n &&
-              source[i] == quote &&
-              source[i + 1] == quote &&
-              source[i + 2] == quote) {
-            out.write(source.substring(i, i + 3));
-            i += 3;
-            break;
-          }
-        } else if (source[i] == quote) {
-          out.write(quote);
-          i++;
-          break;
-        }
-        out.write(source[i]);
-        i++;
-      }
-      continue;
-    }
-
-    // Standard string literals: '...', "...", '''...''', """...""".
-    if (c == "'" || c == '"') {
-      final quote = c;
-      final isTriple =
-          i + 2 < n && source[i + 1] == quote && source[i + 2] == quote;
-      final delimLen = isTriple ? 3 : 1;
-      out.write(source.substring(i, i + delimLen));
-      i += delimLen;
-      while (i < n) {
-        if (source[i] == r'\' && i + 1 < n) {
-          out.write(source[i]);
-          out.write(source[i + 1]);
-          i += 2;
-          continue;
-        }
-        if (source[i] == r'$' && i + 1 < n && source[i + 1] == '{') {
-          out.write(r'${');
-          i = _scanDart(source, i + 2, out, stopAtBrace: true);
-          continue;
-        }
-        if (isTriple) {
-          if (i + 2 < n &&
-              source[i] == quote &&
-              source[i + 1] == quote &&
-              source[i + 2] == quote) {
-            out.write(source.substring(i, i + 3));
-            i += 3;
-            break;
-          }
-        } else if (source[i] == quote) {
-          out.write(quote);
-          i++;
-          break;
-        }
-        out.write(source[i]);
-        i++;
-      }
-      continue;
-    }
-
-    // Line comment: // ...
-    if (c == '/' && next == '/') {
-      while (i < n && source[i] != '\n') {
-        out.write(' ');
-        i++;
-      }
-      continue;
-    }
-
-    // Nested block comment: /* ... /* ... */ ... */
-    if (c == '/' && next == '*') {
-      out.write('  ');
-      i += 2;
-      var depth = 1;
-      while (i < n && depth > 0) {
-        if (source[i] == '/' && i + 1 < n && source[i + 1] == '*') {
-          out.write('  ');
-          i += 2;
-          depth++;
-          continue;
-        }
-        if (source[i] == '*' && i + 1 < n && source[i + 1] == '/') {
-          out.write('  ');
-          i += 2;
-          depth--;
-          continue;
-        }
-        out.write(source[i] == '\n' ? '\n' : ' ');
-        i++;
-      }
-      continue;
-    }
-
-    out.write(c);
-    i++;
-  }
-  return i;
-}
+String _stripComments(String source) => stripDartComments(source);
 
 int _lineNumberAt(String source, int offset) {
   var line = 1;
@@ -351,6 +207,15 @@ final c = Colors.red;
 
       final overridden = a.copyWith(
         cardHover: b.cardHover,
+        hoverSubtle: b.hoverSubtle,
+        panelSubtle: b.panelSubtle,
+        elevatedSubtle: b.elevatedSubtle,
+        selectionHighlight: b.selectionHighlight,
+        subtleTint: b.subtleTint,
+        searchHitSurface: b.searchHitSurface,
+        diffActiveOverlay: b.diffActiveOverlay,
+        scrim: b.scrim,
+        focusRingSubtle: b.focusRingSubtle,
         actionBgHover: b.actionBgHover,
         linkHover: b.linkHover,
         statusInfo: b.statusInfo,
@@ -360,6 +225,7 @@ final c = Colors.red;
         statusSuccessBorder: b.statusSuccessBorder,
         statusWarningSurface: b.statusWarningSurface,
         statusWarningBorder: b.statusWarningBorder,
+        dangerBorder: b.dangerBorder,
         dangerBadgeBg: b.dangerBadgeBg,
         dangerBadgeFg: b.dangerBadgeFg,
         alertSurface: b.alertSurface,
@@ -378,8 +244,18 @@ final c = Colors.red;
         timingReadSearch: b.timingReadSearch,
         timingCommand: b.timingCommand,
         timingTool: b.timingTool,
+        segmentShadow: b.segmentShadow,
       );
       expect(overridden.cardHover, b.cardHover);
+      expect(overridden.hoverSubtle, b.hoverSubtle);
+      expect(overridden.panelSubtle, b.panelSubtle);
+      expect(overridden.elevatedSubtle, b.elevatedSubtle);
+      expect(overridden.selectionHighlight, b.selectionHighlight);
+      expect(overridden.subtleTint, b.subtleTint);
+      expect(overridden.searchHitSurface, b.searchHitSurface);
+      expect(overridden.diffActiveOverlay, b.diffActiveOverlay);
+      expect(overridden.scrim, b.scrim);
+      expect(overridden.focusRingSubtle, b.focusRingSubtle);
       expect(overridden.actionBgHover, b.actionBgHover);
       expect(overridden.linkHover, b.linkHover);
       expect(overridden.statusInfo, b.statusInfo);
@@ -389,6 +265,7 @@ final c = Colors.red;
       expect(overridden.statusSuccessBorder, b.statusSuccessBorder);
       expect(overridden.statusWarningSurface, b.statusWarningSurface);
       expect(overridden.statusWarningBorder, b.statusWarningBorder);
+      expect(overridden.dangerBorder, b.dangerBorder);
       expect(overridden.dangerBadgeBg, b.dangerBadgeBg);
       expect(overridden.dangerBadgeFg, b.dangerBadgeFg);
       expect(overridden.alertSurface, b.alertSurface);
@@ -407,8 +284,35 @@ final c = Colors.red;
       expect(overridden.timingReadSearch, b.timingReadSearch);
       expect(overridden.timingCommand, b.timingCommand);
       expect(overridden.timingTool, b.timingTool);
+      expect(overridden.segmentShadow, b.segmentShadow);
 
       final mid = a.lerp(b, 0.5);
+      expect(mid.hoverSubtle, Color.lerp(a.hoverSubtle, b.hoverSubtle, 0.5));
+      expect(mid.panelSubtle, Color.lerp(a.panelSubtle, b.panelSubtle, 0.5));
+      expect(
+        mid.elevatedSubtle,
+        Color.lerp(a.elevatedSubtle, b.elevatedSubtle, 0.5),
+      );
+      expect(
+        mid.selectionHighlight,
+        Color.lerp(a.selectionHighlight, b.selectionHighlight, 0.5),
+      );
+      expect(mid.subtleTint, Color.lerp(a.subtleTint, b.subtleTint, 0.5));
+      expect(
+        mid.searchHitSurface,
+        Color.lerp(a.searchHitSurface, b.searchHitSurface, 0.5),
+      );
+      expect(
+        mid.diffActiveOverlay,
+        Color.lerp(a.diffActiveOverlay, b.diffActiveOverlay, 0.5),
+      );
+      expect(mid.scrim, Color.lerp(a.scrim, b.scrim, 0.5));
+      expect(
+        mid.focusRingSubtle,
+        Color.lerp(a.focusRingSubtle, b.focusRingSubtle, 0.5),
+      );
+      expect(mid.dangerBorder, Color.lerp(a.dangerBorder, b.dangerBorder, 0.5));
+      expect(mid.segmentShadow, b.segmentShadow);
       expect(mid.linkHover, Color.lerp(a.linkHover, b.linkHover, 0.5));
       expect(mid.statusInfo, Color.lerp(a.statusInfo, b.statusInfo, 0.5));
       expect(
@@ -455,6 +359,17 @@ final c = Colors.red;
       expect(mid.timingTool, Color.lerp(a.timingTool, b.timingTool, 0.5));
 
       final end = a.lerp(b, 1.0);
+      expect(end.hoverSubtle, b.hoverSubtle);
+      expect(end.panelSubtle, b.panelSubtle);
+      expect(end.elevatedSubtle, b.elevatedSubtle);
+      expect(end.selectionHighlight, b.selectionHighlight);
+      expect(end.subtleTint, b.subtleTint);
+      expect(end.searchHitSurface, b.searchHitSurface);
+      expect(end.diffActiveOverlay, b.diffActiveOverlay);
+      expect(end.scrim, b.scrim);
+      expect(end.focusRingSubtle, b.focusRingSubtle);
+      expect(end.dangerBorder, b.dangerBorder);
+      expect(end.segmentShadow, b.segmentShadow);
       expect(end.linkHover, b.linkHover);
       expect(end.alertSurfaceHover, b.alertSurfaceHover);
       expect(end.alertBorderHover, b.alertBorderHover);
@@ -477,13 +392,16 @@ final c = Colors.red;
           ('textPrimary on panel', t.textPrimary, t.panel),
           ('textPrimary on elevated', t.textPrimary, t.elevated),
           ('textPrimary on cardHover', t.textPrimary, t.cardHover),
+          ('textPrimary on hoverSubtle', t.textPrimary, t.hoverSubtle),
           ('textPrimary on alertSurface', t.textPrimary, t.alertSurface),
           ('textSecondary on panel', t.textSecondary, t.panel),
           ('textSecondary on elevated', t.textSecondary, t.elevated),
+          ('textSecondary on hoverSubtle', t.textSecondary, t.hoverSubtle),
           ('textSecondary on alertSurface', t.textSecondary, t.alertSurface),
           ('textTertiary on panel', t.textTertiary, t.panel),
           ('textTertiary on elevated', t.textTertiary, t.elevated),
           ('textTertiary on cardHover', t.textTertiary, t.cardHover),
+          ('textTertiary on hoverSubtle', t.textTertiary, t.hoverSubtle),
           ('textTertiary on alertSurface', t.textTertiary, t.alertSurface),
           ('statusInfo on panel', t.statusInfo, t.panel),
           ('statusInfo on elevated', t.statusInfo, t.elevated),

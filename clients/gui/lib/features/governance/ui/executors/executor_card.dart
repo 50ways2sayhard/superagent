@@ -111,7 +111,7 @@ class ExecutorCard extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? context.visualTokens.panel
             : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
         border: Border.all(color: context.visualTokens.borderSubtle),
       ),
       key: Key('shell.executors.card.${profile.id}'),

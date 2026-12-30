@@ -771,7 +771,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         icon,
         size: 14,
         color: onTap == null
-            ? context.visualTokens.actionDisabledFg
+            ? AppVisualTokens.disabledOf(context.visualTokens.textSecondary)
             : context.visualTokens.textSecondary,
       ),
     );

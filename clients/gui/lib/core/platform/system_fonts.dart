@@ -105,11 +105,9 @@ FThemeData buildSystemCjkTheme({required bool dark, bool touch = false}) {
   // track to colors.secondary (#2F2F2F == AppVisualTokens.dark.elevated) and
   // checked track/thumb to white on near-white.
   final offTrack = tokens.borderFocus;
-  final offTrackDisabled = dark
-      ? const Color(0xFF3E3E3E)
-      : const Color(0xFFE4E4E7);
+  final offTrackDisabled = tokens.actionDisabledBg;
   final onTrack = tokens.statusSuccess;
-  final onTrackDisabled = onTrack.withValues(alpha: 0.45);
+  final onTrackDisabled = AppVisualTokens.disabledOf(onTrack);
   final thumbColor = tokens.actionFg;
   final switchStyle = FSwitchStyle.inherit(colors: colors, style: style)
       .copyWith(

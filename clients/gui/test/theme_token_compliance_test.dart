@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_material_theme.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/completion_popup.dart';
 import 'package:superagent_gui/core/widgets/editorial_card_primitives.dart';
 import 'package:superagent_gui/core/widgets/modal_overlay_shell.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
@@ -54,8 +55,19 @@ void main() {
             tokens.borderFocus,
           );
           expect(
+            theme.switchStyle.trackColor.resolve({FSwitchVariant.disabled}),
+            tokens.actionDisabledBg,
+          );
+          expect(
             theme.switchStyle.trackColor.resolve({FSwitchVariant.selected}),
             tokens.statusSuccess,
+          );
+          expect(
+            theme.switchStyle.trackColor.resolve({
+              FSwitchVariant.selected,
+              FSwitchVariant.disabled,
+            }),
+            AppVisualTokens.disabledOf(tokens.statusSuccess),
           );
           expect(
             theme.switchStyle.thumbColor.resolve(const {}),
@@ -230,7 +242,7 @@ void main() {
       );
 
       testWidgets(
-        '[$label] QuickSearchOverlay paints tokens.elevated and tokens.popoverShadow',
+        '[$label] QuickSearchOverlay uses CompletionPopupColors on tokens.elevated with accessible selection contrast',
         (tester) async {
           await tester.pumpWidget(
             _wrapWithTheme(
@@ -245,12 +257,39 @@ void main() {
             ),
           );
 
-          final card = tester.widget<Container>(
-            find.byKey(const Key('shell.quickSearch.overlay')),
-          );
+          final cardFinder = find.byKey(const Key('shell.quickSearch.overlay'));
+          final card = tester.widget<Container>(cardFinder);
+          final cardCtx = tester.element(cardFinder);
+          final popupColors = CompletionPopupColors.of(cardCtx);
           final decoration = card.decoration! as BoxDecoration;
-          expect(decoration.color, tokens.elevated);
+          expect(decoration.color, popupColors.surface);
+          expect((decoration.border! as Border).top.color, popupColors.border);
           expect(decoration.boxShadow, tokens.popoverShadow);
+
+          // Verify selected row uses CompletionPopupColors.selectedFill & selectedBorder
+          // rather than raw tokens.active / tokens.hairline (which blend on dark elevated).
+          final selectedRowContainer = tester
+              .widgetList<Container>(
+                find.descendant(
+                  of: find.byKey(const Key('shell.quickSearch.resultsScroll')),
+                  matching: find.byType(Container),
+                ),
+              )
+              .firstWhere((c) {
+                final d = c.decoration;
+                return d is BoxDecoration &&
+                    d.color == popupColors.selectedFill;
+              });
+          final rowDecoration =
+              selectedRowContainer.decoration! as BoxDecoration;
+          expect(rowDecoration.color, popupColors.selectedFill);
+          expect(
+            (rowDecoration.border! as Border).top.color,
+            popupColors.selectedBorder,
+          );
+          if (dark) {
+            expect(rowDecoration.color, isNot(tokens.active));
+          }
         },
       );
 

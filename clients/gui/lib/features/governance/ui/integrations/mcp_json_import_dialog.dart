@@ -308,26 +308,29 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       hint: _sampleHint,
                       minLines: 7,
                       maxLines: 10,
-                      style: .delta(
-                        contentTextStyle: .delta([
-                          .all(
-                            .delta(
-                              fontFamily: buildMonoTextStyle().fontFamily,
-                              fontFamilyFallback:
-                                  buildMonoTextStyle().fontFamilyFallback,
+                      style: () {
+                        final monoStyle = buildMonoTextStyle();
+                        return FTextFieldStyleDelta.delta(
+                          contentTextStyle: .delta([
+                            .all(
+                              .delta(
+                                fontFamily: monoStyle.fontFamily,
+                                fontFamilyFallback:
+                                    monoStyle.fontFamilyFallback,
+                              ),
                             ),
-                          ),
-                        ]),
-                        hintTextStyle: .delta([
-                          .all(
-                            .delta(
-                              fontFamily: buildMonoTextStyle().fontFamily,
-                              fontFamilyFallback:
-                                  buildMonoTextStyle().fontFamilyFallback,
+                          ]),
+                          hintTextStyle: .delta([
+                            .all(
+                              .delta(
+                                fontFamily: monoStyle.fontFamily,
+                                fontFamilyFallback:
+                                    monoStyle.fontFamilyFallback,
+                              ),
                             ),
-                          ),
-                        ]),
-                      ),
+                          ]),
+                        );
+                      }(),
                     ),
                     if (_syntaxError != null || _previewError != null) ...[
                       const SizedBox(height: 10),

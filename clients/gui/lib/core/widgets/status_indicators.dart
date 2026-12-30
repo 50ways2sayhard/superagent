@@ -366,12 +366,14 @@ class StatusDotPainter extends CustomPainter {
           canvas.drawPath(_diamondPath(center, innerRadius), fillPaint);
         }
       case StatusDotShape.roundedSquare:
+        const cornerRatio = 0.26;
         final outerRect = Rect.fromCenter(
           center: center,
           width: minDim,
           height: minDim,
         );
-        final outerRadius = Radius.circular(minDim * 0.26);
+        final outerCorner = minDim * cornerRatio;
+        final outerRadius = Radius.circular(outerCorner);
         if (borderFillPaint != null) {
           canvas.drawRRect(
             RRect.fromRectAndRadius(outerRect, outerRadius),
@@ -385,11 +387,9 @@ class StatusDotPainter extends CustomPainter {
             width: innerSide,
             height: innerSide,
           );
+          final innerCorner = innerSide * cornerRatio;
           canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              innerRect,
-              Radius.circular(innerSide * 0.26),
-            ),
+            RRect.fromRectAndRadius(innerRect, Radius.circular(innerCorner)),
             fillPaint,
           );
         }

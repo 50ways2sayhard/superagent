@@ -94,9 +94,12 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   final List<BoxShadow> cardShadow;
   final List<BoxShadow> segmentShadow;
 
-  // Dynamic accent tint helpers (used for role/plugin/status accents & fades).
+  // Narrow dynamic color helpers for runtime-computed colors (role/plugin/status
+  // accents, gradient fade endpoints, hex sanitization, disabled tints, and
+  // animated canvas ripples) so feature code never writes ad-hoc `.withValues`.
   static Color transparentOf(Color color) => color.withValues(alpha: 0.0);
   static Color opaqueOf(Color color) => color.withValues(alpha: 1.0);
+  static Color disabledOf(Color color) => color.withValues(alpha: 0.45);
   static Color accentSurface(Color accent) => accent.withValues(alpha: 0.14);
   static Color accentSubtleSurface(Color accent) =>
       accent.withValues(alpha: 0.12);
@@ -105,6 +108,11 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       accent.withValues(alpha: 0.28);
   static Color animatedRipple(Color color, double alpha) =>
       color.withValues(alpha: alpha);
+
+  /// Computes the inner corner radius for a child clipped inside a bordered
+  /// container (`outer - borderWidth`) so inner and outer arcs stay concentric.
+  static double innerRadius(double outer, {double borderWidth = 1.0}) =>
+      (outer - borderWidth).clamp(0.0, double.infinity);
 
   // Layout constants (DESIGN.md `spacing:`).
   static const double headerHeight = 52.0;
@@ -115,12 +123,13 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   /// WCAG 2.2 SC 2.5.8 Target Size (Minimum) (Level AA) and Technique C42.
   static const double minTargetSize = 24.0;
 
-  // Radius constants (DESIGN.md `rounded:`).
+  // Radius constants (DESIGN.md `rounded:` + §5 entity card `12px`).
   static const double radiusMicro = 2.0;
   static const double radius2xs = 4.0;
   static const double radiusXs = 6.0;
   static const double radiusSm = 8.0;
   static const double radiusMd = 10.0;
+  static const double radiusCard = 12.0;
   static const double radiusLg = 14.0;
   static const double radiusXl = 20.0;
   static const double radius2xl = 24.0;

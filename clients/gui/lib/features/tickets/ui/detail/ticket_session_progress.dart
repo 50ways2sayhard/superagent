@@ -427,7 +427,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
                   text: act.toolName,
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
-                    color: isError ? errorColor : tokens.textSecondary,
+                    color: isError ? tokens.dangerText : tokens.textSecondary,
                   ),
                 ),
                 if (target.isNotEmpty) ...[
@@ -451,7 +451,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
             style: buildMonoTextStyle(
               base: theme.typography.body.xs,
               fontSize: 10.5,
-              color: isError ? errorColor : tokens.textTertiary,
+              color: isError ? tokens.dangerText : tokens.textTertiary,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
@@ -515,7 +515,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
                   _detailBox(
                     boxKey: Key('shell.execution.errorBody.${act.id}'),
                     text: errorDetail,
-                    color: errorColor,
+                    color: tokens.dangerText,
                     background: tokens.dangerSurface,
                     border: tokens.dangerBorder,
                   ),

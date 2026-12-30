@@ -3508,7 +3508,7 @@ class _ComposerDropOverlay extends StatelessWidget {
                   height: 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: tokens.statusInfoSurface,
+                    color: AppVisualTokens.accentSurface(tokens.statusInfo),
                   ),
                   child: Icon(
                     FLucideIcons.fileUp,

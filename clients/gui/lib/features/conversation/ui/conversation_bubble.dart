@@ -438,7 +438,9 @@ class ConversationBubble extends StatelessWidget {
         );
         final isRouterFailed = item.isRouter && item.status == 'failed';
         final bodyRadius = BorderRadius.circular(
-          isRouterFailed ? AppVisualTokens.radiusLg : AppVisualTokens.radiusLg,
+          isRouterFailed
+              ? AppVisualTokens.radiusLg
+              : AppVisualTokens.radiusCard,
         );
 
         return Align(

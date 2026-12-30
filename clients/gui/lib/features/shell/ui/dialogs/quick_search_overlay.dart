@@ -463,6 +463,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
             ),
           );
 
+          final popupColors = CompletionPopupColors.of(context);
           return Align(
             alignment: const Alignment(0, -0.35),
             child: Semantics(
@@ -480,11 +481,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                     width: cardWidth,
                     constraints: BoxConstraints(maxHeight: availableHeight),
                     decoration: BoxDecoration(
-                      color: tokens.elevated,
+                      color: popupColors.surface,
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusLg,
                       ),
-                      border: Border.all(color: tokens.hairline),
+                      border: Border.all(color: popupColors.border),
                       boxShadow: tokens.popoverShadow,
                     ),
                     clipBehavior: Clip.antiAlias,
@@ -577,7 +578,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                               ],
                             ),
                           ),
-                          Container(height: 1, color: tokens.hairline),
+                          Container(height: 1, color: popupColors.divider),
                           ConstrainedBox(
                             constraints: BoxConstraints(
                               maxHeight: maxListHeight,
@@ -767,7 +768,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                               ),
                             ),
                           ),
-                          Container(height: 1, color: tokens.hairline),
+                          Container(height: 1, color: popupColors.divider),
                           Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
@@ -899,7 +900,8 @@ class _QuickSearchResultRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final bg = selected ? tokens.active : Colors.transparent;
+    final popupColors = CompletionPopupColors.of(context);
+    final bg = selected ? popupColors.selectedFill : Colors.transparent;
 
     return MouseRegion(
       onHover: (_) => onHover(),
@@ -916,7 +918,7 @@ class _QuickSearchResultRow extends StatelessWidget {
             color: bg,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
             border: Border.all(
-              color: selected ? tokens.borderSubtle : Colors.transparent,
+              color: selected ? popupColors.selectedBorder : Colors.transparent,
             ),
           ),
           child: Row(

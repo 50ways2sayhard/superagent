@@ -348,7 +348,7 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
     final tokens = context.visualTokens;
     final selected = widget.selected;
     final item = widget.item;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusLg);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusMd);
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: FocusableInteractiveControl(
@@ -358,16 +358,15 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
         semanticLabel: item.label,
         borderRadius: radius,
         builder: (context, hovered, focused) {
-          // The resting fill is the nav column's own canvas rather than
-          // `Colors.transparent`: lerping from transparent black towards the
-          // hover tone drags the RGB channels through a darker midpoint
-          // (`242t² + 255(1-t)` dips to ~188 at t=0.5), so the row flashed darker
-          // than its hover fill before settling.
+          // The resting fill is the nav column's own sidebar surface rather
+          // than `Colors.transparent`: lerping from transparent black towards
+          // the hover tone drags the RGB channels through a darker midpoint, so
+          // the row flashed darker than its hover fill before settling.
           final filled = selected
               ? tokens.active
               : hovered
               ? tokens.hover
-              : tokens.canvas;
+              : tokens.sidebar;
           return AnimatedContainer(
             duration: FocusableInteractiveControl.transitionDuration(context),
             constraints: const BoxConstraints(minHeight: 36),

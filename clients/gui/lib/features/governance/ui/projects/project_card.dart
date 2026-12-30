@@ -39,7 +39,7 @@ class ProjectCard extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? context.visualTokens.panel
             : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
         border: Border.all(color: context.visualTokens.borderSubtle),
       ),
       key: Key('shell.projects.card.${project.name}'),
@@ -220,7 +220,7 @@ class ProjectCard extends StatelessWidget {
                 project.description!,
                 style: theme.typography.body.xs.copyWith(
                   height: 1.6,
-                  color: context.visualTokens.textPrimary,
+                  color: context.visualTokens.textSecondary,
                 ),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,

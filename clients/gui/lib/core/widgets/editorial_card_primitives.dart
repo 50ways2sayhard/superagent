@@ -234,7 +234,7 @@ class _EditorialGhostActionState extends State<EditorialGhostAction> {
     final fg =
         widget.foregroundColor ??
         (enabled && _hovered ? tokens.textPrimary : tokens.textSecondary);
-    final effectiveFg = enabled ? fg : tokens.actionDisabledFg;
+    final effectiveFg = enabled ? fg : AppVisualTokens.disabledOf(fg);
 
     Widget content = MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,

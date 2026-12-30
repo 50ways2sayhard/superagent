@@ -814,26 +814,29 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           minLines: 2,
                           maxLines: 5,
                           hint: './scripts/clean-workspace.sh --context "\$SA_HOOK_CONTEXT_FILE"',
-                          style: .delta(
-                            contentTextStyle: .delta([
-                              .all(
-                                .delta(
-                                  fontFamily: buildMonoTextStyle().fontFamily,
-                                  fontFamilyFallback:
-                                      buildMonoTextStyle().fontFamilyFallback,
+                          style: () {
+                            final monoStyle = buildMonoTextStyle();
+                            return FTextFieldStyleDelta.delta(
+                              contentTextStyle: .delta([
+                                .all(
+                                  .delta(
+                                    fontFamily: monoStyle.fontFamily,
+                                    fontFamilyFallback:
+                                        monoStyle.fontFamilyFallback,
+                                  ),
                                 ),
-                              ),
-                            ]),
-                            hintTextStyle: .delta([
-                              .all(
-                                .delta(
-                                  fontFamily: buildMonoTextStyle().fontFamily,
-                                  fontFamilyFallback:
-                                      buildMonoTextStyle().fontFamilyFallback,
+                              ]),
+                              hintTextStyle: .delta([
+                                .all(
+                                  .delta(
+                                    fontFamily: monoStyle.fontFamily,
+                                    fontFamilyFallback:
+                                        monoStyle.fontFamilyFallback,
+                                  ),
                                 ),
-                              ),
-                            ]),
-                          ),
+                              ]),
+                            );
+                          }(),
                         ),
                         const SizedBox(height: 6),
                         Row(

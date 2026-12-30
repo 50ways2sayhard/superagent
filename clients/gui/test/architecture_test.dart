@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/dart_source_utils.dart';
+
 final Directory _libDir = Directory('lib');
 final Directory _testDir = Directory('test');
 
@@ -1201,71 +1203,114 @@ void main() {
   });
 
   group('strict zero-exception design token compliance', () {
-    bool isTokenOrFontDefinition(String rel) =>
-        rel.startsWith('core/theme/') ||
+    bool isThemeTokenDefinition(String rel) => rel.startsWith('core/theme/');
+    bool isFontDefinition(String rel) =>
         rel == 'core/platform/system_fonts.dart';
-
-    String stripLineComments(String source) {
-      return source
-          .split('\n')
-          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
-          .join('\n');
-    }
 
     int lineOfOffset(String s, int offset) =>
         '\n'.allMatches(s.substring(0, offset)).length + 1;
 
     List<String> scanPattern(String source, String rel, RegExp pattern) {
-      final cleaned = stripLineComments(source);
+      final cleaned = stripDartComments(source);
       return [
         for (final m in pattern.allMatches(cleaned))
           '$rel:${lineOfOffset(cleaned, m.start)}',
       ];
     }
 
-    test('raw numeric BorderRadius.circular and Radius.circular are forbidden outside lib/core/theme/', () {
-      final rawRadiusRe = RegExp(
-        r'\b(?:Border)?Radius\.circular\(\s*(?:\d+(?:\.\d+)?|[^)]*\?\s*\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?)\s*\)',
+    test('raw numeric BorderRadius.circular, Radius.circular, and Radius.elliptical are forbidden outside lib/core/theme/', () {
+      // Scans every `(Border)Radius.circular(...)` and `Radius.elliptical(...)`
+      // call with balanced-parenthesis argument extraction and flags any raw
+      // numeric literal (including nested ternaries and arithmetic such as
+      // `radiusSm - 1`), while ignoring digits inside identifiers like
+      // `AppVisualTokens.radius2xs` / `radius2xl`.
+      final radiusCallRe = RegExp(
+        r'\b(?:(?:Border)?Radius\.circular|Radius\.elliptical)\s*\(',
       );
+      final rawNumberRe = RegExp(
+        r'(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_])',
+      );
+
+      List<String> scanRawRadius(String source, String rel) {
+        final cleaned = stripDartComments(source);
+        final hits = <String>[];
+        for (final m in radiusCallRe.allMatches(cleaned)) {
+          var i = m.end;
+          var depth = 1;
+          while (i < cleaned.length && depth > 0) {
+            final ch = cleaned[i];
+            if (ch == '(') {
+              depth++;
+            } else if (ch == ')') {
+              depth--;
+            }
+            i++;
+          }
+          final argSlice = cleaned.substring(
+            m.end,
+            depth == 0 ? i - 1 : cleaned.length,
+          );
+          if (rawNumberRe.hasMatch(argSlice)) {
+            hits.add('$rel:${lineOfOffset(cleaned, m.start)}');
+          }
+        }
+        return hits;
+      }
+
       final violations = <String>[];
       for (final file in _dartFiles(_libDir)) {
         final rel = _relToLib(file.path);
-        if (isTokenOrFontDefinition(rel)) continue;
-        violations.addAll(
-          scanPattern(file.readAsStringSync(), rel, rawRadiusRe),
-        );
+        if (isThemeTokenDefinition(rel)) continue;
+        violations.addAll(scanRawRadius(file.readAsStringSync(), rel));
       }
 
       expect(
         violations,
         isEmpty,
         reason:
-            'Use AppVisualTokens.radius* constants instead of raw numeric '
-            'BorderRadius.circular(...) or Radius.circular(...) calls.',
+            'Use AppVisualTokens.radius* constants (or AppVisualTokens.innerRadius) '
+            'instead of raw numeric BorderRadius.circular(...), Radius.circular(...), '
+            'or Radius.elliptical(...) calls.',
       );
 
-      expect(scanPattern('BorderRadius.circular(8)', 'a.dart', rawRadiusRe), [
-        'a.dart:1',
-      ]);
-      expect(scanPattern('const Radius.circular(6)', 'b.dart', rawRadiusRe), [
-        'b.dart:1',
+      expect(scanRawRadius('BorderRadius.circular(8)', 'a.dart'), ['a.dart:1']);
+      expect(scanRawRadius('const Radius.circular(6)', 'b.dart'), ['b.dart:1']);
+      expect(scanRawRadius('const Radius.elliptical(4, 6)', 'e.dart'), [
+        'e.dart:1',
       ]);
       expect(
-        scanPattern(
-          'BorderRadius.circular(AppVisualTokens.radiusSm)',
+        scanRawRadius('BorderRadius.circular(a ? (b ? 6 : 8) : 10)', 'f.dart'),
+        ['f.dart:1'],
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.radiusSm - 1)',
+          'g.dart',
+        ),
+        ['g.dart:1'],
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.radius2xs) /* BorderRadius.circular(8) */',
           'c.dart',
-          rawRadiusRe,
+        ),
+        isEmpty,
+      );
+      expect(
+        scanRawRadius(
+          'BorderRadius.circular(AppVisualTokens.innerRadius(AppVisualTokens.radius2xl)) // Radius.circular(4)',
+          'd.dart',
         ),
         isEmpty,
       );
     });
 
-    test('inline .withValues(alpha:) and .withOpacity() overrides are forbidden outside lib/core/theme/ and system_fonts.dart', () {
+    test('inline .withValues(alpha:) and .withOpacity() overrides are forbidden outside lib/core/theme/', () {
       final inlineAlphaRe = RegExp(r'\.(?:withValues\s*\(|withOpacity\s*\()');
       final violations = <String>[];
       for (final file in _dartFiles(_libDir)) {
         final rel = _relToLib(file.path);
-        if (isTokenOrFontDefinition(rel)) continue;
+        if (isThemeTokenDefinition(rel)) continue;
         violations.addAll(
           scanPattern(file.readAsStringSync(), rel, inlineAlphaRe),
         );
@@ -1293,7 +1338,11 @@ void main() {
         ['b.dart:1'],
       );
       expect(
-        scanPattern('tokens.hoverSubtle', 'c.dart', inlineAlphaRe),
+        scanPattern(
+          'tokens.hoverSubtle // tokens.hover.withOpacity(0.5)',
+          'c.dart',
+          inlineAlphaRe,
+        ),
         isEmpty,
       );
     });
@@ -1305,7 +1354,7 @@ void main() {
         final violations = <String>[];
         for (final file in _dartFiles(_libDir)) {
           final rel = _relToLib(file.path);
-          if (isTokenOrFontDefinition(rel)) continue;
+          if (isThemeTokenDefinition(rel)) continue;
           violations.addAll(
             scanPattern(file.readAsStringSync(), rel, rawShadowRe),
           );
@@ -1334,7 +1383,7 @@ void main() {
       final violations = <String>[];
       for (final file in _dartFiles(_libDir)) {
         final rel = _relToLib(file.path);
-        if (isTokenOrFontDefinition(rel)) continue;
+        if (isThemeTokenDefinition(rel)) continue;
         violations.addAll(
           scanPattern(file.readAsStringSync(), rel, rawColorRe),
         );
@@ -1362,7 +1411,7 @@ void main() {
       final violations = <String>[];
       for (final file in _dartFiles(_libDir)) {
         final rel = _relToLib(file.path);
-        if (isTokenOrFontDefinition(rel)) continue;
+        if (isFontDefinition(rel)) continue;
         violations.addAll(
           scanPattern(file.readAsStringSync(), rel, literalMonoRe),
         );

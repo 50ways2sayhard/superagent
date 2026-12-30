@@ -195,7 +195,9 @@ class _SegmentedPillOption<T> extends StatelessWidget {
           color: selected
               ? (isDark ? tokens.active : tokens.elevated)
               : hovered
-              ? tokens.hoverSubtle
+              ? (isDark
+                    ? Color.lerp(tokens.hover, tokens.elevated, 0.55)!
+                    : tokens.hoverSubtle)
               : Colors.transparent,
           borderRadius: radius,
           boxShadow: selected && !isDark ? tokens.segmentShadow : null,

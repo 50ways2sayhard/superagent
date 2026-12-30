@@ -888,8 +888,9 @@ class _HeaderIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
+    final isLarge = hitSize >= 36;
     final radius = BorderRadius.circular(
-      hitSize >= 36 ? 12 : AppVisualTokens.radiusXs,
+      isLarge ? AppVisualTokens.radiusCard : AppVisualTokens.radiusXs,
     );
     return AppIconButton.compact(
       focusNode: focusNode,

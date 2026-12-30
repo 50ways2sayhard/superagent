@@ -1,4 +1,4 @@
-// ignore_for_file: depend_on_referenced_packages, avoid_print
+// ignore_for_file: avoid_print
 
 // Dart AST codemod for migrating raw corner radii (`BorderRadius.circular`,
 // `Radius.circular`) to `AppVisualTokens.radius*` constants and literal
@@ -27,6 +27,7 @@ String? _mapRadiusToken(num value) {
   if (value <= 6.0) return 'AppVisualTokens.radiusXs';
   if (value <= 8.0) return 'AppVisualTokens.radiusSm';
   if (value <= 11.0) return 'AppVisualTokens.radiusMd';
+  if (value <= 12.0) return 'AppVisualTokens.radiusCard';
   if (value <= 14.0) return 'AppVisualTokens.radiusLg';
   if (value <= 20.0) return 'AppVisualTokens.radiusXl';
   if (value <= 24.0) return 'AppVisualTokens.radius2xl';
@@ -103,6 +104,38 @@ class _CodemodVisitor extends RecursiveAstVisitor<void> {
     }
   }
 
+  bool _rewriteMonoInvocation(
+    AstNode node,
+    NodeList<Argument> args, {
+    Expression? baseTarget,
+  }) {
+    NamedArgument? monoArg;
+    for (final arg in args) {
+      if (arg is NamedArgument &&
+          arg.name.lexeme == 'fontFamily' &&
+          _isMonospaceLiteral(arg.argumentExpression)) {
+        monoArg = arg;
+        break;
+      }
+    }
+    if (monoArg == null) return false;
+    final otherArgs = <String>[
+      if (baseTarget != null)
+        'base: ${source.substring(baseTarget.offset, baseTarget.end)}',
+      for (final arg in args)
+        if (!identical(arg, monoArg)) source.substring(arg.offset, arg.end),
+    ];
+    edits.add(
+      _TextEdit(
+        node.offset,
+        node.end,
+        'buildMonoTextStyle(${otherArgs.join(', ')})',
+      ),
+    );
+    needsSystemFontsImport = true;
+    return true;
+  }
+
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
     final typeName = node.constructorName.type.name.lexeme;
@@ -116,29 +149,10 @@ class _CodemodVisitor extends RecursiveAstVisitor<void> {
       return;
     }
 
-    if (typeName == 'TextStyle' && ctorName == null) {
-      final args = node.argumentList.arguments;
-      NamedArgument? monoArg;
-      for (final arg in args) {
-        if (arg is NamedArgument &&
-            arg.name.lexeme == 'fontFamily' &&
-            _isMonospaceLiteral(arg.argumentExpression)) {
-          monoArg = arg;
-          break;
-        }
-      }
-      if (monoArg != null) {
-        final otherArgs = <String>[];
-        for (final arg in args) {
-          if (identical(arg, monoArg)) continue;
-          otherArgs.add(source.substring(arg.offset, arg.end));
-        }
-        final replacement = 'buildMonoTextStyle(${otherArgs.join(', ')})';
-        edits.add(_TextEdit(node.offset, node.end, replacement));
-        needsSystemFontsImport = true;
-        // Do not recurse into rewritten node.
-        return;
-      }
+    if (typeName == 'TextStyle' &&
+        ctorName == null &&
+        _rewriteMonoInvocation(node, node.argumentList.arguments)) {
+      return;
     }
 
     super.visitInstanceCreationExpression(node);
@@ -160,54 +174,21 @@ class _CodemodVisitor extends RecursiveAstVisitor<void> {
     }
 
     // Handle TextStyle(...) parsed as MethodInvocation (without explicit `new`/`const`).
-    if (methodName == 'TextStyle' && target == null) {
-      final args = node.argumentList.arguments;
-      NamedArgument? monoArg;
-      for (final arg in args) {
-        if (arg is NamedArgument &&
-            arg.name.lexeme == 'fontFamily' &&
-            _isMonospaceLiteral(arg.argumentExpression)) {
-          monoArg = arg;
-          break;
-        }
-      }
-      if (monoArg != null) {
-        final otherArgs = <String>[];
-        for (final arg in args) {
-          if (identical(arg, monoArg)) continue;
-          otherArgs.add(source.substring(arg.offset, arg.end));
-        }
-        final replacement = 'buildMonoTextStyle(${otherArgs.join(', ')})';
-        edits.add(_TextEdit(node.offset, node.end, replacement));
-        needsSystemFontsImport = true;
-        return;
-      }
+    if (methodName == 'TextStyle' &&
+        target == null &&
+        _rewriteMonoInvocation(node, node.argumentList.arguments)) {
+      return;
     }
 
     // Handle `<style>.copyWith(fontFamily: 'monospace', ...)`.
-    if (methodName == 'copyWith' && target != null) {
-      final args = node.argumentList.arguments;
-      NamedArgument? monoArg;
-      for (final arg in args) {
-        if (arg is NamedArgument &&
-            arg.name.lexeme == 'fontFamily' &&
-            _isMonospaceLiteral(arg.argumentExpression)) {
-          monoArg = arg;
-          break;
-        }
-      }
-      if (monoArg != null) {
-        final targetSrc = source.substring(target.offset, target.end);
-        final otherArgs = <String>['base: $targetSrc'];
-        for (final arg in args) {
-          if (identical(arg, monoArg)) continue;
-          otherArgs.add(source.substring(arg.offset, arg.end));
-        }
-        final replacement = 'buildMonoTextStyle(${otherArgs.join(', ')})';
-        edits.add(_TextEdit(node.offset, node.end, replacement));
-        needsSystemFontsImport = true;
-        return;
-      }
+    if (methodName == 'copyWith' &&
+        target != null &&
+        _rewriteMonoInvocation(
+          node,
+          node.argumentList.arguments,
+          baseTarget: target,
+        )) {
+      return;
     }
 
     super.visitMethodInvocation(node);
