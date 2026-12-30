@@ -175,6 +175,15 @@ void main() {
         find.byKey(const Key('preview.detectDialog.confirm')),
         findsOneWidget,
       );
+      final detectDialogPadding = tester.widget<Padding>(
+        find
+            .ancestor(
+              of: find.textContaining('检测到'),
+              matching: find.byType(Padding),
+            )
+            .first,
+      );
+      expect(detectDialogPadding.padding, const EdgeInsets.all(20));
       await tester.tap(find.byKey(const Key('preview.detectDialog.confirm')));
       await tester.pumpAndSettle();
 
@@ -195,6 +204,15 @@ void main() {
         find.byKey(const Key('preview.startConfirmDialog.confirm')),
         findsOneWidget,
       );
+      final startDialogPadding = tester.widget<Padding>(
+        find
+            .ancestor(
+              of: find.textContaining('首次启动开发服务'),
+              matching: find.byType(Padding),
+            )
+            .first,
+      );
+      expect(startDialogPadding.padding, const EdgeInsets.all(20));
       await tester.tap(
         find.byKey(const Key('preview.startConfirmDialog.confirm')),
       );
@@ -264,4 +282,54 @@ void main() {
     expect(dock.state.activeTab?.previewUrl, 'http://localhost:3000/checkout');
     expect(transport.calls, isNotNull);
   });
+
+  testWidgets(
+    'PreviewTab renders Auto-verify label horizontally without overlap in narrow dock',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(420, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: false,
+          autoVerify: true,
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-narrow',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final labelRect = tester.getRect(find.text('Auto-verify'));
+      final switchRect = tester.getRect(
+        find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
+      );
+      final verifyNowRect = tester.getRect(
+        find.byKey(const Key('preview.toolbar.verifyNow')),
+      );
+      final bannerTextRect = tester.getRect(find.textContaining('尚未配置'));
+      final detectBtnRect = tester.getRect(
+        find.byKey(const Key('preview.emptyConfig.detectButton')),
+      );
+
+      expect(labelRect.width, greaterThan(labelRect.height));
+      expect(switchRect.height, lessThanOrEqualTo(24));
+      expect(switchRect.width, lessThanOrEqualTo(36));
+      expect(switchRect.overlaps(labelRect), isFalse);
+      expect(labelRect.overlaps(verifyNowRect), isFalse);
+      expect(bannerTextRect.right, lessThanOrEqualTo(detectBtnRect.left - 8));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

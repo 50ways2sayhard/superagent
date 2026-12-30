@@ -177,13 +177,12 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 color: tokens.canvas,
                 border: Border(bottom: BorderSide(color: tokens.hairline)),
               ),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
-                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       AppIconButton.compact(
                         key: const Key('preview.toolbar.back'),
@@ -219,182 +218,222 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                         },
                         child: const Icon(FLucideIcons.rotateCw, size: 13),
                       ),
-                    ],
-                  ),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: 180,
-                      maxWidth: 320,
-                    ),
-                    child: FTextField(
-                      key: const Key('preview.toolbar.urlField'),
-                      control: FTextFieldControl.managed(
-                        controller: _urlController,
-                      ),
-                      label: const SizedBox.shrink(),
-                      hint: 'http://localhost:3000',
-                      onSubmit: (value) => cubit.navigateToUrl(value),
-                    ),
-                  ),
-                  // Viewport presets
-                  Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: tokens.softCard,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusSm,
-                      ),
-                      border: Border.all(color: tokens.hairline),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final preset in PreviewViewportPreset.values)
-                          FocusableInteractiveControl(
-                            key: Key('preview.viewport.${preset.name}'),
-                            button: true,
-                            selected: state.viewport == preset,
-                            semanticLabel: '${preset.label}视口',
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusXs,
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Semantics(
+                          label: '预览地址',
+                          textField: true,
+                          child: FTextField(
+                            key: const Key('preview.toolbar.urlField'),
+                            control: FTextFieldControl.managed(
+                              controller: _urlController,
                             ),
-                            onTap: () => cubit.setViewport(preset),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: state.viewport == preset
-                                    ? tokens.elevated
-                                    : Colors.transparent,
+                            hint: 'http://localhost:3000',
+                            onSubmit: (value) => cubit.navigateToUrl(value),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      // Viewport presets
+                      Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: tokens.softCard,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
+                          border: Border.all(color: tokens.hairline),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final preset in PreviewViewportPreset.values)
+                              FocusableInteractiveControl(
+                                key: Key('preview.viewport.${preset.name}'),
+                                button: true,
+                                selected: state.viewport == preset,
+                                semanticLabel: '${preset.label}视口',
                                 borderRadius: BorderRadius.circular(
                                   AppVisualTokens.radiusXs,
                                 ),
+                                onTap: () => cubit.setViewport(preset),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: state.viewport == preset
+                                        ? tokens.elevated
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusXs,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    switch (preset) {
+                                      PreviewViewportPreset.desktop =>
+                                        FLucideIcons.monitor,
+                                      PreviewViewportPreset.tablet =>
+                                        FLucideIcons.tablet,
+                                      PreviewViewportPreset.mobile =>
+                                        FLucideIcons.smartphone,
+                                    },
+                                    size: 13,
+                                    color: state.viewport == preset
+                                        ? tokens.textPrimary
+                                        : tokens.textSecondary,
+                                  ),
+                                ),
                               ),
-                              child: Icon(
-                                switch (preset) {
-                                  PreviewViewportPreset.desktop =>
-                                    FLucideIcons.monitor,
-                                  PreviewViewportPreset.tablet =>
-                                    FLucideIcons.tablet,
-                                  PreviewViewportPreset.mobile =>
-                                    FLucideIcons.smartphone,
-                                },
-                                size: 13,
-                                color: state.viewport == preset
-                                    ? tokens.textPrimary
-                                    : tokens.textSecondary,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  // Auto-verify toggle
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      FSwitch(
-                        key: const Key('preview.toolbar.autoVerifySwitch'),
-                        label: Text(
-                          'Auto-verify',
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: tokens.textSecondary,
-                          ),
+                          ],
                         ),
-                        value: state.autoVerify,
-                        enabled: isAdmin && !state.busy,
-                        onChange: (value) => cubit.setAutoVerify(value),
                       ),
-                      if (ver.isVerified) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          key: const Key('preview.toolbar.verifiedBadge'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.statusSuccessSurface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: tokens.statusSuccessBorder,
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      // Auto-verify toggle
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 32,
+                            height: 24,
+                            child: FittedBox(
+                              fit: BoxFit.contain,
+                              alignment: Alignment.centerLeft,
+                              child: FSwitch(
+                                key: const Key(
+                                  'preview.toolbar.autoVerifySwitch',
+                                ),
+                                semanticsLabel: 'Auto-verify',
+                                value: state.autoVerify,
+                                enabled: isAdmin && !state.busy,
+                                onChange: (value) => cubit.setAutoVerify(value),
+                              ),
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                FLucideIcons.circleCheck,
-                                size: 12,
-                                color: tokens.statusSuccess,
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: isAdmin && !state.busy
+                                ? () => cubit.setAutoVerify(!state.autoVerify)
+                                : null,
+                            child: Text(
+                              'Auto-verify',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 11.5,
+                                color: tokens.textSecondary,
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Verified',
+                            ),
+                          ),
+                          if (ver.isVerified) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              key: const Key('preview.toolbar.verifiedBadge'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.statusSuccessSurface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: tokens.statusSuccessBorder,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    FLucideIcons.circleCheck,
+                                    size: 12,
+                                    color: tokens.statusSuccess,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Verified',
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.statusSuccess,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ] else if (ver.isFailed) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              key: const Key('preview.toolbar.failedBadge'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.dangerSurface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: tokens.alertBorder),
+                              ),
+                              child: Text(
+                                '验证失败',
                                 style: theme.typography.body.xs.copyWith(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
-                                  color: tokens.statusSuccess,
+                                  color: tokens.dangerText,
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                      ] else if (ver.isFailed) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          key: const Key('preview.toolbar.failedBadge'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.dangerSurface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: tokens.alertBorder),
-                          ),
-                          child: Text(
-                            '验证失败',
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.dangerText,
                             ),
+                          ],
+                        ],
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isAdmin) ...[
+                            AppIconButton.compact(
+                              key: const Key('preview.toolbar.verifyNow'),
+                              semanticLabel: '立即验证当前页面',
+                              tooltip: '立即截图验证',
+                              onPress: state.busy
+                                  ? null
+                                  : () => cubit.verifyNow(),
+                              child: const Icon(FLucideIcons.camera, size: 13),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          DevServersPopover(
+                            servers: state.servers,
+                            runningCount: state.runningServerCount,
+                            hasConfig: state.workspace?.hasConfig ?? false,
+                            isAdmin: isAdmin,
+                            busy: state.busy,
+                            onSelectServer: (s) => cubit.navigateToUrl(s.url),
+                            onStartServer: _handleStartServer,
+                            onStopServer: (s) => cubit.stopServer(s.name),
+                            onRestartServer: (s) => cubit.restartServer(s.name),
+                            onDetectServers: _handleDetectServers,
+                            onEditLaunchJson:
+                                (state.workspace?.configPath.isNotEmpty ??
+                                        false) &&
+                                    widget.onOpenFile != null
+                                ? () => widget.onOpenFile!(
+                                    state.workspace!.configPath,
+                                    projectName: state.projectName,
+                                  )
+                                : null,
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ],
-                  ),
-                  if (isAdmin)
-                    AppIconButton.compact(
-                      key: const Key('preview.toolbar.verifyNow'),
-                      semanticLabel: '立即验证当前页面',
-                      tooltip: '立即截图验证',
-                      onPress: state.busy ? null : () => cubit.verifyNow(),
-                      child: const Icon(FLucideIcons.camera, size: 13),
-                    ),
-                  DevServersPopover(
-                    servers: state.servers,
-                    runningCount: state.runningServerCount,
-                    hasConfig: state.workspace?.hasConfig ?? false,
-                    isAdmin: isAdmin,
-                    busy: state.busy,
-                    onSelectServer: (s) => cubit.navigateToUrl(s.url),
-                    onStartServer: _handleStartServer,
-                    onStopServer: (s) => cubit.stopServer(s.name),
-                    onRestartServer: (s) => cubit.restartServer(s.name),
-                    onDetectServers: _handleDetectServers,
-                    onEditLaunchJson:
-                        (state.workspace?.configPath.isNotEmpty ?? false) &&
-                            widget.onOpenFile != null
-                        ? () => widget.onOpenFile!(
-                            state.workspace!.configPath,
-                            projectName: state.projectName,
-                          )
-                        : null,
                   ),
                 ],
               ),
@@ -452,7 +491,8 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                         ),
                       ),
                     ),
-                    if (isAdmin)
+                    if (isAdmin) ...[
+                      const SizedBox(width: 10),
                       FButton(
                         key: const Key('preview.emptyConfig.detectButton'),
                         size: FButtonSizeVariant.xs,
@@ -460,6 +500,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                         onPress: state.busy ? null : _handleDetectServers,
                         child: const Text('检测开发服务'),
                       ),
+                    ],
                   ],
                 ),
               ),
