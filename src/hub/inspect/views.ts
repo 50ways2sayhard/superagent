@@ -2617,7 +2617,6 @@ function deliverablesCore(
       planId: filter.planId,
       initiator: scopedInitiator,
     })
-    let excludedByCuratedShadow = false
     if (targetRow) {
       const ticketRows = listDeliverableReportRows(c.db, {
         ticketId: targetRow.ticketId,
@@ -2660,6 +2659,7 @@ function deliverablesCore(
           extracted = extractDeliverablesFromRows(c, combinedRows, projectIndex, reportCache)
         }
       }
+      const isFormalDeliverable = extracted.some((d) => d.reportId === filter.reportId)
       if (filter.curated === false) {
         const refs = listPlanArtifactDedupRefs(c.db, {
           planId: filter.planId,
@@ -2672,23 +2672,18 @@ function deliverablesCore(
           if (typeof ref.sourceReportId === 'number') curatedReportIds.add(ref.sourceReportId)
           if (ref.pr) curatedPrs.add(normalizePrUrl(ref.pr))
         }
-        const beforeFilterHadTarget = extracted.some((d) => d.reportId === filter.reportId)
         extracted = extracted.filter((d) => {
           if (curatedReportIds.has(d.reportId)) return false
           if (d.pr && curatedPrs.has(normalizePrUrl(d.pr))) return false
           return true
         })
-        if (beforeFilterHadTarget && !extracted.some((d) => d.reportId === filter.reportId)) {
-          excludedByCuratedShadow = true
-        }
       }
-      const readyMatches = extracted
-        .filter(
-          (d) => d.reportId === filter.reportId && matchesDeliverableFilter(d, normalizedFilter),
-        )
-        .slice(0, effectiveLimit ?? 1)
-      if (readyMatches.length > 0 || excludedByCuratedShadow) {
-        return readyMatches
+      if (isFormalDeliverable) {
+        return extracted
+          .filter(
+            (d) => d.reportId === filter.reportId && matchesDeliverableFilter(d, normalizedFilter),
+          )
+          .slice(0, effectiveLimit ?? 1)
       }
     }
 
@@ -2898,15 +2893,8 @@ export function deliverables(
   )
 }
 
-export function deliverablesForTickets(
-  c: InspectCtx,
-  ticketIds: string[],
-  opts?: { includeBody?: boolean },
-): DeliverableView[] {
-  return projectDeliverableViews(
-    extractDeliverablesFromRows(c, listDeliverableReportRowsForTickets(c.db, ticketIds)),
-    opts?.includeBody !== false,
-  )
+export function deliverablesForTickets(c: InspectCtx, ticketIds: string[]): DeliverableView[] {
+  return extractDeliverablesFromRows(c, listDeliverableReportRowsForTickets(c.db, ticketIds))
 }
 
 export interface DeliverableCountItem {

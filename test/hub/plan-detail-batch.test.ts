@@ -19,7 +19,7 @@ import {
 import { listLatestNonProgressReportsForTickets } from '../../src/hub/repos/assignments.ts'
 import { ticket, ticketsByIds } from '../../src/hub/inspect/views.ts'
 import { usage, usageSummaryByTicket } from '../../src/hub/inspect/usage.ts'
-import { getPlanById, getPlanOwner } from '../../src/hub/repos/plans.ts'
+import { getPlanById, getPlanOwner, upsertPlanArtifact } from '../../src/hub/repos/plans.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import { planRoutes } from '../../src/api/routes/plans.ts'
 import { conversationRoutes } from '../../src/api/routes/conversation.ts'
@@ -1102,6 +1102,18 @@ test('getPlanDetail() summary mode (includeArtifactBodies: false) omits artifact
       now - 5_999,
     )
 
+    // Add a curated plan_artifact to verify summary omission (hasBody: true, body omitted)
+    const curatedArt = upsertPlanArtifact(db, {
+      planId,
+      key: 'curated-spec',
+      kind: 'document',
+      title: 'Curated Plan Spec',
+      body: 'CURATED_PLAN_ARTIFACT_BODY_MARKER ' + 'C'.repeat(4 * 1024),
+      role: 'architect',
+      at: now - 1_000,
+    })
+    const curatedReportId = -(1_000_000 + curatedArt.id)
+
     // Add a journal entry with planId so EXPLAIN QUERY PLAN runs on a populated journal table
     db.prepare(`INSERT INTO journal (at, kind, data) VALUES (?, 'plan.status_changed', ?)`).run(
       now - 500,
@@ -1109,28 +1121,33 @@ test('getPlanDetail() summary mode (includeArtifactBodies: false) omits artifact
     )
     db.exec('COMMIT')
 
-    // 1. Read-only EXPLAIN QUERY PLAN confirmation that listPlanTimelineJournal uses journal_plan index
-    const journalPlan = explainQueryPlan(
-      db,
-      `SELECT seq, at, kind, ticket_id, data
-         FROM journal
-        WHERE json_extract(data, '$.planId') = ?
-        ORDER BY seq DESC
-        LIMIT ?`,
-      [planId, 100],
-    )
-    assert.ok(
-      journalPlan.some((line) => /\bUSING\s+INDEX\s+journal_plan\b/i.test(line)),
-      `expected listPlanTimelineJournal to use journal_plan index, got: ${journalPlan.join(' | ')}`,
-    )
-
     const ctx = { db, now: () => now, projects: [], lifecycleHooks: [] }
 
-    // 2. Default (omitted) and explicit includeArtifactBodies: true must be byte-for-byte equivalent
+    // 1. Default (omitted) and explicit includeArtifactBodies: true must be byte-for-byte equivalent,
+    //    and EXPLAIN QUERY PLAN on the actual captured journal SQL must use journal_plan index.
     const tFull0 = performance.now()
-    const fullDefault = getPlanDetail(ctx, planId)!
+    const { result: fullDefaultResult, queries: detailQueries } = captureSql(db, () =>
+      getPlanDetail(ctx, planId),
+    )
+    const fullDefault = fullDefaultResult!
     const fullDefaultJson = JSON.stringify(fullDefault)
     const fullMs = performance.now() - tFull0
+
+    const journalQueries = detailQueries.filter(
+      (q) =>
+        /\bFROM\s+journal\b/i.test(q.sql) && /json_extract\(data,\s*'\$\.planId'\)/i.test(q.sql),
+    )
+    assert.ok(
+      journalQueries.length > 0,
+      'expected getPlanDetail to execute listPlanTimelineJournal query against journal table',
+    )
+    for (const q of journalQueries) {
+      const journalPlan = explainQueryPlan(db, q.sql, q.params)
+      assert.ok(
+        journalPlan.some((line) => /\bUSING\s+INDEX\s+journal_plan\b/i.test(line)),
+        `expected captured listPlanTimelineJournal SQL to use journal_plan index, got: ${journalPlan.join(' | ')}\nSQL: ${q.sql}`,
+      )
+    }
 
     const fullExplicit = getPlanDetail(ctx, planId, { includeArtifactBodies: true })!
     assert.equal(JSON.stringify(fullExplicit), fullDefaultJson)
@@ -1154,6 +1171,8 @@ test('getPlanDetail() summary mode (includeArtifactBodies: false) omits artifact
     }
     const pinnedSummary = summaryDetail.artifacts.find((a) => a.kind === 'summary')!
     const pinnedPlanDoc = summaryDetail.artifacts.find((a) => a.kind === 'plan_doc')!
+    const curatedSummaryArt = summaryDetail.artifacts.find((a) => a.reportId === curatedReportId)!
+    const curatedFullArt = fullDefault.artifacts.find((a) => a.reportId === curatedReportId)!
     const prOnlyArtifact = summaryDetail.artifacts.find(
       (a) => a.pr === 'https://github.com/acme/repo/pull/999',
     )!
@@ -1161,6 +1180,10 @@ test('getPlanDetail() summary mode (includeArtifactBodies: false) omits artifact
     assert.equal(pinnedSummary.hasBody, true)
     assert.equal(pinnedPlanDoc.reportId, -planId)
     assert.equal(pinnedPlanDoc.hasBody, true)
+    assert.ok(curatedSummaryArt, 'expected curated plan_artifact in summary mode')
+    assert.equal('body' in curatedSummaryArt, false)
+    assert.equal(curatedSummaryArt.hasBody, true)
+    assert.ok(curatedFullArt.body?.includes('CURATED_PLAN_ARTIFACT_BODY_MARKER'))
     assert.equal(prOnlyArtifact.hasBody, false)
 
     // Top-level bodyMarkdown and completionSummary must appear twice in full mode (top-level + pinned)
@@ -1219,6 +1242,25 @@ test('getPlanDetail() summary mode (includeArtifactBodies: false) omits artifact
       includeArtifactBodies: 'invalid',
     })) as { status?: number; error?: string }
     assert.equal(invalidRes.status, 400)
+
+    // Non-owner must receive 403 even with includeArtifactBodies: false, while readonly_debug gets 200.
+    const bob: User = { login: 'bob', admin: false }
+    const callsBeforeBob = calls.length
+    const forbiddenRes = (await planRoutes['plans/detail'].run(deps, bob, {
+      planId,
+      includeArtifactBodies: false,
+    })) as { status?: number; error?: string }
+    assert.equal(forbiddenRes.status, 403)
+    assert.equal(calls.length, callsBeforeBob, 'getPlan must not be invoked for unauthorized user')
+
+    const debugUser: User = { login: 'inspector', admin: false, scope: 'readonly_debug' }
+    const debugRes = (await planRoutes['plans/detail'].run(deps, debugUser, {
+      planId,
+      includeArtifactBodies: false,
+    })) as { status?: number; plan?: { artifacts: { body?: string; hasBody?: boolean }[] } }
+    assert.equal(debugRes.status, undefined)
+    assert.ok(debugRes.plan)
+    assert.ok(debugRes.plan.artifacts.every((a) => !('body' in a)))
   } finally {
     db.close()
   }

@@ -2384,12 +2384,21 @@ class FakeTransport implements SuperAgentTransport {
     }
   }
 
-  final List<({String? ticketId, int? limit, bool? includeBody, int? reportId})>
+  final List<
+    ({
+      String? ticketId,
+      int? planId,
+      int? limit,
+      bool? includeBody,
+      int? reportId,
+    })
+  >
   deliverablesCalls = [];
 
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -2397,6 +2406,7 @@ class FakeTransport implements SuperAgentTransport {
     calls.add('deliverables:${ticketId ?? '*'}');
     deliverablesCalls.add((
       ticketId: ticketId,
+      planId: planId,
       limit: limit,
       includeBody: includeBody,
       reportId: reportId,
@@ -2405,6 +2415,9 @@ class FakeTransport implements SuperAgentTransport {
       throw deliverablesError!;
     }
     Iterable<DeliverableView> items = currentDeliverables;
+    if (planId != null) {
+      items = items.where((d) => d.planId == null || d.planId == planId);
+    }
     if (reportId != null) {
       items = items.where((d) => d.reportId == reportId);
     } else if (ticketId != null && ticketId.isNotEmpty) {

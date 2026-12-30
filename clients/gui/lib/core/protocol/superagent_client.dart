@@ -304,6 +304,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   });
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -1876,12 +1877,14 @@ class SuperAgentClient implements SuperAgentTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
   }) async {
     final data = await call('deliverables', {
       if (ticketId != null && ticketId.trim().isNotEmpty) 'ticketId': ticketId,
+      'planId': ?planId,
       'limit': ?limit,
       'includeBody': ?includeBody,
       'reportId': ?reportId,

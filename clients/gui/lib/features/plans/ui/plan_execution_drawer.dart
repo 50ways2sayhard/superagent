@@ -215,6 +215,7 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       onTap: () => showArtifactDetailDialog(
                         context,
                         resolvePlanArtifactForDialog(plan, d),
+                        planId: plan.id,
                         onOpenFilePath: (p) => openFile(d, p),
                       ),
                     ),
@@ -275,6 +276,7 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                             onTap: () => showArtifactDetailDialog(
                               context,
                               resolvePlanArtifactForDialog(plan, d),
+                              planId: plan.id,
                               onOpenFilePath: (p) => openFile(d, p),
                             ),
                           ),
