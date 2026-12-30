@@ -98,7 +98,7 @@ clients/gui/
 
 - **`NavSection`**：顶级主视图为 `workbench`（对话）、`work`（工作：看板/列表/计划/依赖拓扑/产物库）与 `cron`（定时任务）；低频配置与运维视图收拢至统一设置页 `SettingsStage`（含 `projects` 项目、`mainSession` 主会话、`fleet` 角色、`executors` 本机执行器、`decisions` 团队定论、`observability` 健康与用量、`general` 外观与连接）。
 - **统一右侧栏（`RightDockPane`）与 `InspectorTab`**：全应用收敛为单一右侧栏容器 `RightDockPane`（初始为空态启动菜单 `_EmptyDockLauncher`，按需打开）：在计划详情页自动切入上下文 `plan` Tab（`计划产出`，承载 `PlanExecutionDrawer`）；打开工单时自动切入单例 `ticket` Tab（`TicketInspectorPane`，提供 `tasks` / `execution` / `artifacts` 3 个子 Tab，不再重复渲染 `上下文`）；`当前上下文`（`ActiveContextDockTab`）、`文件`、`Git Diff`、`终端` 均为按需可关闭的动态 Tab（可通过空态启动菜单或顶栏 `+` 菜单打开）。
-- **`WindowSizeClass` 断点**：`< 768px` 为 `compact`（3 Tab 底部导航 `对话/工作/设置` + 单栏钻取），`768px ~ 1023px` 为 `medium`（折叠图标栏 + 主舞台 + 浮层右侧 Dock），`>= 1024px` 为 `expanded`（侧栏 + 主舞台 + 按需右侧 Dock 三栏布局）。
+- **`WindowSizeClass` 断点**：`< 600px` 为 `compact`（5 Tab 底部导航 `对话/工作/定时任务/记忆/更多` + 单栏钻取与抽屉），`600px ~ 1023px` 为 `medium`（默认折叠图标栏，`649px ~ 1023px` 可内联展开 `248px` 侧栏、`600px ~ 648px` 以 `248px` 浮层抽屉展开 + 主舞台 + 浮层右侧 Dock），`>= 1024px` 为 `expanded`（侧栏 + 主舞台 + 按需右侧 Dock 三栏布局）。
 
 ---
 

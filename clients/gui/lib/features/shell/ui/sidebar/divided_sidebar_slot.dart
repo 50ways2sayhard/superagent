@@ -194,9 +194,15 @@ class _DividedSidebarSlotState extends State<DividedSidebarSlot>
 
   @override
   void dispose() {
+    final wasAnimating = _isAnimating;
+    final cb = widget.onAnimatingChanged;
+    _isAnimating = false;
     _controller.removeListener(_handleTick);
     _controller.removeStatusListener(_handleStatus);
     _controller.dispose();
+    if (wasAnimating && cb != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => cb(false));
+    }
     super.dispose();
   }
 

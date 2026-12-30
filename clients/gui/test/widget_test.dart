@@ -524,7 +524,7 @@ void main() {
         expect(find.byKey(const Key('shell.mediumLayout')), findsOneWidget);
         expect(find.byKey(const Key('shell.rightInspector')), findsNothing);
 
-        // Resize to Mobile (< 768px) and verify compact layout + bottom navigation bar.
+        // Resize to Mobile (< 600px) and verify compact layout + bottom navigation bar.
         tester.view.physicalSize = const Size(430, 840);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.compactLayout')), findsOneWidget);
@@ -6574,11 +6574,11 @@ void main() {
             return labels.join('\n');
           }
 
-          final settingsTab = find.ancestor(
-            of: find.descendant(of: bottomNav, matching: find.text('设置')),
+          final moreTab = find.ancestor(
+            of: find.descendant(of: bottomNav, matching: find.text('更多')),
             matching: find.byType(FBottomNavigationBarItem),
           );
-          expect(mergedSemanticsLabel(settingsTab), isNot(contains('健康告警')));
+          expect(mergedSemanticsLabel(moreTab), isNot(contains('健康告警')));
 
           // Health alert cue now surfaces on the mobile drawer button.
           final drawerBtn = find.byKey(
@@ -6706,8 +6706,10 @@ void main() {
           findsOneWidget,
         );
 
-        // Switching to Settings in compact keeps drawer button visible and shows overflow menu.
-        await tester.tap(find.text('设置'));
+        // Switching to Settings in compact via 更多 -> drawer keeps drawer button visible and shows overflow menu.
+        await tester.tap(find.text('更多'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.openSettingsButton')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.openMobileDrawerButton')),

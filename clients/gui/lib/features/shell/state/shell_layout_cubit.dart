@@ -69,10 +69,10 @@ enum InspectorTab {
 }
 
 enum WindowSizeClass {
-  /// `< 768px`: Phone single-pane with bottom tab bar and slide-over drawer.
+  /// `< 600px`: Phone single-pane with bottom tab bar and slide-over drawer.
   compact,
 
-  /// `768px ~ 1023px`: Narrow viewport with auto-folded icon rail, center stage, and overlay right dock.
+  /// `600px ~ 1023px`: Narrow viewport with auto-folded icon rail, 248px inline or overlay sidebar, center stage, and overlay right dock.
   medium,
 
   /// `>= 1024px`: Desktop / wide web layout (Divided sidebar/rail + center stage + on-demand right dock).
@@ -80,7 +80,7 @@ enum WindowSizeClass {
 
   static WindowSizeClass fromWidth(double width) {
     if (width >= 1024) return WindowSizeClass.expanded;
-    if (width >= 768) return WindowSizeClass.medium;
+    if (width >= 600) return WindowSizeClass.medium;
     return WindowSizeClass.compact;
   }
 }
@@ -90,6 +90,7 @@ class ShellViewportLayout extends Equatable {
   final WindowSizeClass sizeClass;
   final bool showSidebar;
   final bool sidebarOpen;
+  final bool sidebarAsOverlay;
   final bool sidebarAutoFolded;
   final double sidebarWidth;
   final bool rightDockVisible;
@@ -101,6 +102,7 @@ class ShellViewportLayout extends Equatable {
     required this.sizeClass,
     required this.showSidebar,
     required this.sidebarOpen,
+    this.sidebarAsOverlay = false,
     required this.sidebarAutoFolded,
     required this.sidebarWidth,
     required this.rightDockVisible,
@@ -124,6 +126,7 @@ class ShellViewportLayout extends Equatable {
         sizeClass: sizeClass,
         showSidebar: false,
         sidebarOpen: false,
+        sidebarAsOverlay: false,
         sidebarAutoFolded: false,
         sidebarWidth: 0.0,
         rightDockVisible: layout.overlayInspectorOpen,
@@ -134,16 +137,13 @@ class ShellViewportLayout extends Equatable {
     }
 
     if (sizeClass == WindowSizeClass.medium) {
-      final canExpandManually =
-          layout.leftSidebarManualOverrideOpen &&
-          showLeftList &&
-          (maxWidth - layout.leftSidebarWidth.clamp(220.0, 260.0) - hairline >=
-              minCenter);
-      final sidebarOpen = canExpandManually;
+      const mediumSidebarWidth = ShellLayoutState.mediumLeftSidebarWidth;
+      final fitsInline = maxWidth - mediumSidebarWidth - hairline >= minCenter;
+      final wantsOpen = showLeftList && layout.leftSidebarManualOverrideOpen;
+      final sidebarOpen = wantsOpen && fitsInline;
+      final sidebarAsOverlay = wantsOpen && !fitsInline;
       final sidebarWidth = showLeftList
-          ? (sidebarOpen
-                ? layout.leftSidebarWidth.clamp(220.0, 260.0).toDouble()
-                : railWidth)
+          ? (sidebarOpen ? mediumSidebarWidth : railWidth)
           : 0.0;
       final centerWidth = math.max(
         0.0,
@@ -153,8 +153,12 @@ class ShellViewportLayout extends Equatable {
         sizeClass: sizeClass,
         showSidebar: showLeftList,
         sidebarOpen: sidebarOpen,
+        sidebarAsOverlay: sidebarAsOverlay,
         sidebarAutoFolded:
-            showLeftList && layout.leftSidebarOpen && !sidebarOpen,
+            showLeftList &&
+            layout.leftSidebarOpen &&
+            !sidebarOpen &&
+            !sidebarAsOverlay,
         sidebarWidth: sidebarWidth,
         rightDockVisible: layout.overlayInspectorOpen,
         rightDockAsOverlay: true,
@@ -251,7 +255,7 @@ class ShellViewportLayout extends Equatable {
           centerWidth: math.max(0.0, maxWidth - railWidth - hairline),
         );
       }
-      // User explicitly expanded the auto-folded sidebar: overlay the dock so center stays >= 560px.
+      // User explicitly expanded the auto-folded sidebar: overlay the dock so center stays >= 400px.
       return ShellViewportLayout(
         sizeClass: sizeClass,
         showSidebar: true,
@@ -305,6 +309,7 @@ class ShellViewportLayout extends Equatable {
     sizeClass,
     showSidebar,
     sidebarOpen,
+    sidebarAsOverlay,
     sidebarAutoFolded,
     sidebarWidth,
     rightDockVisible,
@@ -358,13 +363,14 @@ class ShellLayoutState extends Equatable {
   final MainSessionMessageJumpRequest? pendingMainSessionJump;
 
   static const double defaultLeftSidebarWidth = 240.0;
+  static const double mediumLeftSidebarWidth = 248.0;
   static const double foldedLeftSidebarWidth = 68.0;
   static const double minLeftSidebarWidth = 220.0;
   static const double maxLeftSidebarWidth = 360.0;
   static const double defaultRightInspectorWidth = 320.0;
   static const double minRightInspectorWidth = 288.0;
   static const double maxRightInspectorWidth = 960.0;
-  static const double minCenterStageWidth = 560.0;
+  static const double minCenterStageWidth = 400.0;
 
   const ShellLayoutState({
     this.section = NavSection.workbench,
@@ -692,6 +698,7 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
         state.copyWith(
           leftSidebarOpen: true,
           leftSidebarManualOverrideOpen: true,
+          overlayInspectorOpen: false,
         ),
       );
       final storage = _storage;
@@ -703,7 +710,12 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
       return;
     }
     // Currently product auto-folded while user preference is open: let user override temporarily.
-    emit(state.copyWith(leftSidebarManualOverrideOpen: true));
+    emit(
+      state.copyWith(
+        leftSidebarManualOverrideOpen: true,
+        overlayInspectorOpen: false,
+      ),
+    );
   }
 
   void openMobileDrawer() {
