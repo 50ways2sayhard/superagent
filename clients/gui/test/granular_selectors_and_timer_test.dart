@@ -401,6 +401,8 @@ void main() {
         };
 
         // 1. Burst of TicketDetailBloc run-stream requests.
+        detailBloc.add(const TicketExecutionVisibilityChanged(true));
+        await tester.pump();
         for (var i = 1; i <= 15; i++) {
           detailBloc.add(const TicketRunStreamRequested('A-1'));
           await tester.pump();
@@ -554,6 +556,7 @@ void main() {
         };
 
         // Emit TicketDetailBloc updates.
+        detailBloc.add(const TicketExecutionVisibilityChanged(true));
         detailBloc.add(const TicketPanelOpened('T-1'));
         await tester.pump();
         detailBloc.add(const TicketRunStreamRequested('A-1'));
@@ -702,6 +705,7 @@ void main() {
         await tester.pump();
 
         // Emit TicketDetailBloc run-stream events.
+        detailBloc.add(const TicketExecutionVisibilityChanged(true));
         detailBloc.add(const TicketRunStreamRequested('A-unrelated'));
         await tester.pump();
 
@@ -757,6 +761,7 @@ void main() {
           ),
         );
         await conn.stream.firstWhere((s) => s.isConnected);
+        detailBloc.add(const TicketExecutionVisibilityChanged(true));
         detailBloc.add(const TicketPanelOpened('T-stream'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));

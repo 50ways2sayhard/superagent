@@ -29,7 +29,7 @@ import 'context_snapshot_view.dart';
 /// Unified 4-tab inline ticket detail inspector (`对话` / `执行过程` / `产物` / `上下文`)
 /// rendered inside the Work stage master-detail layout without blocking modals
 /// or contending with Right Dock files/terminal tabs.
-class TicketInspectorPane extends StatelessWidget {
+class TicketInspectorPane extends StatefulWidget {
   final ShellLayoutState layout;
   final GovernanceState gov;
   final TicketDetailState detail;
@@ -47,9 +47,46 @@ class TicketInspectorPane extends StatelessWidget {
     this.onClose,
   });
 
+  @override
+  State<TicketInspectorPane> createState() => _TicketInspectorPaneState();
+}
+
+class _TicketInspectorPaneState extends State<TicketInspectorPane> {
+  TicketDetailBloc? _detailBloc;
+  bool _reportedExecutionVisible = false;
+
+  void _syncExecutionVisibility() {
+    final nextVisible = widget.layout.inspectorTab == InspectorTab.execution;
+    if (nextVisible == _reportedExecutionVisible) return;
+    _reportedExecutionVisible = nextVisible;
+    _detailBloc?.add(TicketExecutionVisibilityChanged(nextVisible));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _detailBloc = context.read<TicketDetailBloc?>();
+    _syncExecutionVisibility();
+  }
+
+  @override
+  void didUpdateWidget(covariant TicketInspectorPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncExecutionVisibility();
+  }
+
+  @override
+  void dispose() {
+    if (_reportedExecutionVisible) {
+      _reportedExecutionVisible = false;
+      _detailBloc?.add(const TicketExecutionVisibilityChanged(false));
+    }
+    super.dispose();
+  }
+
   void _close(BuildContext context) {
-    if (onClose != null) {
-      onClose!();
+    if (widget.onClose != null) {
+      widget.onClose!();
       return;
     }
     context.read<TicketDetailBloc>().add(const TicketPanelClosed());
@@ -58,6 +95,11 @@ class TicketInspectorPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final layout = widget.layout;
+    final gov = widget.gov;
+    final detail = widget.detail;
+    final session = widget.session;
+    final isAdmin = widget.isAdmin;
     final theme = context.theme;
     final tokens = context.visualTokens;
     final selected = detail.ticket;
