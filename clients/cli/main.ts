@@ -49,6 +49,9 @@ import {
 import { debug, doctor } from './commands/debug.ts'
 import { mcp } from './commands/mcp.ts'
 import { plugin } from './commands/plugin.ts'
+import { integrations } from './commands/integrations.ts'
+import { cron } from './commands/cron.ts'
+import { hooks } from './commands/hooks.ts'
 import { login, logout, pause, resume, user, whoami } from './commands/admin.ts'
 import { daemon } from './commands/daemon.ts'
 import { init } from './commands/init.ts'
@@ -95,6 +98,9 @@ const COMMANDS: Record<string, Command> = {
   resume,
   whoami,
   setup,
+  integrations,
+  cron,
+  hooks,
 }
 
 const LEGACY_ALIAS_REPLACEMENTS: Record<string, string> = {
