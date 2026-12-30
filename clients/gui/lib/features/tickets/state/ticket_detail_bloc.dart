@@ -489,6 +489,10 @@ final class TicketRunDetailRequested extends TicketDetailEvent {
 }
 
 /// Incrementally pulls raw `stream.jsonl` and `stderr.log` entries for [assignmentId].
+///
+/// Gated by Execution/Diagnostics visibility (`_executionVisible || _diagnosticsVisible`)
+/// to stay consistent with trace polling and prevent background stream fetches
+/// when the Execution inspector is hidden.
 final class TicketRunStreamRequested extends TicketDetailEvent {
   final String assignmentId;
   final bool reset;
@@ -1489,7 +1493,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     final ticketId = state.openTicketId;
-    if (active == null || ticketId == null) return;
+    if (active == null || ticketId == null || !_shouldFetchTrace) return;
     final id = event.assignmentId;
     final prev = event.reset ? null : state.runStreams[id];
     if (prev != null && prev.loading) return;

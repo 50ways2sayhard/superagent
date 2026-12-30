@@ -891,7 +891,8 @@ void main() {
       expect(transport.calls.where((c) => c.startsWith('trace:')), isEmpty);
       expect(transport.runArchiveCalls, isEmpty);
 
-      // 2. Active poll while still on Conversation tab -> still zero trace & zero runArchive.
+      // 2. Active poll while still on Conversation tab -> still zero trace, zero runArchive, and runStream is gated.
+      detail.add(const TicketRunStreamRequested('A-gated-1'));
       transport.ticketMessages['T-101'] = [
         ...(transport.ticketMessages['T-101'] ?? const []),
         const TicketMessage(id: 501, body: 'update 1', at: 2000),
@@ -900,15 +901,30 @@ void main() {
       detail.add(TicketDetailPolled(poll1));
       await poll1.future;
       expect(transport.calls.where((c) => c.startsWith('trace:')), isEmpty);
+      expect(
+        transport.calls.where((c) => c.startsWith('run/stream:')),
+        isEmpty,
+      );
       expect(transport.runArchiveCalls, isEmpty);
 
-      // 3. Switch to Execution tab -> immediately fetches trace (full), still zero runArchive.
+      // 3. Switch to Execution tab -> immediately fetches trace (full), runStream is allowed, still zero runArchive.
       detail.add(const TicketExecutionVisibilityChanged(true));
       await detail.stream.firstWhere((s) => s.trace.length == 2);
       expect(transport.calls.where((c) => c.startsWith('trace:')).toList(), [
         'trace:T-101',
       ]);
       expect(transport.runArchiveCalls, isEmpty);
+
+      detail.add(const TicketRunStreamRequested('A-gated-1'));
+      await detail.stream.firstWhere(
+        (s) =>
+            s.runStreams.containsKey('A-gated-1') &&
+            !s.runStreams['A-gated-1']!.loading,
+      );
+      expect(
+        transport.calls.where((c) => c.startsWith('run/stream:')).length,
+        1,
+      );
 
       // 4. Active poll on Execution tab (live mode) -> fetches trace with sinceSeq=2 and appends new entry; still zero runArchive.
       transport.ticketTraces['T-101'] = [
@@ -943,9 +959,10 @@ void main() {
       );
       expect(transport.runArchiveCalls, ['A-gated-1']);
 
-      // 6. Switch back to Conversation tab -> active poll skips both trace and runArchive.
+      // 6. Switch back to Conversation tab -> active poll skips trace/runArchive and runStream is gated again.
       detail.add(const TicketDiagnosticsVisibilityChanged(false));
       detail.add(const TicketExecutionVisibilityChanged(false));
+      detail.add(const TicketRunStreamRequested('A-gated-1'));
       transport.ticketTraces['T-101'] = [
         ...transport.ticketTraces['T-101']!,
         const TraceEntryView(
@@ -968,6 +985,10 @@ void main() {
         'trace:T-101',
         'trace:T-101:sinceSeq=2',
       ]);
+      expect(
+        transport.calls.where((c) => c.startsWith('run/stream:')).length,
+        1,
+      );
       expect(transport.runArchiveCalls, ['A-gated-1']);
 
       // 7. Re-enter Execution tab -> immediately catches up via sinceSeq=5.
