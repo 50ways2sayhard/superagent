@@ -33,6 +33,7 @@ clients/gui/
 │   │   ├── protocol/superagent_client.dart   # SuperAgentTransport + SuperAgentClient（实现 HubRpcChannel，仅由 ConnectionBloc/data 层使用）
 │   │   ├── storage/                          # 4 个窄存储接口（ConnectionProfile / LocalHubPrefs / RouterHistory / UiPreferences）+ ConnectionStorage 实现
 │   │   ├── theme/                            # app_visual_tokens.dart（ThemeExtension 与光/暗色板视觉令牌）
+│   │   ├── timezone/                         # iana_timezone.dart（内置精简 IANA 时区库初始化、校验、偏移与预览格式化）
 │   │   ├── widgets/                          # 纯 UI 基础组件（uniform_selection_area、markdown_message_body、action_feedback、role_avatar、layout_primitives、editorial_card_primitives、status_indicators 等）
 │   │   └── platform/                         # 可注入平台端口（DirectoryPickerPort、PasteboardImagesPort、system_fonts、macos_window_chrome）
 │   ├── data/
