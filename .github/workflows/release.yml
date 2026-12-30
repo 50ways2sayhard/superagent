@@ -314,6 +314,7 @@ jobs:
   publish:
     name: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [verify, package-checksums]
     if: needs.verify.outputs.should_publish == 'true'
     permissions:

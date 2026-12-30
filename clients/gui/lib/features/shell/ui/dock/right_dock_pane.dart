@@ -17,6 +17,7 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../file_browser/ui/file_browser_tab.dart';
+import '../../../git_diff/state/review_comment.dart';
 import '../../../git_diff/ui/git_diff_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
@@ -34,7 +35,7 @@ class RightDockPane extends StatelessWidget {
     String? projectName,
   })?
   onQuoteFromFile;
-  final bool Function(String message)? onSendReviewBatch;
+  final bool Function(String message, {DiffPromptKind kind})? onSendReviewBatch;
   final void Function(bool focused)? onTerminalFocusChanged;
 
   const RightDockPane({

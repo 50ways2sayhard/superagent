@@ -843,41 +843,51 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                         const SizedBox(height: 12),
 
                         // Section 4: Collapsible 高级选项
-                        Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            key: const Key('hooks.editor.advancedToggle'),
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusSm,
-                            ),
-                            onTap: () =>
-                                setState(() => _advancedOpen = !_advancedOpen),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 8,
+                        FocusableInteractiveControl(
+                          key: const Key('hooks.editor.advancedToggle'),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
+                          expanded: _advancedOpen,
+                          onTap: () =>
+                              setState(() => _advancedOpen = !_advancedOpen),
+                          builder: (context, hovered, _) => AnimatedContainer(
+                            duration:
+                                FocusableInteractiveControl.transitionDuration(
+                                  context,
+                                ),
+                            decoration: BoxDecoration(
+                              color: hovered
+                                  ? tokens.hover
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusSm,
                               ),
-                              child: Row(
-                                children: [
-                                  AnimatedDisclosureChevron(
-                                    expanded: _advancedOpen,
-                                    size: 14,
-                                    color: tokens.textTertiary,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      '高级选项 · 目录 $cwdSummary · ${timeoutSummary}s · 优先级 $prioritySummary · $visibilitySummary',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.typography.body.xs.copyWith(
-                                        fontWeight: FontWeight.w500,
-                                        color: tokens.textSecondary,
-                                      ),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                AnimatedDisclosureChevron(
+                                  expanded: _advancedOpen,
+                                  size: 14,
+                                  color: tokens.textTertiary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    '高级选项 · 目录 $cwdSummary · ${timeoutSummary}s · 优先级 $prioritySummary · $visibilitySummary',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontWeight: FontWeight.w500,
+                                      color: tokens.textSecondary,
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),

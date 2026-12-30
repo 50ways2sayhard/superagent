@@ -1517,7 +1517,6 @@ class _ReadinessStepRow extends StatelessWidget {
             FocusableInteractiveControl(
               onTap: onTap,
               semanticLabel: title,
-              showFocusRing: false,
               builder: (context, hovered, focused) => AnimatedContainer(
                 duration: FocusableInteractiveControl.transitionDuration(
                   context,
