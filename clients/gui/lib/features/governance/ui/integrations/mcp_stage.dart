@@ -396,9 +396,17 @@ class _McpStageState extends State<McpStage> {
             const SizedBox(height: 12),
           ],
 
-          AsyncListSection(
-            isLoading: gov.isLoading,
-            isEmpty: mcps.isEmpty,
+          AsyncSliceSection<List<IntegrationView>>(
+            slice: gov.integrationsSlice,
+            isEmpty: (_) => mcps.isEmpty,
+            errorTitle: '加载 MCP 服务失败',
+            staleErrorTitle: 'MCP 服务刷新失败',
+            errorCardKey: const Key('shell.mcps.loadError'),
+            retryButtonKey: const Key('shell.mcps.retry'),
+            staleBannerKey: const Key('shell.mcps.staleError'),
+            onRetry: () => context.read<GovernanceBloc>().add(
+              const GovernanceIntegrationsReloadRequested(),
+            ),
             skeletonKey: const Key('shell.mcps.loading'),
             emptyBuilder: (_) => StageEmptyCard.roleAware(
               cardKey: const Key('shell.mcps.empty'),
@@ -417,7 +425,7 @@ class _McpStageState extends State<McpStage> {
                 child: const Text('导入 JSON'),
               ),
             ),
-            contentBuilder: (_) => filtered.isEmpty
+            contentBuilder: (_, _) => filtered.isEmpty
                 ? Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(24),

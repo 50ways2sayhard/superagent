@@ -31,6 +31,7 @@ clients/gui/
 │   │   ├── models/                           # 领域 DTO：hub_models.dart（统一导出 barrel）、composer_reply_target.dart + connection/hub_error/hub_status/ticket/conversation/governance/insights/plan/fs/terminal_models
 │   │   ├── network/hub_rpc_channel.dart      # 底层 HubRpcChannel 接口（HTTP/WS 复用）
 │   │   ├── protocol/superagent_client.dart   # SuperAgentTransport + SuperAgentClient（实现 HubRpcChannel，仅由 ConnectionBloc/data 层使用）
+│   │   ├── state/async_data_slice.dart       # 纯 Dart 异步切片状态包装 AsyncDataSlice<T>（data / isLoading / hasLoaded / error）
 │   │   ├── storage/                          # 4 个窄存储接口（ConnectionProfile / LocalHubPrefs / RouterHistory / UiPreferences）+ ConnectionStorage 实现
 │   │   ├── theme/                            # app_visual_tokens.dart（ThemeExtension 与光/暗色板视觉令牌）
 │   │   ├── timezone/                         # iana_timezone.dart（内置精简 IANA 时区库初始化、校验、偏移与预览格式化）
