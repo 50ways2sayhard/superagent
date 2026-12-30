@@ -52,6 +52,7 @@ index 1111111..2222222 100644
 class _FakeExternalEditor implements ExternalEditorPort {
   final bool supported;
   final List<String> openedPaths = [];
+  final List<String> revealedPaths = [];
 
   _FakeExternalEditor({this.supported = true});
 
@@ -61,6 +62,12 @@ class _FakeExternalEditor implements ExternalEditorPort {
   @override
   Future<bool> openInIde(String path) async {
     openedPaths.add(path);
+    return true;
+  }
+
+  @override
+  Future<bool> revealInFileManager(String path) async {
+    revealedPaths.add(path);
     return true;
   }
 }

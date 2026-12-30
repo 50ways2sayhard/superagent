@@ -1605,7 +1605,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                         decoration: BoxDecoration(
                           color: tokens.softCard,
                           border: Border.all(color: tokens.borderSubtle),
-                          borderRadius: BorderRadius.circular(4),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radius2xs,
+                          ),
                         ),
                         child: Text(
                           '未保存',
@@ -1704,15 +1706,18 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   Widget _buildAutoSaveToggle(FThemeData theme, FileBrowserState state) {
     final tokens = context.visualTokens;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _cubit.setAutoSave(!state.autoSaveEnabled),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ExcludeSemantics(
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FocusableInteractiveControl(
+          button: true,
+          semanticLabel: '自动保存',
+          checked: state.autoSaveEnabled,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+          onTap: () => _cubit.setAutoSave(!state.autoSaveEnabled),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+            child: ExcludeSemantics(
               child: Text(
                 '自动保存',
                 style: theme.typography.body.xs.copyWith(
@@ -1721,16 +1726,16 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                 ),
               ),
             ),
-            const SizedBox(width: 4),
-            FSwitch(
-              key: const Key('shell.fileBrowser.autoSaveToggle'),
-              semanticsLabel: '自动保存',
-              value: state.autoSaveEnabled,
-              onChange: _cubit.setAutoSave,
-            ),
-          ],
+          ),
         ),
-      ),
+        const SizedBox(width: 4),
+        FSwitch(
+          key: const Key('shell.fileBrowser.autoSaveToggle'),
+          semanticsLabel: '自动保存',
+          value: state.autoSaveEnabled,
+          onChange: _cubit.setAutoSave,
+        ),
+      ],
     );
   }
 
