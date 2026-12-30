@@ -30,6 +30,7 @@ jobs:
       commit_sha: ${{ steps.meta.outputs.commit_sha }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       should_publish: ${{ steps.meta.outputs.should_publish }}
+      flutter_version: ${{ steps.fvmrc.outputs.flutter_version }}
     steps:
       - name: Validate release tag and commit metadata
         id: meta
@@ -104,6 +105,19 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read Flutter version from .fvmrc
+        id: fvmrc
+        run: |
+          set -euo pipefail
+          FLUTTER_VERSION="$(jq -er '.flutter' .fvmrc)"
+          if [[ -z "${FLUTTER_VERSION//[[:space:]]/}" ]]; then
+            echo "::error::.fvmrc must define a non-empty \"flutter\" version string"
+            exit 1
+          fi
+          echo "flutter_version=$FLUTTER_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -115,7 +129,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          flutter-version: "3.47.9"
+          flutter-version: ${{ steps.fvmrc.outputs.flutter_version }}
           channel: stable
           cache: true
 
@@ -136,11 +150,13 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Flutter
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          flutter-version: "3.47.9"
+          flutter-version: ${{ needs.verify.outputs.flutter_version }}
           channel: stable
           cache: true
 
@@ -220,11 +236,13 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Flutter
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          flutter-version: "3.47.9"
+          flutter-version: ${{ needs.verify.outputs.flutter_version }}
           channel: stable
           cache: true
 
@@ -308,6 +326,7 @@ jobs:
   publish:
     name: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [verify, package-checksums]
     if: needs.verify.outputs.should_publish == 'true'
     permissions:

@@ -44,6 +44,14 @@ function isAllowUnauthenticated() {
   return config?.allowUnauthenticated === true
 }
 
+function webhookRemediation() {
+  return {
+    missing: ['secret'],
+    summary:
+      '未配置验签密钥 secret（默认拒绝未验签请求），请配置 secret 或显式开启 allowUnauthenticated。',
+  }
+}
+
 async function handleRequest(msg) {
   const { id, method, params } = msg
   if (method === 'initialize') {
@@ -79,15 +87,23 @@ async function handleRequest(msg) {
 
   if (method === 'initialized') {
     if (!dryRun) {
-      const authSummary = hasSecretConfigured()
-        ? 'secret: on'
-        : isAllowUnauthenticated()
-          ? 'unauthenticated allowed'
-          : 'secret: missing (rejecting with 401)'
-      sendNotification('status/update', {
-        state: 'connected',
-        detail: `Webhook listener ready (header: ${effectiveHeader()}, ${authSummary})`,
-      })
+      if (hasSecretConfigured()) {
+        sendNotification('status/update', {
+          state: 'connected',
+          detail: `Webhook listener ready (header: ${effectiveHeader()}, secret: on)`,
+        })
+      } else if (isAllowUnauthenticated()) {
+        sendNotification('status/update', {
+          state: 'connected',
+          detail: `Webhook listener ready (header: ${effectiveHeader()}, unauthenticated allowed)`,
+        })
+      } else {
+        sendNotification('status/update', {
+          state: 'setup_required',
+          detail: `Webhook secret is not configured (header: ${effectiveHeader()}, rejecting requests with HTTP 401)`,
+          remediation: webhookRemediation(),
+        })
+      }
     }
     return
   }
@@ -95,20 +111,29 @@ async function handleRequest(msg) {
   if (method === 'health/check') {
     const secretConfigured = hasSecretConfigured()
     const allowUnauthenticated = isAllowUnauthenticated()
+    const details = {
+      signatureHeader: effectiveHeader(),
+      secretConfigured,
+      allowUnauthenticated,
+    }
+    if (!secretConfigured && !allowUnauthenticated) {
+      sendResult(id, {
+        ok: false,
+        state: 'setup_required',
+        summary: `通用 Webhook 未配置验签密钥（请求头 ${effectiveHeader()}，默认拒绝未验签请求，请配置 secret 或显式开启 allowUnauthenticated）`,
+        remediation: webhookRemediation(),
+        details,
+      })
+      return
+    }
     const summary = secretConfigured
       ? `通用 Webhook 就绪（请求头 ${effectiveHeader()}，验签已开启）`
-      : allowUnauthenticated
-        ? `通用 Webhook 就绪（请求头 ${effectiveHeader()}，已显式允许未验签请求）`
-        : `通用 Webhook 未配置验签密钥（请求头 ${effectiveHeader()}，默认拒绝未验签请求，请配置 secret 或显式开启 allowUnauthenticated）`
+      : `通用 Webhook 就绪（请求头 ${effectiveHeader()}，已显式允许未验签请求）`
     sendResult(id, {
       ok: true,
       state: 'ok',
       summary,
-      details: {
-        signatureHeader: effectiveHeader(),
-        secretConfigured,
-        allowUnauthenticated,
-      },
+      details,
     })
     return
   }

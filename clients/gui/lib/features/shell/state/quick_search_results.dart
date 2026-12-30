@@ -136,6 +136,7 @@ class QuickSearchItem extends Equatable {
   final String title;
   final String? subtitle;
   final String? badge;
+  final bool matchedByBody;
   final QuickSearchCommand? command;
   final TicketSummary? ticket;
   final PlanSummary? plan;
@@ -147,6 +148,7 @@ class QuickSearchItem extends Equatable {
     required this.title,
     this.subtitle,
     this.badge,
+    this.matchedByBody = false,
     this.command,
     this.ticket,
     this.plan,
@@ -160,6 +162,7 @@ class QuickSearchItem extends Equatable {
     title,
     subtitle,
     badge,
+    matchedByBody,
     command,
     ticket,
     plan,
@@ -199,6 +202,15 @@ QuickSearchItem _toCommandItem(QuickSearchCommand command) {
   );
 }
 
+/// Counter incremented each time [buildQuickSearchItems] runs.
+/// Intended for test verification of memoization and rebuild scoping.
+int debugQuickSearchBuildCount = 0;
+
+/// Resets [debugQuickSearchBuildCount] to zero. Intended for tests.
+void debugResetQuickSearchBuildCount() {
+  debugQuickSearchBuildCount = 0;
+}
+
 /// Aggregates and filters commands, tickets, plans, and non-handoff
 /// deliverables for the shell-level quick-search overlay, appending a quick
 /// action to apply the query to the active Work view search bar.
@@ -207,12 +219,14 @@ List<QuickSearchItem> buildQuickSearchItems({
   required List<TicketSummary> tickets,
   required List<PlanSummary> plans,
   required List<DeliverableView> deliverables,
+  List<DeliverableView> remoteDeliverables = const [],
   List<QuickSearchCommand> commands = const [],
   String activeWorkTargetLabel = '工作',
   int maxPerGroup = 8,
   int emptyLimitPerGroup = 5,
   int? nowMs,
 }) {
+  debugQuickSearchBuildCount++;
   final trimmed = query.trim();
   if (trimmed.startsWith('>')) {
     final commandQuery = trimmed.substring(1).trim();
@@ -225,7 +239,9 @@ List<QuickSearchItem> buildQuickSearchItems({
   final effectiveNowMs = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   final limit = trimmed.isEmpty ? emptyLimitPerGroup : maxPerGroup;
 
-  final ticketProjectById = buildTicketProjectMap(tickets);
+  final ticketProjectById = deliverables.isEmpty && remoteDeliverables.isEmpty
+      ? const <String, String>{}
+      : buildTicketProjectMap(tickets);
 
   String? resolveProject(DeliverableView d) =>
       resolveDeliverableProject(d, ticketProjectById: ticketProjectById);
@@ -244,11 +260,13 @@ List<QuickSearchItem> buildQuickSearchItems({
 
   // 1. Tickets
   final parsedTicket = parseTicketSearchQuery(trimmed);
-  final matchedTickets = tickets.where((t) {
-    if (trimmed.isEmpty) return true;
-    return matchesTicketSearchQuery(parsedTicket, t, nowMs: effectiveNowMs);
-  }).toList();
-  for (final t in matchedTickets.take(limit)) {
+  final matchedTickets = tickets
+      .where((t) {
+        if (trimmed.isEmpty) return true;
+        return matchesTicketSearchQuery(parsedTicket, t, nowMs: effectiveNowMs);
+      })
+      .take(limit);
+  for (final t in matchedTickets) {
     final subtitleParts = <String>[
       t.id,
       if ((t.project?.trim() ?? '').isNotEmpty) t.project!.trim(),
@@ -268,16 +286,18 @@ List<QuickSearchItem> buildQuickSearchItems({
 
   // 2. Plans
   final parsedPlan = parsePlanSearchQuery(trimmed);
-  final matchedPlans = plans.where((p) {
-    if (trimmed.isEmpty) return true;
-    return matchesPlanSearchQuery(
-      parsedPlan,
-      p,
-      legacyStatusFilter: 'all',
-      nowMs: effectiveNowMs,
-    );
-  }).toList();
-  for (final p in matchedPlans.take(limit)) {
+  final matchedPlans = plans
+      .where((p) {
+        if (trimmed.isEmpty) return true;
+        return matchesPlanSearchQuery(
+          parsedPlan,
+          p,
+          legacyStatusFilter: 'all',
+          nowMs: effectiveNowMs,
+        );
+      })
+      .take(limit);
+  for (final p in matchedPlans) {
     final subtitleParts = <String>[
       '#${p.id}',
       if (p.slug.trim().isNotEmpty) p.slug.trim(),
@@ -297,16 +317,19 @@ List<QuickSearchItem> buildQuickSearchItems({
 
   // 3. Deliverables (excluding internal handoffs)
   final parsedArtifact = parseArtifactSearchQuery(trimmed);
-  final matchedDeliverables = deliverables.where((d) {
-    if (d.kind == 'handoff') return false;
-    if (trimmed.isEmpty) return true;
-    return matchesArtifactSearchQuery(
-      parsedArtifact,
-      d,
-      resolvedProject: resolveProject(d),
-    );
-  }).toList();
-  for (final d in matchedDeliverables.take(limit)) {
+  final matchedDeliverables = trimmed.isEmpty
+      ? deliverables
+            .where((d) => d.kind != 'handoff')
+            .take(limit)
+            .map((d) => ArtifactSearchMatch(deliverable: d))
+      : mergeArtifactSearchMatches(
+          query: parsedArtifact,
+          localArtifacts: deliverables,
+          remoteArtifacts: remoteDeliverables,
+          resolveProject: resolveProject,
+        ).take(limit);
+  for (final match in matchedDeliverables) {
+    final d = match.deliverable;
     final resolvedProject = resolveProject(d);
     final subtitleParts = <String>[
       if (d.ticketId.trim().isNotEmpty) d.ticketId.trim(),
@@ -327,6 +350,7 @@ List<QuickSearchItem> buildQuickSearchItems({
         title: title,
         subtitle: subtitleParts.isEmpty ? null : subtitleParts.join(' · '),
         badge: artifactKindDisplayLabel(artifactPrimaryKindOf(d)),
+        matchedByBody: match.matchedByBody,
         deliverable: d,
       ),
     );

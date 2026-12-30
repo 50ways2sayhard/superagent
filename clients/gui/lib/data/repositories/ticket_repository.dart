@@ -81,6 +81,8 @@ abstract interface class TicketRepository {
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
     int? planId,
+    String? project,
+    String? query,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -266,12 +268,16 @@ class TransportTicketRepository implements TicketRepository {
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
     int? planId,
+    String? project,
+    String? query,
     int? limit,
     bool? includeBody,
     int? reportId,
   }) => _transport.deliverables(
     ticketId: ticketId,
     planId: planId,
+    project: project,
+    query: query,
     limit: limit,
     includeBody: includeBody,
     reportId: reportId,

@@ -557,5 +557,63 @@ void main() {
             'Use FocusableInteractiveControl instead of duplicating FocusableActionDetector: $violations',
       );
     });
+    const allowedShowFocusRingFalseFiles = <String>{
+      // Explicitly paints a 2px tokens.borderFocus foregroundDecoration when focused.
+      'lib/features/shell/ui/sidebar/left_sidebar_pane.dart',
+      // Scrim backdrop wrapped in ExcludeFocus and ExcludeSemantics.
+      'lib/core/widgets/modal_overlay_shell.dart',
+    };
+
+    List<String> findShowFocusRingFalseViolations(
+      String source,
+      String normalizedPath,
+    ) {
+      if (allowedShowFocusRingFalseFiles.contains(normalizedPath)) {
+        return const [];
+      }
+      final pattern = RegExp(r'\bshowFocusRing\s*:\s*false\b');
+      final violations = <String>[];
+      final lines = source.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        final trimmed = lines[i].trimLeft();
+        if (trimmed.startsWith('//')) continue;
+        if (pattern.hasMatch(lines[i])) {
+          violations.add('$normalizedPath:${i + 1}');
+        }
+      }
+      return violations;
+    }
+
+    test('forbids showFocusRing: false outside allowlist (WCAG 2.2 SC 2.4.7)', () {
+      final libDir = Directory('lib');
+      final violations = <String>[];
+
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final normalized = entity.path.replaceAll('\\', '/');
+        violations.addAll(
+          findShowFocusRingFalseViolations(
+            entity.readAsStringSync(),
+            normalized,
+          ),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Do not suppress FocusableInteractiveControl focus ring with showFocusRing: false unless an explicit 2px borderFocus indicator or ExcludeFocus wrapper is audited and allowlisted: $violations',
+      );
+
+      // Verify the guardrail catches regressions outside the allowlist.
+      expect(
+        findShowFocusRingFalseViolations(
+          'FocusableInteractiveControl(onTap: () {}, showFocusRing: false, child: const Text("x"))',
+          'lib/features/example/widget.dart',
+        ),
+        ['lib/features/example/widget.dart:1'],
+      );
+    });
   });
 }

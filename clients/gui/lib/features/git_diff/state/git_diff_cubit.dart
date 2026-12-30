@@ -568,6 +568,8 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   final Map<String, int> _statusReqIds = {};
   final Map<String, int> _prReqIds = {};
   final Map<String, int> _refsReqIds = {};
+  final Map<(String, GitDiffScope), List<ReviewCommentDraft>> _draftBuckets =
+      {};
   int _diffRequestId = 0;
   int _nextTargetSeq = 1;
   int _nextCommentSeq = 0;
@@ -579,6 +581,78 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       fsRepository ?? sessionPort.currentSession.repositories?.workspaceFs;
 
   String? get _effectiveRepoPath => state.activeEntry?.effectiveRepoPath;
+
+  (String, GitDiffScope)? _draftKeyForEntry(GitDiffTargetEntry? entry) {
+    if (entry == null) return null;
+    final root = entry.target.repoPath.trim();
+    if (root.isEmpty) return null;
+    return (root, entry.scope);
+  }
+
+  bool _belongsToEntry(
+    ReviewCommentDraft comment,
+    GitDiffTargetEntry entry, {
+    int? entryCount,
+  }) {
+    if (comment.targetKey == entry.id) return true;
+    final count = entryCount ?? state.entries.length;
+    return count == 1 && comment.targetKey.isEmpty;
+  }
+
+  void _saveBucket((String, GitDiffScope) key, List<ReviewCommentDraft> items) {
+    if (items.isEmpty) {
+      _draftBuckets.remove(key);
+    } else {
+      _draftBuckets[key] = List<ReviewCommentDraft>.unmodifiable(items);
+    }
+  }
+
+  void _saveEntryDrafts(
+    GitDiffTargetEntry entry, [
+    List<ReviewCommentDraft>? allComments,
+  ]) {
+    final key = _draftKeyForEntry(entry);
+    if (key == null) return;
+    final source = allComments ?? state.reviewComments;
+    final entryDrafts = source.where((c) => _belongsToEntry(c, entry)).toList();
+    _saveBucket(key, entryDrafts);
+  }
+
+  void _syncBucketsForCurrentEntries(List<ReviewCommentDraft> allComments) {
+    for (final entry in state.entries) {
+      _saveEntryDrafts(entry, allComments);
+    }
+  }
+
+  List<ReviewCommentDraft> _loadBucketForEntry(
+    String rootPath,
+    GitDiffScope scope,
+    String targetEntryId,
+  ) {
+    final trimmed = rootPath.trim();
+    if (trimmed.isEmpty) return const [];
+    final saved = _draftBuckets[(trimmed, scope)];
+    if (saved == null || saved.isEmpty) return const [];
+    return [
+      for (final c in saved)
+        c.targetKey == targetEntryId ? c : c.copyWith(targetKey: targetEntryId),
+    ];
+  }
+
+  List<ReviewCommentDraft> _mergeDraftLists(
+    List<ReviewCommentDraft> primary,
+    List<ReviewCommentDraft> secondary,
+  ) {
+    final seen = <String>{};
+    final out = <ReviewCommentDraft>[];
+    for (final c in primary) {
+      if (seen.add(c.id)) out.add(c);
+    }
+    for (final c in secondary) {
+      if (seen.add(c.id)) out.add(c);
+    }
+    return out;
+  }
 
   String _allocTargetId(GitDiffTarget t) {
     final raw = t.key?.trim();
@@ -788,6 +862,15 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       return;
     }
     if (trimmed == active.target.repoPath) return;
+    _saveEntryDrafts(active);
+    final otherComments = state.reviewComments
+        .where((c) => !_belongsToEntry(c, active))
+        .toList();
+    final loadedComments = _loadBucketForEntry(
+      trimmed,
+      GitDiffScope.working,
+      active.id,
+    );
     final nextTarget = GitDiffTarget(repoPath: trimmed, scope: 'working');
     _updateEntry(
       active.id,
@@ -807,9 +890,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         hunks: const [],
         clearSelection: true,
         clearDiffError: true,
-        reviewComments: state.reviewComments
-            .where((c) => c.targetKey != active.id)
-            .toList(),
+        reviewComments: [...otherComments, ...loadedComments],
         clearMutationError: true,
         clearMutationNotice: true,
       ),
@@ -823,6 +904,15 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   Future<void> setScope(GitDiffScope scope) async {
     final active = state.activeEntry;
     if (active == null || active.scope == scope) return;
+    _saveEntryDrafts(active);
+    final otherComments = state.reviewComments
+        .where((c) => !_belongsToEntry(c, active))
+        .toList();
+    final loadedComments = _loadBucketForEntry(
+      active.target.repoPath,
+      scope,
+      active.id,
+    );
     GitDiffTarget nextTarget = active.target.copyWith(
       scope: scope.wireValue,
       compareMode: scope == GitDiffScope.compare
@@ -856,9 +946,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         hunks: const [],
         clearSelection: true,
         clearDiffError: true,
-        reviewComments: state.reviewComments
-            .where((c) => c.targetKey != active.id)
-            .toList(),
+        reviewComments: [...otherComments, ...loadedComments],
       ),
     );
     if (scope == GitDiffScope.compare && active.refs == null) {
@@ -970,7 +1058,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       codeSnippet: codeSnippet,
       body: trimmed,
     );
-    emit(state.copyWith(reviewComments: [...state.reviewComments, draft]));
+    final updated = [...state.reviewComments, draft];
+    _syncBucketsForCurrentEntries(updated);
+    emit(state.copyWith(reviewComments: updated));
   }
 
   void updateReviewComment(String id, String body) {
@@ -980,17 +1070,61 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       for (final c in state.reviewComments)
         if (c.id == id) c.copyWith(body: trimmed) else c,
     ];
+    _syncBucketsForCurrentEntries(updated);
     emit(state.copyWith(reviewComments: updated));
   }
 
   void deleteReviewComment(String id) {
     final updated = state.reviewComments.where((c) => c.id != id).toList();
+    _syncBucketsForCurrentEntries(updated);
     emit(state.copyWith(reviewComments: updated));
   }
 
   void clearReviewComments() {
+    for (final entry in state.entries) {
+      final key = _draftKeyForEntry(entry);
+      if (key != null) {
+        _draftBuckets.remove(key);
+      }
+    }
     if (state.reviewComments.isEmpty) return;
     emit(state.copyWith(reviewComments: const []));
+  }
+
+  /// Restores a recently cleared batch of review comments for the target
+  /// `(rootPath, scope)` key (defaulting to the active entry). If the user has
+  /// already switched to a different `(rootPath, scope)`, the drafts are
+  /// restored into that saved bucket so switching back recovers them.
+  void restoreReviewComments(
+    List<ReviewCommentDraft> comments, {
+    String? rootPath,
+    GitDiffScope? scope,
+  }) {
+    if (comments.isEmpty) return;
+    final active = state.activeEntry;
+    final activeKey = _draftKeyForEntry(active);
+    final explicitRoot = rootPath?.trim();
+    final targetKey =
+        (explicitRoot != null && explicitRoot.isNotEmpty && scope != null)
+        ? (explicitRoot, scope)
+        : activeKey;
+    if (targetKey == null) return;
+
+    if (active != null && activeKey == targetKey) {
+      final remapped = [
+        for (final c in comments)
+          (state.entries.length == 1 && c.targetKey != active.id)
+              ? c.copyWith(targetKey: active.id)
+              : c,
+      ];
+      final merged = _mergeDraftLists(remapped, state.reviewComments);
+      _syncBucketsForCurrentEntries(merged);
+      emit(state.copyWith(reviewComments: merged));
+      return;
+    }
+
+    final existing = _draftBuckets[targetKey] ?? const <ReviewCommentDraft>[];
+    _saveBucket(targetKey, _mergeDraftLists(comments, existing));
   }
 
   void pruneCommentsForFile(String filePath, {String? targetKey}) {
@@ -1005,6 +1139,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         )
         .toList();
     if (next.length == state.reviewComments.length) return;
+    _syncBucketsForCurrentEntries(next);
     emit(state.copyWith(reviewComments: next));
   }
 
@@ -1016,6 +1151,12 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   String takeReviewBatchMessage() {
     if (state.reviewComments.isEmpty) return '';
     final formatted = formatReviewBatchMessage(state.reviewComments);
+    for (final entry in state.entries) {
+      final key = _draftKeyForEntry(entry);
+      if (key != null) {
+        _draftBuckets.remove(key);
+      }
+    }
     emit(state.copyWith(reviewComments: const []));
     return formatted;
   }
@@ -1396,7 +1537,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }
 
   Future<bool> commitChanges({required String message, bool stageAll = false}) {
-    final activeId = state.activeEntry?.id;
+    final committedEntry = state.activeEntry;
+    final committedRoot = committedEntry?.target.repoPath.trim();
+    final effectiveRoot = committedEntry?.effectiveRepoPath.trim();
     return _runMutation(
       (fs, root) async {
         final res = await fs.gitCommit(
@@ -1409,19 +1552,45 @@ class GitDiffCubit extends Cubit<GitDiffState> {
             : (res.summary ?? '已提交变更');
       },
       fallbackErrorPrefix: () => '提交变更失败',
-      onSuccessBeforeRefresh: () => _clearCommentsForTarget(activeId),
+      onSuccessBeforeRefresh: () => _clearWorkingDraftsForRoot(
+        committedRoot,
+        effectiveRepoPath: effectiveRoot,
+      ),
     );
   }
 
-  void _clearCommentsForTarget(String? targetId) {
-    if (targetId == null || state.entries.length <= 1) {
-      clearReviewComments();
-      return;
+  void _clearWorkingDraftsForRoot(
+    String? rootPath, {
+    String? effectiveRepoPath,
+  }) {
+    final roots = <String>{
+      if (rootPath != null && rootPath.trim().isNotEmpty) rootPath.trim(),
+      if (effectiveRepoPath != null && effectiveRepoPath.trim().isNotEmpty)
+        effectiveRepoPath.trim(),
+    };
+    if (roots.isEmpty) return;
+    for (final root in roots) {
+      _draftBuckets.remove((root, GitDiffScope.working));
     }
+    final workingEntryIds = <String>{
+      for (final entry in state.entries)
+        if (entry.scope == GitDiffScope.working &&
+            (roots.contains(entry.target.repoPath.trim()) ||
+                roots.contains(entry.effectiveRepoPath.trim())))
+          entry.id,
+    };
+    if (workingEntryIds.isEmpty || state.reviewComments.isEmpty) return;
+    final isSingleEntry = state.entries.length == 1;
     final next = state.reviewComments
-        .where((c) => c.targetKey != targetId)
+        .where(
+          (c) =>
+              !workingEntryIds.contains(c.targetKey) &&
+              !(isSingleEntry && c.targetKey.isEmpty),
+        )
         .toList();
-    emit(state.copyWith(reviewComments: next));
+    if (next.length != state.reviewComments.length) {
+      emit(state.copyWith(reviewComments: next));
+    }
   }
 
   Future<bool> pushBranch({
@@ -1443,7 +1612,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     bool stageAll = true,
     bool push = true,
   }) async {
-    final activeId = state.activeEntry?.id;
+    final committedEntry = state.activeEntry;
+    final committedRoot = committedEntry?.target.repoPath.trim();
+    final effectiveRoot = committedEntry?.effectiveRepoPath.trim();
     var committed = false;
     return _runMutation(
       (fs, root) async {
@@ -1454,7 +1625,10 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         );
         committed = true;
         if (!isClosed) {
-          _clearCommentsForTarget(activeId);
+          _clearWorkingDraftsForRoot(
+            committedRoot,
+            effectiveRepoPath: effectiveRoot ?? root,
+          );
         }
         if (!push) {
           return commitRes.commitSha != null

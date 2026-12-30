@@ -444,7 +444,7 @@ void main() {
       // 7. Filtered empty state exposes clear filters button.
       await tester.enterText(searchField, 'definitely-no-match');
       await tester.pumpAndSettle();
-      expect(find.text('匹配 0 / 2'), findsOneWidget);
+      expect(find.text('匹配 0 / 2 · 已包含产物正文搜索'), findsOneWidget);
       expect(
         find.byKey(const Key('shell.rightPanel.artifactsClearFilters')),
         findsOneWidget,
@@ -1287,8 +1287,8 @@ void main() {
         tester.element(artifactsTab),
       );
 
-      // 1. Search-filtered empty state while truncated: offers both "清除筛选" and "加载更多".
-      boardCubit.artifactsSearchChanged('Legacy Beta Spec');
+      // 1. Qualifier-only search-filtered empty state while truncated: offers both "清除筛选" and "加载更多".
+      boardCubit.artifactsSearchChanged('project:beta');
       await tester.pumpAndSettle();
       expect(find.text('最近 $limit 条产物中暂无匹配项'), findsOneWidget);
       expect(
@@ -1437,6 +1437,8 @@ class _LazyBodyTestTransport extends FakeTransport {
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
     int? planId,
+    String? project,
+    String? query,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -1453,6 +1455,8 @@ class _LazyBodyTestTransport extends FakeTransport {
     return super.deliverables(
       ticketId: ticketId,
       planId: planId,
+      project: project,
+      query: query,
       limit: limit,
       includeBody: includeBody,
       reportId: reportId,
@@ -1469,6 +1473,8 @@ class _ControlledDeliverablesTransport extends FakeTransport {
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
     int? planId,
+    String? project,
+    String? query,
     int? limit,
     bool? includeBody,
     int? reportId,
