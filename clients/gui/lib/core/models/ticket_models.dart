@@ -137,6 +137,8 @@ class TicketSummary extends Equatable {
   final int? createdAt;
   final int? updatedAt;
   final int? snoozedUntil;
+  final int openTodoCount;
+  final int totalTodoCount;
 
   const TicketSummary({
     required this.id,
@@ -171,6 +173,8 @@ class TicketSummary extends Equatable {
     this.createdAt,
     this.updatedAt,
     this.snoozedUntil,
+    this.openTodoCount = 0,
+    this.totalTodoCount = 0,
   }) : title = title ?? shortName;
 
   bool isSnoozedAt(int nowMs) => snoozedUntil != null && snoozedUntil! > nowMs;
@@ -230,6 +234,8 @@ class TicketSummary extends Equatable {
     int? activityCount,
     int? snoozedUntil,
     bool clearSnoozedUntil = false,
+    int? openTodoCount,
+    int? totalTodoCount,
   }) {
     return TicketSummary(
       id: id,
@@ -272,6 +278,8 @@ class TicketSummary extends Equatable {
       snoozedUntil: clearSnoozedUntil
           ? null
           : (snoozedUntil ?? this.snoozedUntil),
+      openTodoCount: openTodoCount ?? this.openTodoCount,
+      totalTodoCount: totalTodoCount ?? this.totalTodoCount,
     );
   }
 
@@ -357,6 +365,8 @@ class TicketSummary extends Equatable {
       createdAt: (json['createdAt'] as num?)?.toInt(),
       updatedAt: (json['updatedAt'] as num?)?.toInt(),
       snoozedUntil: (json['snoozedUntil'] as num?)?.toInt(),
+      openTodoCount: (json['openTodoCount'] as num?)?.toInt() ?? 0,
+      totalTodoCount: (json['totalTodoCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -394,6 +404,8 @@ class TicketSummary extends Equatable {
     createdAt,
     updatedAt,
     snoozedUntil,
+    openTodoCount,
+    totalTodoCount,
   ];
 }
 
@@ -1128,4 +1140,116 @@ class TicketBranchResult extends Equatable {
 
   @override
   List<Object?> get props => [ticket, parentTicketId, branchedFromCheckpointId];
+}
+
+class TicketTodoItem extends Equatable {
+  static const int maxItems = 50;
+
+  final String id;
+  final String ticketId;
+  final String content;
+  final String status;
+  final String source;
+  final String? activeForm;
+  final int sortOrder;
+  final int createdAt;
+  final int updatedAt;
+
+  const TicketTodoItem({
+    required this.id,
+    required this.ticketId,
+    required this.content,
+    required this.status,
+    required this.source,
+    this.activeForm,
+    required this.sortOrder,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isCompleted => status == 'completed';
+  bool get isInProgress => status == 'in_progress';
+  bool get isPending => !isCompleted && !isInProgress;
+  bool get isUser => source == 'user';
+  bool get isAgent => source == 'agent';
+
+  TicketTodoItem copyWith({
+    String? content,
+    String? status,
+    String? source,
+    String? activeForm,
+    int? sortOrder,
+    int? updatedAt,
+  }) {
+    return TicketTodoItem(
+      id: id,
+      ticketId: ticketId,
+      content: content ?? this.content,
+      status: status ?? this.status,
+      source: source ?? this.source,
+      activeForm: activeForm ?? this.activeForm,
+      sortOrder: sortOrder ?? this.sortOrder,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  factory TicketTodoItem.fromJson(Map<String, dynamic> json) {
+    final rawStatus = (json['status'] as String? ?? 'pending').trim();
+    final status = switch (rawStatus) {
+      'completed' || 'in_progress' || 'pending' => rawStatus,
+      _ => 'pending',
+    };
+    final rawSource = (json['source'] as String? ?? 'user').trim();
+    final source = rawSource == 'agent' ? 'agent' : 'user';
+    return TicketTodoItem(
+      id: json['id'] as String? ?? '',
+      ticketId: json['ticketId'] as String? ?? '',
+      content: json['content'] as String? ?? '',
+      status: status,
+      source: source,
+      activeForm: json['activeForm'] as String?,
+      sortOrder: (json['sortOrder'] as num?)?.toInt() ?? 0,
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+      updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    id,
+    ticketId,
+    content,
+    status,
+    source,
+    activeForm,
+    sortOrder,
+    createdAt,
+    updatedAt,
+  ];
+}
+
+class TicketTodosSnapshot extends Equatable {
+  final String ticketId;
+  final List<TicketTodoItem> todos;
+
+  const TicketTodosSnapshot({required this.ticketId, required this.todos});
+
+  int get totalCount => todos.length;
+  int get openCount => todos.where((item) => !item.isCompleted).length;
+  int get completedCount => todos.where((item) => item.isCompleted).length;
+
+  factory TicketTodosSnapshot.fromJson(Map<String, dynamic> json) {
+    final raw = json['todos'] as List<dynamic>? ?? const [];
+    return TicketTodosSnapshot(
+      ticketId: json['ticketId'] as String? ?? '',
+      todos: raw
+          .whereType<Map<String, dynamic>>()
+          .map(TicketTodoItem.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [ticketId, todos];
 }

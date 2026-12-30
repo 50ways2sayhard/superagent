@@ -188,9 +188,9 @@ void main() {
       },
     );
 
-    test('WindowSizeClass breakpoints match 768px and 1024px thresholds', () {
-      expect(WindowSizeClass.fromWidth(767), WindowSizeClass.compact);
-      expect(WindowSizeClass.fromWidth(768), WindowSizeClass.medium);
+    test('WindowSizeClass breakpoints match 600px and 1024px thresholds', () {
+      expect(WindowSizeClass.fromWidth(599), WindowSizeClass.compact);
+      expect(WindowSizeClass.fromWidth(600), WindowSizeClass.medium);
       expect(WindowSizeClass.fromWidth(1023), WindowSizeClass.medium);
       expect(WindowSizeClass.fromWidth(1024), WindowSizeClass.expanded);
     });

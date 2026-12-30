@@ -258,6 +258,21 @@ export interface TodoProgressItem {
   activeForm?: string
 }
 
+export type TicketTodoStatus = 'pending' | 'in_progress' | 'completed'
+export type TicketTodoSource = 'user' | 'agent'
+
+export interface TicketTodoItem {
+  id: string
+  ticketId: string
+  content: string
+  status: TicketTodoStatus
+  source: TicketTodoSource
+  activeForm?: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
 export interface ActivityMeta {
   callId?: string
   tool?: string

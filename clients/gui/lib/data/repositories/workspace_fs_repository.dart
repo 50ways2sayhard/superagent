@@ -84,6 +84,7 @@ abstract interface class WorkspaceFsRepository {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   });
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 }
@@ -248,11 +249,13 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   }) => _transport.prMerge(
     path: path,
     prNumber: prNumber,
     method: method,
     deleteBranch: deleteBranch,
+    ticketId: ticketId,
   );
 
   @override

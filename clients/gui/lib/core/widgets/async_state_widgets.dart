@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
+import '../state/async_data_slice.dart';
 import '../theme/app_visual_tokens.dart';
 import 'live_status_region.dart';
 import 'motion_preferences.dart';
@@ -620,9 +621,24 @@ class StageListSkeleton extends StatelessWidget {
 /// Renders [loadingBuilder] (or [StageListSkeleton] by default) only while
 /// [isLoading] is `true` and [isEmpty] is `true`, so background refreshes
 /// preserve already-loaded interactive items without blanking them out.
+///
+/// For [AsyncDataSlice]-backed sections with required inline error recovery and
+/// stale-data refresh banners, prefer [AsyncSliceSection] or
+/// [AsyncListSection.fromSlice].
 class AsyncListSection extends StatelessWidget {
   final bool isLoading;
   final bool isEmpty;
+  final String? error;
+  final bool _hasError;
+  final VoidCallback? onRetry;
+  final String errorTitle;
+  final String? staleErrorTitle;
+  final String staleErrorHint;
+  final String retryLabel;
+  final Key? errorCardKey;
+  final Key? retryButtonKey;
+  final Key? staleBannerKey;
+  final Key? staleRetryButtonKey;
   final WidgetBuilder emptyBuilder;
   final WidgetBuilder contentBuilder;
   final WidgetBuilder? loadingBuilder;
@@ -640,10 +656,49 @@ class AsyncListSection extends StatelessWidget {
     this.skeletonKey,
     this.skeletonItemCount = 3,
     this.denseSkeleton = false,
-  });
+  }) : error = null,
+       _hasError = false,
+       onRetry = null,
+       errorTitle = '加载失败',
+       staleErrorTitle = null,
+       staleErrorHint = '当前仍显示上次成功加载的缓存数据',
+       retryLabel = '重试',
+       errorCardKey = null,
+       retryButtonKey = null,
+       staleBannerKey = null,
+       staleRetryButtonKey = null;
+
+  /// Slice-aware constructor that enforces an [onRetry] callback at compile
+  /// time, renders a stacked [AsyncErrorCard] when empty with an error, and
+  /// docks a compact warning [AsyncErrorCard] (`inlineAction: true`) above
+  /// [contentBuilder] when a refresh fails over cached data.
+  AsyncListSection.fromSlice({
+    super.key,
+    required AsyncDataSlice<Object?> slice,
+    required this.isEmpty,
+    required VoidCallback this.onRetry,
+    required this.emptyBuilder,
+    required this.contentBuilder,
+    this.errorTitle = '加载失败',
+    this.staleErrorTitle,
+    this.staleErrorHint = '当前仍显示上次成功加载的缓存数据',
+    this.retryLabel = '重试',
+    this.errorCardKey,
+    this.retryButtonKey,
+    this.staleBannerKey,
+    this.staleRetryButtonKey,
+    this.loadingBuilder,
+    this.skeletonKey,
+    this.skeletonItemCount = 3,
+    this.denseSkeleton = false,
+  }) : isLoading = slice.isLoading,
+       error = slice.error,
+       _hasError = slice.hasError;
 
   @override
   Widget build(BuildContext context) {
+    final trimmedError = _hasError ? error!.trim() : null;
+
     if (isLoading && isEmpty) {
       if (loadingBuilder != null) {
         return loadingBuilder!(context);
@@ -655,9 +710,116 @@ class AsyncListSection extends StatelessWidget {
       );
     }
     if (isEmpty) {
+      if (trimmedError != null) {
+        return AsyncErrorCard(
+          key: errorCardKey,
+          title: errorTitle,
+          message: trimmedError,
+          tone: AsyncCardTone.error,
+          inlineAction: false,
+          onRetry: onRetry,
+          retryLabel: retryLabel,
+          retryButtonKey: retryButtonKey,
+        );
+      }
       return emptyBuilder(context);
     }
-    return contentBuilder(context);
+    final content = contentBuilder(context);
+    if (trimmedError == null) {
+      return content;
+    }
+    final staleMessage = staleErrorHint.trim().isNotEmpty
+        ? '$trimmedError，$staleErrorHint'
+        : trimmedError;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AsyncErrorCard(
+          key: staleBannerKey ?? errorCardKey,
+          title: staleErrorTitle ?? errorTitle,
+          message: staleMessage,
+          tone: AsyncCardTone.warning,
+          inlineAction: true,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          onRetry: onRetry,
+          retryLabel: retryLabel,
+          retryButtonKey: staleRetryButtonKey ?? retryButtonKey,
+        ),
+        const SizedBox(height: 12),
+        content,
+      ],
+    );
+  }
+}
+
+/// Typed slice-aware async section backed by [AsyncDataSlice].
+///
+/// Requires [slice] and [onRetry] at compile time so views cannot omit inline
+/// error recovery. When [slice] fails with no cached data, renders a stacked
+/// [AsyncErrorCard]. When a refresh fails over cached data, preserves
+/// [contentBuilder] beneath a compact horizontal warning banner.
+class AsyncSliceSection<T> extends StatelessWidget {
+  final AsyncDataSlice<T> slice;
+  final bool Function(T data) isEmpty;
+  final VoidCallback onRetry;
+  final String errorTitle;
+  final String? staleErrorTitle;
+  final String staleErrorHint;
+  final String retryLabel;
+  final Key? errorCardKey;
+  final Key? retryButtonKey;
+  final Key? staleBannerKey;
+  final Key? staleRetryButtonKey;
+  final WidgetBuilder emptyBuilder;
+  final Widget Function(BuildContext context, T data) contentBuilder;
+  final WidgetBuilder? loadingBuilder;
+  final Key? skeletonKey;
+  final int skeletonItemCount;
+  final bool denseSkeleton;
+
+  const AsyncSliceSection({
+    super.key,
+    required this.slice,
+    required this.isEmpty,
+    required this.onRetry,
+    required this.emptyBuilder,
+    required this.contentBuilder,
+    this.errorTitle = '加载失败',
+    this.staleErrorTitle,
+    this.staleErrorHint = '当前仍显示上次成功加载的缓存数据',
+    this.retryLabel = '重试',
+    this.errorCardKey,
+    this.retryButtonKey,
+    this.staleBannerKey,
+    this.staleRetryButtonKey,
+    this.loadingBuilder,
+    this.skeletonKey,
+    this.skeletonItemCount = 3,
+    this.denseSkeleton = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AsyncListSection.fromSlice(
+      slice: slice,
+      isEmpty: isEmpty(slice.data),
+      onRetry: onRetry,
+      errorTitle: errorTitle,
+      staleErrorTitle: staleErrorTitle,
+      staleErrorHint: staleErrorHint,
+      retryLabel: retryLabel,
+      errorCardKey: errorCardKey,
+      retryButtonKey: retryButtonKey,
+      staleBannerKey: staleBannerKey,
+      staleRetryButtonKey: staleRetryButtonKey,
+      loadingBuilder: loadingBuilder,
+      skeletonKey: skeletonKey,
+      skeletonItemCount: skeletonItemCount,
+      denseSkeleton: denseSkeleton,
+      emptyBuilder: emptyBuilder,
+      contentBuilder: (ctx) => contentBuilder(ctx, slice.data),
+    );
   }
 }
 

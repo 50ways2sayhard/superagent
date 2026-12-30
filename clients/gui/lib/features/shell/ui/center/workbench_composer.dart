@@ -690,6 +690,11 @@ class WorkbenchComposer extends StatefulWidget {
   /// [NativePasteboardImagesPort].
   final PasteboardImagesPort? pasteboardImages;
 
+  /// Optional callback invoked when a composer-owned overlay (such as the
+  /// attach menu popover or `@`/`/` mention popup) opens or focuses, allowing
+  /// sibling surfaces like `ActivePlansComposerStrip` to dismiss their popover.
+  final VoidCallback? onOverlayOpened;
+
   /// Test-only override for `kIsWeb` when validating Web-specific guards.
   @visibleForTesting
   final bool? isWebOverride;
@@ -718,6 +723,7 @@ class WorkbenchComposer extends StatefulWidget {
     this.maxWidth,
     this.imagePicker,
     this.pasteboardImages,
+    this.onOverlayOpened,
     this.isWebOverride,
   });
 
@@ -912,14 +918,24 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
 
   void _onFocusChanged() {
     final focused = _composerFocus.hasFocus;
+    if (focused && _activeMention != null && !_mentionDismissed) {
+      widget.onOverlayOpened?.call();
+    }
     if (focused == _isFocused || !mounted) return;
     setState(() => _isFocused = focused);
+  }
+
+  void _onAttachPopoverChanged() {
+    if (_attachPopoverController.status.isForwardOrCompleted) {
+      widget.onOverlayOpened?.call();
+    }
   }
 
   @override
   void initState() {
     super.initState();
     _attachPopoverController = FPopoverController(vsync: this);
+    _attachPopoverController.addListener(_onAttachPopoverChanged);
     _maybeRestoreFailedDraft();
     _syncTextControllerListener();
     widget.controller.addListener(_onControllerChanged);
@@ -1025,6 +1041,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _composerFocus.onKeyEvent = null;
     _mentionItemKeys.clear();
     _mentionScrollController.dispose();
+    _attachPopoverController.removeListener(_onAttachPopoverChanged);
     _attachPopoverController.dispose();
     _composerFocus.dispose();
     super.dispose();
@@ -1083,6 +1100,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       return const [];
     }
     final fileMode = !mention.isSlash && isFileMentionQuery(mention.query);
+    final hasActiveTicket = widget.detail.openTicketId != null;
     return buildComposerMentionCandidates(
       query: mention.query,
       projects: widget.gov.projects,
@@ -1091,6 +1109,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       fsEntries: fileMode ? _mentionFsEntries : const [],
       plans: widget.plans.plans,
       skills: widget.gov.skills,
+      includeTodosCandidate: hasActiveTicket,
+      openTodoCount: widget.detail.openTodoCount,
       isSlashQuery: mention.isSlash,
       allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
@@ -1309,6 +1329,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       _maybeTriggerFileSearch(nextMention, nextContext);
     });
     if (mentionChanged && nextMention != null) {
+      widget.onOverlayOpened?.call();
       _scheduleScrollSelectedMentionIntoView();
     }
   }
@@ -2515,8 +2536,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         return;
       }
     }
+    final dispatchText = injectOpenTodosIntoMessage(text, widget.detail.todos);
     _dispatchComposedMessage(
-      dispatchText: text,
+      dispatchText: dispatchText,
       historyText: text,
       images: images,
       target: target,
@@ -2855,28 +2877,37 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   padding: const EdgeInsets.fromLTRB(0, 6, 0, 8),
                   child: Row(
                     children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            if (destinationBadge != null &&
-                                destinationBadge.isNotEmpty) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: context.theme.colors.secondary,
-                                  borderRadius: BorderRadius.circular(
-                                    AppVisualTokens.radiusXs,
+                      if (destinationBadge != null &&
+                          destinationBadge.isNotEmpty)
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 160,
                                   ),
-                                ),
-                                child: Text(
-                                  destinationBadge,
-                                  style: buildMonoTextStyle(
-                                    base: context.theme.typography.body.xs,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: context.theme.colors.secondary,
+                                      borderRadius: BorderRadius.circular(
+                                        AppVisualTokens.radiusXs,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      destinationBadge,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: buildMonoTextStyle(
+                                        base: context.theme.typography.body.xs,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -2886,6 +2917,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                 Flexible(
                                   child: Text(
                                     '· $destinationMeta',
+                                    maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: context.theme.typography.body.xs
                                         .copyWith(
@@ -2899,18 +2931,31 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                 ),
                               ],
                             ],
-                          ],
-                        ),
-                      ),
-                      if (destinationNote != null && destinationNote.isNotEmpty)
-                        Text(
-                          destinationNote,
-                          textAlign: TextAlign.right,
-                          style: context.theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: tokens.textTertiary,
                           ),
                         ),
+                      if (destinationNote != null &&
+                          destinationNote.isNotEmpty) ...[
+                        if (destinationBadge != null &&
+                            destinationBadge.isNotEmpty)
+                          const SizedBox(width: 8),
+                        Flexible(
+                          fit:
+                              destinationBadge != null &&
+                                  destinationBadge.isNotEmpty
+                              ? FlexFit.loose
+                              : FlexFit.tight,
+                          child: Text(
+                            destinationNote,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: context.theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              color: tokens.textTertiary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -3014,6 +3059,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                       if (!_contextMentions.isEmpty)
                                         ComposerContextChips(
                                           mentions: _contextMentions,
+                                          openTodoCount:
+                                              widget.detail.openTodoCount,
                                           onRemove: _removeContextMention,
                                           padding: const EdgeInsets.fromLTRB(
                                             12,
@@ -3167,10 +3214,19 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                       padding: EdgeInsets.zero,
                                                       onPress: sending
                                                           ? null
-                                                          : () => unawaited(
-                                                              _attachPopoverController
-                                                                  .toggle(),
-                                                            ),
+                                                          : () {
+                                                              if (!_attachPopoverController
+                                                                  .status
+                                                                  .isForwardOrCompleted) {
+                                                                widget
+                                                                    .onOverlayOpened
+                                                                    ?.call();
+                                                              }
+                                                              unawaited(
+                                                                _attachPopoverController
+                                                                    .toggle(),
+                                                              );
+                                                            },
                                                       child: Icon(
                                                         FLucideIcons.plus,
                                                         size: 18,
@@ -3285,9 +3341,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                   : tokens.actionDisabledBg,
                                               hoverBackgroundColor:
                                                   (sending || hasText)
-                                                  ? tokens.actionBg
+                                                  ? tokens.actionBgHover
                                                   : tokens.actionDisabledBg,
-                                              onPress: sending
+                                              onPress: (sending || !hasText)
                                                   ? null
                                                   : _sendMessage,
                                               child: sending
@@ -3461,6 +3517,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     final target = widget.target;
     final clickable = widget.onJumpToMessage != null;
     final activeHover = clickable && _hovered;
@@ -3483,9 +3540,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
             Icon(
               FLucideIcons.cornerUpLeft,
               size: 13,
-              color: activeHover
-                  ? theme.colors.primary
-                  : theme.colors.mutedForeground,
+              color: activeHover ? tokens.textPrimary : tokens.textTertiary,
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -3496,22 +3551,22 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                       text: '回复 ${target.author}',
                       style: theme.typography.body.xs.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: context.visualTokens.textPrimary,
+                        color: tokens.textPrimary,
                       ),
                     ),
                     if (preview.isNotEmpty) ...[
                       TextSpan(
                         text: '  ·  ',
                         style: theme.typography.body.xs.copyWith(
-                          color: context.visualTokens.textTertiary,
+                          color: tokens.textTertiary,
                         ),
                       ),
                       TextSpan(
                         text: preview,
                         style: theme.typography.body.xs.copyWith(
                           color: activeHover
-                              ? context.visualTokens.textPrimary
-                              : context.visualTokens.textSecondary,
+                              ? tokens.textPrimary
+                              : tokens.textSecondary,
                         ),
                       ),
                     ],
@@ -3532,15 +3587,8 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
       curve: Curves.easeOut,
       padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
       decoration: BoxDecoration(
-        color: activeHover
-            ? context.visualTokens.hover
-            : context.visualTokens.subtleTint,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppVisualTokens.radiusLg),
-        ),
-        border: Border(
-          bottom: BorderSide(color: context.visualTokens.hairline),
-        ),
+        color: activeHover ? tokens.active : tokens.softCard,
+        border: Border(bottom: BorderSide(color: tokens.hairline)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -3552,20 +3600,32 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
           ),
           if (target.isPlanTarget) ...[
             const SizedBox(width: 8),
-            Container(
-              key: const Key('shell.composerReplyPlanBadge'),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: context.visualTokens.subtleTint,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                border: Border.all(color: context.visualTokens.hairline),
-              ),
-              child: Text(
-                target.planSlug != null && target.planSlug!.isNotEmpty
-                    ? '处理计划 · @plan:${target.planSlug}'
-                    : '处理计划',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Container(
+                  key: const Key('shell.composerReplyPlanBadge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.elevated,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusXs,
+                    ),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Text(
+                    target.planSlug != null && target.planSlug!.isNotEmpty
+                        ? '处理计划 · @plan:${target.planSlug}'
+                        : '处理计划',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.textSecondary,
+                    ),
+                  ),
                 ),
               ),
             ),

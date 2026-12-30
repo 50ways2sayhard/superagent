@@ -5,6 +5,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/state/async_data_slice.dart';
 import '../../../data/repositories/insights_repository.dart';
 import '../../../data/sync/connection_session_port.dart';
 import '../../../data/sync/hub_sync_coordinator.dart';
@@ -27,7 +28,10 @@ class InsightsState extends Equatable {
   final List<String> memorySearchTerms;
   final List<MemoryEntryView>? memorySearchResults;
   final bool isSearchingMemories;
-  final UsageSummaryView usage;
+  final AsyncDataSlice<UsageSummaryView>? _explicitUsageSlice;
+  final UsageSummaryView _usageFallback;
+  final bool _isUsageLoadingFallback;
+  final bool _hasUsageLoadedFallback;
   final DebugDoctorView? debugDoctor;
   final DebugQueuesView? debugQueues;
   final DebugJournalView? debugJournal;
@@ -45,8 +49,6 @@ class InsightsState extends Equatable {
   final bool hasLoaded;
   final bool isDecisionsLoading;
   final bool hasDecisionsLoaded;
-  final bool isUsageLoading;
-  final bool hasUsageLoaded;
   final bool isDebugLoading;
   final bool isDebugDoctorLoading;
   final bool isDebugQueuesLoading;
@@ -72,7 +74,8 @@ class InsightsState extends Equatable {
     this.memorySearchTerms = const [],
     this.memorySearchResults,
     this.isSearchingMemories = false,
-    this.usage = const UsageSummaryView(),
+    AsyncDataSlice<UsageSummaryView>? usageSlice,
+    UsageSummaryView usage = const UsageSummaryView(),
     this.debugDoctor,
     this.debugQueues,
     this.debugJournal,
@@ -90,8 +93,8 @@ class InsightsState extends Equatable {
     this.hasLoaded = false,
     this.isDecisionsLoading = false,
     this.hasDecisionsLoaded = false,
-    this.isUsageLoading = false,
-    this.hasUsageLoaded = false,
+    bool isUsageLoading = false,
+    bool hasUsageLoaded = false,
     this.isDebugLoading = false,
     this.isDebugDoctorLoading = false,
     this.isDebugQueuesLoading = false,
@@ -106,7 +109,24 @@ class InsightsState extends Equatable {
     this.lastSaveTargetId,
     this.saveError,
     this.memorySaveError,
-  });
+  }) : _explicitUsageSlice = usageSlice,
+       _usageFallback = usage,
+       _isUsageLoadingFallback = isUsageLoading,
+       _hasUsageLoadedFallback = hasUsageLoaded;
+
+  /// Async slice backing the Observability Overview usage summary.
+  AsyncDataSlice<UsageSummaryView> get usageSlice =>
+      _explicitUsageSlice ??
+      AsyncDataSlice<UsageSummaryView>(
+        data: _usageFallback,
+        isLoading: _isUsageLoadingFallback,
+        hasLoaded: _hasUsageLoadedFallback,
+      );
+
+  /// Backward-compatible read-only accessors backed by [usageSlice].
+  UsageSummaryView get usage => usageSlice.data;
+  bool get isUsageLoading => usageSlice.isLoading;
+  bool get hasUsageLoaded => usageSlice.hasLoaded;
 
   int get pendingPromotionCount =>
       memories.where((m) => m.hasPendingPromotion).length;
@@ -142,6 +162,7 @@ class InsightsState extends Equatable {
     List<MemoryEntryView>? memorySearchResults,
     bool clearMemorySearchResults = false,
     bool? isSearchingMemories,
+    AsyncDataSlice<UsageSummaryView>? usageSlice,
     UsageSummaryView? usage,
     DebugDoctorView? debugDoctor,
     bool clearDebugDoctor = false,
@@ -189,6 +210,36 @@ class InsightsState extends Equatable {
     String? memorySaveError,
     bool clearMemorySaveError = false,
   }) {
+    AsyncDataSlice<UsageSummaryView>? nextUsageSlice = usageSlice;
+    if (nextUsageSlice == null) {
+      if (usage != null || isUsageLoading != null || hasUsageLoaded != null) {
+        var slice = this.usageSlice;
+        if (usage != null) {
+          slice = slice.loaded(usage);
+        }
+        if (isUsageLoading == true) {
+          slice = slice.loading();
+        } else if (isUsageLoading == false && slice.isLoading) {
+          slice = AsyncDataSlice<UsageSummaryView>(
+            data: slice.data,
+            isLoading: false,
+            hasLoaded: slice.hasLoaded,
+            error: slice.error,
+          );
+        }
+        if (hasUsageLoaded != null && hasUsageLoaded != slice.hasLoaded) {
+          slice = AsyncDataSlice<UsageSummaryView>(
+            data: slice.data,
+            isLoading: slice.isLoading,
+            hasLoaded: hasUsageLoaded,
+            error: slice.error,
+          );
+        }
+        nextUsageSlice = slice;
+      } else {
+        nextUsageSlice = _explicitUsageSlice;
+      }
+    }
     return InsightsState(
       decisionLog: decisionLog ?? this.decisionLog,
       memories: memories ?? this.memories,
@@ -202,7 +253,10 @@ class InsightsState extends Equatable {
           ? null
           : (memorySearchResults ?? this.memorySearchResults),
       isSearchingMemories: isSearchingMemories ?? this.isSearchingMemories,
-      usage: usage ?? this.usage,
+      usageSlice: nextUsageSlice,
+      usage: usage ?? _usageFallback,
+      isUsageLoading: isUsageLoading ?? _isUsageLoadingFallback,
+      hasUsageLoaded: hasUsageLoaded ?? _hasUsageLoadedFallback,
       debugDoctor: clearDebugDoctor ? null : (debugDoctor ?? this.debugDoctor),
       debugQueues: clearDebugQueues ? null : (debugQueues ?? this.debugQueues),
       debugJournal: clearDebugJournal
@@ -229,8 +283,6 @@ class InsightsState extends Equatable {
       hasLoaded: hasLoaded ?? this.hasLoaded,
       isDecisionsLoading: isDecisionsLoading ?? this.isDecisionsLoading,
       hasDecisionsLoaded: hasDecisionsLoaded ?? this.hasDecisionsLoaded,
-      isUsageLoading: isUsageLoading ?? this.isUsageLoading,
-      hasUsageLoaded: hasUsageLoaded ?? this.hasUsageLoaded,
       isDebugLoading: isDebugLoading ?? this.isDebugLoading,
       isDebugDoctorLoading: isDebugDoctorLoading ?? this.isDebugDoctorLoading,
       isDebugQueuesLoading: isDebugQueuesLoading ?? this.isDebugQueuesLoading,
@@ -268,7 +320,7 @@ class InsightsState extends Equatable {
     memorySearchTerms,
     memorySearchResults,
     isSearchingMemories,
-    usage,
+    usageSlice,
     debugDoctor,
     debugQueues,
     debugJournal,
@@ -286,8 +338,6 @@ class InsightsState extends Equatable {
     hasLoaded,
     isDecisionsLoading,
     hasDecisionsLoaded,
-    isUsageLoading,
-    hasUsageLoaded,
     isDebugLoading,
     isDebugDoctorLoading,
     isDebugQueuesLoading,
@@ -542,6 +592,10 @@ final class InsightsObservabilityStageDeactivated extends InsightsEvent {
   const InsightsObservabilityStageDeactivated();
 }
 
+final class InsightsUsageReloadRequested extends InsightsEvent {
+  const InsightsUsageReloadRequested();
+}
+
 final class InsightsMemoryDetailRequested extends InsightsEvent {
   final int id;
 
@@ -625,6 +679,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     on<InsightsDecisionsStageActivated>(_onDecisionsStageActivated);
     on<InsightsDecisionsStageDeactivated>(_onDecisionsStageDeactivated);
     on<InsightsObservabilityTabActivated>(_onObservabilityTabActivated);
+    on<InsightsUsageReloadRequested>(_onUsageReloadRequested);
     on<InsightsObservabilityStageDeactivated>(_onObservabilityStageDeactivated);
     on<InsightsMemoryDetailRequested>(_onMemoryDetailRequested);
     on<InsightsMemorySearchChanged>(_onMemorySearchChanged);
@@ -882,7 +937,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         isLoading: true,
         clearLoadError: true,
         isDecisionsLoading: loadDecisions ? true : state.isDecisionsLoading,
-        isUsageLoading: loadUsage ? true : state.isUsageLoading,
+        usageSlice: loadUsage ? state.usageSlice.loading() : null,
         isDebugDoctorLoading: loadDoctor,
         isDebugQueuesLoading: loadDiagnostics,
         isDebugJournalLoading: loadDiagnostics,
@@ -977,7 +1032,11 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         decisionLog: decisionsRes?.data,
         memories: memRes.data?.memories,
         standardKeys: memRes.data?.standardKeys,
-        usage: usageRes?.data,
+        usageSlice: usageRes == null
+            ? null
+            : usageRes.error != null
+            ? state.usageSlice.failed(usageRes.error!)
+            : state.usageSlice.loaded(usageRes.data ?? state.usageSlice.data),
         loadError: listLoadError,
         clearLoadError: listLoadError == null,
         debugDoctor: doctorRes?.data,
@@ -1003,10 +1062,6 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         hasDecisionsLoaded: (loadDecisions && listLoadError == null)
             ? true
             : state.hasDecisionsLoaded,
-        isUsageLoading: false,
-        hasUsageLoaded: (loadUsage && usageRes?.error == null)
-            ? true
-            : state.hasUsageLoaded,
         isDebugDoctorLoading: false,
         isDebugQueuesLoading: false,
         isDebugJournalLoading: false,
@@ -1095,25 +1150,8 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
 
     switch (event.tab) {
       case ObservabilitySubTab.overview:
-        if (_usageLoaded && !_usageStale) return;
-        emit(state.copyWith(isUsageLoading: true));
-        final usageRes = await _fetchUsageIsolated(active);
-        if (isClosed || !identical(_client, active)) return;
-        if (usageRes.error == null) {
-          _usageLoaded = true;
-          _usageStale = false;
-          emit(
-            state.copyWith(
-              usage: usageRes.data,
-              isUsageLoading: false,
-              hasUsageLoaded: true,
-              hasLoaded: true,
-            ),
-          );
-        } else {
-          emit(state.copyWith(isUsageLoading: false));
-          _connection.reportError(usageRes.error!);
-        }
+        if (_usageLoaded && !_usageStale && !state.usageSlice.hasError) return;
+        await _reloadUsage(active, emit);
       case ObservabilitySubTab.health:
         if (!isAdmin || (_doctorLoaded && !_doctorStale)) return;
         emit(
@@ -1188,6 +1226,41 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     Emitter<InsightsState> emit,
   ) {
     _activeObservabilityTab = null;
+  }
+
+  Future<void> _onUsageReloadRequested(
+    InsightsUsageReloadRequested event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    await _reloadUsage(active, emit);
+  }
+
+  Future<void> _reloadUsage(
+    InsightsRepository active,
+    Emitter<InsightsState> emit,
+  ) async {
+    emit(state.copyWith(usageSlice: state.usageSlice.loading()));
+    final usageRes = await _fetchUsageIsolated(active);
+    if (isClosed || !identical(_client, active)) return;
+    if (usageRes.error == null) {
+      _usageLoaded = true;
+      _usageStale = false;
+      emit(
+        state.copyWith(
+          usageSlice: state.usageSlice.loaded(
+            usageRes.data ?? state.usageSlice.data,
+          ),
+          hasLoaded: true,
+        ),
+      );
+    } else {
+      emit(
+        state.copyWith(usageSlice: state.usageSlice.failed(usageRes.error!)),
+      );
+      _connection.reportError(usageRes.error!);
+    }
   }
 
   Future<void> _onMemoryDetailRequested(

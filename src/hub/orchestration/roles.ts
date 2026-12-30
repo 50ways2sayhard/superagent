@@ -67,6 +67,7 @@ import {
   settleRunningActivities,
 } from '../repos/assignments.ts'
 import { hasPendingRoleCardEffect } from '../repos/effects.ts'
+import { reconcileAgentTodos } from '../repos/todos.ts'
 import {
   deleteState,
   getState,
@@ -2921,6 +2922,18 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         })
         for (const row of rows) {
           c.notifyChange?.({ kind: 'ticket.activity', ticketId, activity: row })
+        }
+        if (item.meta?.todos?.length) {
+          const reconciled = reconcileAgentTodos(c.db, ticketId, item.meta.todos, c.now())
+          if (reconciled.changed) {
+            journal(
+              c,
+              'ticket.todo.reconciled',
+              { ticketId, ref: role },
+              { count: reconciled.items.length, source: 'agent' },
+            )
+            c.notifyChange?.({ kind: 'ticket.todos', ticketId })
+          }
         }
       })
     },

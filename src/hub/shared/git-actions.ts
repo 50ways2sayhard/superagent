@@ -1059,6 +1059,7 @@ export async function mergePr(input: {
   deleteBranch?: boolean
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
+  checkUnfinishedTodos?: (repoRoot: string) => { openCount: number; ticketId?: string } | null
   exec?: ExecCommandFn
 }): Promise<PrMergeResult | FsBrowseError> {
   const run = input.exec ?? defaultExecCommand
@@ -1072,6 +1073,15 @@ export async function mergePr(input: {
 
   const ctx = await resolveRepoContext(input)
   if ('error' in ctx) return ctx
+
+  const unfinished = input.checkUnfinishedTodos?.(ctx.repoRoot)
+  if (unfinished && unfinished.openCount > 0) {
+    return {
+      status: 409,
+      code: 'UNFINISHED_TODOS',
+      error: `Cannot merge pull request: ${unfinished.openCount} unfinished workspace todo${unfinished.openCount === 1 ? '' : 's'} remain`,
+    }
+  }
 
   const args: string[] = ['pr', 'merge']
   if (input.prNumber !== undefined) {
