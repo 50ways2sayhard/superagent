@@ -267,7 +267,8 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       wait: {
         type: 'boolean',
         default: false,
-        description: 'Stream replies and wait until the ticket finishes or asks a question',
+        description:
+          'Stream replies and wait until the ticket finishes, asks a question, or the plan turn completes',
       },
       timeout: {
         type: 'string',
@@ -311,7 +312,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       'superagent ask "fix the failing tests" --wait',
       'superagent ask "add health endpoint" --scope backend --wait --timeout 10m',
       'superagent ask "prioritize release blockers" --main-session --wait',
-      'superagent ask "split step S2 into two tasks" --plan 12',
+      'superagent ask "split step S2 into two tasks" --plan 12 --wait',
     ],
   },
   ticket: {
@@ -547,9 +548,10 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent rewind T-1234abcd', 'superagent rewind T-1234abcd cp_123456 --yes'],
   },
   plan: {
-    summary: 'Inspect and act on plans (list, show, execute, start-backlog, accept, cancel)',
+    summary:
+      'Inspect and manage plans (list, show, activity, execute, start-backlog, accept, cancel, archive, unarchive, delete, export)',
     group: 'agents',
-    args: '<list|show|execute|start-backlog|accept|cancel>',
+    args: '<list|show|activity|execute|start-backlog|accept|cancel|archive|unarchive|delete|export>',
     defaultSubcommand: 'list',
     options: {
       project: {
@@ -575,6 +577,25 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<n>',
         group: 'Filters',
         description: 'Maximum number of plans to return',
+      },
+      follow: {
+        type: 'boolean',
+        default: false,
+        group: 'Activity',
+        description: 'Keep streaming new plan activity until interrupted or timed out',
+      },
+      after: {
+        type: 'string',
+        valueHint: '<cursor>',
+        group: 'Activity',
+        description: 'Only show activity entries with ID greater than <cursor>',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        group: 'Activity',
+        description: 'Maximum follow duration for `plan activity --follow` (default: 3600)',
       },
       mode: {
         type: 'string',
@@ -613,6 +634,18 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Skip interactive confirmation prompt',
       },
+      force: {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Force delete without interactive confirmation',
+      },
+      'write-to-project': {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Write exported Markdown to .superagent/plans/<slug>.md in the bound project',
+      },
     },
     subcommands: {
       list: {
@@ -625,6 +658,16 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         args: '<id|slug>',
         optionNames: [],
         examples: ['superagent plan show 12', 'superagent plan show auth-refactor --json'],
+      },
+      activity: {
+        summary: 'Show or follow plan session activity events',
+        args: '<id|slug>',
+        optionNames: ['follow', 'after', 'timeout'],
+        examples: [
+          'superagent plan activity 12',
+          'superagent plan activity 12 --follow',
+          'superagent plan activity 12 --follow --after 10 --timeout 5m',
+        ],
       },
       execute: {
         summary: 'Approve and expand a plan into execution tickets',
@@ -656,12 +699,38 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         optionNames: ['reason', 'stop-running', 'yes'],
         examples: ['superagent plan cancel 12 --reason "superseded" --stop-running --yes'],
       },
+      archive: {
+        summary: 'Archive a plan to hide it from default listings',
+        args: '<id|slug>',
+        optionNames: [],
+        examples: ['superagent plan archive 12'],
+      },
+      unarchive: {
+        summary: 'Restore an archived plan',
+        args: '<id|slug>',
+        optionNames: [],
+        examples: ['superagent plan unarchive 12'],
+      },
+      delete: {
+        summary: 'Permanently delete a plan',
+        args: '<id|slug>',
+        optionNames: ['yes', 'force'],
+        examples: ['superagent plan delete 12', 'superagent plan delete 12 --yes'],
+      },
+      export: {
+        summary: 'Export a plan as Markdown or write it to the project directory',
+        args: '<id|slug>',
+        optionNames: ['write-to-project'],
+        examples: ['superagent plan export 12', 'superagent plan export 12 --write-to-project'],
+      },
     },
     examples: [
       'superagent plan list',
       'superagent plan show 12',
+      'superagent plan activity 12 --follow',
       'superagent plan execute 12',
-      'superagent plan accept 12',
+      'superagent plan archive 12',
+      'superagent plan export 12 --write-to-project',
     ],
   },
   question: {
@@ -2623,9 +2692,11 @@ export interface Opts {
   // ticket checkpoints diff
   diff?: string
   // plan execution / lifecycle
+  after?: string
   steps?: string
   tickets?: string
   'stop-running': boolean
+  'write-to-project': boolean
   // question answering
   option?: string
   text?: string
@@ -2776,9 +2847,11 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         fresh: Boolean(v.fresh),
         profile: typeof v.profile === 'string' ? v.profile : undefined,
         diff: typeof v.diff === 'string' ? v.diff : undefined,
+        after: typeof v.after === 'string' ? v.after : undefined,
         steps: typeof v.steps === 'string' ? v.steps : undefined,
         tickets: typeof v.tickets === 'string' ? v.tickets : undefined,
         'stop-running': Boolean(v['stop-running']),
+        'write-to-project': Boolean(v['write-to-project']),
         option: typeof v.option === 'string' ? v.option : undefined,
         text: typeof v.text === 'string' ? v.text : undefined,
         item: typeof v.item === 'string' ? v.item : undefined,

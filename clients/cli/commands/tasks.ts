@@ -85,15 +85,152 @@ async function resolvePromptText(words: string[], usage: string): Promise<string
   return text
 }
 
+interface PlanMessageResponse {
+  ok: true
+  planId: number
+  sessionId?: string
+  messageId?: number
+  routedTo: string
+}
+
+interface PlanActivityEntry {
+  id: number
+  planId: number
+  turnId: string
+  kind: string
+  text: string
+  at: number
+}
+
+async function fetchInitialPlanActivityCursor(
+  api: Client,
+  planRef: number | string,
+): Promise<number> {
+  try {
+    const res = await api.call<{ items?: PlanActivityEntry[] }>('plans/activity', {
+      planId: planRef,
+      after: 0,
+    })
+    return res.items?.at(-1)?.id ?? 0
+  } catch {
+    return 0
+  }
+}
+
+async function watchPlanTurn(
+  api: Client,
+  o: Opts,
+  sendRes: PlanMessageResponse,
+  initialActivityCursor: number,
+  timeoutSec: number,
+  rawTimeout: string,
+): Promise<number> {
+  const { planId } = sendRes
+  const planScope = `plan:${planId}`
+  if (!o.json) {
+    console.log(
+      line([planScope, 'sent'], {
+        session: sendRes.sessionId,
+        message: sendRes.messageId,
+      }),
+    )
+  }
+
+  let activityCursor = initialActivityCursor
+  let convCursor = typeof sendRes.messageId === 'number' ? sendRes.messageId : 0
+  let seenReply = false
+  const collectedReplies: CliConversationItem[] = []
+  const collectedActivity: PlanActivityEntry[] = []
+
+  const processConversationItems = (items: CliConversationItem[], cursor?: number) => {
+    for (const item of items) {
+      if (item.id > convCursor) convCursor = item.id
+      if (item.speaker !== 'user') {
+        seenReply = true
+        if (o.json) collectedReplies.push(item)
+        else printConversationItem(item)
+      }
+    }
+    if (typeof cursor === 'number' && cursor > convCursor) {
+      convCursor = cursor
+    }
+  }
+
+  return runWatchLoop({
+    timeoutMs: timeoutSec * 1000,
+    onInterrupt: () =>
+      `\nDetached from ${planScope}. Follow again with: superagent plan activity ${planId} --follow`,
+    onTimeout: () =>
+      `${planScope} still active after ${rawTimeout}; resume with: superagent plan activity ${planId} --follow`,
+    step: async (ctx) => {
+      const actRes = await api.call<{ items?: PlanActivityEntry[] }>(
+        'plans/activity',
+        { planId, after: activityCursor },
+        { signal: ctx.signal },
+      )
+      for (const item of actRes.items ?? []) {
+        if (item.id > activityCursor) activityCursor = item.id
+        if (o.json) collectedActivity.push(item)
+        else printActivity(planScope, item)
+      }
+
+      const convNow = await api.call<{ items?: CliConversationItem[]; cursor?: number }>(
+        'conversation',
+        { to: planScope, after: convCursor, waitMs: 0 },
+        { signal: ctx.signal },
+      )
+      processConversationItems(convNow.items ?? [], convNow.cursor)
+
+      const detailRes = await api.call<{ plan?: { sessionActive?: boolean } }>(
+        'plans/detail',
+        { planId },
+        { signal: ctx.signal },
+      )
+      const sessionActive = Boolean(detailRes.plan?.sessionActive)
+
+      if (seenReply && !sessionActive) {
+        if (o.json) {
+          print({
+            ...sendRes,
+            messages: collectedReplies,
+            activity: collectedActivity,
+            sessionActive: false,
+          })
+        }
+        return { done: true, exitCode: 0 }
+      }
+
+      const waitMs = Math.min(500, ctx.remainingMs())
+      if (waitMs <= 0) {
+        return { done: false }
+      }
+
+      const pollStart = Date.now()
+      const convWait = await api.call<{ items?: CliConversationItem[]; cursor?: number }>(
+        'conversation',
+        { to: planScope, after: convCursor, waitMs },
+        { signal: ctx.signal },
+      )
+      const waitedItems = convWait.items ?? []
+      processConversationItems(waitedItems, convWait.cursor)
+
+      const elapsedMs = Date.now() - pollStart
+      if (waitedItems.length === 0 && elapsedMs < 100) {
+        return { done: false, delayMs: Math.min(200, ctx.remainingMs()) }
+      }
+      return { done: false }
+    },
+  })
+}
+
 export async function ask(api: Client, o: Opts, rest: string[]): Promise<number> {
   if (o.plan && o.to) {
     throw new UsageError('pass either --plan <id|slug> or --to <target>, not both')
   }
-  const isPlanChannel = Boolean(o.plan) || Boolean(o.to && /^plan:\d+$/.test(o.to.trim()))
+  const toPlanMatch = o.to ? /^plan:(\d+)$/.exec(o.to.trim()) : null
+  const isPlanChannel = Boolean(o.plan) || Boolean(toPlanMatch)
   if (isPlanChannel) {
     const unsupported: string[] = []
-    if (o.wait) unsupported.push('--wait')
-    if (o.explicitOptions?.has('timeout')) unsupported.push('--timeout')
     if (o.scope) unsupported.push('--scope')
     if (o['main-session']) unsupported.push('--main-session')
     if (o.file?.length) unsupported.push('--file')
@@ -102,21 +239,22 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       throw new UsageError(`${unsupported.join(', ')} cannot be used when messaging a plan session`)
     }
   }
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = isPlanChannel && o.wait ? parseTimeoutSeconds(rawTimeout) : 0
   const text = await resolvePromptText(rest, 'superagent ask <task...>')
   const files = o.file?.length ? o.file : undefined
   const role = o.role?.trim() || undefined
   if (o.plan) {
-    const res = await api.call<{
-      ok: true
-      planId: number
-      sessionId?: string
-      messageId?: number
-      routedTo: string
-    }>('plans/message', {
-      planId: normalizePlanRef(o.plan),
+    const planRef = normalizePlanRef(o.plan)
+    const initialActivityCursor = o.wait ? await fetchInitialPlanActivityCursor(api, planRef) : 0
+    const res = await api.call<PlanMessageResponse>('plans/message', {
+      planId: planRef,
       text,
       requestId: randomUUID(),
     })
+    if (o.wait) {
+      return watchPlanTurn(api, o, res, initialActivityCursor, timeoutSec, rawTimeout)
+    }
     if (o.json) return print(res)
     console.log(
       line([`plan:${res.planId}`, 'sent'], {
@@ -127,6 +265,8 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
     return 0
   }
   if (o['main-session'] || o.to) {
+    const initialActivityCursor =
+      toPlanMatch && o.wait ? await fetchInitialPlanActivityCursor(api, Number(toPlanMatch[1])) : 0
     const res = await api.call('instruct', {
       text,
       requestId: randomUUID(),
@@ -136,6 +276,16 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       ...(role ? { role } : {}),
     })
     if (res.routedTo === 'plan_session') {
+      if (o.wait) {
+        return watchPlanTurn(
+          api,
+          o,
+          res as PlanMessageResponse,
+          initialActivityCursor,
+          timeoutSec,
+          rawTimeout,
+        )
+      }
       if (o.json) return print(res)
       console.log(
         line([`plan:${res.planId}`, 'sent'], {
@@ -356,9 +506,34 @@ export async function conversation(api: Client, o: Opts): Promise<number> {
   let cursor = 0
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
-    onInterrupt: () =>
-      '\nDetached from conversation. Follow again with: superagent conversation --follow',
-    onTimeout: () => `timed out after ${rawTimeout}; resume with: superagent conversation --follow`,
+    onInterrupt: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'interrupted',
+            cursor,
+            error: 'interrupted while following conversation',
+          }),
+        )
+        return
+      }
+      return '\nDetached from conversation. Follow again with: superagent conversation --follow'
+    },
+    onTimeout: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'timeout',
+            cursor,
+            error: `timed out after ${rawTimeout} while following conversation`,
+          }),
+        )
+        return
+      }
+      return `timed out after ${rawTimeout}; resume with: superagent conversation --follow`
+    },
     step: async (ctx) => {
       const r = await api.call(
         'conversation',
@@ -503,10 +678,38 @@ async function watchTicketUpdates(
   let lastPhase = params.initialPhase
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
-    onInterrupt: () =>
-      `\nDetached from ${ticketId}. Follow again with: superagent ticket messages ${ticketId} --follow`,
-    onTimeout: () =>
-      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent ticket messages ${ticketId} --follow`,
+    onInterrupt: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'interrupted',
+            ticketId,
+            ...(lastPhase ? { phase: lastPhase } : {}),
+            cursor,
+            error: `interrupted while following ${ticketId}`,
+          }),
+        )
+        return
+      }
+      return `\nDetached from ${ticketId}. Follow again with: superagent ticket messages ${ticketId} --follow`
+    },
+    onTimeout: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'timeout',
+            ticketId,
+            ...(lastPhase ? { phase: lastPhase } : {}),
+            cursor,
+            error: `timed out after ${rawTimeout} while following ${ticketId}`,
+          }),
+        )
+        return
+      }
+      return `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent ticket messages ${ticketId} --follow`
+    },
     step: async (ctx) => {
       const u = await api.call(
         'updates',
@@ -886,14 +1089,42 @@ async function submit(
   let assignee = ''
   let lastTicketId = r.ticketId
   let lastPhase: string | undefined
+  const accumulatedMessages: { id?: number; [key: string]: unknown }[] = []
+  const seenMessageIds = new Set<number>()
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
     onInterrupt: () => {
       const id = lastTicketId ?? ref
+      if (o.json) {
+        print({
+          ok: false,
+          status: 'interrupted',
+          ...(lastTicketId ? { ticketId: lastTicketId } : { ref }),
+          ...(lastPhase ? { phase: lastPhase } : {}),
+          cursor,
+          messages: accumulatedMessages,
+          error: `interrupted while waiting for ${id}`,
+        })
+        return
+      }
       return `\nDetached — ${id} is still running. Follow with 'superagent ticket messages ${id} --follow' or stop with 'superagent ticket stop ${id}'.`
     },
-    onTimeout: () =>
-      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; follow it with: superagent ticket messages ${lastTicketId ?? ref} --follow`,
+    onTimeout: () => {
+      const id = lastTicketId ?? ref
+      if (o.json) {
+        print({
+          ok: false,
+          status: 'timeout',
+          ...(lastTicketId ? { ticketId: lastTicketId } : { ref }),
+          ...(lastPhase ? { phase: lastPhase } : {}),
+          cursor,
+          messages: accumulatedMessages,
+          error: `timed out after ${rawTimeout} while waiting for ${id}`,
+        })
+        return
+      }
+      return `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; follow it with: superagent ticket messages ${id} --follow`
+    },
     step: async (ctx) => {
       const u = await api.call(
         'updates',
@@ -922,18 +1153,29 @@ async function submit(
         }
       }
       if (typeof u.activityCursor === 'number') activityCursor = u.activityCursor
-      if (!o.json) {
+      if (o.json) {
+        if (Array.isArray(u.messages)) {
+          for (const m of u.messages as { id?: number; [key: string]: unknown }[]) {
+            if (typeof m.id === 'number') {
+              if (seenMessageIds.has(m.id)) continue
+              seenMessageIds.add(m.id)
+            }
+            accumulatedMessages.push(m)
+          }
+        }
+      } else {
         for (const m of u.messages) printMessage(u.ticketId ?? 'router', m)
       }
       cursor = u.cursor
       if (u.settled) {
+        const settledJsonPayload = o.json ? { ...u, messages: accumulatedMessages } : undefined
         if (!u.ticketId) {
           if (u.outcome === 'handled_direct') {
-            if (o.json) print(u)
+            if (o.json) print(settledJsonPayload)
             return { done: true, exitCode: 0 }
           }
           if (o.json) {
-            print(u)
+            print(settledJsonPayload)
             return { done: true, exitCode: 1 }
           }
           console.error(
@@ -946,7 +1188,7 @@ async function submit(
           return { done: true, exitCode: 1 }
         }
         if (o.json) {
-          print(u)
+          print(settledJsonPayload)
         } else {
           console.log(`${u.ticketId}  ${u.phase}`)
           if (u.phase === 'person/waiting') {

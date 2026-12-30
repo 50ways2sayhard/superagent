@@ -1,12 +1,19 @@
 // The no-wait guard (§6.1): the main session never blocks on time or results.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { planPromptSections } from '../../../src/adapters/sessions/plan/plan-tools.ts'
-import { rolePromptSections } from '../../../src/adapters/sessions/role/role-tools.ts'
+import {
+  planExtension,
+  planPromptSections,
+} from '../../../src/adapters/sessions/plan/plan-tools.ts'
+import {
+  roleExtension,
+  rolePromptSections,
+} from '../../../src/adapters/sessions/role/role-tools.ts'
 import {
   isForbiddenSearchBashCommand,
   isSuperAgentStateBashCommand,
   isWaitingCommand,
+  orchestratorExtension,
   orchestratorPromptSections,
   TOOL_PREFERENCES_PROMPT,
 } from '../../../src/adapters/sessions/main/tools.ts'
@@ -16,7 +23,10 @@ import {
   createControlTools,
 } from '../../../src/adapters/sessions/main/control-tools.ts'
 import type { SessionEngine } from '../../../src/hub/session/types.ts'
+import type { PlanEngine } from '../../../src/hub/orchestration/plans/plan-sessions.ts'
+import type { RoleEngine } from '../../../src/hub/orchestration/roles.ts'
 import type { RoleConfig } from '../../../src/config/defaults.ts'
+import { MIN_REQUIRED_QUESTION_CONTEXT_CHARS } from '../../../src/protocol/questions.ts'
 
 test('waiting shell commands are caught', () => {
   for (const cmd of [
@@ -139,4 +149,142 @@ test('orchestrator prompt documents lifecycle hooks, sa_hooks, and PlanSession h
 
 test('superagent state bash guard blocks hooks.yaml', () => {
   assert.equal(isSuperAgentStateBashCommand('cat hooks.yaml'), true)
+})
+
+test('main and plan extensions register conversation_search and conversation_read with surface schemas', async () => {
+  const calls: Array<{ surface: string; args: unknown }> = []
+  const mainExt = orchestratorExtension({
+    searchConversation: (args: unknown) => {
+      calls.push({ surface: 'main:search', args })
+      return { ok: true, hits: [] }
+    },
+    readConversation: (args: { id: number }) => {
+      calls.push({ surface: 'main:read', args })
+      return { ok: true, entry: { id: args.id } }
+    },
+  } as unknown as SessionEngine)
+
+  const planExt = planExtension(() => undefined, 7, {
+    isReadOnly: () => false,
+    searchConversation: (planId: number, args: unknown) => {
+      calls.push({ surface: `plan:${planId}:search`, args })
+      return { ok: true, hits: [] }
+    },
+    readConversation: (planId: number, args: { id: number }) => {
+      calls.push({ surface: `plan:${planId}:read`, args })
+      return { ok: true, entry: { id: args.id } }
+    },
+  } as unknown as PlanEngine)
+
+  const mainSearch = mainExt.tools?.find((t) => t.name === 'conversation_search')
+  const mainRead = mainExt.tools?.find((t) => t.name === 'conversation_read')
+  const planSearch = planExt.tools?.find((t) => t.name === 'conversation_search')
+  const planRead = planExt.tools?.find((t) => t.name === 'conversation_read')
+  assert.ok(mainSearch && mainRead && planSearch && planRead)
+
+  const mainSearchProps =
+    (mainSearch.parameters as { properties?: Record<string, unknown> }).properties ?? {}
+  const planSearchProps =
+    (planSearch.parameters as { properties?: Record<string, unknown> }).properties ?? {}
+  assert.ok('triggerId' in mainSearchProps)
+  assert.ok('scope' in mainSearchProps)
+  assert.equal('triggerId' in planSearchProps, false)
+  assert.equal('scope' in planSearchProps, false)
+
+  await mainSearch.execute({ triggerId: 'TR-1', query: 'abc' } as never, {} as never, {} as never)
+  await mainRead.execute({ triggerId: 'TR-1', id: 3 } as never, {} as never, {} as never)
+  await planSearch.execute({ query: 'xyz' } as never, {} as never, {} as never)
+  await planRead.execute({ id: 9 } as never, {} as never, {} as never)
+
+  assert.deepEqual(calls, [
+    { surface: 'main:search', args: { triggerId: 'TR-1', query: 'abc' } },
+    { surface: 'main:read', args: { triggerId: 'TR-1', id: 3 } },
+    { surface: 'plan:7:search', args: { query: 'xyz' } },
+    { surface: 'plan:7:read', args: { id: 9 } },
+  ])
+})
+
+test('roleExtension ask_user_question enforces shared context length and dangling-reference validation', async () => {
+  const guardEvents: Array<{ kind: string; payload: unknown }> = []
+  let engineCalled = 0
+  const role: RoleConfig = {
+    name: 'Coder',
+    prompt: 'code',
+    collaboration: 'solo',
+    model: { provider: { name: 'x', kind: 'openai' }, modelId: 'm' },
+    workers: ['local'],
+  }
+  const ext = roleExtension(role, 'T-42', {
+    recordGuardEvent: (kind: string, payload: unknown) => {
+      guardEvents.push({ kind, payload })
+    },
+    askUserQuestion: () => {
+      engineCalled++
+      return { ok: true }
+    },
+  } as unknown as RoleEngine)
+  const tool = ext.tools?.find((t) => t.name === 'ask_user_question')
+  assert.ok(tool)
+
+  const firstText = (res: { output?: ReadonlyArray<{ type: string; text?: string }> }) => {
+    const first = res.output?.[0]
+    assert.ok(first && first.type === 'text' && typeof first.text === 'string')
+    return first.text
+  }
+
+  // Short context rejected
+  const shortOut = await tool.execute(
+    {
+      whyBlocked: 'need decision',
+      context: 'too short',
+      questions: [{ prompt: '按上面的方案继续吗？' }],
+    } as never,
+    {} as never,
+    {} as never,
+  )
+  const shortParsed = JSON.parse(firstText(shortOut)) as {
+    ok: boolean
+    error: string
+  }
+  assert.equal(shortParsed.ok, false)
+  assert.match(shortParsed.error, /context must contain at least/)
+  assert.equal(guardEvents.length, 0)
+
+  // First dangling backref blocked + records guard event
+  const minContext = 'a'.repeat(MIN_REQUIRED_QUESTION_CONTEXT_CHARS)
+  const danglingOut = await tool.execute(
+    {
+      whyBlocked: 'need decision',
+      context: minContext,
+      questions: [{ prompt: '按上面的方案继续吗？' }],
+    } as never,
+    {} as never,
+    {} as never,
+  )
+  const danglingParsed = JSON.parse(firstText(danglingOut)) as {
+    ok: boolean
+    error: string
+  }
+  assert.equal(danglingParsed.ok, false)
+  assert.match(danglingParsed.error, /上面的方案/)
+  assert.deepEqual(guardEvents, [
+    {
+      kind: 'guard.question_missing_context',
+      payload: { ticketId: 'T-42', reason: 'dangling_reference' },
+    },
+  ])
+  assert.equal(engineCalled, 0)
+
+  // Second attempt in same turn bypasses dangling check and calls engine
+  const retryOut = await tool.execute(
+    {
+      whyBlocked: 'need decision',
+      context: minContext,
+      questions: [{ prompt: '按上面的方案继续吗？' }],
+    } as never,
+    {} as never,
+    {} as never,
+  )
+  assert.equal(firstText(retryOut), JSON.stringify({ ok: true }))
+  assert.equal(engineCalled, 1)
 })

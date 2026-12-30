@@ -24,8 +24,6 @@ typedef TicketStatusVisual = ({
   Color dotColor,
   IconData icon,
   String label,
-  Color tagBg,
-  Color tagFg,
   Key dotKey,
   bool isWorking,
 });
@@ -44,8 +42,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.circleDashedCheck,
       label: '待验收',
-      tagBg: tokens.dangerSurface,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.person.$id'),
       isWorking: false,
     );
@@ -55,8 +51,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.circleAlert,
       label: '异常',
-      tagBg: tokens.dangerSurface,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.person.$id'),
       isWorking: false,
     );
@@ -66,8 +60,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.bellRing,
       label: ticket.displayPhaseLabel,
-      tagBg: tokens.dangerSurface,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.person.$id'),
       isWorking: false,
     );
@@ -77,8 +69,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.play,
       label: '执行中',
-      tagBg: tokens.statusSuccessSurface,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.working.$id'),
       isWorking: true,
     );
@@ -88,8 +78,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.check,
       label: '已结束',
-      tagBg: tokens.statusSuccessSurface,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.ended.$id'),
       isWorking: false,
     );
@@ -99,8 +87,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.archive,
       label: '已归档',
-      tagBg: tokens.softCard,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.archived.$id'),
       isWorking: false,
     );
@@ -110,8 +96,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.pause,
       label: '已停止',
-      tagBg: tokens.softCard,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.queued.$id'),
       isWorking: false,
     );
@@ -121,8 +105,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.clock,
       label: '积压',
-      tagBg: tokens.softCard,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.queued.$id'),
       isWorking: false,
     );
@@ -132,8 +114,6 @@ TicketStatusVisual ticketStatusVisual(
       dotColor: toneColors.color,
       icon: FLucideIcons.clock,
       label: '排队中',
-      tagBg: tokens.statusWarningSurface,
-      tagFg: toneColors.text,
       dotKey: Key('shell.ticketTile.dot.queued.$id'),
       isWorking: false,
     );
@@ -142,61 +122,9 @@ TicketStatusVisual ticketStatusVisual(
     dotColor: toneColors.color,
     icon: FLucideIcons.circleDot,
     label: '监听中',
-    tagBg: tokens.softCard,
-    tagFg: toneColors.text,
     dotKey: Key('shell.ticketTile.dot.queued.$id'),
     isWorking: false,
   );
-}
-
-class SectionLabel extends StatelessWidget {
-  final String title;
-  final int? count;
-  final IconData? icon;
-  final Color? iconColor;
-
-  const SectionLabel({
-    super.key,
-    required this.title,
-    this.count,
-    this.icon,
-    this.iconColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 10, 6, 8),
-      child: Row(
-        children: [
-          Text(
-            title,
-            style: theme.typography.body.xs.copyWith(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: tokens.textSecondary,
-              letterSpacing: 0.1,
-            ),
-          ),
-          if (count != null) ...[
-            const SizedBox(width: 4),
-            Text(
-              '($count)',
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: tokens.textTertiary,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }
 
 /// Compact circular status icon for a ticket, delegating to [StatusIcon] with
@@ -218,50 +146,6 @@ class TicketStatusIcon extends StatelessWidget {
       iconKey: visual.dotKey,
       colorOverride: visual.dotColor,
       iconOverride: ticketStatusIcon(ticket),
-    );
-  }
-}
-
-/// Compact rectangular soft-tinted status tag (Eta-style, no oval border).
-class TicketStatusTag extends StatelessWidget {
-  final TicketSummary ticket;
-  final bool showIcon;
-
-  const TicketStatusTag({
-    super.key,
-    required this.ticket,
-    this.showIcon = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    final visual = ticketStatusVisual(ticket, tokens: context.visualTokens);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: visual.tagBg,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (showIcon) ...[
-            Icon(visual.icon, size: 11, color: visual.tagFg),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            visual.label,
-            style: theme.typography.body.xs.copyWith(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
-              color: visual.tagFg,
-              height: 1.25,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

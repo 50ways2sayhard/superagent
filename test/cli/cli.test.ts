@@ -1479,12 +1479,8 @@ test('superagent ask --plan, --to plan:<id>, and --main-session route cleanly an
 
   // Incompatible flags on ask --plan / --to plan:<id> and conflicting --plan + --to exit 64.
   const badArgSets = [
-    ['ask', 'hi', '--plan', String(planId), '--wait'],
-    ['ask', 'hi', '--plan', String(planId), '--timeout', '30s'],
     ['ask', 'hi', '--plan', String(planId), '--scope', 'demo'],
     ['ask', 'hi', '--plan', String(planId), '--main-session'],
-    ['ask', 'hi', '--to', `plan:${planId}`, '--wait'],
-    ['ask', 'hi', '--to', `plan:${planId}`, '--timeout', '30s'],
     ['ask', 'hi', '--to', `plan:${planId}`, '--scope', 'demo'],
     ['ask', 'hi', '--to', `plan:${planId}`, '--main-session'],
     ['ask', 'hi', '--plan', String(planId), '--to', 'plan:1'],

@@ -230,20 +230,6 @@ export function hasAnyUnqueuedPendingAssignment(db: Db): boolean {
     .get()
 }
 
-export function getAssignmentLastActivityAt(db: Db, assignmentId: string): number | undefined {
-  const row = db
-    .prepare('SELECT MAX(at) AS at FROM activity WHERE assignment_id = ?')
-    .get(assignmentId) as { at: number | null } | undefined
-  return typeof row?.at === 'number' ? row.at : undefined
-}
-
-export function getAssignmentLastReportAt(db: Db, assignmentId: string): number | undefined {
-  const row = db
-    .prepare('SELECT MAX(at) AS at FROM report WHERE assignment_id = ?')
-    .get(assignmentId) as { at: number | null } | undefined
-  return typeof row?.at === 'number' ? row.at : undefined
-}
-
 export function getLatestWriterSession(db: Db, ticketId: string): string | undefined {
   const row = db
     .prepare(

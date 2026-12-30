@@ -1037,3 +1037,156 @@ test('PluginInstaller.readInstallLog returns exact trailing bytes and truncated 
   assert.equal(Buffer.byteLength(defaultTail.content, 'utf8'), 16 * 1024)
   assert.equal(defaultTail.content, full.slice(-(16 * 1024)))
 })
+
+test('previewInstall, POST /api/v1/plugins/preview, and unconfirmed install never spawn prerequisite commands', async (t) => {
+  const root = tempDir('sa-plug-no-spawn-preview-')
+  const pluginsDir = join(root, 'plugins')
+  const fakeBinDir = join(root, 'bin')
+  mkdirSync(fakeBinDir, { recursive: true })
+
+  const demoToolPath = join(fakeBinDir, 'demo-ver-cli')
+  writeFileSync(demoToolPath, '#!/bin/sh\necho "demo-ver-cli 1.5.0"\n', 'utf8')
+  chmodSync(demoToolPath, 0o755)
+
+  const previewCanary = join(root, 'canary-preview.txt')
+  const confirmCanary = join(root, 'canary-confirm.txt')
+  const confirmedCanary = join(root, 'canary-confirmed.txt')
+
+  const writeCanaryPlugin = (dir: string, id: string, canaryPath: string) => {
+    writeVersionedPlugin(dir, { id, version: '1.0.0', sourceName: id.replace(/-/g, '') })
+    writeFileSync(
+      join(dir, 'plugin.yaml'),
+      `id: ${id}
+name: Canary ${id}
+version: 1.0.0
+sourceName: ${id.replace(/-/g, '')}
+prerequisites:
+  - id: probe
+    label: Inert Canary Probe
+    kind: binary
+    command: touch
+    checkArgs:
+      - ${JSON.stringify(canaryPath)}
+  - id: demo-ver
+    label: Demo Version CLI
+    kind: binary
+    command: demo-ver-cli
+    checkArgs:
+      - --version
+    minVersion: 1.2.0
+    install:
+      darwin: brew install demo-ver-cli
+      linux: apt install demo-ver-cli
+entry:
+  command: node
+  args: [./index.mjs]
+`,
+      'utf8',
+    )
+  }
+
+  const previewPluginDir = join(root, 'preview-plugin')
+  const confirmPluginDir = join(root, 'confirm-plugin')
+  const confirmedPluginDir = join(root, 'confirmed-plugin')
+  writeCanaryPlugin(previewPluginDir, 'preview-canary', previewCanary)
+  writeCanaryPlugin(confirmPluginDir, 'confirm-canary', confirmCanary)
+  writeCanaryPlugin(confirmedPluginDir, 'confirmed-canary', confirmedCanary)
+
+  const envWithFakeBin: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${fakeBinDir}${delimiter}${process.env.PATH ?? '/usr/bin:/bin'}`,
+  }
+
+  let probeExecCalls = 0
+  const spyInstaller = new PluginInstaller({
+    pluginsDir,
+    platform: 'linux',
+    env: envWithFakeBin,
+    probeExec: async (binary, args) => {
+      probeExecCalls += 1
+      return { stdout: `${binary} ${args.join(' ')} 1.5.0\n`, stderr: '' }
+    },
+  })
+
+  // 1) PluginInstaller.previewInstall uses PATH-only checks without spawning
+  const preview = await spyInstaller.previewInstall({ source: previewPluginDir })
+  assert.equal(probeExecCalls, 0)
+  assert.equal(existsSync(previewCanary), false)
+  const demoPreviewStatus = preview.prerequisites.find((p) => p.id === 'demo-ver')
+  assert.equal(demoPreviewStatus?.status, 'ok')
+  assert.equal(demoPreviewStatus?.detectedVersion, undefined)
+  assert.equal(demoPreviewStatus?.minVersion, '1.2.0')
+  assert.equal(demoPreviewStatus?.installCommand, 'apt install demo-ver-cli')
+
+  // 2) PluginInstaller.install with confirm: () => false never spawns before rejecting
+  await assert.rejects(
+    () => spyInstaller.install({ source: confirmPluginDir, confirm: () => false }),
+    (err: unknown) => {
+      assert.ok(err instanceof PluginConfirmationRequiredError)
+      assert.equal(err.preview.plugin.id, 'confirm-canary')
+      return true
+    },
+  )
+  assert.equal(probeExecCalls, 0)
+  assert.equal(existsSync(confirmCanary), false)
+
+  // 3) POST /api/v1/plugins/preview returns HTTP 200 and never spawns or creates canary
+  const running = await serve(
+    {
+      port: 0,
+      publicUrl: 'http://127.0.0.1:0',
+      db: join(root, 'hub.db'),
+      admin: { login: 'admin' },
+      allowlist: ['admin'],
+    },
+    () => {},
+  )
+  t.after(() => running.close())
+  const token = running.hub.users.add('admin-cli', { admin: true })
+  const addr = running.server.address()
+  assert.ok(addr && typeof addr === 'object')
+
+  const res = await fetch(`http://127.0.0.1:${addr.port}/api/v1/plugins/preview`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ source: previewPluginDir }),
+  })
+  assert.equal(res.status, 200)
+  const body = (await res.json()) as { plugin?: { id?: string } }
+  assert.equal(body.plugin?.id, 'preview-canary')
+  assert.equal(existsSync(previewCanary), false)
+
+  // 4) Post-confirmation install and runSetup probe valid version flags and reject disallowed checkArgs
+  const realExecInstaller = new PluginInstaller({
+    pluginsDir,
+    platform: 'linux',
+    env: envWithFakeBin,
+  })
+  const installed = await realExecInstaller.install({
+    source: confirmedPluginDir,
+    confirm: (p) => {
+      // Preview passed to confirm must still be non-spawning (no detectedVersion yet)
+      assert.equal(existsSync(confirmedCanary), false)
+      assert.equal(p.prerequisites.find((x) => x.id === 'demo-ver')?.detectedVersion, undefined)
+      return true
+    },
+    skipSelfCheck: true,
+  })
+  assert.equal(installed.ok, true, installed.error ?? '')
+  assert.equal(existsSync(confirmedCanary), false)
+  const installedDemo = installed.prerequisites.find((p) => p.id === 'demo-ver')
+  assert.equal(installedDemo?.status, 'ok')
+  assert.equal(installedDemo?.detectedVersion, '1.5.0')
+  const installedCanary = installed.prerequisites.find((p) => p.id === 'probe')
+  assert.equal(installedCanary?.status, 'error')
+  assert.match(installedCanary?.detail ?? '', /disallowed checkArgs/)
+
+  const setupRes = await realExecInstaller.runSetup({
+    id: 'confirmed-canary',
+    skipSelfCheck: true,
+  })
+  assert.equal(setupRes.ok, true, setupRes.error ?? '')
+  assert.equal(existsSync(confirmedCanary), false)
+  assert.equal(setupRes.prerequisites.find((p) => p.id === 'demo-ver')?.detectedVersion, '1.5.0')
+  assert.equal(setupRes.prerequisites.find((p) => p.id === 'probe')?.status, 'error')
+})

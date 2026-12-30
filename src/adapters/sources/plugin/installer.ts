@@ -49,6 +49,7 @@ import {
 import {
   checkPluginCompatibility,
   probePrerequisites,
+  probePrerequisitesAsync,
   type PrerequisiteExecFn,
 } from './prerequisites.ts'
 
@@ -621,10 +622,9 @@ export class PluginInstaller {
         hubVersion: this.hubVersion,
         platform: this.platform,
       })
-      const prerequisites = await probePrerequisites(manifest.prerequisites, {
+      const prerequisites = await probePrerequisitesAsync(manifest.prerequisites, {
         env: this.env,
         platform: this.platform,
-        exec: this.probeExec,
       })
       return await this.buildPreview(spec, mode, manifest, compat, prerequisites)
     } finally {
@@ -680,10 +680,9 @@ export class PluginInstaller {
         hubVersion: this.hubVersion,
         platform: this.platform,
       })
-      let prerequisites = await probePrerequisites(manifest.prerequisites, {
+      let prerequisites = await probePrerequisitesAsync(manifest.prerequisites, {
         env: this.env,
         platform: this.platform,
-        exec: this.probeExec,
       })
       if (input.confirm) {
         const preview = await this.buildPreview(spec, mode, manifest, compat, prerequisites)
@@ -727,7 +726,6 @@ export class PluginInstaller {
         runPrerequisites: input.runPrerequisites,
         runSetup: input.runSetup,
         logs,
-        initialPrerequisites: prerequisites,
       })
       if (!setupOutcome.ok) {
         return setupOutcome.failure
@@ -851,19 +849,16 @@ export class PluginInstaller {
     runPrerequisites?: boolean
     runSetup?: boolean
     logs: PluginStepExecutionLog[]
-    initialPrerequisites?: PluginPrerequisiteStatus[]
   }): Promise<
     | { ok: true; prerequisites: PluginPrerequisiteStatus[] }
     | { ok: false; failure: PluginInstallResult }
   > {
     const { manifest, mode, destDir, setupWorkDir, logs } = input
-    let prerequisites =
-      input.initialPrerequisites ??
-      (await probePrerequisites(manifest.prerequisites, {
-        env: this.env,
-        platform: this.platform,
-        exec: this.probeExec,
-      }))
+    let prerequisites = await probePrerequisites(manifest.prerequisites, {
+      env: this.env,
+      platform: this.platform,
+      exec: this.probeExec,
+    })
 
     // Optional user-approved prerequisite installation.
     if (input.runPrerequisites === true) {

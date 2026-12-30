@@ -4,7 +4,6 @@ import 'package:forui/forui.dart';
 import '../theme/app_visual_tokens.dart';
 import 'app_tooltip.dart';
 import 'layout_primitives.dart';
-import 'motion_preferences.dart';
 
 /// Attention-based surface elevation tiers for cards across the workbench and dock:
 /// - [elevated]: High-attention items requiring immediate human decision (`tokens.elevated`, subtle border, soft shadow).
@@ -119,110 +118,6 @@ class EditorialReceiptSurface extends StatelessWidget {
   }
 }
 
-/// Crisp colored status dot with a subtle breathing halo while [live] is true.
-class EditorialStatusDot extends StatefulWidget {
-  final Color color;
-  final bool live;
-  final double size;
-  final Key? dotKey;
-
-  const EditorialStatusDot({
-    super.key,
-    required this.color,
-    this.live = false,
-    this.size = 7.5,
-    this.dotKey,
-  });
-
-  @override
-  State<EditorialStatusDot> createState() => _EditorialStatusDotState();
-}
-
-class _EditorialStatusDotState extends State<EditorialStatusDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  bool _shouldAnimate(BuildContext context) =>
-      widget.live && shouldRunRepeatingMotion(context);
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAnimation(context);
-  }
-
-  @override
-  void didUpdateWidget(covariant EditorialStatusDot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncAnimation(context);
-  }
-
-  void _syncAnimation(BuildContext context) {
-    final active = _shouldAnimate(context);
-    if (active && !_controller.isAnimating) {
-      _controller.repeat(reverse: true);
-    } else if (!active && _controller.isAnimating) {
-      _controller
-        ..stop()
-        ..value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final boxSize = widget.size + 4.5;
-    final core = Container(
-      width: widget.size,
-      height: widget.size,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: widget.color),
-    );
-    return SizedBox(
-      key: widget.dotKey,
-      width: boxSize,
-      height: boxSize,
-      child: _shouldAnimate(context)
-          ? AnimatedBuilder(
-              animation: _controller,
-              builder: (context, _) {
-                final t = Curves.easeInOut.transform(_controller.value);
-                return Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Container(
-                      width: widget.size + 4 * t,
-                      height: widget.size + 4 * t,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: widget.color.withValues(
-                          alpha: 0.24 * (1 - t * 0.7),
-                        ),
-                      ),
-                    ),
-                    core,
-                  ],
-                );
-              },
-            )
-          : Center(child: core),
-    );
-  }
-}
-
 /// Loomr-inspired single-line editorial metadata header:
 /// `● 状态 · 3m · #project` with optional trailing controls.
 ///
@@ -230,9 +125,6 @@ class _EditorialStatusDotState extends State<EditorialStatusDot>
 /// tests can locate or target the status independently of elapsed time/project.
 class EditorialMetaHeader extends StatelessWidget {
   final Widget? leading;
-  final Color? dotColor;
-  final bool live;
-  final Key? dotKey;
   final String statusLabel;
   final Key? statusKey;
   final bool statusMuted;
@@ -244,9 +136,6 @@ class EditorialMetaHeader extends StatelessWidget {
   const EditorialMetaHeader({
     super.key,
     this.leading,
-    this.dotColor,
-    this.live = false,
-    this.dotKey,
     required this.statusLabel,
     this.statusKey,
     this.statusMuted = false,
@@ -268,11 +157,7 @@ class EditorialMetaHeader extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        if (leading != null)
-          leading!
-        else if (dotColor != null)
-          EditorialStatusDot(color: dotColor!, live: live, dotKey: dotKey),
-        if (leading != null || dotColor != null) const SizedBox(width: 6),
+        if (leading != null) ...[leading!, const SizedBox(width: 6)],
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 140),
           child: Text(

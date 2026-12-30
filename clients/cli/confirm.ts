@@ -96,6 +96,7 @@ export async function confirmAction(opts: ConfirmActionOptions): Promise<boolean
   if (opts.json) {
     print({
       ok: false,
+      code: 'confirmation_required',
       confirmationRequired: true,
       error: fallbackMsg,
       ...opts.jsonData,

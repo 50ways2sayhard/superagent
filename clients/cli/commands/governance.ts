@@ -2,8 +2,16 @@
 import { createInterface } from 'node:readline/promises'
 import { type Client, UsageError } from '../client.ts'
 import { PromptInterruptedError, confirmAction } from '../confirm.ts'
-import { formatTimestamp, line, normalizePlanRef, print } from '../format.ts'
+import {
+  formatTimestamp,
+  line,
+  normalizePlanRef,
+  parseTimeoutSeconds,
+  print,
+  printActivity,
+} from '../format.ts'
 import type { Opts } from '../options.ts'
+import { runWatchLoop } from '../watch.ts'
 
 export { PromptInterruptedError }
 
@@ -47,6 +55,23 @@ interface PlanExecuteResponse {
   createdTicketIds: string[]
   startedTicketIds: string[]
   backlogTicketIds: string[]
+}
+
+interface PlanActivityEntry {
+  id: number
+  planId: number
+  turnId: string
+  kind: string
+  text: string
+  at: number
+}
+
+interface PlanExportResult {
+  planId: number
+  slug: string
+  markdown: string
+  suggestedFilename: string
+  writtenPath?: string
 }
 
 export interface QuestionOption {
@@ -116,6 +141,37 @@ function parsePositiveInt(raw: string | undefined, flag: string): number | undef
     throw new UsageError(`invalid ${flag} "${raw}" (expected positive integer)`)
   }
   return n
+}
+
+function parseNonNegativeInt(raw: string | undefined, flag: string): number {
+  if (raw === undefined) return 0
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    throw new UsageError(`invalid ${flag} "${raw}" (expected non-negative integer)`)
+  }
+  const n = Number(trimmed)
+  if (!Number.isInteger(n) || n < 0) {
+    throw new UsageError(`invalid ${flag} "${raw}" (expected non-negative integer)`)
+  }
+  return n
+}
+
+async function confirmPrompt(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr })
+  try {
+    const answer = await rl.question(question)
+    return /^y(es)?$/i.test(answer.trim())
+  } catch (err) {
+    if (
+      (err instanceof Error && err.name === 'AbortError') ||
+      (err as NodeJS.ErrnoException)?.code === 'ERR_USE_AFTER_CLOSE'
+    ) {
+      return false
+    }
+    throw err
+  } finally {
+    rl.close()
+  }
 }
 
 function parseCsv(raw: string | undefined): string[] | undefined {
@@ -306,8 +362,125 @@ export async function plan(api: Client, o: Opts, rest: string[]): Promise<number
     return 0
   }
 
+  if (sub === 'activity') {
+    if (args.length !== 1) {
+      throw new UsageError(
+        'superagent plan activity <id|slug> [--follow] [--after <cursor>] [--timeout <duration>] [--json]',
+      )
+    }
+    const rawRef = args[0]
+    const planRef = normalizePlanRef(rawRef)
+    const initialAfter = parseNonNegativeInt(o.after, '--after')
+    if (!o.follow) {
+      const res = await api.call<{ items: PlanActivityEntry[] }>('plans/activity', {
+        planId: planRef,
+        after: initialAfter,
+      })
+      if (o.json) return print(res.items)
+      if (res.items.length === 0) {
+        if (process.stdout.isTTY) console.log(`No activity yet for plan ${rawRef}.`)
+        return 0
+      }
+      for (const item of res.items) {
+        printActivity(`plan:${item.planId}`, item)
+      }
+      return 0
+    }
+
+    const rawTimeout = o.timeout ?? '3600'
+    const timeoutSec = parseTimeoutSeconds(rawTimeout)
+    let cursor = initialAfter
+    const resumeCmd = () =>
+      `superagent plan activity ${rawRef} --follow${cursor > 0 ? ` --after ${cursor}` : ''}`
+    return runWatchLoop({
+      timeoutMs: timeoutSec * 1000,
+      onInterrupt: () =>
+        `\nDetached from plan ${rawRef} activity. Follow again with: ${resumeCmd()}`,
+      onTimeout: () => `timed out after ${rawTimeout}; resume with: ${resumeCmd()}`,
+      step: async (ctx) => {
+        const res = await api.call<{ items: PlanActivityEntry[] }>(
+          'plans/activity',
+          { planId: planRef, after: cursor },
+          { signal: ctx.signal },
+        )
+        for (const item of res.items) {
+          if (o.json) console.log(JSON.stringify(item))
+          else printActivity(`plan:${item.planId}`, item)
+          if (item.id > cursor) cursor = item.id
+        }
+        return { done: false, delayMs: res.items.length > 0 ? 150 : 500 }
+      },
+    })
+  }
+
+  if (sub === 'archive') {
+    if (args.length !== 1) throw new UsageError('superagent plan archive <id|slug> [--json]')
+    const res = await api.call<{ plan: PlanDetail }>('plans/archive', {
+      planId: normalizePlanRef(args[0]),
+    })
+    if (o.json) return print(res)
+    console.log(
+      line([`plan ${res.plan.id}`, res.plan.status, res.plan.slug], { title: res.plan.title }),
+    )
+    return 0
+  }
+
+  if (sub === 'unarchive') {
+    if (args.length !== 1) throw new UsageError('superagent plan unarchive <id|slug> [--json]')
+    const res = await api.call<{ plan: PlanDetail }>('plans/unarchive', {
+      planId: normalizePlanRef(args[0]),
+    })
+    if (o.json) return print(res)
+    console.log(
+      line([`plan ${res.plan.id}`, res.plan.status, res.plan.slug], { title: res.plan.title }),
+    )
+    return 0
+  }
+
+  if (sub === 'delete') {
+    if (args.length !== 1) {
+      throw new UsageError('superagent plan delete <id|slug> [--yes] [--json]')
+    }
+    const rawRef = args[0]
+    if (process.stdin.isTTY && !o.yes && !o.force) {
+      const ok = await confirmPrompt(
+        `Delete plan ${rawRef} permanently? This cannot be undone. [y/N] `,
+      )
+      if (!ok) {
+        console.log('cancelled')
+        return 1
+      }
+    }
+    const res = await api.call<{ deleted: true; planId: number; slug: string }>('plans/delete', {
+      planId: normalizePlanRef(rawRef),
+    })
+    if (o.json) return print(res)
+    console.log(line([`plan ${res.planId}`, 'deleted', res.slug], {}))
+    return 0
+  }
+
+  if (sub === 'export') {
+    if (args.length !== 1) {
+      throw new UsageError('superagent plan export <id|slug> [--write-to-project] [--json]')
+    }
+    const writeToProject = Boolean(o['write-to-project'])
+    const res = await api.call<{ export: PlanExportResult }>('plans/export', {
+      planId: normalizePlanRef(args[0]),
+      ...(writeToProject ? { writeToProject: true } : {}),
+    })
+    if (o.json) return print(res.export)
+    if (writeToProject) {
+      console.log(res.export.writtenPath ?? res.export.suggestedFilename)
+      return 0
+    }
+    process.stdout.write(
+      res.export.markdown.endsWith('\n') ? res.export.markdown : `${res.export.markdown}\n`,
+    )
+    return 0
+  }
+
   throw new UsageError(
-    `unknown plan subcommand "${sub}" (expected list, show, execute, start-backlog, accept, or cancel)`,
+    `unknown plan subcommand "${sub}" (expected list, show, activity, execute, start-backlog, accept, cancel, archive, unarchive, delete, or export)`,
   )
 }
 

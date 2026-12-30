@@ -347,8 +347,19 @@ export async function runIntegrationAuth(
 
   return runWatchLoop({
     timeoutMs,
-    onInterrupt: () =>
-      `\nDetached from authorization of "${integrationId}". Resume with: superagent ${commandPrefix} ${integrationId} --session ${sessionId} --wait`,
+    onInterrupt: () => {
+      if (o.json) {
+        print({
+          ok: false,
+          integrationId,
+          sessionId,
+          status: 'interrupted',
+          error: 'interrupted while waiting for authorization',
+        })
+        return
+      }
+      return `\nDetached from authorization of "${integrationId}". Resume with: superagent ${commandPrefix} ${integrationId} --session ${sessionId} --wait`
+    },
     onTimeout: () => {
       if (o.json) {
         print({

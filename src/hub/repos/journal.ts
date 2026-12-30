@@ -226,15 +226,6 @@ export function listLatestPlacementWaitingDataByAssignments(
   return out
 }
 
-export function getLatestTicketEndedAt(db: Db, ticketId: string): number | undefined {
-  const row = db
-    .prepare(
-      "SELECT at FROM journal WHERE ticket_id = ? AND kind = 'ticket.ended' ORDER BY seq DESC LIMIT 1",
-    )
-    .get(ticketId) as { at: number } | undefined
-  return row?.at
-}
-
 export function listTicketAssignmentEndedData(db: Db, ticketId: string): Record<string, unknown>[] {
   const rows = db
     .prepare("SELECT data FROM journal WHERE ticket_id = ? AND kind = 'assignment.ended'")
@@ -482,11 +473,6 @@ export function getLatestCumulativeSessionCostUsd(db: Db, sessionRef: string): n
   return undefined
 }
 
-export function countJournalByKind(db: Db, kind: string): number {
-  return (db.prepare('SELECT COUNT(*) AS n FROM journal WHERE kind = ?').get(kind) as { n: number })
-    .n
-}
-
 export function countJournalByKinds(db: Db, kinds: readonly string[]): Record<string, number> {
   const out: Record<string, number> = {}
   const uniqueKinds: string[] = []
@@ -507,16 +493,6 @@ export function countJournalByKinds(db: Db, kinds: readonly string[]): Record<st
     out[row.kind] = row.n
   }
   return out
-}
-
-export function countAssignmentEndedErrors(db: Db): number {
-  return (
-    db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM journal WHERE kind = 'assignment.ended' AND json_extract(data, '$.outcome') = 'error'",
-      )
-      .get() as { n: number }
-  ).n
 }
 
 export function getMaxJournalAtForTicket(db: Db, ticketId: string): number | undefined {

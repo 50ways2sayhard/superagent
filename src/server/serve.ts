@@ -7,7 +7,6 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { createServer, type Server } from 'node:http'
-import { fileURLToPath } from 'node:url'
 import {
   openHub,
   type Hub,
@@ -188,7 +187,7 @@ export async function serve(
   // Which code this process loaded. The Hub runs straight from source, so an uncommitted edit is live
   // code: snapshot the commit plus whether tracked files were dirty, once, before anything can change.
   // SA_COMMIT overrides the commit where there is no checkout to ask.
-  const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
+  const repoRoot = resolve(import.meta.dirname, '..', '..')
   const git = (args: string[]): string => {
     try {
       return execFileSync('git', args, {
