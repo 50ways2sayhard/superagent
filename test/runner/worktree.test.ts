@@ -1,11 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import {
   bareMirrorDirFor,
+  cleanupTicketWorktree,
+  prepareLocalWorkspace,
   worktreeBranchName,
   worktreeDirFor,
 } from '../../src/adapters/runner/worktree.ts'
@@ -448,4 +451,192 @@ test('archiving a completed ticket removes its managed worktree and prunes metad
   } finally {
     await hub.close()
   }
+})
+
+test('same-worktree callers wait for .worktreeinclude copies while distinct tickets overlap include copying outside withRepoLock', async () => {
+  const root = tempDir('sa-wt-locks-')
+  const repoDir = join(root, 'repo')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir, {
+    '.gitignore': 'ignored/\n',
+    '.worktreeinclude': 'ignored/**\n',
+    'README.md': 'base\n',
+  })
+
+  // Create 800 gitignored files (~4 KB each) so include copying takes meaningfully longer than git worktree add.
+  const payload = 'x'.repeat(4096)
+  const totalDirs = 8
+  const filesPerDir = 100
+  for (let d = 0; d < totalDirs; d++) {
+    const dir = join(repoDir, 'ignored', `d${d}`)
+    mkdirSync(dir, { recursive: true })
+    for (let f = 0; f < filesPerDir; f++) {
+      writeFileSync(join(dir, `f${f}.txt`), payload, 'utf8')
+    }
+  }
+
+  const workspace: Extract<ProjectWorkspace, { kind: 'local' }> = {
+    kind: 'local',
+    name: 'repo',
+    path: repoDir,
+    isolation: 'worktree',
+  }
+
+  // 1. Two concurrent callers for the same worktree must both observe all copied .worktreeinclude files before returning.
+  const verifyAllIncludesCopied = (dir: string) => {
+    for (let d = 0; d < totalDirs; d++) {
+      for (let f = 0; f < filesPerDir; f++) {
+        assert.equal(
+          existsSync(join(dir, 'ignored', `d${d}`, `f${f}.txt`)),
+          true,
+          `expected ignored/d${d}/f${f}.txt to exist immediately upon prepareLocalWorkspace resolution`,
+        )
+      }
+    }
+  }
+
+  const sameA = prepareLocalWorkspace({ workRoot, shortName: 'same-ticket', workspace }).then(
+    (res) => {
+      verifyAllIncludesCopied(res.dir)
+      return res
+    },
+  )
+  const sameB = prepareLocalWorkspace({ workRoot, shortName: 'same-ticket', workspace }).then(
+    (res) => {
+      verifyAllIncludesCopied(res.dir)
+      return res
+    },
+  )
+  const [resSameA, resSameB] = await Promise.all([sameA, sameB])
+  assert.equal(resSameA.dir, resSameB.dir)
+  assert.equal(resSameA.isolated, true)
+  assert.equal(resSameB.isolated, true)
+  assert.equal([resSameA.created, resSameB.created].filter(Boolean).length, 1)
+
+  // 2. Two distinct tickets on the same repo must not serialize include copying behind withRepoLock.
+  const wtA = worktreeDirFor(workRoot, 'repo', 'overlap-a')
+  const wtB = worktreeDirFor(workRoot, 'repo', 'overlap-b')
+  let aSettled = false
+  let bSettled = false
+  let overlappedWhileCopying = false
+
+  const poll = setInterval(() => {
+    if (!aSettled && !bSettled && existsSync(join(wtA, '.git')) && existsSync(join(wtB, '.git'))) {
+      overlappedWhileCopying = true
+    }
+  }, 2)
+
+  try {
+    const [resA, resB] = await Promise.all([
+      prepareLocalWorkspace({ workRoot, shortName: 'overlap-a', workspace }).finally(() => {
+        aSettled = true
+      }),
+      prepareLocalWorkspace({ workRoot, shortName: 'overlap-b', workspace }).finally(() => {
+        bSettled = true
+      }),
+    ])
+    verifyAllIncludesCopied(resA.dir)
+    verifyAllIncludesCopied(resB.dir)
+    assert.equal(
+      overlappedWhileCopying,
+      true,
+      'expected both distinct worktrees to exist while .worktreeinclude copies overlapped',
+    )
+  } finally {
+    clearInterval(poll)
+  }
+})
+
+test('5,000-file worktree prepare and fallback cleanup keep event-loop max delay under 25 ms', async () => {
+  const root = tempDir('sa-wt-bench-')
+  const repoDir = join(root, 'repo')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir, {
+    '.gitignore': 'ignored/\n',
+    '.worktreeinclude':
+      'ignored/dir-0/**\nignored/dir-1/**\nignored/dir-2/**\nignored/dir-3/**\nignored/dir-4/**\n',
+    'README.md': 'bench\n',
+  })
+
+  // Generate 5,000 gitignored files across 50 directories (500 matched by .worktreeinclude).
+  for (let d = 0; d < 50; d++) {
+    const dir = join(repoDir, 'ignored', `dir-${d}`)
+    mkdirSync(dir, { recursive: true })
+    for (let f = 0; f < 100; f++) {
+      writeFileSync(join(dir, `file-${f}.txt`), `payload-${d}-${f}\n`, 'utf8')
+    }
+  }
+
+  const yieldLoop = () => new Promise((r) => setTimeout(r, 5))
+
+  await yieldLoop()
+  const prepHist = monitorEventLoopDelay({ resolution: 1 })
+  prepHist.enable()
+  let prepTicks = 0
+  const prepTimer = setInterval(() => {
+    prepTicks++
+  }, 5)
+  try {
+    const prepared = await prepareLocalWorkspace({
+      workRoot,
+      shortName: 'bench-ticket',
+      workspace: { kind: 'local', name: 'repo', path: repoDir, isolation: 'worktree' },
+    })
+    await yieldLoop()
+    assert.equal(prepared.created, true)
+    assert.equal(existsSync(join(prepared.dir, 'ignored', 'dir-0', 'file-0.txt')), true)
+    assert.equal(existsSync(join(prepared.dir, 'ignored', 'dir-4', 'file-99.txt')), true)
+    assert.equal(existsSync(join(prepared.dir, 'ignored', 'dir-5', 'file-0.txt')), false)
+  } finally {
+    clearInterval(prepTimer)
+    prepHist.disable()
+  }
+  const prepMaxMs = prepHist.max / 1e6
+  assert.ok(prepTicks > 0, 'expected timer ticks to fire during prepareLocalWorkspace')
+  assert.ok(
+    prepMaxMs < 25,
+    `expected prepareLocalWorkspace max event-loop delay < 25 ms, got ${prepMaxMs.toFixed(2)} ms`,
+  )
+
+  // Populate worktree with 5,000 files and remove .git so cleanupTicketWorktree runs fallback recursive removal.
+  const wtDir = worktreeDirFor(workRoot, 'repo', 'bench-ticket')
+  rmSync(join(wtDir, '.git'), { force: true })
+  for (let d = 0; d < 50; d++) {
+    const dir = join(wtDir, 'extra', `dir-${d}`)
+    mkdirSync(dir, { recursive: true })
+    for (let f = 0; f < 100; f++) {
+      writeFileSync(join(dir, `file-${f}.txt`), 'x', 'utf8')
+    }
+  }
+
+  await yieldLoop()
+  const cleanHist = monitorEventLoopDelay({ resolution: 1 })
+  cleanHist.enable()
+  let cleanTicks = 0
+  const cleanTimer = setInterval(() => {
+    cleanTicks++
+  }, 5)
+  try {
+    await cleanupTicketWorktree({
+      workRoot,
+      shortName: 'bench-ticket',
+      workspace: {
+        kind: 'local',
+        name: 'repo',
+        path: join(root, 'missing-repo'),
+        isolation: 'worktree',
+      },
+    })
+    await yieldLoop()
+  } finally {
+    clearInterval(cleanTimer)
+    cleanHist.disable()
+  }
+  const cleanMaxMs = cleanHist.max / 1e6
+  assert.equal(existsSync(wtDir), false)
+  assert.ok(cleanTicks > 0, 'expected timer ticks to fire during fallback cleanupTicketWorktree')
+  assert.ok(
+    cleanMaxMs < 25,
+    `expected fallback cleanupTicketWorktree max event-loop delay < 25 ms, got ${cleanMaxMs.toFixed(2)} ms`,
+  )
 })

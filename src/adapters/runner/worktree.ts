@@ -3,17 +3,19 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-} from 'node:fs'
+  access,
+  copyFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  unlink,
+} from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { ProjectWorkspace } from '../../protocol/assignment.ts'
@@ -22,29 +24,153 @@ import { expandHome } from './runtime.ts'
 
 const execFileAsync = promisify(execFile)
 
-// In-process per-repository mutex keyed by canonical repository path.
-const repoLocks = new Map<string, Promise<void>>()
+const INCLUDE_IO_CONCURRENCY = 16
 
-export async function withRepoLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = repoLocks.get(key) ?? Promise.resolve()
+function createConcurrencyLimiter(limit: number) {
+  let active = 0
+  const queue: (() => void)[] = []
+  return async function runLimited<T>(fn: () => Promise<T>): Promise<T> {
+    if (active >= limit) {
+      await new Promise<void>((resolveSlot) => {
+        queue.push(resolveSlot)
+      })
+    }
+    active++
+    try {
+      return await fn()
+    } finally {
+      active--
+      queue.shift()?.()
+    }
+  }
+}
+
+async function removeTree(target: string): Promise<void> {
+  const runLimited = createConcurrencyLimiter(INCLUDE_IO_CONCURRENCY)
+  let st
+  try {
+    st = await lstat(target)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return
+    await rm(target, { recursive: true, force: true })
+    return
+  }
+  if (!st.isDirectory()) {
+    await rm(target, { force: true })
+    return
+  }
+
+  const walkRemove = async (dir: string): Promise<void> => {
+    let entries
+    try {
+      entries = await runLimited(() => readdir(dir, { withFileTypes: true }))
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return
+      await rm(dir, { recursive: true, force: true })
+      return
+    }
+    const subdirs: string[] = []
+    const files: string[] = []
+    for (const entry of entries) {
+      const p = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        subdirs.push(p)
+      } else if (
+        entry.isFile() ||
+        entry.isSymbolicLink() ||
+        entry.isBlockDevice() ||
+        entry.isCharacterDevice() ||
+        entry.isFIFO() ||
+        entry.isSocket()
+      ) {
+        files.push(p)
+      } else {
+        let childStat
+        try {
+          childStat = await runLimited(() => lstat(p))
+        } catch {
+          continue
+        }
+        if (childStat.isDirectory()) subdirs.push(p)
+        else files.push(p)
+      }
+    }
+    await Promise.all(
+      files.map((p) =>
+        runLimited(async () => {
+          try {
+            await unlink(p)
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return
+            await rm(p, { recursive: true, force: true })
+          }
+        }),
+      ),
+    )
+    for (const sub of subdirs) {
+      await walkRemove(sub)
+    }
+    await runLimited(async () => {
+      try {
+        await rmdir(dir)
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+  }
+
+  await walkRemove(target)
+}
+
+async function withKeyedLock<T>(
+  locks: Map<string, Promise<void>>,
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve()
   let release!: () => void
   const next = new Promise<void>((r) => {
     release = r
   })
   const tail = prev.then(() => next)
-  repoLocks.set(key, tail)
+  locks.set(key, tail)
   await prev
   try {
     return await fn()
   } finally {
     release()
-    if (repoLocks.get(key) === tail) repoLocks.delete(key)
+    if (locks.get(key) === tail) locks.delete(key)
   }
 }
 
-function safeRealpath(p: string): string {
+// In-process per-repository mutex keyed by canonical repository path.
+const repoLocks = new Map<string, Promise<void>>()
+
+// In-process per-worktree mutex keyed by resolved worktree path.
+// Lock ordering: always acquire withWorktreeLock outside withRepoLock.
+const worktreeLocks = new Map<string, Promise<void>>()
+
+export async function withRepoLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  return withKeyedLock(repoLocks, key, fn)
+}
+
+async function withWorktreeLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  return withKeyedLock(worktreeLocks, key, fn)
+}
+
+async function pathExists(p: string): Promise<boolean> {
   try {
-    return realpathSync(p)
+    await access(p)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function safeRealpath(p: string): Promise<string> {
+  try {
+    return await realpath(p)
   } catch {
     return resolve(p)
   }
@@ -116,22 +242,22 @@ async function gitSucceeds(args: string[], cwd?: string): Promise<boolean> {
 export async function detectGitRoot(dir: string): Promise<string | null> {
   try {
     const out = (await runGit(['-C', dir, 'rev-parse', '--show-toplevel'])).trim()
-    return out ? safeRealpath(out) : null
+    return out ? await safeRealpath(out) : null
   } catch {
     return null
   }
 }
 
-function isGitWorktreeDir(dir: string): boolean {
-  return existsSync(dir) && existsSync(join(dir, '.git'))
+async function isGitWorktreeDir(dir: string): Promise<boolean> {
+  return (await pathExists(dir)) && (await pathExists(join(dir, '.git')))
 }
 
-function prepareEmptyTargetDir(dir: string): void {
-  if (!existsSync(dir)) return
-  if (statSync(dir).isDirectory() && readdirSync(dir).length === 0) {
-    rmSync(dir, { recursive: true, force: true })
+async function prepareEmptyTargetDir(dir: string): Promise<void> {
+  if (!(await pathExists(dir))) return
+  if ((await stat(dir)).isDirectory() && (await readdir(dir)).length === 0) {
+    await removeTree(dir)
   } else {
-    renameSync(dir, `${dir}.preworktree-${Date.now()}`)
+    await rename(dir, `${dir}.preworktree-${Date.now()}`)
   }
 }
 
@@ -227,63 +353,130 @@ function matchesIncludeRules(relPosix: string, isDir: boolean, rules: IncludeRul
   return matched
 }
 
-export function copyWorktreeIncludes(sourceRoot: string, worktreeDir: string): string[] {
+export async function copyWorktreeIncludes(
+  sourceRoot: string,
+  worktreeDir: string,
+): Promise<string[]> {
   const includeFile = join(sourceRoot, '.worktreeinclude')
-  if (!existsSync(includeFile)) return []
+  if (!(await pathExists(includeFile))) return []
   try {
-    if (!statSync(includeFile).isFile()) return []
+    if (!(await stat(includeFile)).isFile()) return []
   } catch {
     return []
   }
   const { rules, mentionsNodeModules } = parseWorktreeIncludeRules(
-    readFileSync(includeFile, 'utf8'),
+    await readFile(includeFile, 'utf8'),
   )
   if (rules.length === 0) return []
 
-  const canonicalSource = safeRealpath(sourceRoot)
+  const canonicalSource = await safeRealpath(sourceRoot)
   const copied: string[] = []
+  const runLimited = createConcurrencyLimiter(INCLUDE_IO_CONCURRENCY)
+  const createdDirs = new Map<string, Promise<void>>()
 
-  const walk = (absDir: string, relDir: string) => {
+  const ensureDir = (dir: string): Promise<void> => {
+    let pending = createdDirs.get(dir)
+    if (!pending) {
+      pending = mkdir(dir, { recursive: true }).then(() => undefined)
+      createdDirs.set(dir, pending)
+    }
+    return pending
+  }
+
+  const copyMatchedFile = async (absPath: string, relPosix: string): Promise<void> => {
+    if (!matchesIncludeRules(relPosix, false, rules)) return
+    const dest = join(worktreeDir, relPosix)
+    await runLimited(async () => {
+      if (await pathExists(dest)) return
+      await ensureDir(dirname(dest))
+      await copyFile(absPath, dest)
+      copied.push(relPosix)
+    })
+  }
+
+  const walk = async (absDir: string, relDir: string): Promise<void> => {
     let entries
     try {
-      entries = readdirSync(absDir, { withFileTypes: true })
+      entries = await runLimited(() => readdir(absDir, { withFileTypes: true }))
     } catch {
       return
     }
+    const tasks: Promise<void>[] = []
     for (const entry of entries) {
       if (entry.name === '.git') continue
       if (entry.name === 'node_modules' && !mentionsNodeModules) continue
       const absPath = join(absDir, entry.name)
       const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name
-      let st
-      try {
-        st = lstatSync(absPath)
-      } catch {
-        continue
-      }
-      if (st.isSymbolicLink()) {
-        const real = safeRealpath(absPath)
-        if (!isInsideRoot(real, canonicalSource)) continue
-        try {
-          st = statSync(real)
-        } catch {
-          continue
-        }
-      }
-      if (st.isDirectory()) {
-        walk(absPath, relPosix)
-      } else if (st.isFile()) {
+
+      if (entry.isDirectory()) {
+        tasks.push(walk(absPath, relPosix))
+      } else if (entry.isFile()) {
         if (!matchesIncludeRules(relPosix, false, rules)) continue
-        const dest = join(worktreeDir, relPosix)
-        if (existsSync(dest)) continue
-        mkdirSync(dirname(dest), { recursive: true })
-        copyFileSync(absPath, dest)
-        copied.push(relPosix)
+        tasks.push(copyMatchedFile(absPath, relPosix))
+      } else if (entry.isSymbolicLink()) {
+        tasks.push(
+          (async () => {
+            const targetKind = await runLimited(async () => {
+              const real = await safeRealpath(absPath)
+              if (!isInsideRoot(real, canonicalSource)) return 'skip' as const
+              try {
+                const st = await stat(real)
+                if (st.isDirectory()) return 'dir' as const
+                if (st.isFile()) return 'file' as const
+                return 'skip' as const
+              } catch {
+                return 'skip' as const
+              }
+            })
+            if (targetKind === 'dir') {
+              await walk(absPath, relPosix)
+            } else if (targetKind === 'file') {
+              await copyMatchedFile(absPath, relPosix)
+            }
+          })(),
+        )
+      } else if (
+        !entry.isBlockDevice() &&
+        !entry.isCharacterDevice() &&
+        !entry.isFIFO() &&
+        !entry.isSocket()
+      ) {
+        // Fallback for filesystems where Dirent type is unknown (DT_UNKNOWN).
+        tasks.push(
+          (async () => {
+            const targetKind = await runLimited(async () => {
+              let st
+              try {
+                st = await lstat(absPath)
+              } catch {
+                return 'skip' as const
+              }
+              if (st.isSymbolicLink()) {
+                const real = await safeRealpath(absPath)
+                if (!isInsideRoot(real, canonicalSource)) return 'skip' as const
+                try {
+                  st = await stat(real)
+                } catch {
+                  return 'skip' as const
+                }
+              }
+              if (st.isDirectory()) return 'dir' as const
+              if (st.isFile()) return 'file' as const
+              return 'skip' as const
+            })
+            if (targetKind === 'dir') {
+              await walk(absPath, relPosix)
+            } else if (targetKind === 'file') {
+              await copyMatchedFile(absPath, relPosix)
+            }
+          })(),
+        )
       }
     }
+    await Promise.all(tasks)
   }
 
-  walk(canonicalSource, '')
+  await walk(canonicalSource, '')
   return copied
 }
 
@@ -301,10 +494,10 @@ export async function prepareLocalWorkspace(opts: {
 }): Promise<PreparedWorkspace> {
   const { workRoot, shortName, workspace: ws } = opts
   const dir = expandHome(ws.path)
-  if (!existsSync(dir)) {
+  if (!(await pathExists(dir))) {
     throw new Error(`project ${ws.name}: local directory not found: ${dir}`)
   }
-  if (!statSync(dir).isDirectory()) {
+  if (!(await stat(dir)).isDirectory()) {
     throw new Error(`project ${ws.name}: local path is not a directory: ${dir}`)
   }
   if (ws.baseBranch?.startsWith('-')) {
@@ -320,72 +513,103 @@ export async function prepareLocalWorkspace(opts: {
     return { dir, created: false, isolated: false, warnings: [] }
   }
 
-  const relSubdir = relative(repoRoot, safeRealpath(dir))
-  const resolveResultDir = (wtRoot: string) =>
-    relSubdir && !relSubdir.startsWith('..') && existsSync(join(wtRoot, relSubdir))
+  const relSubdir = relative(repoRoot, await safeRealpath(dir))
+  const resolveResultDir = async (wtRoot: string): Promise<string> =>
+    relSubdir && !relSubdir.startsWith('..') && (await pathExists(join(wtRoot, relSubdir)))
       ? join(wtRoot, relSubdir)
       : wtRoot
 
   const worktreeRoot = worktreeDirFor(workRoot, ws.name, shortName)
-  if (isGitWorktreeDir(worktreeRoot)) {
-    return { dir: resolveResultDir(worktreeRoot), created: false, isolated: true, warnings: [] }
-  }
-
-  return withRepoLock(repoRoot, async () => {
-    if (isGitWorktreeDir(worktreeRoot)) {
-      return { dir: resolveResultDir(worktreeRoot), created: false, isolated: true, warnings: [] }
-    }
-
-    const startPoint = ws.baseBranch ?? 'HEAD'
-    const hasStartPoint = await gitSucceeds(['-C', repoRoot, 'rev-parse', '--verify', startPoint])
-    if (!hasStartPoint) {
-      if (!ws.baseBranch) {
-        return {
-          dir,
-          created: false,
-          isolated: false,
-          warnings: [
-            `Repository ${repoRoot} has no commits yet; running directly in local directory.`,
-          ],
-        }
+  return withWorktreeLock(resolve(worktreeRoot), async () => {
+    if (await isGitWorktreeDir(worktreeRoot)) {
+      return {
+        dir: await resolveResultDir(worktreeRoot),
+        created: false,
+        isolated: true,
+        warnings: [],
       }
-      throw new Error(`project ${ws.name}: baseBranch not found: ${ws.baseBranch}`)
     }
 
-    const warnings: string[] = []
-    const porcelain = (await runGit(['-C', repoRoot, 'status', '--porcelain'])).trim()
-    if (porcelain) {
-      warnings.push(
-        `Local checkout ${repoRoot} has uncommitted changes that are not included in the isolated worktree (branched from ${startPoint}).`,
-      )
+    const outcome = await withRepoLock(repoRoot, async () => {
+      if (await isGitWorktreeDir(worktreeRoot)) {
+        return { kind: 'existing' as const }
+      }
+
+      const startPoint = ws.baseBranch ?? 'HEAD'
+      const hasStartPoint = await gitSucceeds(['-C', repoRoot, 'rev-parse', '--verify', startPoint])
+      if (!hasStartPoint) {
+        if (!ws.baseBranch) {
+          return {
+            kind: 'direct' as const,
+            result: {
+              dir,
+              created: false,
+              isolated: false,
+              warnings: [
+                `Repository ${repoRoot} has no commits yet; running directly in local directory.`,
+              ],
+            },
+          }
+        }
+        throw new Error(`project ${ws.name}: baseBranch not found: ${ws.baseBranch}`)
+      }
+
+      const warnings: string[] = []
+      const porcelain = (await runGit(['-C', repoRoot, 'status', '--porcelain'])).trim()
+      if (porcelain) {
+        warnings.push(
+          `Local checkout ${repoRoot} has uncommitted changes that are not included in the isolated worktree (branched from ${startPoint}).`,
+        )
+      }
+
+      await gitSucceeds(['-C', repoRoot, 'worktree', 'prune'])
+      await prepareEmptyTargetDir(worktreeRoot)
+      await mkdir(dirname(worktreeRoot), { recursive: true })
+
+      const branch = worktreeBranchName(shortName)
+      const branchExists = await gitSucceeds([
+        '-C',
+        repoRoot,
+        'show-ref',
+        '--verify',
+        '--quiet',
+        `refs/heads/${branch}`,
+      ])
+      const addArgs = branchExists
+        ? ['-C', repoRoot, 'worktree', 'add', '--', worktreeRoot, branch]
+        : ['-C', repoRoot, 'worktree', 'add', '-b', branch, '--', worktreeRoot, startPoint]
+
+      try {
+        await runGit(addArgs)
+      } catch (e) {
+        if (!(await isGitWorktreeDir(worktreeRoot))) {
+          await removeTree(worktreeRoot)
+        }
+        throw e
+      }
+
+      return { kind: 'created' as const, warnings }
+    })
+
+    if (outcome.kind === 'direct') {
+      return outcome.result
+    }
+    if (outcome.kind === 'existing') {
+      return {
+        dir: await resolveResultDir(worktreeRoot),
+        created: false,
+        isolated: true,
+        warnings: [],
+      }
     }
 
-    await gitSucceeds(['-C', repoRoot, 'worktree', 'prune'])
-    prepareEmptyTargetDir(worktreeRoot)
-    mkdirSync(dirname(worktreeRoot), { recursive: true })
-
-    const branch = worktreeBranchName(shortName)
-    const branchExists = await gitSucceeds([
-      '-C',
-      repoRoot,
-      'show-ref',
-      '--verify',
-      '--quiet',
-      `refs/heads/${branch}`,
-    ])
-    const addArgs = branchExists
-      ? ['-C', repoRoot, 'worktree', 'add', '--', worktreeRoot, branch]
-      : ['-C', repoRoot, 'worktree', 'add', '-b', branch, '--', worktreeRoot, startPoint]
-
-    try {
-      await runGit(addArgs)
-    } catch (e) {
-      if (!isGitWorktreeDir(worktreeRoot)) rmSync(worktreeRoot, { recursive: true, force: true })
-      throw e
+    await copyWorktreeIncludes(repoRoot, worktreeRoot)
+    return {
+      dir: await resolveResultDir(worktreeRoot),
+      created: true,
+      isolated: true,
+      warnings: outcome.warnings,
     }
-
-    copyWorktreeIncludes(repoRoot, worktreeRoot)
-    return { dir: resolveResultDir(worktreeRoot), created: true, isolated: true, warnings }
   })
 }
 
@@ -421,19 +645,19 @@ export async function prepareGitWorkspace(opts: {
   }
 
   const worktreeRoot = worktreeDirFor(workRoot, ws.name, shortName)
-  if (isGitWorktreeDir(worktreeRoot)) {
+  if (await isGitWorktreeDir(worktreeRoot)) {
     return { dir: worktreeRoot, created: false, isolated: true, warnings: [] }
   }
 
   const mirrorDir = bareMirrorDirFor(workRoot, ws.gitUrl)
   return withRepoLock(mirrorDir, async () => {
-    if (isGitWorktreeDir(worktreeRoot)) {
+    if (await isGitWorktreeDir(worktreeRoot)) {
       return { dir: worktreeRoot, created: false, isolated: true, warnings: [] }
     }
 
-    if (!existsSync(join(mirrorDir, 'HEAD'))) {
-      if (existsSync(mirrorDir)) rmSync(mirrorDir, { recursive: true, force: true })
-      mkdirSync(dirname(mirrorDir), { recursive: true })
+    if (!(await pathExists(join(mirrorDir, 'HEAD')))) {
+      if (await pathExists(mirrorDir)) await removeTree(mirrorDir)
+      await mkdir(dirname(mirrorDir), { recursive: true })
       try {
         await runGit(['clone', '--bare', '--', ws.gitUrl, mirrorDir])
         await runGit([
@@ -444,8 +668,7 @@ export async function prepareGitWorkspace(opts: {
           '+refs/heads/*:refs/remotes/origin/*',
         ])
       } catch (e) {
-        if (!existsSync(join(mirrorDir, 'HEAD')))
-          rmSync(mirrorDir, { recursive: true, force: true })
+        if (!(await pathExists(join(mirrorDir, 'HEAD')))) await removeTree(mirrorDir)
         throw e
       }
     }
@@ -454,8 +677,8 @@ export async function prepareGitWorkspace(opts: {
     const startPoint = await resolveMirrorStartPoint(mirrorDir, ws.baseBranch ?? ws.branch)
 
     await gitSucceeds(['--git-dir', mirrorDir, 'worktree', 'prune'])
-    prepareEmptyTargetDir(worktreeRoot)
-    mkdirSync(dirname(worktreeRoot), { recursive: true })
+    await prepareEmptyTargetDir(worktreeRoot)
+    await mkdir(dirname(worktreeRoot), { recursive: true })
 
     const branch = worktreeBranchName(shortName)
     const branchExists = await gitSucceeds([
@@ -473,7 +696,7 @@ export async function prepareGitWorkspace(opts: {
     try {
       await runGit(addArgs)
     } catch (e) {
-      if (!isGitWorktreeDir(worktreeRoot)) rmSync(worktreeRoot, { recursive: true, force: true })
+      if (!(await isGitWorktreeDir(worktreeRoot))) await removeTree(worktreeRoot)
       throw e
     }
 
@@ -487,7 +710,7 @@ async function removeAndPruneWorktree(
   worktreeDir: string,
 ): Promise<void> {
   await withRepoLock(lockKey, async () => {
-    if (existsSync(worktreeDir)) {
+    if (await pathExists(worktreeDir)) {
       const removed = await gitSucceeds([
         ...gitPrefixArgs,
         'worktree',
@@ -496,29 +719,29 @@ async function removeAndPruneWorktree(
         '--',
         worktreeDir,
       ])
-      if (!removed && existsSync(worktreeDir)) {
-        rmSync(worktreeDir, { recursive: true, force: true })
+      if (!removed && (await pathExists(worktreeDir))) {
+        await removeTree(worktreeDir)
       }
     }
     await gitSucceeds([...gitPrefixArgs, 'worktree', 'prune'])
   })
 }
 
-function commonGitDirFromWorktree(worktreeDir: string): string | null {
+async function commonGitDirFromWorktree(worktreeDir: string): Promise<string | null> {
   const dotGit = join(worktreeDir, '.git')
-  if (!existsSync(dotGit)) return null
+  if (!(await pathExists(dotGit))) return null
   try {
-    if (!statSync(dotGit).isFile()) return null
-    const content = readFileSync(dotGit, 'utf8')
+    if (!(await stat(dotGit)).isFile()) return null
+    const content = await readFile(dotGit, 'utf8')
     const match = /^gitdir:\s*(.+)$/m.exec(content)
     if (!match) return null
     const gitdir = resolve(worktreeDir, match[1].trim())
     const commondirFile = join(gitdir, 'commondir')
-    if (existsSync(commondirFile)) {
-      const rel = readFileSync(commondirFile, 'utf8').trim()
-      if (rel) return safeRealpath(resolve(gitdir, rel))
+    if (await pathExists(commondirFile)) {
+      const rel = (await readFile(commondirFile, 'utf8')).trim()
+      if (rel) return await safeRealpath(resolve(gitdir, rel))
     }
-    return safeRealpath(resolve(gitdir, '../..'))
+    return await safeRealpath(resolve(gitdir, '../..'))
   } catch {
     return null
   }
@@ -534,49 +757,55 @@ export async function cleanupTicketWorktree(opts: {
     if (workspace.isolation === 'direct') return
     const worktreeDir = worktreeDirFor(workRoot, workspace.name, shortName)
     const dir = expandHome(workspace.path)
-    const repoRoot = existsSync(dir) ? await detectGitRoot(dir) : null
+    const repoRoot = (await pathExists(dir)) ? await detectGitRoot(dir) : null
     if (repoRoot) {
       await removeAndPruneWorktree(['-C', repoRoot], repoRoot, worktreeDir)
       return
     }
-    const commonDir = commonGitDirFromWorktree(worktreeDir)
+    const commonDir = await commonGitDirFromWorktree(worktreeDir)
     if (commonDir) {
       await removeAndPruneWorktree(['--git-dir', commonDir], commonDir, worktreeDir)
       return
     }
-    if (existsSync(worktreeDir)) rmSync(worktreeDir, { recursive: true, force: true })
+    if (await pathExists(worktreeDir)) await removeTree(worktreeDir)
     return
   }
 
   if (workspace?.kind === 'git') {
     const worktreeDir = worktreeDirFor(workRoot, workspace.name, shortName)
     const mirrorDir = bareMirrorDirFor(workRoot, workspace.gitUrl)
-    if (existsSync(join(mirrorDir, 'HEAD'))) {
+    if (await pathExists(join(mirrorDir, 'HEAD'))) {
       await removeAndPruneWorktree(['--git-dir', mirrorDir], mirrorDir, worktreeDir)
       return
     }
-    const commonDir = commonGitDirFromWorktree(worktreeDir)
+    const commonDir = await commonGitDirFromWorktree(worktreeDir)
     if (commonDir) {
       await removeAndPruneWorktree(['--git-dir', commonDir], commonDir, worktreeDir)
       return
     }
-    if (existsSync(worktreeDir)) rmSync(worktreeDir, { recursive: true, force: true })
+    if (await pathExists(worktreeDir)) await removeTree(worktreeDir)
     return
   }
 
   // Fallback when workspace metadata is unavailable: scan workRoot/worktrees/*/<shortName>.
   const worktreesRoot = join(workRoot, 'worktrees')
-  if (!existsSync(worktreesRoot)) return
+  if (!(await pathExists(worktreesRoot))) return
   const targetSegment = sanitizePathSegment(shortName)
-  for (const projectEntry of readdirSync(worktreesRoot, { withFileTypes: true })) {
+  let projectEntries
+  try {
+    projectEntries = await readdir(worktreesRoot, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const projectEntry of projectEntries) {
     if (!projectEntry.isDirectory()) continue
     const candidate = join(worktreesRoot, projectEntry.name, targetSegment)
-    if (!existsSync(candidate)) continue
-    const commonDir = commonGitDirFromWorktree(candidate)
+    if (!(await pathExists(candidate))) continue
+    const commonDir = await commonGitDirFromWorktree(candidate)
     if (commonDir) {
       await removeAndPruneWorktree(['--git-dir', commonDir], commonDir, candidate)
     } else {
-      rmSync(candidate, { recursive: true, force: true })
+      await removeTree(candidate)
     }
   }
 }
