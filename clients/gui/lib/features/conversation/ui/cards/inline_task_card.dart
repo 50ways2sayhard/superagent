@@ -205,13 +205,15 @@ class InlineTaskCard extends StatelessWidget {
                   Builder(
                     builder: (chipCtx) {
                       final action = _linkActionFor(chipCtx, link);
-                      final chipBody = Container(
+                      Widget buildChipBody(bool hovered) => Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 7,
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: tokens.hover.withValues(alpha: 0.75),
+                          color: hovered
+                              ? tokens.active
+                              : tokens.hover.withValues(alpha: 0.75),
                           borderRadius: BorderRadius.circular(
                             AppVisualTokens.radiusXs,
                           ),
@@ -222,7 +224,9 @@ class InlineTaskCard extends StatelessWidget {
                             Icon(
                               _linkIconFor(link),
                               size: 11,
-                              color: tokens.textSecondary,
+                              color: hovered
+                                  ? tokens.textPrimary
+                                  : tokens.textSecondary,
                             ),
                             const SizedBox(width: 4),
                             ConstrainedBox(
@@ -233,20 +237,23 @@ class InlineTaskCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 11.5,
-                                  color: tokens.textSecondary,
+                                  color: hovered
+                                      ? tokens.textPrimary
+                                      : tokens.textSecondary,
                                 ),
                               ),
                             ),
                           ],
                         ),
                       );
-                      if (action == null) return chipBody;
+                      if (action == null) return buildChipBody(false);
                       return FocusableInteractiveControl(
                         onTap: action,
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusXs,
                         ),
-                        child: chipBody,
+                        builder: (context, hovered, _) =>
+                            buildChipBody(hovered),
                       );
                     },
                   ),

@@ -1225,11 +1225,27 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                               setState(() => _index = missing);
                             }
                           },
-                    child: Text(
-                      '还有 $remaining 题未答',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: tokens.textTertiary,
+                    builder: (context, hovered, _) => DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: hovered ? tokens.hover : Colors.transparent,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '还有 $remaining 题未答',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: hovered
+                                ? tokens.textSecondary
+                                : tokens.textTertiary,
+                          ),
+                        ),
                       ),
                     ),
                   ),

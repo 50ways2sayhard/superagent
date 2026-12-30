@@ -464,12 +464,20 @@ class _PlanListCard extends StatelessWidget {
                               ?.showInfo('已复制 @plan:${plan.slug}');
                         },
                         borderRadius: BorderRadius.circular(6),
-                        child: chip(
-                          Text(
-                            '@plan:${plan.slug}',
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
-                              color: theme.colors.mutedForeground,
+                        builder: (context, hovered, _) => DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: hovered ? tokens.hover : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: chip(
+                            Text(
+                              '@plan:${plan.slug}',
+                              style: theme.typography.body.xs.copyWith(
+                                fontFamily: 'monospace',
+                                color: hovered
+                                    ? tokens.textPrimary
+                                    : theme.colors.mutedForeground,
+                              ),
                             ),
                           ),
                         ),

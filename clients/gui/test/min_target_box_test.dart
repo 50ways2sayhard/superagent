@@ -242,6 +242,135 @@ void main() {
       final size = tester.getSize(find.byKey(const Key('target.large')));
       expect(size, const Size(48, 30));
     });
+
+    testWidgets(
+      'MinTargetBox resolves directional alignment in LTR and RTL and updates dynamically',
+      (tester) async {
+        Widget buildBox(TextDirection direction, AlignmentGeometry alignment) {
+          return _wrapTestApp(
+            Directionality(
+              textDirection: direction,
+              child: MinTargetBox(
+                key: const Key('target.dir'),
+                alignment: alignment,
+                child: const SizedBox(
+                  key: Key('target.dir.child'),
+                  width: 10,
+                  height: 10,
+                ),
+              ),
+            ),
+          );
+        }
+
+        // LTR centerStart -> left edge, vertically centered.
+        await tester.pumpWidget(
+          buildBox(TextDirection.ltr, AlignmentDirectional.centerStart),
+        );
+        var outer = tester.getRect(find.byKey(const Key('target.dir')));
+        var inner = tester.getRect(find.byKey(const Key('target.dir.child')));
+        expect(outer.size, const Size(24, 24));
+        expect(inner.left, outer.left);
+        expect(inner.center.dy, outer.center.dy);
+
+        // Switch dynamically to RTL -> centerStart flips to right edge.
+        await tester.pumpWidget(
+          buildBox(TextDirection.rtl, AlignmentDirectional.centerStart),
+        );
+        outer = tester.getRect(find.byKey(const Key('target.dir')));
+        inner = tester.getRect(find.byKey(const Key('target.dir.child')));
+        expect(inner.right, outer.right);
+        expect(inner.center.dy, outer.center.dy);
+
+        // RTL topEnd -> top-left corner.
+        await tester.pumpWidget(
+          buildBox(TextDirection.rtl, AlignmentDirectional.topEnd),
+        );
+        outer = tester.getRect(find.byKey(const Key('target.dir')));
+        inner = tester.getRect(find.byKey(const Key('target.dir.child')));
+        expect(inner.topLeft, outer.topLeft);
+      },
+    );
+
+    testWidgets(
+      'MinTargetBox supports non-centered alignments, dynamic minSize, and intrinsics',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const MinTargetBox(
+              key: Key('target.nonCenter'),
+              alignment: Alignment.bottomRight,
+              child: SizedBox(
+                key: Key('target.nonCenter.child'),
+                width: 8,
+                height: 8,
+              ),
+            ),
+          ),
+        );
+        var outer = tester.getRect(find.byKey(const Key('target.nonCenter')));
+        var inner = tester.getRect(
+          find.byKey(const Key('target.nonCenter.child')),
+        );
+        expect(outer.size, const Size(24, 24));
+        expect(inner.bottomRight, outer.bottomRight);
+
+        // Dynamically update alignment and minSize via updateRenderObject.
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const MinTargetBox(
+              key: Key('target.nonCenter'),
+              minSize: 32,
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                key: Key('target.nonCenter.child'),
+                width: 8,
+                height: 8,
+              ),
+            ),
+          ),
+        );
+        outer = tester.getRect(find.byKey(const Key('target.nonCenter')));
+        inner = tester.getRect(find.byKey(const Key('target.nonCenter.child')));
+        expect(outer.size, const Size(32, 32));
+        expect(inner.topLeft, outer.topLeft);
+
+        // IntrinsicWidth / IntrinsicHeight and tight clamping below minSize.
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IntrinsicWidth(
+                  child: IntrinsicHeight(
+                    child: MinTargetBox(
+                      key: Key('target.intrinsic'),
+                      child: SizedBox(width: 10, height: 10),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: MinTargetBox(
+                    key: Key('target.clamped'),
+                    child: SizedBox(width: 10, height: 10),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+        expect(
+          tester.getSize(find.byKey(const Key('target.intrinsic'))),
+          const Size(24, 24),
+        );
+        expect(
+          tester.getSize(find.byKey(const Key('target.clamped'))),
+          const Size(16, 16),
+        );
+      },
+    );
   });
 
   group('EditorialGhostAction minimum target size', () {

@@ -1352,12 +1352,14 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       ),
       onTap: () => setState(() => _selectedStepKey = target.stepKey),
       borderRadius: BorderRadius.circular(6),
-      child: Container(
+      builder: (context, hovered, _) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: tokens.hover,
+          color: hovered ? tokens.active : tokens.hover,
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: tokens.borderSubtle),
+          border: Border.all(
+            color: hovered ? tokens.borderFocus : tokens.borderSubtle,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
