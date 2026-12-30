@@ -364,7 +364,7 @@ export interface ClientApiDeps {
   cancelWatch?(
     kind: 'watch' | 'wakeup',
     id: string,
-    by: { login: string; admin: boolean },
+    by: ReadAuthzCaller,
   ): { ok: true; cancelled: boolean } | { ok: false; status: number; error: string }
   notifySession?(input: {
     target: SessionTarget

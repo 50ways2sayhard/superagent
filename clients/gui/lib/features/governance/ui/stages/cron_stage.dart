@@ -754,6 +754,7 @@ class _CronStageState extends State<CronStage> {
             CronWatchesTab(
               wakeups: gov.wakeups,
               watches: gov.watches,
+              cancellingWatchKeys: gov.cancellingWatchKeys,
               onRefresh: () => context.read<GovernanceBloc>().add(
                 const GovernanceWatchesReloadRequested(),
               ),
