@@ -191,6 +191,7 @@ export interface PreviewManagerPort {
     workspaceRoot: string,
     opts?: { server?: string; afterSeq?: number; limit?: number },
   ): { entries: PreviewLogEntry[]; nextSeq: number }
+  subscribeLogs?(workspaceRoot: string, fn: (entry: PreviewLogEntry) => void): () => void
   screenshot(input: {
     workspaceRoot: string
     url?: string
