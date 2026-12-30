@@ -19,6 +19,7 @@ import { createClientApi, type HubBuildInfo } from '../api/http.ts'
 import type { MainSessionStatus } from '../protocol/health.ts'
 import { TerminalManager } from '../adapters/terminal/manager.ts'
 import { loadNodePtyProvider } from '../adapters/terminal/node-pty.ts'
+import { DevServerSupervisor } from '../adapters/preview/supervisor.ts'
 import { ExplicitAcceptSession, type MainSession } from '../hub/session/main-session.ts'
 import { PiMainSession } from '../adapters/sessions/main/pi.ts'
 import { PiPlanSessions } from '../adapters/sessions/plan/plan-pi.ts'
@@ -212,6 +213,11 @@ export async function serve(
     ptyProvider: terminalProvider,
     log: (event, fields) => log({ event, ...fields }),
   })
+  const preview = new DevServerSupervisor({
+    onChange: () => {
+      hubRef?.notifyPreviewChanged()
+    },
+  })
   if (!terminalProvider.available) {
     console.error('node-pty unavailable: terminal tabs will be disabled on this hub')
   }
@@ -291,6 +297,7 @@ export async function serve(
     hooks,
     onHooksChanged: (next) => saveHooksFile(hooksPath, next),
     hookRunner,
+    preview,
     timing: { relayBatchWindowMs: 3_000, relayRateLimitMax: 3, ...cfg.timing },
     onAutoArchiveDaysChanged: (days) => saveAutoArchiveDays(hubConfigPath, days),
     rules: loadRules(rulesPath, cfg.admin.login),
@@ -625,6 +632,7 @@ export async function serve(
       reloadTimer = undefined
     }
     integrationsWatcher?.close()
+    await preview.close()
     await terminal.close()
     await integrations.close()
     await hub.close()
@@ -664,6 +672,7 @@ export async function serve(
       for (const s of sockets) s.destroy()
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))
+      await preview.close()
       await terminal.close()
       await integrations.close()
       await hub.close()

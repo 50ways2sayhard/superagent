@@ -3,12 +3,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../shell/state/right_dock_cubit.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../state/ticket_detail_bloc.dart';
 
-/// Opens [ticketId] inside the unified Work stage's inline Ticket Detail
-/// Inspector without taking over the main chat session or disturbing the
-/// Right Dock developer tools (Files / Terminal).
+/// Opens [ticketId] inside the unified Right Dock's `ticket` tab (or opens
+/// the Dock's on-demand `context` tab when [tab] is [InspectorTab.context])
+/// without taking over the main chat session or stacking nested sidebars.
 void openTicketInRightPanel(
   BuildContext context,
   String ticketId, {
@@ -17,20 +18,17 @@ void openTicketInRightPanel(
   final detailBloc = context.read<TicketDetailBloc?>();
   if (detailBloc == null) return;
   final layoutCubit = context.read<ShellLayoutCubit?>();
+  final dockCubit = context.read<RightDockCubit?>();
   detailBloc.add(TicketPanelOpened(ticketId));
-  if (layoutCubit != null) {
-    layoutCubit.selectInspectorTab(tab);
-    final state = layoutCubit.state;
-    final inWorkPlans =
-        state.section == NavSection.work && state.boardViewMode == 'plans';
-    if (inWorkPlans) {
-      layoutCubit.openWork(mode: 'plans');
-    } else if (state.boardViewMode == 'plans') {
-      layoutCubit.openWork(mode: 'kanban');
-    } else {
-      layoutCubit.openWork();
-    }
+  final sizeClass = WindowSizeClass.fromWidth(MediaQuery.sizeOf(context).width);
+  if (tab == InspectorTab.context) {
+    dockCubit?.openTicketTab(ticketId, activate: false);
+    dockCubit?.openContextTab();
+  } else {
+    dockCubit?.openTicketTab(ticketId, activate: true);
+    layoutCubit?.selectInspectorTab(tab);
   }
+  layoutCubit?.openInspector(sizeClass: sizeClass);
 }
 
 /// Closes [ticket], prompting confirmation first if the ticket is currently

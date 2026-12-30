@@ -1506,6 +1506,11 @@ void main() {
       expectUnclipped(centerHeader, minFloor: AppVisualTokens.headerHeight);
 
       // Right dock tab bar grows above 52px to fit scaled dock tab chips.
+      final dockCubit = BlocProvider.of<RightDockCubit>(
+        tester.element(find.byKey(const Key('shell.centerStage'))),
+      );
+      dockCubit.openContextTab();
+      await tester.pumpAndSettle();
       final dockTabBar = find.byKey(const Key('shell.rightDock.tabBar'));
       expectUnclipped(dockTabBar, minFloor: AppVisualTokens.headerHeight);
       expect(

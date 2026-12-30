@@ -278,11 +278,11 @@ class GovernanceDetailInlineCallout extends StatelessWidget {
         tokens.dangerText,
       ),
       GovernanceDetailCalloutTone.success => (
-        tokens.statusSuccess.withValues(alpha: 0.10),
+        tokens.statusSuccessSurface,
         tokens.statusSuccess,
       ),
       GovernanceDetailCalloutTone.warning => (
-        tokens.statusWarning.withValues(alpha: 0.12),
+        tokens.statusWarningSurface,
         tokens.statusWarning,
       ),
     };

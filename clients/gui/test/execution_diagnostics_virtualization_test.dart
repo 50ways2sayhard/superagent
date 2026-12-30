@@ -10,6 +10,7 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/dock/active_context_dock_tab.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
@@ -118,7 +119,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Open the Right Dock so ActiveContextDockTab & ContextSnapshotView are mounted.
+        // Open the Right Dock and open ActiveContextDockTab explicitly (on-demand).
+        final dockCubit = BlocProvider.of<RightDockCubit>(
+          tester.element(find.byKey(const Key('shell.centerStage'))),
+        );
+        dockCubit.openContextTab();
         await tester.tap(
           find.byKey(const Key('shell.toggleRightInspectorButton')),
         );

@@ -19,6 +19,7 @@ import 'integration_stage_feedback.dart';
 import 'mcp_detail_view.dart';
 import 'mcp_json_import_dialog.dart';
 import 'watches_summary_card.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Paseo-inspired MCP tools stage: unified grouped card list with search,
 /// compact switches, overflow menu for add/sync/disable-all, and in-page detail view.
@@ -548,8 +549,8 @@ class _McpRow extends StatelessWidget {
                         endpoint,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
+                        style: buildMonoTextStyle(
+                          base: theme.typography.body.xs,
                           color: tokens.textSecondary,
                         ),
                       ),

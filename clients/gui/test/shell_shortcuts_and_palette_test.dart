@@ -340,7 +340,7 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
         expect(env.dock.state.tabs.length, beforeTabs + 1);
-        expect(env.dock.state.activeTab.kind, RightPanelTabKind.terminal);
+        expect(env.dock.state.activeTab?.kind, RightPanelTabKind.terminal);
 
         // Now terminal tab is active in open right dock: single-modifier Ctrl+/ and Ctrl+J must be ignored!
         final tabCountWhenTerminalActive = env.dock.state.tabs.length;

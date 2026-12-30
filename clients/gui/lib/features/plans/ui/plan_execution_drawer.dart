@@ -11,6 +11,7 @@ import '../../../core/widgets/status_indicators.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Resolves synthetic pinned `plan_doc` and `summary` artifact bodies locally
 /// from [plan.bodyMarkdown] and [plan.completionSummary] when `plans/detail`
@@ -40,6 +41,7 @@ DeliverableView resolvePlanArtifactForDialog(
 class PlanExecutionDrawer extends StatefulWidget {
   final PlanDetailView plan;
   final bool isSheet;
+  final bool embeddedInDock;
   final VoidCallback? onClose;
   final ValueChanged<String> onOpenTicket;
   final ValueChanged<TicketSummary> onStartBacklogTicket;
@@ -48,6 +50,7 @@ class PlanExecutionDrawer extends StatefulWidget {
     super.key,
     required this.plan,
     this.isSheet = false,
+    this.embeddedInDock = false,
     this.onClose,
     required this.onOpenTicket,
     required this.onStartBacklogTicket,
@@ -93,60 +96,68 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
 
     return Container(
       key: const Key('plans.detail.executionDrawer'),
-      decoration: BoxDecoration(
-        color: tokens.panel,
-        border: Border(left: BorderSide(color: tokens.hairline)),
-        boxShadow: widget.isSheet ? tokens.popoverShadow : null,
-      ),
+      decoration: widget.embeddedInDock
+          ? BoxDecoration(color: tokens.canvas)
+          : BoxDecoration(
+              color: tokens.panel,
+              border: Border(left: BorderSide(color: tokens.hairline)),
+              boxShadow: widget.isSheet ? tokens.popoverShadow : null,
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Header
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: tokens.hairline)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SemanticHeading(
-                    level: 2,
-                    child: Text(
-                      '计划产出与任务',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+          if (!widget.embeddedInDock || totalCount > 0)
+            Container(
+              padding: EdgeInsets.fromLTRB(
+                14,
+                widget.embeddedInDock ? 8 : 10,
+                10,
+                widget.embeddedInDock ? 8 : 10,
+              ),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: tokens.hairline)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SemanticHeading(
+                      level: 2,
+                      child: Text(
+                        widget.embeddedInDock ? '计划进度' : '计划产出与任务',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.sm.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textPrimary,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                if (totalCount > 0)
-                  Text(
-                    '$doneCount/$totalCount',
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 11.5,
-                      color: tokens.textTertiary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  if (totalCount > 0)
+                    Text(
+                      '$doneCount/$totalCount',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        color: tokens.textTertiary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
-                if (widget.isSheet && widget.onClose != null) ...[
-                  const SizedBox(width: 6),
-                  AppIconButton(
-                    key: const Key('plans.detail.executionDrawer.close'),
-                    semanticLabel: '关闭计划产出与任务抽屉',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    onPress: widget.onClose,
-                    child: const Icon(FLucideIcons.x, size: 14),
-                  ),
+                  if (widget.isSheet && widget.onClose != null) ...[
+                    const SizedBox(width: 6),
+                    AppIconButton(
+                      key: const Key('plans.detail.executionDrawer.close'),
+                      semanticLabel: '关闭计划产出与任务抽屉',
+                      variant: FButtonVariant.ghost,
+                      size: FButtonSizeVariant.xs,
+                      onPress: widget.onClose,
+                      child: const Icon(FLucideIcons.x, size: 14),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
           // Scrollable body
           Expanded(
             child: ListView(
@@ -227,7 +238,9 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                   const SizedBox(height: 6),
                   FocusableInteractiveControl(
                     key: const Key('plans.detail.artifacts.stepReportsToggle'),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
                     expanded: _stepReportsExpanded,
                     onTap: () => setState(
                       () => _stepReportsExpanded = !_stepReportsExpanded,
@@ -239,7 +252,9 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.softCard,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
                         border: Border.all(color: tokens.borderSubtle),
                       ),
                       child: Row(
@@ -334,17 +349,23 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Material(
                         type: MaterialType.transparency,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
                           key: Key('plans.detail.task.${t.id}'),
                           onTap: () => widget.onOpenTicket(t.id),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
                           child: Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
                               color: tokens.canvas,
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusSm,
+                              ),
                               border: Border.all(color: tokens.hairline),
                             ),
                             child: Column(
@@ -389,12 +410,11 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                                           '@${t.role}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontFamily: 'monospace',
-                                                fontSize: 11,
-                                                color: tokens.textTertiary,
-                                              ),
+                                          style: buildMonoTextStyle(
+                                            base: theme.typography.body.xs,
+                                            fontSize: 11,
+                                            color: tokens.textTertiary,
+                                          ),
                                         ),
                                       ),
                                     if (t.isBacklog) ...[

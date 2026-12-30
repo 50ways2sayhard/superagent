@@ -99,9 +99,11 @@ One file per incident or decision, newest first. **Standing rules** below are th
 | Any autocomplete/completion popup rendered on `AppVisualTokens.elevated` must use `CompletionPopupSurface` / `CompletionPopupRow` (`core/widgets/completion_popup.dart`) instead of raw `tokens.active`/`hover`/`hairline`, because dark `active`/`hairline` (`#2E2E2E`) differ by only 1/255 from `elevated` (`#2F2F2F`) | `clients/gui` | [2026-12-26 Completion popup dark-mode selection contrast vanished](2026-12-26-completion-popup-dark-selection-contrast.md) |
 | Keyboard-navigable result popups/overlays must reuse `scrollCompletionItemIntoView` with a `ScrollController`, wrap the card body (not the scrim) in `TextFieldTapRegion`, and use `MouseRegion(onHover: ...)` rather than `onEnter` so scrolling under a stationary cursor never hijacks keyboard selection | `clients/gui` | [2026-12-28 Quick Search scroll-into-view and unfocused Cmd+K](2026-12-28-quick-search-scroll-and-unfocused-cmd-k.md) |
 | Shell-level shortcut scopes must enclose a `FocusScope` (so descendant `unfocus()` never parks focus above the shortcut listener) and pair it with a route-aware `FocusManager.instance.addLateKeyEventHandler` guarded by `!_shortcutsFocusNode.hasFocus && _isCurrentRoute` (caching `ModalRoute.isCurrentOf(context)` in `didChangeDependencies`) | `clients/gui` | [2026-12-28 Quick Search scroll-into-view and unfocused Cmd+K](2026-12-28-quick-search-scroll-and-unfocused-cmd-k.md) |
+| Keep `scripts/fix-node-pty.mjs` wired to `package.json` `postinstall` so macOS `node-pty` prebuild `spawn-helper` binaries always have execute bits after install, and diagnose non-executable `spawn-helper` explicitly in `src/adapters/terminal/node-pty.ts` | `scripts/`, `adapters/terminal` | [2026-12-30 node-pty macOS spawn-helper missing execute bit](2026-12-30-node-pty-spawn-helper-mode.md) |
 
 ## Index
 
+- [2026-12-30 node-pty macOS spawn-helper missing execute bit](2026-12-30-node-pty-spawn-helper-mode.md)
 - [2026-12-28 Quick Search scroll-into-view and unfocused Cmd+K](2026-12-28-quick-search-scroll-and-unfocused-cmd-k.md)
 - [2026-12-26 Completion popup dark-mode selection contrast vanished](2026-12-26-completion-popup-dark-selection-contrast.md)
 - [2026-12-26 pi models.json ignored per-model api override](2026-12-26-pi-models-ignored-per-model-api.md)

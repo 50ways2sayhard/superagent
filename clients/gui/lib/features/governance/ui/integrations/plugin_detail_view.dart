@@ -23,6 +23,7 @@ import 'mcp_form_helpers.dart';
 import 'plugin_editor_section.dart';
 import 'plugin_entry_model.dart';
 import 'watches_summary_card.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 class _DetailKvRow {
   final TextEditingController keyCtrl;
@@ -830,7 +831,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           const SizedBox(height: 12),
           _AttentionBanner(
             color: tokens.statusWarning,
-            bg: tokens.statusWarning.withValues(alpha: 0.12),
+            bg: tokens.statusWarningSurface,
             message:
                 status?.lastError ??
                 '缺少 ${manifest?.missingPrerequisiteCount ?? 0} 项运行依赖，请先完成环境准备。',
@@ -869,7 +870,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           const SizedBox(height: 12),
           _AttentionBanner(
             color: tokens.statusWarning,
-            bg: tokens.statusWarning.withValues(alpha: 0.12),
+            bg: tokens.statusWarningSurface,
             message: status?.lastError ?? '需要完成账号登录后才能正常使用。',
             commandHint: status?.remediation?.loginCommand,
             actions: [
@@ -1034,8 +1035,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                       Expanded(
                         child: SelectableText(
                           webhookUrl,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
                             color: tokens.textSecondary,
                           ),
                         ),
@@ -1310,8 +1311,8 @@ class _AttentionBanner extends StatelessWidget {
             const SizedBox(height: 4),
             SelectableText(
               commandHint!,
-              style: theme.typography.body.xs.copyWith(
-                fontFamily: 'monospace',
+              style: buildMonoTextStyle(
+                base: theme.typography.body.xs,
                 color: color,
               ),
             ),

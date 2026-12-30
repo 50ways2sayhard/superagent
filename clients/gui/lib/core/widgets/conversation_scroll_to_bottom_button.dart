@@ -26,7 +26,9 @@ class ConversationScrollToBottomButton extends StatelessWidget {
     return FocusableInteractiveControl(
       onTap: onTap,
       shape: showCountPill ? BoxShape.rectangle : BoxShape.circle,
-      borderRadius: showCountPill ? BorderRadius.circular(999) : null,
+      borderRadius: showCountPill
+          ? BorderRadius.circular(AppVisualTokens.radiusFull)
+          : null,
       semanticLabel: showCountPill ? '有 $unreadCount 条新通知，滚动到底部' : '滚动到底部',
       child: Container(
         constraints: showCountPill
@@ -37,7 +39,9 @@ class ConversationScrollToBottomButton extends StatelessWidget {
             : EdgeInsets.zero,
         decoration: BoxDecoration(
           shape: showCountPill ? BoxShape.rectangle : BoxShape.circle,
-          borderRadius: showCountPill ? BorderRadius.circular(999) : null,
+          borderRadius: showCountPill
+              ? BorderRadius.circular(AppVisualTokens.radiusFull)
+              : null,
           color: (unread || showCountPill) ? tokens.actionBg : tokens.elevated,
           border: (unread || showCountPill)
               ? null

@@ -31,6 +31,7 @@ import 'package:superagent_gui/core/widgets/app_tooltip.dart';
 import 'package:superagent_gui/core/widgets/person_bubble_shell.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
 import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
+import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/plugin_editor_section.dart';
 import 'package:superagent_gui/features/governance/ui/roles/role_editor_card.dart';
 import 'package:superagent_gui/features/main_session/ui/live_working_reply_card.dart';
@@ -293,9 +294,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(fake.calls, contains('archive:T-100'));
         expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pumpAndSettle();
         expect(
           find.descendant(
@@ -355,15 +354,24 @@ void main() {
         );
         expect(
           find.byKey(const Key('shell.inspectorTab.context')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(find.byKey(const Key('shell.attentionCard')), findsOneWidget);
 
-        // The original prompt and reply markdown show inside the inline inspector's chat.
-        expect(
-          find.text('Fix the cumulative usage accounting'),
-          findsOneWidget,
+        // The original prompt and reply markdown show inside the ticket tab chat
+        // (scroll up inside the narrower Right Dock viewport if needed).
+        final promptFinder = find.text('Fix the cumulative usage accounting');
+        await tester.scrollUntilVisible(
+          promptFinder,
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('shell.rightPanel.taskDetail')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
+        expect(promptFinder, findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.ticketInspector')),
@@ -425,9 +433,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.attentionApproveButton')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('close:T-101'));
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.closeRightInspectorButton')),
@@ -719,10 +725,14 @@ void main() {
             .element(find.byType(MaterialApp))
             .read<TicketDetailBloc>();
         detail.add(const TicketPanelOpened('T-102'));
+        layoutCubit.openInspector();
         // Bounded pumps: live steps and the working indicator shimmer, so
-        // the frame schedule never settles.
+        // the frame schedule never settles. Pump an extra frame past the
+        // 420ms Right Dock slide-in animation (the first pump after forward()
+        // only establishes elapsed=0).
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 500));
 
         final liveProgress = find.byKey(
           const Key('shell.rightPanel.liveProgress.T-102'),
@@ -796,9 +806,7 @@ void main() {
         expect(find.text('Bash'), findsOneWidget);
 
         // An ended ticket (T-100) opens from the Work board with no live progress card.
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.board.card.T-100')));
         await tester.pumpAndSettle();
@@ -881,6 +889,7 @@ void main() {
             .element(find.byType(MaterialApp))
             .read<TicketDetailBloc>();
         detail.add(const TicketPanelOpened('T-102'));
+        layoutCubit.openInspector();
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
 
@@ -2675,7 +2684,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2774,7 +2783,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2936,7 +2945,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2964,7 +2973,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2993,7 +3002,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -3031,6 +3040,7 @@ void main() {
             .element(find.byType(MaterialApp))
             .read<TicketDetailBloc>()
             .add(const TicketPanelOpened('T-211'));
+        layoutCubit.openInspector();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
         final panelField = find.descendant(
@@ -5273,10 +5283,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(fake.calls, contains('reopen:T-101:reopen from archived'));
-        // Closing inline inspector shows T-101 back in the working column.
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        // Closing ticket tab shows T-101 back in the working column.
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(
@@ -5808,9 +5816,7 @@ void main() {
         expect(find.text('已停止 · 等待下一步'), findsAtLeastNWidgets(1));
 
         // 5. Inline diagnostics feedback shows selected state + confirmation + toast.
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.board.card.T-101')));
         await tester.pumpAndSettle();
@@ -6722,9 +6728,7 @@ void main() {
           find.byKey(const Key('shell.openMobileDrawerButton')),
           findsOneWidget,
         );
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('shell.compactOverflowMenu')));
@@ -6775,6 +6779,7 @@ void main() {
         );
         BlocProvider.of<TicketDetailBloc>(shellCtx)
             .add(const TicketPanelOpened('T-MISSING'));
+        layoutCubit.openInspector();
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.ticketUnavailable')),
@@ -8345,7 +8350,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('自动分配'), findsOneWidget);
-        expect(find.text('将由总控自动分派'), findsNothing);
+        expect(find.text('将由主会话自动分派'), findsNothing);
         // Menu items stay hidden until the trigger opens the popover.
         expect(
           find.byKey(const Key('shell.composer.routeRole.coder')),
@@ -8815,46 +8820,45 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.board.card.T-E56')));
         await tester.pumpAndSettle();
-        layoutCubit.openInspector(tab: InspectorTab.context);
+        await tester.tap(find.byKey(const Key('shell.rightDock.addTabButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.rightDock.add.context')));
         await tester.pumpAndSettle();
 
-        final inlineInspector = find.byKey(const Key('shell.ticketInspector'));
         expect(
           find.byKey(const Key('shell.rightResizeHandle')),
           findsOneWidget,
         );
+        // Context tab is now on-demand inside the unified Right Dock.
+        final rightDock = find.byKey(const Key('shell.rightInspector'));
         expect(
           find.descendant(
-            of: inlineInspector,
+            of: rightDock,
+            matching: find.byKey(const Key('shell.rightDock.activeContext')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rightDock,
+            matching: find.byKey(const Key('shell.inspector.contextTab')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rightDock,
             matching: find.byKey(
-              const Key('shell.ticketInspector.contextTokenBar'),
+              const Key('shell.inspector.contextZone.adaptive'),
             ),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
-            of: inlineInspector,
+            of: rightDock,
             matching: find.byKey(
-              const Key('shell.ticketInspector.contextZone.stable'),
-            ),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: inlineInspector,
-            matching: find.byKey(
-              const Key('shell.ticketInspector.contextZone.adaptive'),
-            ),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: inlineInspector,
-            matching: find.byKey(
-              const Key('shell.ticketInspector.contextCacheBadge'),
+              const Key('shell.inspector.contextCacheBadge'),
             ),
           ),
           findsOneWidget,
@@ -8863,14 +8867,18 @@ void main() {
         // Expand Stable section -> shows text preview.
         await tester.tap(
           find.descendant(
-            of: inlineInspector,
+            of: rightDock,
             matching: find.byKey(
-              const Key('shell.ticketInspector.contextSection.stable.base'),
+              const Key('shell.inspector.contextSection.stable.base'),
             ),
           ),
         );
         await tester.pumpAndSettle();
         expect(find.text('Protocol rules.'), findsWidgets);
+
+        // Switch back to Ticket tab -> Artifacts tab shows compact Artifact row.
+        await tester.tap(find.byKey(const Key('shell.rightDock.tab.ticket')));
+        await tester.pumpAndSettle();
 
         // Switch to Artifacts tab -> compact Artifact row appears, tapping opens ArtifactDetailDialog.
         await tester.tap(find.byKey(const Key('shell.inspectorTab.artifacts')));
@@ -9012,7 +9020,7 @@ void main() {
           find.byKey(const Key('shell.conversation.minimap.preview')),
           findsOneWidget,
         );
-        expect(find.text('1 of 10'), findsOneWidget);
+        expect(find.text('第 1 / 10 轮'), findsOneWidget);
         expect(
           find.textContaining('Turn 1 prompt: implement feature #1'),
           findsOneWidget,
@@ -9544,9 +9552,10 @@ void main() {
           find.byKey(const Key('shell.inspectorTab.artifacts')),
           findsOneWidget,
         );
+        // Duplicate Context tab moved out of TicketInspectorPane to Right Dock.
         expect(
           find.byKey(const Key('shell.inspectorTab.context')),
-          findsOneWidget,
+          findsNothing,
         );
         await tester.tap(find.byKey(const Key('shell.inspectorTab.artifacts')));
         await tester.pumpAndSettle();
@@ -9554,9 +9563,7 @@ void main() {
           find.byKey(const Key('shell.rightPanel.taskArtifactsTab')),
           findsOneWidget,
         );
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.boardStage')), findsOneWidget);
         expect(find.byKey(const Key('shell.ticketInspector')), findsNothing);
@@ -9656,19 +9663,19 @@ void main() {
         );
         expect(
           find.byKey(const Key('shell.inspectorTab.context')),
-          findsOneWidget,
+          findsNothing,
         );
 
-        // Open Right Dock, add a Files tab, then switch back to Active Context without losing T-401.
-        await tester.tap(
-          find.byKey(const Key('shell.toggleRightInspectorButton')),
-        );
-        await tester.pumpAndSettle();
+        // Add a Files tab, then open Active Context from `+` menu without losing T-401.
         await tester.tap(find.byKey(const Key('shell.rightDock.addTabButton')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.rightDock.add.files')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.rightDock.tab.context')));
+        await tester.tap(find.byKey(const Key('shell.rightDock.addTabButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.rightDock.add.context')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.rightDock.tab.ticket')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.rightPanel.taskDetail')),
@@ -9793,7 +9800,7 @@ void main() {
           findsNothing,
         );
         expect(
-          find.byKey(const Key('shell.rightDock.activeContext')),
+          find.byKey(const Key('shell.rightDock.launcher')),
           findsOneWidget,
         );
 
@@ -9939,10 +9946,8 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.artifactDialog.close')));
         await tester.pumpAndSettle();
 
-        // 6. Close button dismisses inline ticket inspector cleanly.
-        await tester.tap(
-          find.byKey(const Key('shell.ticketInspector.closeButton')),
-        );
+        // 6. Close button dismisses ticket tab cleanly.
+        await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.ticketInspector')), findsNothing);
       },
@@ -9997,6 +10002,14 @@ void main() {
           find.byKey(const Key('shell.rightPanel.taskDetail')),
           findsNothing,
         );
+        expect(
+          find.byKey(const Key('shell.rightDock.launcher')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.rightDock.launch.context')),
+        );
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.rightDock.activeContext')),
           findsOneWidget,
@@ -10137,16 +10150,12 @@ void main() {
         );
         final (_, layout, dock) = await pumpShell(tester, fake: fake);
 
-        // Default: exactly one shell.rightInspector, Active Context tab pinned, no close button on it.
+        // Default: exactly one shell.rightInspector showing the launcher menu.
         expect(find.byKey(const Key('shell.rightInspector')), findsOneWidget);
         expect(find.byKey(const Key('shell.rightDock.tabBar')), findsOneWidget);
         expect(
-          find.byKey(const Key('shell.rightDock.tab.context')),
+          find.byKey(const Key('shell.rightDock.launcher')),
           findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('shell.rightDock.close.context')),
-          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.closeRightInspectorButton')),
@@ -10158,13 +10167,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.rightDock.add.files')));
         await tester.pumpAndSettle();
-        expect(dock.state.tabs.length, 2);
-        expect(dock.state.activeTab.kind, RightPanelTabKind.files);
+        expect(dock.state.tabs.length, 1);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.files);
         expect(
-          dock.state.activeTab.rootPath,
+          dock.state.activeTab?.rootPath,
           '/Users/alice/Documents/projects/superagent',
         );
-        expect(dock.state.activeTab.projectName, 'superagent');
+        expect(dock.state.activeTab?.projectName, 'superagent');
         expect(
           find.byKey(const Key('shell.fileBrowser.rootSelector')),
           findsOneWidget,
@@ -10179,9 +10188,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.rightDock.add.terminal')));
         await tester.pumpAndSettle();
-        expect(dock.state.tabs.length, 4);
+        expect(dock.state.tabs.length, 3);
         expect(dock.state.terminalTabCount, 1);
-        expect(dock.state.activeTab.kind, RightPanelTabKind.terminal);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.terminal);
         expect(find.byKey(const Key('shell.terminal.toolbar')), findsOneWidget);
         // Both files tabs share the same context: their titles must differ.
         final filesTabs = dock.state.tabs
@@ -10194,6 +10203,8 @@ void main() {
         );
 
         // Switching back to Active Context hides the terminal placeholder.
+        dock.openContextTab();
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.rightDock.tab.context')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.terminal.toolbar')), findsNothing);
@@ -10239,7 +10250,7 @@ void main() {
         final (_, layout, dock) = await pumpShell(tester);
         dock.openFilesTab(rootPath: '/tmp/x');
         await tester.pumpAndSettle();
-        expect(dock.state.activeTab.kind, RightPanelTabKind.files);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.files);
 
         // Tapping the needs-person pill navigates to the unified Work stage
         // without disturbing the Right Dock tabs.
@@ -10265,7 +10276,13 @@ void main() {
       );
       expect(terminalItem.enabled, isFalse);
       expect(terminalItem.onPress, isNull);
-      expect(find.text('仅管理员可用'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('shell.rightDock.add.terminal')),
+          matching: find.text('仅管理员可用'),
+        ),
+        findsOneWidget,
+      );
       // Files tab still available for non-admin.
       final filesItem = tester.widget<FItem>(
         find.byKey(const Key('shell.rightDock.add.files')),
@@ -10329,13 +10346,12 @@ void main() {
       dock.openFilesTab(rootPath: '/tmp/x');
       dock.openTerminalTab(cwd: '/tmp/x');
       await tester.pumpAndSettle();
-      expect(dock.state.tabs.length, 3);
+      expect(dock.state.tabs.length, 2);
 
       bloc.add(const ConnectionDisconnected());
       await tester.pumpAndSettle();
-      expect(dock.state.tabs.length, 1);
-      expect(dock.state.tabs.single.kind, RightPanelTabKind.context);
-      expect(dock.state.activeTabId, RightPanelTab.contextId);
+      expect(dock.state.tabs, isEmpty);
+      expect(dock.state.activeTabId, isEmpty);
     });
 
     testWidgets(
@@ -10385,7 +10401,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.rightDock.add.files')));
         await tester.pumpAndSettle();
-        expect(dock.state.activeTab.kind, RightPanelTabKind.files);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.files);
 
         // Narrow drill-down list shows the project root entries.
         expect(find.byKey(const Key('shell.fileBrowser.list')), findsOneWidget);
@@ -10462,7 +10478,12 @@ void main() {
         expect(termTab.projectName, 'superagent');
 
         // Back to the files tab; binary files render the notice card.
-        await tester.tap(find.byKey(Key('shell.rightDock.tab.${filesTab.id}')));
+        final filesTabFinder = find.byKey(
+          Key('shell.rightDock.tab.${filesTab.id}'),
+        );
+        await tester.ensureVisible(filesTabFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(filesTabFinder);
         await tester.pumpAndSettle();
         fake.onReadFile = (path) => FsFilePreviewView(
           path: path,
@@ -10627,7 +10648,7 @@ void main() {
         );
         await tester.tap(terminalView);
         await tester.pumpAndSettle();
-        expect(dock.state.activeTab.kind, RightPanelTabKind.terminal);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.terminal);
         final initialSection = layout.state.section;
 
         // Single-modifier Ctrl+K stays dropped while terminalActive is true.
@@ -10635,7 +10656,7 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
-        expect(dock.state.activeTab.kind, RightPanelTabKind.terminal);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.terminal);
         expect(
           find.byKey(const Key('shell.quickSearch.overlay')),
           findsNothing,
@@ -10679,7 +10700,7 @@ void main() {
           findsNothing,
         );
         expect(layout.state.section, initialSection);
-        expect(dock.state.activeTab.kind, RightPanelTabKind.terminal);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.terminal);
       },
     );
 
@@ -11201,18 +11222,43 @@ void main() {
         // destructive proposal still shows its '破坏性操作' warning while pending.
         expect(find.text('需确认'), findsNothing);
         expect(find.text('破坏性操作'), findsOneWidget);
-        // Left-side status icon reflects pending state (no right-side status pill).
-        final pendingIcon1 = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_confirm_1')),
+        // EditorialMetaHeader surfaces the status label directly alongside StatusIcon.
+        void expectProposalStatus(
+          String proposalId, {
+          required String label,
+          required StatusTone tone,
+          required IconData icon,
+        }) {
+          final cardFinder = find.byKey(
+            Key('shell.controlProposal.$proposalId'),
+          );
+          final statusText = tester.widget<Text>(
+            find.byKey(Key('shell.controlProposal.status.$proposalId')),
+          );
+          expect(statusText.data, label);
+          final statusIconFinder = find.descendant(
+            of: cardFinder,
+            matching: find.byType(StatusIcon),
+          );
+          expect(tester.widget<StatusIcon>(statusIconFinder).tone, tone);
+          final renderedIcon = tester.widget<Icon>(
+            find.descendant(of: statusIconFinder, matching: find.byType(Icon)),
+          );
+          expect(renderedIcon.icon, icon);
+        }
+
+        expectProposalStatus(
+          'prop_confirm_1',
+          label: '待确认',
+          tone: StatusTone.attention,
+          icon: FLucideIcons.circleAlert,
         );
-        expect(pendingIcon1.icon, FLucideIcons.circleDot);
-        expect(pendingIcon1.semanticLabel, '待确认');
-        final pendingIcon2 = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_cancel_2')),
+        expectProposalStatus(
+          'prop_cancel_2',
+          label: '待确认',
+          tone: StatusTone.attention,
+          icon: FLucideIcons.triangleAlert,
         );
-        expect(pendingIcon2.icon, FLucideIcons.triangleAlert);
-        expect(pendingIcon2.semanticLabel, '待确认');
-        expect(find.text('待确认'), findsNothing);
         // Proposal with sourceTicketId shows provenance chip; proposal without omits it.
         expect(
           find.byKey(
@@ -11228,7 +11274,7 @@ void main() {
           findsNothing,
         );
 
-        // Tap confirm on prop_confirm_1 -> calls confirmProposal & updates status badge.
+        // Tap confirm on prop_confirm_1 -> calls confirmProposal & updates status label + icon.
         await tester.tap(
           find.byKey(const Key('shell.controlProposal.confirm.prop_confirm_1')),
         );
@@ -11239,14 +11285,14 @@ void main() {
           findsNothing,
         );
         expect(find.text('需确认'), findsNothing);
-        final appliedIcon = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_confirm_1')),
+        expectProposalStatus(
+          'prop_confirm_1',
+          label: '已应用',
+          tone: StatusTone.success,
+          icon: FLucideIcons.circleCheck,
         );
-        expect(appliedIcon.icon, FLucideIcons.circleCheck);
-        expect(appliedIcon.semanticLabel, '已应用');
-        expect(find.text('已应用'), findsNothing);
 
-        // Tap cancel on prop_cancel_2 -> calls cancelProposal & hides buttons & risk badge.
+        // Tap cancel on prop_cancel_2 -> calls cancelProposal & hides buttons, risk badge & updates icon.
         await tester.tap(
           find.byKey(const Key('shell.controlProposal.cancel.prop_cancel_2')),
         );
@@ -11257,12 +11303,12 @@ void main() {
           findsNothing,
         );
         expect(find.text('破坏性操作'), findsNothing);
-        final cancelledIcon = tester.widget<Icon>(
-          find.byKey(const Key('shell.controlProposal.status.prop_cancel_2')),
+        expectProposalStatus(
+          'prop_cancel_2',
+          label: '已取消',
+          tone: StatusTone.muted,
+          icon: FLucideIcons.circleX,
         );
-        expect(cancelledIcon.icon, FLucideIcons.circleX);
-        expect(cancelledIcon.semanticLabel, '已取消');
-        expect(find.text('已取消'), findsNothing);
 
         // Unauthorized open_terminal with runCommand (no proposalId) must NOT enqueue pendingCommand.
         fake.emitUiAction(
@@ -11277,8 +11323,8 @@ void main() {
         final dock = tester
             .element(find.byKey(const Key('shell.rightInspector')))
             .read<RightDockCubit>();
-        expect(dock.state.activeTab.kind, RightPanelTabKind.terminal);
-        expect(dock.state.activeTab.pendingCommand, isNull);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.terminal);
+        expect(dock.state.activeTab?.pendingCommand, isNull);
 
         // Authorized open_terminal with proposalId DOES set pendingCommand.
         fake.emitUiAction(
@@ -11295,7 +11341,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(dock.state.activeTab.pendingCommand, 'npm test');
+        expect(dock.state.activeTab?.pendingCommand, 'npm test');
 
         // Navigate to Settings -> Hub Service and verify confirmModeSelect renders.
         await tester.tap(find.byKey(const Key('shell.openSettingsButton')));
@@ -11676,6 +11722,7 @@ void main() {
           shellCtx.read<TicketDetailBloc>().add(
             const TicketPanelOpened('T-601'),
           );
+          shellCtx.read<ShellLayoutCubit>().openInspector();
           await tester.pumpAndSettle();
 
           ScrollPosition panelPos() => tester
@@ -11718,6 +11765,7 @@ void main() {
           shellCtx.read<TicketDetailBloc>().add(
             const TicketPanelOpened('T-601'),
           );
+          shellCtx.read<ShellLayoutCubit>().openInspector();
           await tester.pumpAndSettle();
           expect(panelPos().outOfRange, isFalse);
           expect(panelPos().pixels, closeTo(panel601Top, 2.0));
@@ -13011,6 +13059,7 @@ void main() {
         shellCtx.read<TicketDetailBloc>().add(
           const TicketPanelOpened('T-ROUTING-1'),
         );
+        shellCtx.read<ShellLayoutCubit>().openInspector();
         await tester.pumpAndSettle();
 
         final detailFinder = find.byType(RightPanelTaskDetail);
@@ -13048,7 +13097,7 @@ void main() {
           findsNothing,
         );
         expect(
-          find.descendant(of: detailFinder, matching: find.text('将由总控自动分派')),
+          find.descendant(of: detailFinder, matching: find.text('将由主会话自动分派')),
           findsNothing,
         );
 

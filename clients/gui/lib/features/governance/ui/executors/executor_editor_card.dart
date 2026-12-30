@@ -1041,7 +1041,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: context.visualTokens.panel,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             border: Border.all(color: context.visualTokens.borderSubtle),
           ),
           child: Column(

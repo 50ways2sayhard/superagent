@@ -220,10 +220,8 @@ void main() {
         findsOneWidget,
       );
 
-      // Close task detail back to Work Artifacts library, then jump to plan.
-      await tester.tap(
-        find.byKey(const Key('shell.ticketInspector.closeButton')),
-      );
+      // Close task detail tab in Right Dock, then return to Work Artifacts library and jump to plan.
+      await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shell.board.view.artifacts')));
       await tester.pumpAndSettle();

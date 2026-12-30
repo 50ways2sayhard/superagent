@@ -1,0 +1,734 @@
+// Hub-managed `.superagent/launch.json` dev-server supervisor.
+// Spawns child processes in isolated process groups, runs loopback health checks,
+// buffers stdout/stderr/verify logs, and terminates all process groups cleanly on stop/close.
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createConnection } from 'node:net'
+import { resolve } from 'node:path'
+import {
+  detectLaunchServers,
+  launchConfigPathFor,
+  readLaunchConfig,
+  writeLaunchConfig,
+} from '../../config/launch.ts'
+import {
+  isAllowedConfiguredPreviewUrl,
+  type DetectedLaunchServer,
+  type LaunchConfigFile,
+  type LaunchServerConfig,
+  type PreviewConsoleLogsResult,
+  type PreviewInteractInput,
+  type PreviewInteractResult,
+  type PreviewLogEntry,
+  type PreviewLogStream,
+  type PreviewManagerPort,
+  type PreviewScreenshotResult,
+  type PreviewServerState,
+  type PreviewVerificationState,
+  type PreviewWorkspaceSnapshot,
+} from '../../protocol/preview.ts'
+import { createChromePreviewVerifier, type PreviewVerifierPort } from './verifier.ts'
+
+const MAX_LOG_ENTRIES_PER_WORKSPACE = 1000
+const STOP_GRACE_MS = 3000
+
+interface ManagedServerRuntime {
+  server: LaunchServerConfig
+  child: ChildProcess | null
+  status: PreviewServerState['status']
+  pid?: number
+  startedAt?: number
+  readyAt?: number
+  exitCode?: number | null
+  signal?: string | null
+  lastError?: string
+  stopping: boolean
+}
+
+interface WorkspaceRuntime {
+  root: string
+  servers: Map<string, ManagedServerRuntime>
+  approvedCommands: Set<string>
+  logs: PreviewLogEntry[]
+  nextSeq: number
+  verification: PreviewVerificationState
+}
+
+export interface DevServerSupervisorOptions {
+  verifier?: PreviewVerifierPort
+  onChange?: (workspaceRoot: string) => void
+  now?: () => number
+  stopGraceMs?: number
+}
+
+function commandSignature(server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'command'>): string {
+  return `${server.name}\0${server.cwd}\0${server.command}`
+}
+
+async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): Promise<boolean> {
+  return new Promise((resolveOk) => {
+    const sock = createConnection({ port, host })
+    let settled = false
+    const finish = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      sock.destroy()
+      resolveOk(ok)
+    }
+    sock.setTimeout(timeoutMs)
+    sock.on('connect', () => finish(true))
+    sock.on('timeout', () => finish(false))
+    sock.on('error', () => finish(false))
+  })
+}
+
+async function probeHttpReady(url: string, readyPath: string, port: number): Promise<boolean> {
+  const tcpUp = (await probeTcpPort(port, '127.0.0.1')) || (await probeTcpPort(port, '::1'))
+  if (!tcpUp) return false
+  try {
+    const target = new URL(readyPath, url).toString()
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 1500)
+    try {
+      const res = await fetch(target, { signal: ctrl.signal, redirect: 'manual' })
+      return res.status >= 100 && res.status < 600
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch {
+    // If TCP is already bound and HTTP probe failed transiently, keep polling until timeout.
+    return false
+  }
+}
+
+function isProcessGroupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'EPERM'
+  }
+}
+
+async function terminateProcessGroup(child: ChildProcess, graceMs: number): Promise<void> {
+  const pid = child.pid
+  if (!pid) return
+  const posix = process.platform !== 'win32'
+  if (
+    child.exitCode !== null &&
+    child.signalCode !== null &&
+    (!posix || !isProcessGroupAlive(pid))
+  ) {
+    return
+  }
+
+  const sendSignal = (sig: NodeJS.Signals) => {
+    try {
+      if (posix) {
+        process.kill(-pid, sig)
+      } else {
+        child.kill(sig)
+      }
+    } catch {
+      try {
+        child.kill(sig)
+      } catch {
+        // already dead
+      }
+    }
+  }
+
+  sendSignal('SIGTERM')
+
+  const deadline = Date.now() + graceMs
+  while (Date.now() < deadline) {
+    const childDone = child.exitCode !== null || child.signalCode !== null
+    if (childDone && (!posix || !isProcessGroupAlive(pid))) {
+      return
+    }
+    await new Promise((r) => setTimeout(r, 40))
+  }
+
+  sendSignal('SIGKILL')
+  const killDeadline = Date.now() + 1500
+  while (Date.now() < killDeadline) {
+    const childDone = child.exitCode !== null || child.signalCode !== null
+    if (childDone && (!posix || !isProcessGroupAlive(pid))) {
+      return
+    }
+    await new Promise((r) => setTimeout(r, 40))
+  }
+}
+
+export class DevServerSupervisor implements PreviewManagerPort {
+  readonly #workspaces = new Map<string, WorkspaceRuntime>()
+  readonly #verifier: PreviewVerifierPort
+  readonly #onChange?: (workspaceRoot: string) => void
+  readonly #now: () => number
+  readonly #stopGraceMs: number
+  #closed = false
+
+  constructor(opts?: DevServerSupervisorOptions) {
+    this.#verifier = opts?.verifier ?? createChromePreviewVerifier()
+    this.#onChange = opts?.onChange
+    this.#now = opts?.now ?? (() => Date.now())
+    this.#stopGraceMs = opts?.stopGraceMs ?? STOP_GRACE_MS
+  }
+
+  #getWorkspace(workspaceRoot: string): WorkspaceRuntime {
+    const root = resolve(workspaceRoot)
+    let ws = this.#workspaces.get(root)
+    if (!ws) {
+      ws = {
+        root,
+        servers: new Map(),
+        approvedCommands: new Set(),
+        logs: [],
+        nextSeq: 1,
+        verification: {
+          status: 'idle',
+          consoleErrorCount: 0,
+          consoleWarningCount: 0,
+        },
+      }
+      this.#workspaces.set(root, ws)
+    }
+    return ws
+  }
+
+  #appendLog(
+    ws: WorkspaceRuntime,
+    server: string,
+    stream: PreviewLogStream,
+    rawChunk: string,
+  ): void {
+    const lines = rawChunk.replace(/\r\n/g, '\n').split('\n')
+    let added = false
+    for (const line of lines) {
+      if (!line.length) continue
+      ws.logs.push({
+        seq: ws.nextSeq++,
+        ts: this.#now(),
+        server,
+        stream,
+        line: line.slice(0, 4000),
+      })
+      added = true
+    }
+    if (ws.logs.length > MAX_LOG_ENTRIES_PER_WORKSPACE) {
+      ws.logs.splice(0, ws.logs.length - MAX_LOG_ENTRIES_PER_WORKSPACE)
+    }
+    if (added) {
+      this.#onChange?.(ws.root)
+    }
+  }
+
+  #emitChange(root: string): void {
+    this.#onChange?.(root)
+  }
+
+  #readConfigOrDefault(root: string): {
+    hasLaunchConfig: boolean
+    configPath: string
+    config: LaunchConfigFile | null
+    error?: string
+  } {
+    const res = readLaunchConfig(root)
+    if (!res.exists) {
+      return { hasLaunchConfig: false, configPath: res.configPath, config: null }
+    }
+    if ('error' in res) {
+      return { hasLaunchConfig: true, configPath: res.configPath, config: null, error: res.error }
+    }
+    return { hasLaunchConfig: true, configPath: res.configPath, config: res.config }
+  }
+
+  #toServerState(ws: WorkspaceRuntime, cfg: LaunchServerConfig): PreviewServerState {
+    const rt = ws.servers.get(cfg.name)
+    return {
+      name: cfg.name,
+      framework: cfg.framework ?? 'custom',
+      command: cfg.command,
+      cwd: cfg.cwd,
+      port: cfg.port,
+      url: cfg.url,
+      readyPath: cfg.readyPath ?? '/',
+      readyTimeoutMs: cfg.readyTimeoutMs ?? 30_000,
+      status: rt?.status ?? 'stopped',
+      ...(rt?.pid !== undefined ? { pid: rt.pid } : {}),
+      ...(rt?.startedAt !== undefined ? { startedAt: rt.startedAt } : {}),
+      ...(rt?.readyAt !== undefined ? { readyAt: rt.readyAt } : {}),
+      ...(rt?.exitCode !== undefined ? { exitCode: rt.exitCode } : {}),
+      ...(rt?.signal !== undefined ? { signal: rt.signal } : {}),
+      ...(rt?.lastError ? { lastError: rt.lastError } : {}),
+      approved: ws.approvedCommands.has(commandSignature(cfg)),
+    }
+  }
+
+  async getSnapshot(workspaceRoot: string): Promise<PreviewWorkspaceSnapshot> {
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const read = this.#readConfigOrDefault(root)
+    const servers = read.config
+      ? read.config.servers.map((cfg) => this.#toServerState(ws, cfg))
+      : []
+    const detected = read.hasLaunchConfig ? [] : detectLaunchServers(root)
+    return {
+      workspaceRoot: root,
+      configPath: read.configPath,
+      hasLaunchConfig: read.hasLaunchConfig,
+      autoVerify: read.config?.autoVerify ?? true,
+      servers,
+      detected,
+      verification: ws.verification,
+    }
+  }
+
+  async detectServers(workspaceRoot: string): Promise<DetectedLaunchServer[]> {
+    return detectLaunchServers(resolve(workspaceRoot))
+  }
+
+  async saveConfig(
+    workspaceRoot: string,
+    config: LaunchConfigFile,
+    opts?: { approveCommands?: boolean },
+  ): Promise<PreviewWorkspaceSnapshot> {
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const written = writeLaunchConfig(root, config)
+    if (!written.ok) {
+      throw new Error(written.error)
+    }
+    if (opts?.approveCommands) {
+      for (const s of written.config.servers) {
+        ws.approvedCommands.add(commandSignature(s))
+      }
+    }
+    this.#appendLog(
+      ws,
+      'system',
+      'system',
+      `Saved ${launchConfigPathFor(root)} (${written.config.servers.length} server(s))`,
+    )
+    this.#emitChange(root)
+    return this.getSnapshot(root)
+  }
+
+  async setAutoVerify(workspaceRoot: string, enabled: boolean): Promise<PreviewWorkspaceSnapshot> {
+    const root = resolve(workspaceRoot)
+    const read = this.#readConfigOrDefault(root)
+    if (read.config) {
+      writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
+    }
+    this.#emitChange(root)
+    return this.getSnapshot(root)
+  }
+
+  async isServerCommandApproved(workspaceRoot: string, serverName: string): Promise<boolean> {
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const read = this.#readConfigOrDefault(root)
+    const cfg = read.config?.servers.find((s) => s.name === serverName)
+    if (!cfg) return false
+    return ws.approvedCommands.has(commandSignature(cfg))
+  }
+
+  async startServer(
+    workspaceRoot: string,
+    serverName: string,
+    opts?: { approve?: boolean },
+  ): Promise<
+    | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
+    | { ok: false; status: number; code: string; error: string }
+  > {
+    if (this.#closed) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'CLOSED',
+        error: 'Preview supervisor is shutting down',
+      }
+    }
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const read = this.#readConfigOrDefault(root)
+    if (!read.config) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NO_LAUNCH_CONFIG',
+        error: read.error ?? 'No .superagent/launch.json found in workspace',
+      }
+    }
+    const cfg = read.config.servers.find((s) => s.name === serverName)
+    if (!cfg) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: `Unknown server "${serverName}" in .superagent/launch.json`,
+      }
+    }
+
+    if (opts?.approve) {
+      ws.approvedCommands.add(commandSignature(cfg))
+    }
+
+    const existing = ws.servers.get(cfg.name)
+    if (existing?.child && (existing.status === 'running' || existing.status === 'starting')) {
+      return {
+        ok: true,
+        server: this.#toServerState(ws, cfg),
+        snapshot: await this.getSnapshot(root),
+      }
+    }
+
+    const cwd = resolve(root, cfg.cwd)
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PORT: String(cfg.port),
+      ...(cfg.env ?? {}),
+    }
+    const child = spawn(cfg.command, {
+      cwd,
+      env,
+      shell: true,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+
+    const rt: ManagedServerRuntime = {
+      server: cfg,
+      child,
+      status: 'starting',
+      pid: child.pid,
+      startedAt: this.#now(),
+      stopping: false,
+    }
+    ws.servers.set(cfg.name, rt)
+    this.#appendLog(
+      ws,
+      cfg.name,
+      'system',
+      `Starting "${cfg.name}" (${cfg.command}) on :${cfg.port}`,
+    )
+    this.#emitChange(root)
+
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => this.#appendLog(ws, cfg.name, 'stdout', chunk))
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => this.#appendLog(ws, cfg.name, 'stderr', chunk))
+
+    child.on('error', (err) => {
+      rt.status = 'error'
+      rt.lastError = err.message
+      rt.child = null
+      this.#appendLog(ws, cfg.name, 'stderr', `Process error: ${err.message}`)
+      this.#emitChange(root)
+    })
+
+    child.on('exit', (code, signal) => {
+      rt.exitCode = code
+      rt.signal = signal
+      rt.child = null
+      rt.pid = undefined
+      if (rt.stopping) {
+        rt.status = 'stopped'
+      } else if (code !== 0 && code !== null) {
+        rt.status = 'error'
+        rt.lastError = `Exited with code ${code}`
+      } else {
+        rt.status = 'stopped'
+      }
+      this.#appendLog(
+        ws,
+        cfg.name,
+        'system',
+        `Process exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`,
+      )
+      this.#emitChange(root)
+    })
+
+    // Wait for loopback readiness check up to readyTimeoutMs (capped at 15s for interactive API responsiveness)
+    const timeoutMs = Math.min(cfg.readyTimeoutMs ?? 30_000, 15_000)
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (rt.child === null || rt.status === 'error' || rt.stopping) break
+      const ready = await probeHttpReady(cfg.url, cfg.readyPath ?? '/', cfg.port)
+      if (ready) {
+        rt.status = 'running'
+        rt.readyAt = this.#now()
+        this.#appendLog(ws, cfg.name, 'system', `Ready at ${cfg.url}${cfg.readyPath ?? '/'}`)
+        this.#emitChange(root)
+        break
+      }
+      await new Promise((r) => setTimeout(r, 150))
+    }
+
+    if (rt.status === 'starting' && rt.child !== null && !rt.stopping) {
+      // Process is still alive; mark running if TCP is open, otherwise leave starting with note.
+      const tcpUp =
+        (await probeTcpPort(cfg.port, '127.0.0.1')) || (await probeTcpPort(cfg.port, '::1'))
+      if (tcpUp) {
+        rt.status = 'running'
+        rt.readyAt = this.#now()
+        this.#emitChange(root)
+      }
+    }
+
+    return {
+      ok: true,
+      server: this.#toServerState(ws, cfg),
+      snapshot: await this.getSnapshot(root),
+    }
+  }
+
+  async stopServer(
+    workspaceRoot: string,
+    serverName: string,
+  ): Promise<
+    | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
+    | { ok: false; status: number; code: string; error: string }
+  > {
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const read = this.#readConfigOrDefault(root)
+    const cfg = read.config?.servers.find((s) => s.name === serverName)
+    const rt = ws.servers.get(serverName)
+    if (!cfg && !rt) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: `Unknown server "${serverName}"`,
+      }
+    }
+    if (rt?.child) {
+      rt.stopping = true
+      this.#appendLog(ws, serverName, 'system', `Stopping "${serverName}"`)
+      await terminateProcessGroup(rt.child, this.#stopGraceMs)
+      rt.child = null
+      rt.pid = undefined
+      rt.status = 'stopped'
+      rt.stopping = false
+      this.#emitChange(root)
+    } else if (rt) {
+      rt.status = 'stopped'
+      rt.pid = undefined
+    }
+    const snapshot = await this.getSnapshot(root)
+    const serverState =
+      snapshot.servers.find((s) => s.name === serverName) ??
+      this.#toServerState(ws, cfg ?? rt!.server)
+    return { ok: true, server: serverState, snapshot }
+  }
+
+  async restartServer(
+    workspaceRoot: string,
+    serverName: string,
+  ): Promise<
+    | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
+    | { ok: false; status: number; code: string; error: string }
+  > {
+    await this.stopServer(workspaceRoot, serverName)
+    return this.startServer(workspaceRoot, serverName, { approve: true })
+  }
+
+  getLogs(
+    workspaceRoot: string,
+    opts?: { server?: string; afterSeq?: number; limit?: number },
+  ): { entries: PreviewLogEntry[]; nextSeq: number } {
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const afterSeq = opts?.afterSeq ?? 0
+    const limit = Math.min(Math.max(opts?.limit ?? 200, 1), MAX_LOG_ENTRIES_PER_WORKSPACE)
+    let filtered = ws.logs.filter((e) => e.seq > afterSeq)
+    if (opts?.server && opts.server.trim()) {
+      const target = opts.server.trim()
+      filtered = filtered.filter((e) => e.server === target)
+    }
+    const entries = filtered.slice(-limit)
+    return { entries, nextSeq: ws.nextSeq }
+  }
+
+  #resolveAllowedTargetUrl(
+    workspaceRoot: string,
+    requestedUrl?: string,
+    serverName?: string,
+  ): { ok: true; url: string; server: LaunchServerConfig } | { ok: false; error: string } {
+    const root = resolve(workspaceRoot)
+    const read = this.#readConfigOrDefault(root)
+    if (!read.config || read.config.servers.length === 0) {
+      return { ok: false, error: 'No configured servers in .superagent/launch.json' }
+    }
+    const server = serverName
+      ? read.config.servers.find((s) => s.name === serverName)
+      : read.config.servers[0]
+    if (!server) {
+      return { ok: false, error: `Unknown server "${serverName}" in .superagent/launch.json` }
+    }
+    const targetUrl = requestedUrl?.trim() || server.url
+    if (!isAllowedConfiguredPreviewUrl(targetUrl, read.config.servers)) {
+      return {
+        ok: false,
+        error: `Preview URL "${targetUrl}" is not an allowed loopback origin configured in .superagent/launch.json`,
+      }
+    }
+    return { ok: true, url: targetUrl, server }
+  }
+
+  async screenshot(input: {
+    workspaceRoot: string
+    url?: string
+    server?: string
+    viewportWidth?: number
+    viewportHeight?: number
+  }): Promise<PreviewScreenshotResult> {
+    const root = resolve(input.workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const target = this.#resolveAllowedTargetUrl(root, input.url, input.server)
+    if (!target.ok) {
+      return {
+        ok: false,
+        url: input.url ?? '',
+        width: input.viewportWidth ?? 1280,
+        height: input.viewportHeight ?? 800,
+        consoleErrorCount: 1,
+        consoleWarningCount: 0,
+        consoleLogs: [],
+        summary: target.error,
+        error: target.error,
+      }
+    }
+    ws.verification = {
+      ...ws.verification,
+      status: 'verifying',
+      url: target.url,
+      server: target.server.name,
+    }
+    this.#emitChange(root)
+
+    const result = await this.#verifier.screenshot({
+      url: target.url,
+      viewportWidth: input.viewportWidth ?? 1280,
+      viewportHeight: input.viewportHeight ?? 800,
+    })
+
+    ws.verification = {
+      status: result.ok ? 'verified' : 'failed',
+      url: result.url,
+      server: target.server.name,
+      consoleErrorCount: result.consoleErrorCount,
+      consoleWarningCount: result.consoleWarningCount,
+      ...(result.httpStatus !== undefined ? { httpStatus: result.httpStatus } : {}),
+      verifiedAt: this.#now(),
+      summary: result.summary,
+      ...(result.screenshotDataUrl ? { screenshotDataUrl: result.screenshotDataUrl } : {}),
+      consoleLogs: result.consoleLogs.slice(-50),
+    }
+    this.#appendLog(
+      ws,
+      target.server.name,
+      'verify',
+      result.ok
+        ? `Auto-verify passed · ${result.consoleErrorCount} console errors${result.httpStatus ? ` · ${result.httpStatus} OK` : ''}`
+        : `Auto-verify failed · ${result.consoleErrorCount} console errors${result.error ? ` · ${result.error}` : ''}`,
+    )
+    this.#emitChange(root)
+    return result
+  }
+
+  async consoleLogs(input: {
+    workspaceRoot: string
+    url?: string
+    server?: string
+  }): Promise<PreviewConsoleLogsResult> {
+    const root = resolve(input.workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const target = this.#resolveAllowedTargetUrl(root, input.url, input.server)
+    if (!target.ok) {
+      return {
+        ok: false,
+        url: input.url ?? '',
+        consoleErrorCount: 1,
+        consoleWarningCount: 0,
+        logs: [],
+        error: target.error,
+      }
+    }
+    const result = await this.#verifier.consoleLogs({ url: target.url })
+    ws.verification = {
+      ...ws.verification,
+      status: result.ok ? 'verified' : 'failed',
+      url: result.url,
+      server: target.server.name,
+      consoleErrorCount: result.consoleErrorCount,
+      consoleWarningCount: result.consoleWarningCount,
+      ...(result.httpStatus !== undefined ? { httpStatus: result.httpStatus } : {}),
+      verifiedAt: this.#now(),
+      consoleLogs: result.logs.slice(-50),
+    }
+    this.#appendLog(
+      ws,
+      target.server.name,
+      'verify',
+      `Console check on ${result.url} · ${result.consoleErrorCount} errors, ${result.consoleWarningCount} warnings`,
+    )
+    this.#emitChange(root)
+    return result
+  }
+
+  async interact(input: PreviewInteractInput): Promise<PreviewInteractResult> {
+    const root = resolve(input.workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const target = this.#resolveAllowedTargetUrl(root, input.url)
+    if (!target.ok) {
+      return {
+        ok: false,
+        url: input.url,
+        action: input.action,
+        consoleErrorCount: 1,
+        consoleLogs: [],
+        error: target.error,
+      }
+    }
+    const result = await this.#verifier.interact({
+      url: target.url,
+      action: input.action,
+      ...(input.selector !== undefined ? { selector: input.selector } : {}),
+      ...(input.value !== undefined ? { value: input.value } : {}),
+      ...(input.expression !== undefined ? { expression: input.expression } : {}),
+      ...(input.viewportWidth !== undefined ? { viewportWidth: input.viewportWidth } : {}),
+      ...(input.viewportHeight !== undefined ? { viewportHeight: input.viewportHeight } : {}),
+    })
+    this.#appendLog(
+      ws,
+      target.server.name,
+      'verify',
+      `Interact (${input.action}${input.selector ? ` ${input.selector}` : ''}) on ${target.url} · ${result.ok ? 'ok' : (result.error ?? 'failed')}`,
+    )
+    this.#emitChange(root)
+    return result
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true
+    const stops: Promise<void>[] = []
+    for (const ws of this.#workspaces.values()) {
+      for (const rt of ws.servers.values()) {
+        if (rt.child) {
+          rt.stopping = true
+          const child = rt.child
+          stops.push(
+            terminateProcessGroup(child, this.#stopGraceMs).then(() => {
+              rt.child = null
+              rt.pid = undefined
+              rt.status = 'stopped'
+              rt.stopping = false
+            }),
+          )
+        }
+      }
+    }
+    await Promise.all(stops)
+  }
+}

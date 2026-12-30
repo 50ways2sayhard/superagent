@@ -293,7 +293,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.rightDock.add.diff')));
         await tester.pumpAndSettle();
 
-        expect(dock.state.activeTab.kind, RightPanelTabKind.diff);
+        expect(dock.state.activeTab?.kind, RightPanelTabKind.diff);
         expect(find.byKey(const Key('shell.gitDiff.root')), findsOneWidget);
         expect(find.text('变更文件 (2)'), findsOneWidget);
         expect(find.text('right_dock_cubit.dart'), findsWidgets);
@@ -323,6 +323,8 @@ void main() {
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.file.src/workspace.ts')),
         );
+        await tester.pumpAndSettle();
+        dock.openContextTab();
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.rightDock.tab.context')));
         await tester.pumpAndSettle();
@@ -2148,7 +2150,7 @@ index 3333333..4444444 100644
           ),
           sizeClass: WindowSizeClass.expanded,
         );
-        final multiTab = dock.state.activeTab;
+        final multiTab = dock.state.activeTab!;
         expect(multiTab.kind, RightPanelTabKind.diff);
         expect(multiTab.diffTargets, hasLength(2));
         expect(multiTab.diffPlanId, 42);
@@ -2170,7 +2172,7 @@ index 3333333..4444444 100644
           ),
           sizeClass: WindowSizeClass.expanded,
         );
-        final singleTab = dock.state.activeTab;
+        final singleTab = dock.state.activeTab!;
         expect(singleTab.id, isNot(multiTab.id));
         expect(singleTab.diffTargets, hasLength(1));
         expect(singleTab.diffTargets.first.scope, 'compare');

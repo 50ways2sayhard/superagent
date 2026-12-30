@@ -22,6 +22,7 @@ class UiActionChipBar extends StatelessWidget {
     'open_directory' => FLucideIcons.folderOpen,
     'open_diff' => FLucideIcons.fileDiff,
     'open_terminal' => FLucideIcons.terminal,
+    'open_preview' => FLucideIcons.globe,
     'open_ticket' => FLucideIcons.ticket,
     'open_plan' => FLucideIcons.listChecks,
     'navigate' => FLucideIcons.compass,
@@ -31,6 +32,7 @@ class UiActionChipBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -47,13 +49,19 @@ class UiActionChipBar extends StatelessWidget {
               );
             },
             semanticLabel: links[i].label,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: context.visualTokens.card,
-                border: Border.all(color: context.visualTokens.borderSubtle),
-                borderRadius: BorderRadius.circular(14),
+                color: links[i].kind == 'open_preview'
+                    ? tokens.statusSuccessSurface
+                    : tokens.card,
+                border: Border.all(
+                  color: links[i].kind == 'open_preview'
+                      ? tokens.statusSuccessBorder
+                      : tokens.borderSubtle,
+                ),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -61,7 +69,9 @@ class UiActionChipBar extends StatelessWidget {
                   Icon(
                     _iconFor(links[i].kind),
                     size: 12,
-                    color: theme.colors.primary,
+                    color: links[i].kind == 'open_preview'
+                        ? tokens.statusSuccess
+                        : theme.colors.primary,
                   ),
                   const SizedBox(width: 5),
                   ConstrainedBox(
@@ -70,7 +80,9 @@ class UiActionChipBar extends StatelessWidget {
                       links[i].label,
                       overflow: TextOverflow.ellipsis,
                       style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.foreground,
+                        color: links[i].kind == 'open_preview'
+                            ? tokens.statusSuccess
+                            : theme.colors.foreground,
                         fontWeight: FontWeight.w500,
                       ),
                     ),

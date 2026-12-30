@@ -343,7 +343,9 @@ class _GuardedDialogShellState<T> extends State<GuardedDialogShell<T>> {
                     ),
                     decoration: BoxDecoration(
                       color: tokens.statusWarningSurface,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
+                      ),
                       border: Border.all(color: tokens.statusWarningBorder),
                     ),
                     child: Text(

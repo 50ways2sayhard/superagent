@@ -395,7 +395,8 @@ void main() {
       expect(find.text('Build token service'), findsWidgets);
       expect(find.textContaining('待确认'), findsWidgets);
 
-      // Switch back to Execute mode: inline deliverables & tasks drawer is docked when pane >= 940px.
+      // Switch back to Execute mode: PlanExecutionDrawer is now automatically
+      // opened in the unified Right Dock (`plan` tab) with no duplicate drawer.
       await tester.tap(find.byKey(const Key('plans.detail.mode.execute')));
       await tester.pumpAndSettle();
       expect(
@@ -404,10 +405,10 @@ void main() {
       );
       expect(find.text('计划文档 · Auth Refactor Plan (v1)'), findsOneWidget);
 
-      // Open Right Dock: strictly tools-only ActiveContextDockTab (no nested plan scope switch).
-      await tester.tap(
-        find.byKey(const Key('shell.toggleRightInspectorButton')),
-      );
+      // Opening Active Context from the Dock `+` menu shows ActiveContextDockTab (on-demand, no nested plan scope switch).
+      await tester.tap(find.byKey(const Key('shell.rightDock.addTabButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shell.rightDock.add.context')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('shell.rightDock.activeContext')),
@@ -1776,7 +1777,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('1 个关联任务等待人工介入'), findsOneWidget);
-      final rowText = find.textContaining('Break down steps');
+      final rowText = find.descendant(
+        of: find.byKey(const Key('plans.detail.blueprintView')),
+        matching: find.textContaining('Break down steps'),
+      );
       expect(rowText, findsOneWidget);
 
       final inkFinder = find.ancestor(
@@ -3317,10 +3321,13 @@ void main() {
       );
       expect(transport.calls, contains('messages:T-work1234'));
 
-      // Close button dismisses the inline ticket inspector and restores PlanDetailPane.
-      await tester.tap(
-        find.byKey(const Key('shell.ticketInspector.closeButton')),
+      // Closing the ticket tab in the unified Right Dock restores the plan tab.
+      final closeTicketBtn = find.byKey(
+        const Key('shell.rightDock.close.ticket'),
       );
+      await tester.ensureVisible(closeTicketBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(closeTicketBtn);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.ticketInspector')), findsNothing);
       expect(find.byKey(const Key('plans.detail.patrol-plan')), findsOneWidget);
@@ -4097,7 +4104,7 @@ void main() {
         findsNothing,
       );
       expect(
-        find.descendant(of: planComposer, matching: find.text('将由总控自动分派')),
+        find.descendant(of: planComposer, matching: find.text('将由主会话自动分派')),
         findsNothing,
       );
 
@@ -5478,8 +5485,11 @@ void main() {
       final dock = tester
           .element(find.byKey(const Key('plans.detail.layered-artifacts')))
           .read<RightDockCubit>();
-      expect(dock.state.activeTab.kind, RightPanelTabKind.files);
-      expect(dock.state.activeTab.previewFilePath, '/tmp/demo/docs/handoff.md');
+      expect(dock.state.activeTab?.kind, RightPanelTabKind.files);
+      expect(
+        dock.state.activeTab?.previewFilePath,
+        '/tmp/demo/docs/handoff.md',
+      );
     },
   );
 
@@ -5670,7 +5680,13 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('交付产物 (2)'), findsOneWidget);
-      expect(find.text('Parser Deliverable'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('plans.detail.stepDetail.artifacts')),
+          matching: find.text('Parser Deliverable'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('S1 Handoff Note'), findsOneWidget);
       expect(
         find.byKey(const Key('plans.detail.stepDetail.timeline')),
@@ -5944,16 +5960,12 @@ void main() {
         find.byKey(const Key('shell.inspectorTab.artifacts')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const Key('shell.inspectorTab.context')),
-        findsOneWidget,
-      );
+      // Duplicate Context tab moved out of TicketInspectorPane to the Dock.
+      expect(find.byKey(const Key('shell.inspectorTab.context')), findsNothing);
       expect(find.byKey(const Key('shell.inspectorTab.roles')), findsNothing);
 
-      // 3. Closing inline ticket inspector returns cleanly to the Work stage.
-      await tester.tap(
-        find.byKey(const Key('shell.ticketInspector.closeButton')),
-      );
+      // 3. Closing the ticket tab in the unified Right Dock returns cleanly to the Work stage.
+      await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.ticketInspector')), findsNothing);
 
@@ -6018,7 +6030,7 @@ void main() {
       await tester.tap(find.byKey(const Key('plans.item.auth-refactor')));
       await tester.pumpAndSettle();
 
-      // Pane width < 940px: execution drawer is collapsed by default; toggle opens overlay sheet.
+      // Unified Right Dock automatically opens and selects `plan` tab on plan detail.
       expect(
         find.byKey(const Key('plans.detail.mode.execute')),
         findsOneWidget,
@@ -6027,32 +6039,28 @@ void main() {
         find.byKey(const Key('plans.detail.mode.blueprint')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const Key('plans.detail.executionDrawer')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const Key('plans.detail.drawerToggle')),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.byKey(const Key('plans.detail.drawerToggle')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.rightDock.tab.plan')), findsOneWidget);
       expect(
         find.byKey(const Key('plans.detail.executionDrawer')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const Key('plans.detail.executionDrawer.close')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('plans.detail.drawerToggle')), findsNothing);
 
-      // Pressing Escape dismisses the overlay drawer sheet.
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      // Closing the `plan` tab removes it from the Dock and shows the launcher menu.
+      await tester.tap(find.byKey(const Key('shell.rightDock.close.plan')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('plans.detail.executionDrawer')),
         findsNothing,
+      );
+      expect(find.byKey(const Key('shell.rightDock.launcher')), findsOneWidget);
+
+      // Reopen via launcher menu.
+      await tester.tap(find.byKey(const Key('shell.rightDock.launch.plan')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('plans.detail.executionDrawer')),
+        findsOneWidget,
       );
 
       // Expand metadata strip: shows roles and watches (without duplicate global Hooks chip).
@@ -6115,12 +6123,14 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch to Work -> Plans and open a plan detail: RightDock preserves Files tab and has no plan scope switch.
+      // Switch to Work -> Plans and open a plan detail: RightDock auto-selects `plan` tab
+      // while preserving the existing Files tab for one-click return.
       await _openWorkPlansMode(tester);
       await tester.tap(find.byKey(const Key('plans.item.auth-refactor')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.rightDock.tab.plan')), findsOneWidget);
       expect(
-        find.byKey(const Key('shell.fileBrowser.searchField')),
+        find.byKey(const Key('plans.detail.executionDrawer')),
         findsOneWidget,
       );
       expect(
@@ -6132,8 +6142,24 @@ void main() {
         findsNothing,
       );
 
-      // Switching RightDock to Active Context tab shows ContextSnapshotView (never PlanInspectorPane).
-      await tester.tap(find.byKey(const Key('shell.rightDock.tab.context')));
+      // Open the Files tab back -> preserved with its search field intact.
+      final dockCubit = BlocProvider.of<RightDockCubit>(
+        tester.element(find.byKey(const Key('shell.centerStage'))),
+      );
+      final filesTab = dockCubit.state.tabs.firstWhere(
+        (t) => t.kind == RightPanelTabKind.files,
+      );
+      await tester.tap(find.byKey(Key('shell.rightDock.tab.${filesTab.id}')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.fileBrowser.searchField')),
+        findsOneWidget,
+      );
+
+      // Opening Active Context from `+` menu shows ContextSnapshotView (never PlanInspectorPane).
+      await tester.tap(find.byKey(const Key('shell.rightDock.addTabButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shell.rightDock.add.context')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('shell.rightDock.activeContext')),

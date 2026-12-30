@@ -7,6 +7,7 @@ import 'package:ghostty_dart_flutter/ghostty_dart_flutter.dart';
 
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/platform/text_selection_colors.dart';
+import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import 'terminal_adapter.dart';
 
@@ -160,7 +161,11 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
       brightMagenta: palette.brightMagenta,
       brightCyan: palette.brightCyan,
       brightWhite: palette.brightWhite,
-      searchHitBackground: theme.colors.primary.withValues(alpha: 0.3),
+      searchHitBackground:
+          (theme.colors.brightness == Brightness.dark
+                  ? AppVisualTokens.dark
+                  : AppVisualTokens.light)
+              .searchHitSurface,
       searchHitBackgroundCurrent: theme.colors.primary,
       searchHitForeground: theme.colors.background,
     );
@@ -203,40 +208,44 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
               child: FDialog(
                 style: style,
                 animation: animation,
-                builder: (_, _) => Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SemanticHeading(
-                      level: 2,
-                      child: Text(
-                        '粘贴多行内容？',
-                        style: dialogContext.theme.typography.body.md.copyWith(
-                          fontWeight: FontWeight.w600,
+                builder: (_, _) => Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SemanticHeading(
+                        level: 2,
+                        child: Text(
+                          '粘贴多行内容？',
+                          style: dialogContext.theme.typography.body.md
+                              .copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text('即将粘贴 $lines 行文本到终端。粘贴的内容可能包含会立即执行的命令，请确认来源可信。'),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        FButton(
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
-                          onPress: () => Navigator.of(dialogContext).pop(false),
-                          child: const Text('取消'),
-                        ),
-                        const SizedBox(width: 8),
-                        FButton(
-                          size: FButtonSizeVariant.xs,
-                          onPress: () => Navigator.of(dialogContext).pop(true),
-                          child: const Text('粘贴'),
-                        ),
-                      ],
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Text('即将粘贴 $lines 行文本到终端。粘贴的内容可能包含会立即执行的命令，请确认来源可信。'),
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          FButton(
+                            variant: FButtonVariant.outline,
+                            size: FButtonSizeVariant.xs,
+                            onPress: () =>
+                                Navigator.of(dialogContext).pop(false),
+                            child: const Text('取消'),
+                          ),
+                          const SizedBox(width: 8),
+                          FButton(
+                            size: FButtonSizeVariant.xs,
+                            onPress: () =>
+                                Navigator.of(dialogContext).pop(true),
+                            child: const Text('粘贴'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

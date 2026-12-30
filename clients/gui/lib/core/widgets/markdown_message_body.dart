@@ -53,7 +53,7 @@ GptMarkdownThemeData buildMarkdownThemeData(
     backgroundColor: tokens.userBubble,
     borderColor: tokens.userBubble,
     borderWidth: 0,
-    borderRadius: const Radius.circular(6),
+    borderRadius: const Radius.circular(AppVisualTokens.radiusXs),
     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
   );
 
@@ -95,7 +95,7 @@ GptMarkdownThemeData buildMarkdownThemeData(
         backgroundColor: tokens.codeBg,
         borderColor: tokens.hairline,
         borderWidth: 1,
-        borderRadius: const Radius.circular(14),
+        borderRadius: const Radius.circular(AppVisualTokens.radiusLg),
         headerPadding: const EdgeInsets.fromLTRB(12, 8, 8, 2),
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
         fontSize: 13,
@@ -130,7 +130,7 @@ GptMarkdownThemeData buildMarkdownThemeData(
       blockQuote: BlockQuoteStyle(
         barWidth: 3,
         barColor: tokens.borderFocus,
-        barRadius: const Radius.circular(6),
+        barRadius: const Radius.circular(AppVisualTokens.radiusXs),
         backgroundColor: tokens.card,
         padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8),
         margin: const EdgeInsets.symmetric(vertical: 4),
@@ -138,7 +138,7 @@ GptMarkdownThemeData buildMarkdownThemeData(
       ),
       alert: const AlertStyle(
         barWidth: 3,
-        borderRadius: Radius.circular(8),
+        borderRadius: Radius.circular(AppVisualTokens.radiusSm),
         padding: EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8),
         margin: EdgeInsets.symmetric(vertical: 4),
       ),
@@ -165,7 +165,7 @@ GptMarkdownThemeData buildMarkdownThemeData(
         checkedColor: colors.primary,
         checkColor: colors.primaryForeground,
         uncheckedColor: colors.mutedForeground,
-        borderRadius: const Radius.circular(4),
+        borderRadius: const Radius.circular(AppVisualTokens.radius2xs),
         gapAfterBox: 6,
       ),
       highlight: HighlightStyle(
@@ -357,7 +357,7 @@ class MarkdownMessageBody extends StatelessWidget {
     final barColor =
         style.barColor ?? Theme.of(context).colorScheme.onSurfaceVariant;
     final radius = BorderRadius.all(
-      style.barRadius ?? const Radius.circular(6),
+      style.barRadius ?? const Radius.circular(AppVisualTokens.radiusXs),
     );
     return Padding(
       padding: style.margin ?? const EdgeInsets.symmetric(vertical: 4),

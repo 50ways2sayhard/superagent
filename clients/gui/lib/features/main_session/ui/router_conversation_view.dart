@@ -12,7 +12,6 @@ import '../../governance/ui/shared/main_session_activation_form.dart';
 import '../state/main_session_bloc.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../tickets/state/ticket_board_cubit.dart';
-import '../../tickets/state/ticket_detail_bloc.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../conversation/ui/chat_scroll_coordinator.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
@@ -20,6 +19,7 @@ import '../../tickets/ui/shared/ticket_list_tile.dart';
 import '../../../core/models/composer_reply_target.dart';
 import '../../conversation/ui/conversation_bubble.dart';
 import '../../conversation/ui/conversation_minimap.dart';
+import '../../conversation/ui/conversation_scroll_frame.dart';
 import '../../conversation/state/conversation_timeline.dart';
 import '../../conversation/ui/lazy_conversation_list.dart';
 import 'live_working_reply_card.dart';
@@ -506,18 +506,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                 TicketListTile(
                   ticket: t,
                   selected: false,
-                  onTap: () {
-                    context.read<TicketDetailBloc>().add(
-                      TicketPanelOpened(t.id),
-                    );
-                    final layoutCubit = context.read<ShellLayoutCubit>();
-                    layoutCubit.selectInspectorTab(InspectorTab.tasks);
-                    final targetMode =
-                        layoutCubit.state.boardViewMode == 'plans'
-                        ? 'kanban'
-                        : layoutCubit.state.boardViewMode;
-                    layoutCubit.openWork(mode: targetMode);
-                  },
+                  onTap: () => openTicketInRightPanel(context, t.id),
                 ),
             ],
           )
@@ -589,54 +578,48 @@ class _RouterConversationViewState extends State<RouterConversationView> {
     final minimapTurns = minimapEnabled && !needsAttentionOnly
         ? _buildMinimapTurns(visibleEntries)
         : const <MinimapTurn>[];
-    final showMinimap = minimapEnabled && minimapTurns.length >= 2;
     final scrollController = widget.scrollControllerFor(_slotId);
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final list = LazyConversationList<RouterTimelineEntry>(
-      listKey: const Key('shell.routerStage'),
-      slotId: _slotId,
-      scrollController: scrollController,
-      measuredExtents: widget.measuredExtentsFor?.call(_slotId, viewportWidth),
-      onUserScroll: widget.onUserScroll,
-      items: visibleEntries,
-      sortKeyOf: routerTimelineSortKey,
-      hasMore: !needsAttentionOnly && widget.session.hasMoreOlder,
-      loadingMore: widget.session.loadingOlder,
-      onLoadMore: widget.onLoadMoreOlder,
-      canTriggerLoadMore: () =>
-          !needsAttentionOnly && widget.isSlotReadyForLoadMore(_slotId),
-      readAnchor: () => widget.readPaginationAnchor(_slotId),
-      writeAnchor: (anchor) => widget.writePaginationAnchor(_slotId, anchor),
-      remainingOlderCount: widget.session.remainingOlderCount,
-      visuallySettled: widget.isSlotVisuallySettled(_slotId),
-      maxContentWidth: AppVisualTokens.readingMaxWidth,
-      padding: EdgeInsets.fromLTRB(24, 16, showMinimap ? 52 : 24, 16),
-      topHeader: const SizedBox.shrink(),
-      emptyPlaceholder: emptyTicketsFallback,
-      itemBuilder: (context, entry, _) => switch (entry) {
-        ConversationTimelineEntry() => _buildConversationNode(context, entry),
-        RouterHistoryTimelineEntry() => _buildHistoryNode(entry),
-        QuietFoldTimelineEntry() => _buildQuietFoldChip(context, entry),
-      },
-    );
-    final content = !showMinimap
-        ? list
-        : Stack(
-            children: [
-              list,
-              Positioned(
-                right: 14,
-                top: 24,
-                bottom: 64,
-                child: Center(
-                  child: ConversationMinimap(
-                    turns: minimapTurns,
-                    scrollController: scrollController,
-                  ),
-                ),
+    final content = ConversationScrollFrame(
+      minimapTurns: minimapTurns,
+      minimapScrollController: scrollController,
+      showScrollToBottom: false,
+      contentBuilder: (context, contentPadding) =>
+          LazyConversationList<RouterTimelineEntry>(
+            listKey: const Key('shell.routerStage'),
+            slotId: _slotId,
+            scrollController: scrollController,
+            measuredExtents: widget.measuredExtentsFor?.call(
+              _slotId,
+              viewportWidth,
+            ),
+            onUserScroll: widget.onUserScroll,
+            items: visibleEntries,
+            sortKeyOf: routerTimelineSortKey,
+            hasMore: !needsAttentionOnly && widget.session.hasMoreOlder,
+            loadingMore: widget.session.loadingOlder,
+            onLoadMore: widget.onLoadMoreOlder,
+            canTriggerLoadMore: () =>
+                !needsAttentionOnly && widget.isSlotReadyForLoadMore(_slotId),
+            readAnchor: () => widget.readPaginationAnchor(_slotId),
+            writeAnchor: (anchor) =>
+                widget.writePaginationAnchor(_slotId, anchor),
+            remainingOlderCount: widget.session.remainingOlderCount,
+            visuallySettled: widget.isSlotVisuallySettled(_slotId),
+            maxContentWidth: AppVisualTokens.readingMaxWidth,
+            padding: contentPadding,
+            topHeader: const SizedBox.shrink(),
+            emptyPlaceholder: emptyTicketsFallback,
+            itemBuilder: (context, entry, _) => switch (entry) {
+              ConversationTimelineEntry() => _buildConversationNode(
+                context,
+                entry,
               ),
-            ],
-          );
+              RouterHistoryTimelineEntry() => _buildHistoryNode(entry),
+              QuietFoldTimelineEntry() => _buildQuietFoldChip(context, entry),
+            },
+          ),
+    );
     final layoutCubit = context.read<ShellLayoutCubit?>();
     if (layoutCubit == null) {
       return content;
@@ -812,16 +795,16 @@ class _RouterConversationViewState extends State<RouterConversationView> {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: Material(
-          color: tokens.hover.withValues(alpha: isExpanded ? 0.45 : 0.65),
+          color: isExpanded ? tokens.hoverSubtle : tokens.hover,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             side: BorderSide(color: tokens.hairline),
           ),
           clipBehavior: Clip.antiAlias,
           child: Builder(
             builder: (chipContext) => InkWell(
               key: Key('shell.quietFold.${fold.foldId}'),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
               onTap: () => _toggleQuietFold(chipContext, fold.foldId),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -897,13 +880,13 @@ class _RouterConversationViewState extends State<RouterConversationView> {
           const SizedBox(width: 10),
           FocusableInteractiveControl(
             key: Key('shell.quietFold.footer.${fold.foldId}'),
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
             onTap: () =>
                 _toggleQuietFold(context, fold.foldId, fromFooter: true),
             builder: (context, hovered, _) => DecoratedBox(
               decoration: BoxDecoration(
                 color: hovered ? tokens.hover : Colors.transparent,
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -1260,7 +1243,9 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                   ),
                   decoration: BoxDecoration(
                     color: tokens.card,
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusFull,
+                    ),
                     border: Border.all(color: tokens.borderSubtle),
                   ),
                   child: Text(
@@ -1277,7 +1262,7 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
               Container(
                 decoration: BoxDecoration(
                   color: tokens.card,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
                   border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: Column(
@@ -1322,7 +1307,9 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                                 padding: const EdgeInsets.all(14),
                                 decoration: BoxDecoration(
                                   color: tokens.canvas,
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusMd,
+                                  ),
                                   border: Border.all(
                                     color: tokens.borderSubtle,
                                   ),
@@ -1549,7 +1536,7 @@ class _ReadinessStatusBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: ready ? tokens.statusSuccessSurface : tokens.canvas,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         border: Border.all(
           color: ready ? tokens.statusSuccessBorder : tokens.borderSubtle,
         ),
@@ -1585,7 +1572,7 @@ class _StarterPillState extends State<_StarterPill> {
     return FocusableInteractiveControl(
       enabled: widget.onTap != null,
       disabledMouseCursor: MouseCursor.defer,
-      borderRadius: BorderRadius.circular(999),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
       semanticLabel: widget.label,
       onHoverChanged: (hovered) => setState(() => _hovered = hovered),
       onTap: widget.onTap,
@@ -1594,7 +1581,7 @@ class _StarterPillState extends State<_StarterPill> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: _hovered ? tokens.hover : tokens.card,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
           border: Border.all(color: tokens.borderSubtle),
         ),
         child: Text(

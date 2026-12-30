@@ -9,5 +9,6 @@ export 'hub_status_models.dart';
 export 'image_attachment.dart';
 export 'insights_models.dart';
 export 'plan_models.dart';
+export 'preview_models.dart';
 export 'terminal_models.dart';
 export 'ticket_models.dart';

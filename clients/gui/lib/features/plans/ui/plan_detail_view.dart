@@ -30,17 +30,14 @@ import '../../conversation/ui/activity_widgets.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import 'plan_accept_hooks_dialog.dart';
 import 'plan_conversation_tab.dart';
-import 'plan_execution_drawer.dart';
+import 'plan_execution_drawer.dart' show resolvePlanArtifactForDialog;
 import 'plan_hooks_panel.dart';
 import 'plan_metadata_strip.dart';
 import 'plan_steps_graph.dart';
 import 'plan_timeline_view.dart';
+import '../../../core/platform/system_fonts.dart';
 
 enum _PlanDetailMode { execute, blueprint }
-
-/// Minimum center-pane width required to dock `PlanExecutionDrawer` (272px)
-/// inline beside the conversation stream without cramping conversation reading.
-const double _kInlineDrawerPaneBreakpoint = 940.0;
 
 class PlanDetailPane extends StatefulWidget {
   final PlanDetailPaneData data;
@@ -83,21 +80,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   late _PlanDetailMode _mode;
   String? _selectedStepKey;
   bool _metaExpanded = false;
-  bool? _drawerOpenOverride;
-  bool _drawerRestoreFocusOnClose = true;
   bool _hooksExpanded = false;
   bool _timelineExpanded = false;
   final ScrollController _blueprintScrollController = ScrollController();
   final GlobalKey _hooksSectionKey = GlobalKey();
   int _hooksScrollRequestId = 0;
   Timer? _hooksScrollFollowupTimer;
-
-  void _closeDrawer({bool restoreFocus = true}) {
-    setState(() {
-      _drawerRestoreFocusOnClose = restoreFocus;
-      _drawerOpenOverride = false;
-    });
-  }
 
   static bool _hasCompletionSummary(PlanDetailView plan) =>
       plan.status == PlanStatus.pendingAcceptance ||
@@ -129,7 +117,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _cancelPendingHooksScroll();
       _selectedStepKey = null;
       _metaExpanded = false;
-      _drawerOpenOverride = null;
       _hooksExpanded = false;
       _timelineExpanded = false;
       _mode = _leadsWithSummary(nextPlan)
@@ -318,9 +305,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         final availableWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
-        final isWideInlineDrawer =
-            availableWidth >= _kInlineDrawerPaneBreakpoint;
-        final drawerOpen = _drawerOpenOverride ?? isWideInlineDrawer;
         final visibleInlineRoles = availableWidth >= 680.0
             ? inlineRoles.take(2).toList()
             : const <String>[];
@@ -389,7 +373,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                 ),
                                 decoration: BoxDecoration(
                                   color: tokens.softCard,
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusFull,
+                                  ),
                                   border: Border.all(
                                     color: tokens.borderSubtle,
                                   ),
@@ -407,8 +393,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                     const SizedBox(width: 5),
                                     Text(
                                       '@$roleName',
-                                      style: theme.typography.body.xs.copyWith(
-                                        fontFamily: 'monospace',
+                                      style: buildMonoTextStyle(
+                                        base: theme.typography.body.xs,
                                         fontSize: 11,
                                         color: tokens.textPrimary,
                                       ),
@@ -433,7 +419,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                               message: '查看计划生效$hookTabLabel与目标工作区',
                               child: FocusableInteractiveControl(
                                 key: const Key('plans.detail.hooksLink'),
-                                borderRadius: BorderRadius.circular(6),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusXs,
+                                ),
                                 onTap: _openAndScrollToHooks,
                                 child: MinTargetBox(
                                   child: Container(
@@ -447,7 +435,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                               _hooksExpanded)
                                           ? tokens.active
                                           : tokens.softCard,
-                                      borderRadius: BorderRadius.circular(6),
+                                      borderRadius: BorderRadius.circular(
+                                        AppVisualTokens.radiusXs,
+                                      ),
                                       border: Border.all(
                                         color: tokens.borderSubtle,
                                       ),
@@ -489,7 +479,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                               message: _metaExpanded ? '收起计划元信息' : '展开计划元信息',
                               child: FocusableInteractiveControl(
                                 key: const Key('plans.detail.metaToggle'),
-                                borderRadius: BorderRadius.circular(6),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusXs,
+                                ),
                                 expanded: _metaExpanded,
                                 onTap: () => setState(
                                   () => _metaExpanded = !_metaExpanded,
@@ -504,7 +496,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                       color: _metaExpanded
                                           ? tokens.active
                                           : tokens.softCard,
-                                      borderRadius: BorderRadius.circular(6),
+                                      borderRadius: BorderRadius.circular(
+                                        AppVisualTokens.radiusXs,
+                                      ),
                                       border: Border.all(
                                         color: tokens.borderSubtle,
                                       ),
@@ -537,33 +531,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                 ),
                               ),
                             ),
-                            if (_mode == _PlanDetailMode.execute) ...[
-                              const SizedBox(width: 6),
-                              AppTooltip(
-                                message: drawerOpen ? '收起计划产出与任务' : '展开计划产出与任务',
-                                child: AppIconButton(
-                                  key: const Key('plans.detail.drawerToggle'),
-                                  semanticLabel: drawerOpen
-                                      ? '收起计划产出与任务'
-                                      : '展开计划产出与任务',
-                                  variant: drawerOpen
-                                      ? FButtonVariant.secondary
-                                      : FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
-                                  onPress: () {
-                                    final nextOpen = !drawerOpen;
-                                    setState(() {
-                                      _drawerRestoreFocusOnClose = true;
-                                      _drawerOpenOverride = nextOpen;
-                                    });
-                                  },
-                                  child: const Icon(
-                                    FLucideIcons.panelRight,
-                                    size: 15,
-                                  ),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
@@ -579,12 +546,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
               // Unified two-mode body
               Expanded(
                 child: switch (_mode) {
-                  _PlanDetailMode.execute => _buildExecuteMode(
-                    context,
-                    plan,
-                    isWideInlineDrawer: isWideInlineDrawer,
-                    drawerOpen: drawerOpen,
-                  ),
+                  _PlanDetailMode.execute => _buildExecuteMode(context, plan),
                   _PlanDetailMode.blueprint => _buildBlueprintMode(
                     context,
                     plan,
@@ -599,14 +561,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     );
   }
 
-  Widget _buildExecuteMode(
-    BuildContext context,
-    PlanDetailView plan, {
-    required bool isWideInlineDrawer,
-    required bool drawerOpen,
-  }) {
+  Widget _buildExecuteMode(BuildContext context, PlanDetailView plan) {
     final mutating = widget.data.mutating;
-    final conversation = PlanConversationTab(
+    return PlanConversationTab(
       plan: plan,
       gov: widget.gov,
       items: widget.data.conversation,
@@ -618,63 +575,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           : () => context.read<PlansBloc>().add(
               PlanExecuted(plan.id, mode: 'auto'),
             ),
-    );
-
-    if (isWideInlineDrawer) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: conversation),
-          if (drawerOpen)
-            SizedBox(
-              width: 272,
-              child: PlanExecutionDrawer(
-                plan: plan,
-                onOpenTicket: (ticketId) =>
-                    openTicketInRightPanel(context, ticketId),
-                onStartBacklogTicket: (t) =>
-                    _startSingleBacklogTicket(context, t),
-              ),
-            ),
-        ],
-      );
-    }
-
-    // Below pane breakpoint: collapse inline deliverables & tasks into a toggleable sheet.
-    return LayoutBuilder(
-      builder: (ctx, constraints) {
-        final maxWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : 800.0;
-        final sheetWidth = math.min(300.0, math.max(240.0, maxWidth - 28.0));
-        return ModalOverlayShell(
-          active: drawerOpen,
-          debugLabel: 'plans.executionDrawer',
-          scrimKey: const Key('plans.detail.executionDrawer.scrim'),
-          restoreFocusOnClose: _drawerRestoreFocusOnClose,
-          onDismiss: _closeDrawer,
-          overlayBuilder: (context, wrapFocusTrap) => Positioned(
-            top: 0,
-            right: 0,
-            bottom: 0,
-            width: sheetWidth,
-            child: wrapFocusTrap(
-              PlanExecutionDrawer(
-                plan: plan,
-                isSheet: true,
-                onClose: _closeDrawer,
-                onOpenTicket: (ticketId) {
-                  _closeDrawer(restoreFocus: false);
-                  openTicketInRightPanel(context, ticketId);
-                },
-                onStartBacklogTicket: (t) =>
-                    _startSingleBacklogTicket(context, t),
-              ),
-            ),
-          ),
-          child: conversation,
-        );
-      },
     );
   }
 
@@ -714,7 +614,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: theme.colors.card,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             border: Border.all(color: tokens.borderSubtle),
           ),
           child: plan.bodyMarkdown.trim().isNotEmpty
@@ -752,7 +652,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           height: plan.steps.isEmpty ? 120 : 480,
           decoration: BoxDecoration(
             color: tokens.panel,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             border: Border.all(color: tokens.borderSubtle),
           ),
           clipBehavior: Clip.antiAlias,
@@ -766,7 +666,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           children: [
             FocusableInteractiveControl(
               key: const Key('plans.detail.blueprint.hooksToggle'),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
               expanded: _hooksExpanded,
               onTap: () => setState(() => _hooksExpanded = !_hooksExpanded),
               child: Container(
@@ -776,7 +676,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 ),
                 decoration: BoxDecoration(
                   color: tokens.softCard,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
                   border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: Row(
@@ -816,7 +716,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 margin: const EdgeInsets.only(top: 8),
                 decoration: BoxDecoration(
                   color: tokens.panel,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
                   border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: PlanHooksPanel(
@@ -836,14 +736,14 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           const SizedBox(height: 16),
           FocusableInteractiveControl(
             key: const Key('plans.detail.blueprint.timelineToggle'),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             expanded: _timelineExpanded,
             onTap: () => setState(() => _timelineExpanded = !_timelineExpanded),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(
                 color: tokens.softCard,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: Row(
@@ -874,7 +774,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
               height: 280,
               decoration: BoxDecoration(
                 color: tokens.canvas,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: PlanTimelineView(
@@ -900,7 +800,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
         color: tokens.alertSurface,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.alertBorder),
       ),
       child: Column(
@@ -919,7 +819,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
               padding: const EdgeInsets.only(top: 4),
               child: InkWell(
                 onTap: () => openTicketInRightPanel(context, t.id),
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
@@ -1024,7 +924,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: bannerSurface,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             border: Border.all(color: bannerBorder),
           ),
           child: Column(
@@ -1142,7 +1042,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: theme.colors.card,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             border: Border.all(color: tokens.borderSubtle),
           ),
           child: MarkdownMessageBody(data: summaryMarkdown),
@@ -1156,7 +1056,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: tokens.softCard,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
               border: Border.all(color: tokens.hairline),
             ),
             child: Column(
@@ -1207,13 +1107,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                         prop.key,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: theme.typography.body.xs
-                                            .copyWith(
-                                              fontFamily: 'monospace',
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: tokens.textPrimary,
-                                            ),
+                                        style: buildMonoTextStyle(
+                                          base: theme.typography.body.xs,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: tokens.textPrimary,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 6),
@@ -1301,7 +1200,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: theme.colors.secondary,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       child: Text(
         text,
@@ -1351,12 +1250,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         'plans.detail.stepDetail.${isUpstream ? 'dep' : 'downstream'}.${target.stepKey}',
       ),
       onTap: () => setState(() => _selectedStepKey = target.stepKey),
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       builder: (context, hovered, _) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           color: hovered ? tokens.active : tokens.hover,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
           border: Border.all(
             color: hovered ? tokens.borderFocus : tokens.borderSubtle,
           ),
@@ -1573,7 +1472,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           ),
                           decoration: BoxDecoration(
                             color: theme.colors.secondary,
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
                           ),
                           child: Text(
                             selected.stepKey,
@@ -1593,7 +1494,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                               ),
                               decoration: BoxDecoration(
                                 color: tokens.hover,
-                                borderRadius: BorderRadius.circular(6),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusXs,
+                                ),
                               ),
                               child: Text(
                                 '@${selected.role}',
@@ -1705,7 +1608,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           ),
                           decoration: BoxDecoration(
                             color: tokens.elevated,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
+                            ),
                             border: Border.all(color: tokens.borderSubtle),
                           ),
                           child: Row(
@@ -1851,7 +1756,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   ),
                                   decoration: BoxDecoration(
                                     color: tokens.softCard,
-                                    borderRadius: BorderRadius.circular(8),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusSm,
+                                    ),
                                     border: Border.all(color: tokens.hairline),
                                   ),
                                   child: Column(
@@ -1974,7 +1881,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           ),
                           decoration: BoxDecoration(
                             color: tokens.softCard,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
+                            ),
                             border: Border.all(color: tokens.hairline),
                           ),
                           child: Row(
@@ -2319,7 +2228,9 @@ class _StepTimelineCompactRow extends StatelessWidget {
                         ),
                         decoration: BoxDecoration(
                           color: tokens.hover,
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusFull,
+                          ),
                         ),
                         child: Text(
                           transition,

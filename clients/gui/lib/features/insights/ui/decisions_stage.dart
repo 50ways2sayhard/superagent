@@ -23,6 +23,7 @@ import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
 import 'memory_editor_dialog.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Unified 记忆 (Layered Memory + legacy Decision Log) management stage.
 class DecisionsStage extends StatefulWidget {
@@ -272,11 +273,16 @@ class _DecisionsStageState extends State<DecisionsStage> {
         StageHeader(
           title: '记忆',
           subtitle: memoryScopePriorityHint,
+          statusIndicator: insights.isSaving
+              ? const StageSavingIndicator(
+                  key: Key('shell.decisions.savingIndicator'),
+                )
+              : null,
           primaryAction: isAdmin
               ? StageHeaderAction(
                   key: const Key('shell.memories.openEditorButton'),
                   label: '新建记忆',
-                  onPress: _openMemoryEditor,
+                  onPress: insights.isSaving ? null : _openMemoryEditor,
                 )
               : null,
         ),
@@ -295,7 +301,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: tokens.softCard,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
               border: Border.all(color: tokens.borderSubtle),
             ),
             child: Column(
@@ -309,11 +315,13 @@ class _DecisionsStageState extends State<DecisionsStage> {
                       color: theme.colors.primary,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      '待确认提炼建议 (${pendingPromotions.length})',
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: theme.colors.foreground,
+                    Expanded(
+                      child: Text(
+                        '待确认提炼建议 (${pendingPromotions.length})',
+                        style: theme.typography.body.sm.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: theme.colors.foreground,
+                        ),
                       ),
                     ),
                   ],
@@ -328,7 +336,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: tokens.card,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
                           border: Border.all(color: tokens.borderSubtle),
                         ),
                         child: Column(
@@ -350,8 +360,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                 ),
                                 Text(
                                   prop.key,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontFamily: 'monospace',
+                                  style: buildMonoTextStyle(
+                                    base: theme.typography.body.xs,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -385,12 +395,13 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                     variant: FButtonVariant.ghost,
                                     size: FButtonSizeVariant.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () =>
-                                        context.read<InsightsBloc>().add(
-                                          InsightsMemoryPromotionDismissed(
-                                            m.id,
+                                    onPress: insights.isSaving
+                                        ? null
+                                        : () => context.read<InsightsBloc>().add(
+                                            InsightsMemoryPromotionDismissed(
+                                              m.id,
+                                            ),
                                           ),
-                                        ),
                                     child: const Text('忽略'),
                                   ),
                                   const SizedBox(width: 6),
@@ -398,9 +409,14 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                     key: Key('shell.memories.promote.${m.id}'),
                                     size: FButtonSizeVariant.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () => context
-                                        .read<InsightsBloc>()
-                                        .add(InsightsMemoryPromoted(id: m.id)),
+                                    onPress: insights.isSaving
+                                        ? null
+                                        : () =>
+                                              context.read<InsightsBloc>().add(
+                                                InsightsMemoryPromoted(
+                                                  id: m.id,
+                                                ),
+                                              ),
                                     child: const Text('确认提炼'),
                                   ),
                                 ],
@@ -510,7 +526,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                       variant: FButtonVariant.outline,
                       size: FButtonSizeVariant.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: _openMemoryEditor,
+                      onPress: insights.isSaving ? null : _openMemoryEditor,
                       child: const Text('+ 新建记忆'),
                     ),
                   )
@@ -530,8 +546,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
                             Expanded(
                               child: Text(
                                 m.key,
-                                style: theme.typography.body.sm.copyWith(
-                                  fontFamily: 'monospace',
+                                style: buildMonoTextStyle(
+                                  base: theme.typography.body.sm,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -542,7 +558,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                 variant: FButtonVariant.ghost,
                                 size: FButtonSizeVariant.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => _openMemoryEditor(m),
+                                onPress: insights.isSaving
+                                    ? null
+                                    : () => _openMemoryEditor(m),
                                 child: const Text('编辑'),
                               ),
                               FPopoverMenu(
@@ -567,10 +585,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                             size: 14,
                                           ),
                                           title: const Text('提炼为长期'),
-                                          onPress: () {
-                                            controller.hide();
-                                            _openPromoteDialog(m);
-                                          },
+                                          onPress: insights.isSaving
+                                              ? null
+                                              : () {
+                                                  controller.hide();
+                                                  _openPromoteDialog(m);
+                                                },
                                         ),
                                       FItem(
                                         key: Key(
@@ -582,10 +602,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                           size: 14,
                                         ),
                                         title: const Text('删除'),
-                                        onPress: () {
-                                          controller.hide();
-                                          _confirmDeleteMemory(m);
-                                        },
+                                        onPress: insights.isSaving
+                                            ? null
+                                            : () {
+                                                controller.hide();
+                                                _confirmDeleteMemory(m);
+                                              },
                                       ),
                                     ],
                                   ),
@@ -598,7 +620,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                       semanticLabel: '更多操作',
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
-                                      onPress: controller.toggle,
+                                      onPress: insights.isSaving
+                                          ? null
+                                          : controller.toggle,
                                       child: const Icon(
                                         FLucideIcons.ellipsis,
                                         size: 15,
@@ -630,7 +654,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
                                     color: tokens.hover,
-                                    borderRadius: BorderRadius.circular(6),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusXs,
+                                    ),
                                   ),
                                   child: isDetailLoading
                                       ? const AsyncLoadingIndicator(
@@ -816,7 +842,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                 variant: FButtonVariant.ghost,
                                 size: FButtonSizeVariant.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => _openLegacyDecisionEditor(entry),
+                                onPress: insights.isSaving
+                                    ? null
+                                    : () => _openLegacyDecisionEditor(entry),
                                 child: const Text('编辑'),
                               ),
                               FPopoverMenu(
@@ -838,10 +866,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                           size: 14,
                                         ),
                                         title: const Text('删除'),
-                                        onPress: () {
-                                          controller.hide();
-                                          _confirmDeleteLegacy(entry);
-                                        },
+                                        onPress: insights.isSaving
+                                            ? null
+                                            : () {
+                                                controller.hide();
+                                                _confirmDeleteLegacy(entry);
+                                              },
                                       ),
                                     ],
                                   ),
@@ -854,7 +884,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                       semanticLabel: '更多操作',
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
-                                      onPress: controller.toggle,
+                                      onPress: insights.isSaving
+                                          ? null
+                                          : controller.toggle,
                                       child: const Icon(
                                         FLucideIcons.ellipsis,
                                         size: 15,
@@ -1104,6 +1136,7 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
     return KeyedSubtree(
       key: Key('shell.memories.promoteDialog.${widget.memory.id}'),
       child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1189,7 +1222,7 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
                 ),
                 decoration: BoxDecoration(
                   color: tokens.dangerSurface,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 ),
                 child: Text(
                   widget.insights.memorySaveError!,
@@ -1521,7 +1554,7 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: tokens.dangerSurface,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               border: Border.all(color: tokens.alertBorder),
             ),
             child: Text(

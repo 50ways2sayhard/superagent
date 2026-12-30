@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
@@ -16,6 +17,7 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/search/structured_search_query.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/editorial_card_primitives.dart';
 import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
@@ -833,8 +835,16 @@ void main() {
         final rects = <Rect>[];
         for (final k in keys) {
           final finder = find.byKey(Key(k));
-          _expectMinTarget(tester, finder, k);
-          rects.add(tester.getRect(finder));
+          final rect = tester.getRect(finder);
+          // Minimap ticks intentionally use a compact 10.5px vertical slot
+          // (4px vertical padding around the 2.5px bar) while keeping >= 24px
+          // horizontal hit width.
+          expect(
+            rect.width,
+            greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+          );
+          expect(rect.height, closeTo(10.5, 0.1));
+          rects.add(rect);
         }
         for (var i = 0; i < rects.length - 1; i++) {
           _expectNonOverlapping(rects[i], rects[i + 1], keys[i], keys[i + 1]);
@@ -1662,6 +1672,7 @@ void main() {
           parent: path == '/tmp/demo/sub' ? '/tmp/demo' : '/tmp',
           entries: const [],
         );
+        ctx.dock.openContextTab();
         ctx.dock.openFilesTab(rootPath: '/tmp/demo/sub', projectName: 'demo');
         ctx.layout.openInspector(sizeClass: WindowSizeClass.expanded);
         await tester.pumpAndSettle();
@@ -1670,6 +1681,47 @@ void main() {
         final rightHandle = find.byKey(const Key('shell.rightResizeHandle'));
         _expectMinTarget(tester, leftHandle, 'shell.leftResizeHandle');
         _expectMinTarget(tester, rightHandle, 'shell.rightResizeHandle');
+
+        // Hovering either resize handle must keep the visual hairline at 2px
+        // centered inside the 24px pointer hit strip rather than stretching it.
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.alwaysTraditional;
+        addTearDown(() {
+          FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic;
+        });
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        for (final entry in [
+          (handle: leftHandle, prefix: 'shell.leftResizeHandle'),
+          (handle: rightHandle, prefix: 'shell.rightResizeHandle'),
+        ]) {
+          final restingRect = tester.getRect(
+            find.byKey(Key('${entry.prefix}.indicator')),
+          );
+          expect(restingRect.width, 0.0);
+          await mouse.moveTo(tester.getCenter(entry.handle));
+          await tester.pumpAndSettle();
+          final handleRect = tester.getRect(entry.handle);
+          final indicatorRect = tester.getRect(
+            find.byKey(Key('${entry.prefix}.indicator')),
+          );
+          expect(
+            indicatorRect.width,
+            2.0,
+            reason:
+                '${entry.prefix}.indicator should stay a 2px hairline on hover',
+          );
+          expect(
+            indicatorRect.center.dx,
+            closeTo(handleRect.center.dx, 0.5),
+            reason:
+                '${entry.prefix}.indicator should stay centered inside ${entry.prefix}',
+          );
+        }
+        await mouse.moveTo(Offset.zero);
+        await tester.pumpAndSettle();
 
         final rightHandleRect = tester.getRect(rightHandle);
         final contextTab = find.byKey(const Key('shell.rightDock.tab.context'));
@@ -2247,6 +2299,50 @@ index 1111111..2222222 100644
           const Key('shell.controlReceipt.open.7.0'),
         );
         _expectMinTarget(tester, receiptOpen, 'shell.controlReceipt.open.7.0');
+      },
+    );
+
+    testWidgets(
+      'showConfirmActionDialog insets body content from FDialog outer edges',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Builder(
+              builder: (context) => FButton(
+                key: const Key('test.openConfirm'),
+                onPress: () => showConfirmActionDialog(
+                  context,
+                  title: '删除项目？',
+                  description: '删除后将移除配置。',
+                  confirmLabel: '确认删除',
+                  destructive: true,
+                ),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byKey(const Key('test.openConfirm')));
+        await tester.pumpAndSettle();
+
+        final dialogRect = tester.getRect(find.byType(FDialog));
+        final titleRect = tester.getRect(find.text('删除项目？'));
+        final confirmRect = tester.getRect(
+          find.byKey(const Key('shell.confirmDialog.confirm')),
+        );
+        expect(titleRect.top - dialogRect.top, greaterThanOrEqualTo(20.0));
+        expect(titleRect.left - dialogRect.left, greaterThanOrEqualTo(20.0));
+        expect(
+          dialogRect.right - confirmRect.right,
+          greaterThanOrEqualTo(20.0),
+        );
+        expect(
+          dialogRect.bottom - confirmRect.bottom,
+          greaterThanOrEqualTo(20.0),
+        );
+
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
       },
     );
   });

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../models/hub_models.dart';
+import '../platform/system_fonts.dart';
 import '../theme/app_visual_tokens.dart';
 import '../ui_labels.dart';
 
@@ -44,7 +45,7 @@ class RunTimingBar extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
           child: SizedBox(
             height: 7,
             child: Row(
@@ -72,17 +73,24 @@ class RunTimingBar extends StatelessWidget {
                     height: 6,
                     decoration: BoxDecoration(
                       color: seg.color,
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusMicro,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 4),
                   Text(
                     '${seg.label} ${formatDurationHuman(seg.ms)}',
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: monospaceLegend ? 'monospace' : null,
-                      fontSize: 10.5,
-                      color: tokens.textTertiary,
-                    ),
+                    style: monospaceLegend
+                        ? buildMonoTextStyle(
+                            base: theme.typography.body.xs,
+                            fontSize: 10.5,
+                            color: tokens.textTertiary,
+                          )
+                        : theme.typography.body.xs.copyWith(
+                            fontSize: 10.5,
+                            color: tokens.textTertiary,
+                          ),
                   ),
                 ],
               ),

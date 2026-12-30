@@ -165,6 +165,10 @@ class FakeTransport implements SuperAgentTransport {
   bool integrationsConfigurable = true;
   List<ExternalWatchView> currentWatches = [];
   List<ScheduledWakeupView> currentWakeups = [];
+  WorkspacePreviewStateView? currentPreviewState;
+  PreviewDetectResultView? nextPreviewDetectResult;
+  List<PreviewLogEntryView> currentPreviewLogs = [];
+  PreviewVerifyResultView? nextPreviewVerifyResult;
   IntegrationTestResultView? nextIntegrationTestResult;
   HookTestResultView? nextHookTestResult;
   Future<HookTestResultView> Function({
@@ -4947,6 +4951,267 @@ class FakeTransport implements SuperAgentTransport {
     final before = currentWatches.length;
     currentWatches.removeWhere((w) => w.id == id);
     return currentWatches.length < before;
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewState({
+    String? project,
+    String? path,
+  }) async {
+    calls.add('preview/state:${project ?? path ?? ''}');
+    return currentPreviewState ??
+        WorkspacePreviewStateView(
+          workspaceRoot: path ?? '/tmp/workspace',
+          configPath: '${path ?? '/tmp/workspace'}/.superagent/launch.json',
+          hasConfig: false,
+        );
+  }
+
+  @override
+  Future<PreviewDetectResultView> previewDetect({
+    String? project,
+    String? path,
+  }) async {
+    calls.add('preview/detect:${project ?? path ?? ''}');
+    if (nextPreviewDetectResult != null) return nextPreviewDetectResult!;
+    final root = path ?? '/tmp/workspace';
+    const server = LaunchServerConfigView(
+      name: 'web',
+      framework: 'vite',
+      command: 'npm run dev',
+      cwd: '.',
+      port: 3000,
+      url: 'http://localhost:3000',
+    );
+    return PreviewDetectResultView(
+      workspaceRoot: root,
+      hasConfig: currentPreviewState?.hasConfig ?? false,
+      detected: const [server],
+      suggestedConfig: const LaunchConfigView(
+        version: 1,
+        autoVerify: true,
+        servers: [server],
+      ),
+    );
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewSaveConfig({
+    String? project,
+    String? path,
+    required LaunchConfigView config,
+    required bool confirmed,
+  }) async {
+    calls.add('preview/save-config:$confirmed');
+    if (!confirmed) {
+      throw const SuperAgentApiException(
+        400,
+        'Saving .superagent/launch.json requires explicit confirmation',
+      );
+    }
+    final root = path ?? currentPreviewState?.workspaceRoot ?? '/tmp/workspace';
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: root,
+      configPath: '$root/.superagent/launch.json',
+      hasConfig: true,
+      autoVerify: config.autoVerify,
+      servers: config.servers
+          .map(
+            (s) => PreviewServerStateView(
+              name: s.name,
+              framework: s.framework,
+              command: s.command,
+              cwd: s.cwd,
+              port: s.port,
+              url: s.url,
+              status: 'stopped',
+              approved: false,
+              requiresConfirmation: true,
+            ),
+          )
+          .toList(),
+      verification:
+          currentPreviewState?.verification ??
+          const PreviewVerificationStateView(),
+    );
+    return currentPreviewState!;
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewSetAutoVerify({
+    String? project,
+    String? path,
+    required bool enabled,
+  }) async {
+    calls.add('preview/auto-verify:$enabled');
+    final cur = await previewState(project: project, path: path);
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      configError: cur.configError,
+      autoVerify: enabled,
+      servers: cur.servers,
+      verification: cur.verification,
+    );
+    return currentPreviewState!;
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewStartServer({
+    String? project,
+    String? path,
+    required String server,
+    bool confirmed = false,
+  }) async {
+    calls.add('preview/start:$server:$confirmed');
+    final cur = await previewState(project: project, path: path);
+    final updated = [
+      for (final s in cur.servers)
+        if (s.name == server)
+          PreviewServerStateView(
+            name: s.name,
+            framework: s.framework,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            status: 'running',
+            pid: 4242,
+            approved: true,
+            requiresConfirmation: false,
+          )
+        else
+          s,
+    ];
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      autoVerify: cur.autoVerify,
+      servers: updated,
+      verification: cur.verification,
+    );
+    return currentPreviewState!;
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewStopServer({
+    String? project,
+    String? path,
+    required String server,
+  }) async {
+    calls.add('preview/stop:$server');
+    final cur = await previewState(project: project, path: path);
+    final updated = [
+      for (final s in cur.servers)
+        if (s.name == server)
+          PreviewServerStateView(
+            name: s.name,
+            framework: s.framework,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            status: 'stopped',
+            approved: s.approved,
+            requiresConfirmation: s.requiresConfirmation,
+          )
+        else
+          s,
+    ];
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      autoVerify: cur.autoVerify,
+      servers: updated,
+      verification: cur.verification,
+    );
+    return currentPreviewState!;
+  }
+
+  @override
+  Future<WorkspacePreviewStateView> previewRestartServer({
+    String? project,
+    String? path,
+    required String server,
+  }) async {
+    calls.add('preview/restart:$server');
+    return previewStartServer(
+      project: project,
+      path: path,
+      server: server,
+      confirmed: true,
+    );
+  }
+
+  @override
+  Future<PreviewLogsResultView> previewLogs({
+    String? project,
+    String? path,
+    String? server,
+    int? afterSeq,
+    int? limit,
+  }) async {
+    calls.add('preview/logs:${server ?? 'all'}');
+    final filtered = currentPreviewLogs
+        .where(
+          (e) =>
+              (server == null || e.server == server) &&
+              (afterSeq == null || e.seq > afterSeq),
+        )
+        .toList();
+    final nextSeq = filtered.isEmpty ? (afterSeq ?? 0) : filtered.last.seq;
+    return PreviewLogsResultView(
+      workspaceRoot:
+          path ?? currentPreviewState?.workspaceRoot ?? '/tmp/workspace',
+      entries: filtered,
+      nextSeq: nextSeq,
+    );
+  }
+
+  @override
+  Future<PreviewVerifyResultView> previewVerify({
+    String? project,
+    String? path,
+    String mode = 'screenshot',
+    String? server,
+    String? url,
+    int? viewportWidth,
+    int? viewportHeight,
+  }) async {
+    calls.add('preview/verify:$mode');
+    final res =
+        nextPreviewVerifyResult ??
+        PreviewVerifyResultView(
+          ok: true,
+          url: url ?? 'http://localhost:3000',
+          summary: 'Verified http://localhost:3000 (0 console errors)',
+          consoleErrorCount: 0,
+          consoleWarningCount: 0,
+          httpStatus: 200,
+          title: 'Preview App',
+        );
+    final cur = await previewState(project: project, path: path);
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      autoVerify: cur.autoVerify,
+      servers: cur.servers,
+      verification: PreviewVerificationStateView(
+        status: res.ok ? 'verified' : 'failed',
+        url: res.url,
+        verifiedAt: DateTime.now().millisecondsSinceEpoch,
+        consoleErrorCount: res.consoleErrorCount,
+        consoleWarningCount: res.consoleWarningCount,
+        httpStatus: res.httpStatus,
+        summary: res.summary ?? res.error,
+        screenshotDataUrl: res.screenshotDataUrl,
+      ),
+    );
+    return res;
   }
 
   @override

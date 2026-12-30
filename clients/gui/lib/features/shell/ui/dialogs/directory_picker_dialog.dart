@@ -13,6 +13,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 typedef DirectoryListLoader = Future<DirectoryListingView> Function({
   String? path,
@@ -334,7 +335,9 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                       ),
                       decoration: BoxDecoration(
                         color: context.visualTokens.hover,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
                         border: Border.all(
                           color: context.visualTokens.borderSubtle,
                         ),
@@ -358,7 +361,9 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                               CompactInteractiveChip(
                                 key: Key('shell.$_keyPrefix.breadcrumb.$i'),
                                 enabled: !_loading,
-                                borderRadius: BorderRadius.circular(4),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radius2xs,
+                                ),
                                 semanticLabel: breadcrumbs[i].label,
                                 onTap: _loading
                                     ? null
@@ -372,7 +377,9 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                                     color: hovered
                                         ? context.visualTokens.hover
                                         : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(4),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radius2xs,
+                                    ),
                                   ),
                                   child: Text(
                                     breadcrumbs[i].label,
@@ -441,7 +448,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
               Container(
                 height: listHeight,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
                   border: Border.all(color: context.visualTokens.borderSubtle),
                 ),
                 child: _buildListBody(context, filteredEntries),
@@ -469,8 +476,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                           key: Key('shell.$_keyPrefix.currentPath'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
                             color: theme.colors.mutedForeground,
                           ),
                         ),

@@ -18,6 +18,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/dock_toolbar.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
@@ -959,14 +960,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                 decoration: BoxDecoration(
                   color: tokens.hover,
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radius2xs,
+                  ),
                 ),
                 child: Text(
                   activeEntry.effectiveRepoPath,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.xs.copyWith(
-                    fontFamily: 'monospace',
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.xs,
                     fontSize: 10.5,
                     color: tokens.textSecondary,
                   ),
@@ -1157,268 +1160,291 @@ class _GitDiffTabState extends State<GitDiffTab> {
         ? '${activeEntry?.target.displayName ?? 'Git Diff'} (${state.entries.length})'
         : (activeEntry?.target.displayName ?? '选择仓库');
 
-    return Container(
+    final hasIdeAction =
+        widget.externalEditor.isSupported &&
+        ideTarget != null &&
+        ideTarget.isNotEmpty;
+
+    return DockToolbar(
       key: const Key('shell.gitDiff.toolbar'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.panel,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
-      ),
-      child: Row(
+      leading: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           // Repo / Preset selector
-          FPopoverMenu(
-            menuAnchor: Alignment.topLeft,
-            childAnchor: Alignment.bottomLeft,
-            spacing: const FPortalSpacing(4),
-            menuBuilder: (menuContext, controller, _) {
-              final presets = _agentDiffPresets(context);
-              final planTargets = _planWorkspaceTargets(context);
-              final groups = <FItemGroup>[];
-              if (presets.isNotEmpty) {
-                groups.add(
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      if (presets.length > 1)
-                        FItem(
-                          key: const Key('shell.gitDiff.preset.all'),
-                          prefix: const Icon(FLucideIcons.layers, size: 14),
-                          title: Text('全部变更 (${presets.length} 个仓库)'),
-                          onPress: () {
-                            controller.hide();
-                            _resetFileEditStateIfNeeded();
-                            unawaited(_cubit.applyTargets(presets));
-                          },
-                        ),
-                      for (var i = 0; i < presets.length; i++)
-                        FItem(
-                          key: Key('shell.gitDiff.preset.$i'),
-                          prefix: const Icon(FLucideIcons.fileDiff, size: 14),
-                          title: Text(presets[i].displayName),
-                          subtitle: presets[i].branchSpecLabel != null
-                              ? Text(presets[i].branchSpecLabel!)
-                              : Text(presets[i].repoPath),
-                          onPress: () {
-                            controller.hide();
-                            _resetFileEditStateIfNeeded();
-                            unawaited(_cubit.applyTargets([presets[i]]));
-                          },
-                        ),
-                    ],
-                  ),
-                );
-              }
-              if (planTargets.isNotEmpty) {
-                groups.add(
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      for (final t in planTargets)
-                        FItem(
-                          key: Key('shell.gitDiff.planTarget.${t.key}'),
-                          prefix: const Icon(FLucideIcons.folderGit2, size: 14),
-                          title: Text(t.key),
-                          subtitle: Text(t.path),
-                          onPress: () {
-                            controller.hide();
-                            _resetFileEditStateIfNeeded();
-                            unawaited(_cubit.setRootPath(t.path));
-                          },
-                        ),
-                    ],
-                  ),
-                );
-              }
-              if (_localProjects.isNotEmpty) {
-                groups.add(
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      for (final p in _localProjects)
-                        FItem(
-                          key: Key('shell.gitDiff.project.${p.name}'),
-                          prefix: Icon(
-                            state.rootPath == p.path?.trim()
-                                ? FLucideIcons.check
-                                : FLucideIcons.folder,
-                            size: 14,
-                          ),
-                          title: Text(p.name),
-                          onPress: () {
-                            controller.hide();
-                            final path = p.path?.trim();
-                            if (path != null && path.isNotEmpty) {
+          Flexible(
+            child: FPopoverMenu(
+              menuAnchor: Alignment.topLeft,
+              childAnchor: Alignment.bottomLeft,
+              spacing: const FPortalSpacing(4),
+              menuBuilder: (menuContext, controller, _) {
+                final presets = _agentDiffPresets(context);
+                final planTargets = _planWorkspaceTargets(context);
+                final groups = <FItemGroup>[];
+                if (presets.isNotEmpty) {
+                  groups.add(
+                    FItemGroup(
+                      divider: FItemDivider.none,
+                      children: [
+                        if (presets.length > 1)
+                          FItem(
+                            key: const Key('shell.gitDiff.preset.all'),
+                            prefix: const Icon(FLucideIcons.layers, size: 14),
+                            title: Text('全部变更 (${presets.length} 个仓库)'),
+                            onPress: () {
+                              controller.hide();
                               _resetFileEditStateIfNeeded();
-                              unawaited(_cubit.setRootPath(path));
+                              unawaited(_cubit.applyTargets(presets));
+                            },
+                          ),
+                        for (var i = 0; i < presets.length; i++)
+                          FItem(
+                            key: Key('shell.gitDiff.preset.$i'),
+                            prefix: const Icon(FLucideIcons.fileDiff, size: 14),
+                            title: Text(presets[i].displayName),
+                            subtitle: presets[i].branchSpecLabel != null
+                                ? Text(presets[i].branchSpecLabel!)
+                                : Text(presets[i].repoPath),
+                            onPress: () {
+                              controller.hide();
+                              _resetFileEditStateIfNeeded();
+                              unawaited(_cubit.applyTargets([presets[i]]));
+                            },
+                          ),
+                      ],
+                    ),
+                  );
+                }
+                if (planTargets.isNotEmpty) {
+                  groups.add(
+                    FItemGroup(
+                      divider: FItemDivider.none,
+                      children: [
+                        for (final t in planTargets)
+                          FItem(
+                            key: Key('shell.gitDiff.planTarget.${t.key}'),
+                            prefix: const Icon(
+                              FLucideIcons.folderGit2,
+                              size: 14,
+                            ),
+                            title: Text(t.key),
+                            subtitle: Text(t.path),
+                            onPress: () {
+                              controller.hide();
+                              _resetFileEditStateIfNeeded();
+                              unawaited(_cubit.setRootPath(t.path));
+                            },
+                          ),
+                      ],
+                    ),
+                  );
+                }
+                if (_localProjects.isNotEmpty) {
+                  groups.add(
+                    FItemGroup(
+                      divider: FItemDivider.none,
+                      children: [
+                        for (final p in _localProjects)
+                          FItem(
+                            key: Key('shell.gitDiff.project.${p.name}'),
+                            prefix: Icon(
+                              state.rootPath == p.path?.trim()
+                                  ? FLucideIcons.check
+                                  : FLucideIcons.folder,
+                              size: 14,
+                            ),
+                            title: Text(p.name),
+                            onPress: () {
+                              controller.hide();
+                              final path = p.path?.trim();
+                              if (path != null && path.isNotEmpty) {
+                                _resetFileEditStateIfNeeded();
+                                unawaited(_cubit.setRootPath(path));
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                  );
+                }
+                if (isAdmin) {
+                  groups.add(
+                    FItemGroup(
+                      divider: FItemDivider.none,
+                      children: [
+                        FItem(
+                          key: const Key('shell.gitDiff.pickRepoDir'),
+                          prefix: const Icon(FLucideIcons.folderOpen, size: 14),
+                          title: const Text('选择其他目录…'),
+                          onPress: () async {
+                            unawaited(controller.hide());
+                            final picked = await _pickHostDirectory(
+                              initialPath: state.rootPath,
+                            );
+                            if (picked != null && picked.trim().isNotEmpty) {
+                              if (mounted) _resetFileEditStateIfNeeded();
+                              await _cubit.setRootPath(picked.trim());
                             }
                           },
                         ),
-                    ],
-                  ),
-                );
-              }
-              if (isAdmin) {
-                groups.add(
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      FItem(
-                        key: const Key('shell.gitDiff.pickRepoDir'),
-                        prefix: const Icon(FLucideIcons.folderOpen, size: 14),
-                        title: const Text('选择其他目录…'),
-                        onPress: () async {
-                          unawaited(controller.hide());
-                          final picked = await _pickHostDirectory(
-                            initialPath: state.rootPath,
-                          );
-                          if (picked != null && picked.trim().isNotEmpty) {
-                            if (mounted) _resetFileEditStateIfNeeded();
-                            await _cubit.setRootPath(picked.trim());
-                          }
-                        },
-                      ),
-                      FItem(
-                        key: const Key('shell.gitDiff.addRepoDir'),
-                        prefix: const Icon(FLucideIcons.plus, size: 14),
-                        title: const Text('添加对比仓库…'),
-                        onPress: () async {
-                          unawaited(controller.hide());
-                          final picked = await _pickHostDirectory(
-                            initialPath: state.rootPath,
-                          );
-                          if (picked != null && picked.trim().isNotEmpty) {
-                            if (mounted) _resetFileEditStateIfNeeded();
-                            await _cubit.addTarget(
-                              GitDiffTarget(
-                                repoPath: picked.trim(),
-                                scope: 'working',
-                              ),
+                        FItem(
+                          key: const Key('shell.gitDiff.addRepoDir'),
+                          prefix: const Icon(FLucideIcons.plus, size: 14),
+                          title: const Text('添加对比仓库…'),
+                          onPress: () async {
+                            unawaited(controller.hide());
+                            final picked = await _pickHostDirectory(
+                              initialPath: state.rootPath,
                             );
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                );
-              }
-              return groups;
-            },
-            builder: (ctx, controller, _) => FocusableInteractiveControl(
-              key: const Key('shell.gitDiff.repoSelector'),
-              semanticLabel: '切换仓库：$repoButtonLabel',
-              onTap: controller.toggle,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 160),
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-                decoration: BoxDecoration(
-                  color: tokens.canvas,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                  border: Border.all(color: tokens.borderSubtle),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      FLucideIcons.folderGit2,
-                      size: 13,
-                      color: tokens.textSecondary,
+                            if (picked != null && picked.trim().isNotEmpty) {
+                              if (mounted) _resetFileEditStateIfNeeded();
+                              await _cubit.addTarget(
+                                GitDiffTarget(
+                                  repoPath: picked.trim(),
+                                  scope: 'working',
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        repoButtonLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: tokens.textPrimary,
+                  );
+                }
+                return groups;
+              },
+              builder: (ctx, controller, _) => FocusableInteractiveControl(
+                key: const Key('shell.gitDiff.repoSelector'),
+                semanticLabel: '切换仓库：$repoButtonLabel',
+                onTap: controller.toggle,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 160),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.canvas,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusXs,
+                    ),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        FLucideIcons.folderGit2,
+                        size: 13,
+                        color: tokens.textSecondary,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          repoButtonLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.textPrimary,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 3),
-                    Icon(
-                      FLucideIcons.chevronDown,
-                      size: 12,
-                      color: tokens.textSecondary,
-                    ),
-                  ],
+                      const SizedBox(width: 3),
+                      Icon(
+                        FLucideIcons.chevronDown,
+                        size: 12,
+                        color: tokens.textSecondary,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
           const SizedBox(width: 6),
           // Scope selector (Working Tree vs Base Branch vs Compare Refs)
-          FPopoverMenu(
-            menuAnchor: Alignment.topLeft,
-            childAnchor: Alignment.bottomLeft,
-            spacing: const FPortalSpacing(4),
-            menuBuilder: (menuContext, controller, _) => [
-              FItemGroup(
-                divider: FItemDivider.none,
-                children: [
-                  for (final scope in GitDiffScope.values)
-                    FItem(
-                      key: Key('shell.gitDiff.scope.${scope.wireValue}'),
-                      prefix: Icon(
-                        scope == state.scope
-                            ? FLucideIcons.check
-                            : FLucideIcons.gitBranch,
-                        size: 14,
-                      ),
-                      title: Text(scope.label),
-                      onPress: () {
-                        controller.hide();
-                        if (_editingAnchor != null ||
-                            _editingCardDrafts.isNotEmpty) {
-                          setState(_clearFileEditState);
-                        }
-                        unawaited(_cubit.setScope(scope));
-                      },
-                    ),
-                ],
-              ),
-            ],
-            builder: (ctx, controller, _) => FocusableInteractiveControl(
-              key: const Key('shell.gitDiff.scopeButton'),
-              semanticLabel: '切换对比范围：$scopeLabel',
-              onTap: controller.toggle,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: tokens.canvas,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                  border: Border.all(color: tokens.borderSubtle),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+          Flexible(
+            child: FPopoverMenu(
+              menuAnchor: Alignment.topLeft,
+              childAnchor: Alignment.bottomLeft,
+              spacing: const FPortalSpacing(4),
+              menuBuilder: (menuContext, controller, _) => [
+                FItemGroup(
+                  divider: FItemDivider.none,
                   children: [
-                    Text(
-                      scopeLabel,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textPrimary,
+                    for (final scope in GitDiffScope.values)
+                      FItem(
+                        key: Key('shell.gitDiff.scope.${scope.wireValue}'),
+                        prefix: Icon(
+                          scope == state.scope
+                              ? FLucideIcons.check
+                              : FLucideIcons.gitBranch,
+                          size: 14,
+                        ),
+                        title: Text(scope.label),
+                        onPress: () {
+                          controller.hide();
+                          if (_editingAnchor != null ||
+                              _editingCardDrafts.isNotEmpty) {
+                            setState(_clearFileEditState);
+                          }
+                          unawaited(_cubit.setScope(scope));
+                        },
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      FLucideIcons.chevronDown,
-                      size: 13,
-                      color: tokens.textSecondary,
-                    ),
                   ],
+                ),
+              ],
+              builder: (ctx, controller, _) => FocusableInteractiveControl(
+                key: const Key('shell.gitDiff.scopeButton'),
+                semanticLabel: '切换对比范围：$scopeLabel',
+                onTap: controller.toggle,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.canvas,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusXs,
+                    ),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          scopeLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        FLucideIcons.chevronDown,
+                        size: 13,
+                        color: tokens.textSecondary,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-          const Spacer(),
-          // Unified | Split toggle (only shown at >= 640px)
-          if (isWide) ...[
-            Container(
+        ],
+      ),
+      center: isWide
+          ? Container(
               key: const Key('shell.gitDiff.viewModeToggle'),
               padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(
@@ -1443,50 +1469,54 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   ),
                 ],
               ),
-            ),
-            const Spacer(),
-          ],
-          // Refresh action
-          if (isWide)
-            _ToolbarTextButton(
-              key: const Key('shell.gitDiff.refreshButton'),
-              icon: FLucideIcons.refreshCw,
-              label: '刷新',
-              onTap: state.statusLoading ? null : () => _cubit.refreshAll(),
             )
-          else
-            AppIconButton(
-              key: const Key('shell.gitDiff.refreshButton'),
-              semanticLabel: '刷新 Git 变更',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
-              onPress: state.statusLoading ? null : () => _cubit.refreshAll(),
-              child: const Icon(FLucideIcons.refreshCw, size: 14),
-            ),
-          // Open in IDE action (desktop builds)
-          if (widget.externalEditor.isSupported &&
-              ideTarget != null &&
-              ideTarget.isNotEmpty) ...[
-            const SizedBox(width: 4),
-            if (isWide)
-              _ToolbarTextButton(
+          : null,
+      trailingBuilder: isWide
+          ? (context, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ToolbarTextButton(
+                  key: const Key('shell.gitDiff.refreshButton'),
+                  icon: FLucideIcons.refreshCw,
+                  label: '刷新',
+                  onTap: state.statusLoading ? null : () => _cubit.refreshAll(),
+                ),
+                if (hasIdeAction) ...[
+                  const SizedBox(width: 4),
+                  _ToolbarTextButton(
+                    key: const Key('shell.gitDiff.openInIdeButton'),
+                    icon: FLucideIcons.externalLink,
+                    label: '在 IDE 中打开',
+                    onTap: () => _openInIde(ideTarget),
+                  ),
+                ],
+              ],
+            )
+          : null,
+      trailingActions: isWide
+          ? const []
+          : [
+              DockToolbarAction(
+                key: const Key('shell.gitDiff.refreshButton'),
+                icon: FLucideIcons.refreshCw,
+                label: '刷新',
+                semanticLabel: '刷新 Git 变更',
+                onPress: state.statusLoading ? null : () => _cubit.refreshAll(),
+              ),
+            ],
+      overflowActions: isWide || !hasIdeAction
+          ? const []
+          : [
+              DockToolbarAction(
                 key: const Key('shell.gitDiff.openInIdeButton'),
                 icon: FLucideIcons.externalLink,
                 label: '在 IDE 中打开',
-                onTap: () => _openInIde(ideTarget),
-              )
-            else
-              AppIconButton(
-                key: const Key('shell.gitDiff.openInIdeButton'),
                 semanticLabel: '在 IDE 中打开',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
                 onPress: () => _openInIde(ideTarget),
-                child: const Icon(FLucideIcons.externalLink, size: 14),
               ),
-          ],
-        ],
-      ),
+            ],
+      inlineOverflowWhenRegular: true,
+      overflowButtonKey: const Key('shell.gitDiff.toolbarOverflow'),
     );
   }
 
@@ -1737,19 +1767,22 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     return Padding(
       key: Key('shell.gitDiff.repoSection.${entry.id}'),
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           FocusableInteractiveControl(
             semanticLabel: '切换仓库分组 ${entry.target.displayName}',
             onTap: () => _cubit.toggleTargetCollapsed(entry.id),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+            builder: (context, hovered, _) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
               decoration: BoxDecoration(
-                color: isActiveRepo ? tokens.hover : Colors.transparent,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                color: hovered ? tokens.active : tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                border: Border.all(
+                  color: isActiveRepo ? tokens.borderSubtle : tokens.hairline,
+                ),
               ),
               child: Row(
                 children: [
@@ -1761,6 +1794,14 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     color: tokens.textSecondary,
                   ),
                   const SizedBox(width: 4),
+                  Icon(
+                    FLucideIcons.folderGit2,
+                    size: 13,
+                    color: isActiveRepo
+                        ? tokens.textPrimary
+                        : tokens.textSecondary,
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1770,26 +1811,45 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.typography.body.xs.copyWith(
-                            fontSize: 11.5,
+                            fontSize: 12,
+                            height: 1.25,
                             fontWeight: FontWeight.w600,
                             color: tokens.textPrimary,
                           ),
                         ),
-                        if (branchHint != null && branchHint.isNotEmpty)
+                        if (branchHint != null && branchHint.isNotEmpty) ...[
+                          const SizedBox(height: 4),
                           Text(
                             branchHint,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
-                              fontSize: 9.5,
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
+                              fontSize: 10,
+                              height: 1.25,
                               color: tokens.textTertiary,
                             ),
                           ),
+                        ],
                       ],
                     ),
                   ),
+                  if (status != null &&
+                      status.isGitRepo &&
+                      files.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '${files.length}',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.textTertiary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                   if (repoCommentCount > 0) ...[
+                    const SizedBox(width: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 5,
@@ -1797,7 +1857,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.actionBg,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusFull,
+                        ),
                       ),
                       child: Text(
                         '$repoCommentCount',
@@ -1808,8 +1870,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 3),
                   ],
+                  const SizedBox(width: 2),
                   AppIconButton(
                     key: Key('shell.gitDiff.removeRepo.${entry.id}'),
                     semanticLabel: '移出仓库 ${entry.target.displayName}',
@@ -1829,94 +1891,119 @@ class _GitDiffTabState extends State<GitDiffTab> {
               ),
             ),
           ),
-          if (!entry.collapsed) ...[
-            if (entry.statusLoading && status == null)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Center(
-                  child: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 1.5),
-                  ),
+          if (!entry.collapsed)
+            Container(
+              margin: const EdgeInsets.only(left: 12, top: 5),
+              padding: const EdgeInsets.only(left: 8),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: tokens.borderSubtle, width: 1),
                 ),
-              )
-            else if (statusErr != null && status == null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: LiveStatusRegion(
-                        label: statusErr,
-                        kind: LiveStatusKind.alert,
-                        child: Text(
-                          statusErr,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 10.5,
-                            color: tokens.dangerText,
-                          ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (entry.statusLoading && status == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Center(
+                        child: SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 1.5),
                         ),
                       ),
-                    ),
-                    AppIconButton(
-                      semanticLabel: '重试加载 ${entry.target.displayName}',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      onPress: () =>
-                          unawaited(_cubit.loadStatus(targetId: entry.id)),
-                      child: const Icon(FLucideIcons.refreshCw, size: 12),
-                    ),
-                  ],
-                ),
-              )
-            else if (status != null && !status.isGitRepo)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Text(
-                  '非 Git 仓库',
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 10.5,
-                    color: tokens.textTertiary,
-                  ),
-                ),
-              )
-            else if (files.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Text(
-                  '暂无变更',
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 10.5,
-                    color: tokens.textTertiary,
-                  ),
-                ),
-              )
-            else
-              for (final file in files)
-                Padding(
-                  padding: const EdgeInsets.only(left: 10, bottom: 2),
-                  child: _ChangedFileTile(
-                    key: Key('shell.gitDiff.file.${entry.id}.${file.path}'),
-                    file: file,
-                    active: isActiveRepo && file.path == selectedPath,
-                    commentCount: state
-                        .commentsForFile(file.path, targetKey: entry.id)
-                        .length,
-                    onTap: () {
-                      if (!(isActiveRepo && file.path == selectedPath)) {
-                        setState(_clearFileEditState);
-                      }
-                      unawaited(
-                        _cubit.selectFile(file.path, targetId: entry.id),
-                      );
-                      if (!isWide) {
-                        setState(() => _narrowShowingDiff = true);
-                      }
-                    },
-                  ),
-                ),
-          ],
+                    )
+                  else if (statusErr != null && status == null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: LiveStatusRegion(
+                              label: statusErr,
+                              kind: LiveStatusKind.alert,
+                              child: Text(
+                                statusErr,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.dangerText,
+                                ),
+                              ),
+                            ),
+                          ),
+                          AppIconButton(
+                            semanticLabel: '重试加载 ${entry.target.displayName}',
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            onPress: () => unawaited(
+                              _cubit.loadStatus(targetId: entry.id),
+                            ),
+                            child: const Icon(FLucideIcons.refreshCw, size: 12),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (status != null && !status.isGitRepo)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        '非 Git 仓库',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    )
+                  else if (files.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        '暂无变更',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final file in files)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: _ChangedFileTile(
+                          key: Key(
+                            'shell.gitDiff.file.${entry.id}.${file.path}',
+                          ),
+                          file: file,
+                          active: isActiveRepo && file.path == selectedPath,
+                          commentCount: state
+                              .commentsForFile(file.path, targetKey: entry.id)
+                              .length,
+                          onTap: () {
+                            if (!(isActiveRepo && file.path == selectedPath)) {
+                              setState(_clearFileEditState);
+                            }
+                            unawaited(
+                              _cubit.selectFile(file.path, targetId: entry.id),
+                            );
+                            if (!isWide) {
+                              setState(() => _narrowShowingDiff = true);
+                            }
+                          },
+                        ),
+                      ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -1940,96 +2027,90 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final removedCount = diff?.removed ?? file?.removed ?? 0;
     final canUnstage = file != null && file.staged && !file.unstaged;
 
-    return ColoredBox(
-      key: const Key('shell.gitDiff.diffPane'),
-      color: tokens.canvas,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    Widget buildFileHeader({int selectedCount = 0}) => DockToolbar(
+      key: const Key('shell.gitDiff.fileHeader'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      leadingBuilder: (context, isCompact) => Row(
         children: [
-          // Slim file header
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: tokens.panel,
-              border: Border(bottom: BorderSide(color: tokens.hairline)),
+          if (!isWide) ...[
+            AppIconButton.compact(
+              key: const Key('shell.gitDiff.narrowBackButton'),
+              semanticLabel: '返回变更文件列表',
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              onPress: () => setState(() => _narrowShowingDiff = false),
+              child: const Icon(FLucideIcons.arrowLeft, size: 14),
             ),
-            child: Row(
-              children: [
-                if (!isWide) ...[
-                  AppIconButton(
-                    key: const Key('shell.gitDiff.narrowBackButton'),
-                    semanticLabel: '返回变更文件列表',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    onPress: () => setState(() => _narrowShowingDiff = false),
-                    child: const Icon(FLucideIcons.arrowLeft, size: 14),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                Expanded(
-                  child: AppTooltip(
-                    message: file?.path ?? displayPath,
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            displayPath,
-                            style: _monoStyle(
-                              context,
-                              fontSize: 12,
-                              color: tokens.textPrimary,
-                            ).copyWith(fontWeight: FontWeight.w500),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '+$addedCount',
-                          style: _monoStyle(
-                            context,
-                            fontSize: 11,
-                            color: tokens.diffAddedMarker,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          '-$removedCount',
-                          style: _monoStyle(
-                            context,
-                            fontSize: 11,
-                            color: tokens.diffRemovedMarker,
-                          ),
-                        ),
-                        if (diff?.truncated == true) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            key: const Key('shell.gitDiff.truncatedBadge'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.statusWarningSurface,
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                color: tokens.statusWarningBorder,
-                              ),
-                            ),
-                            child: Text(
-                              '已截断 (512 KiB)',
-                              style: theme.typography.body.xs.copyWith(
-                                fontSize: 10,
-                                color: tokens.statusWarning,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+            const SizedBox(width: 4),
+          ],
+          Expanded(
+            child: AppTooltip(
+              message: file?.path ?? displayPath,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      displayPath,
+                      style: _monoStyle(
+                        context,
+                        fontSize: 12,
+                        color: tokens.textPrimary,
+                      ).copyWith(fontWeight: FontWeight.w500),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
+                  const SizedBox(width: 6),
+                  Text(
+                    '+$addedCount',
+                    style: _monoStyle(
+                      context,
+                      fontSize: 11,
+                      color: tokens.diffAddedMarker,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '-$removedCount',
+                    style: _monoStyle(
+                      context,
+                      fontSize: 11,
+                      color: tokens.diffRemovedMarker,
+                    ),
+                  ),
+                  if (!isCompact && diff?.truncated == true) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      key: const Key('shell.gitDiff.truncatedBadge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.statusWarningSurface,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
+                        border: Border.all(color: tokens.statusWarningBorder),
+                      ),
+                      child: Text(
+                        '已截断 (512 KiB)',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10,
+                          color: tokens.statusWarning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      trailingBuilder: isWide
+          ? (context, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 if (canMutate &&
                     state.scope == GitDiffScope.working &&
                     file != null) ...[
@@ -2161,8 +2242,90 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   ),
                 ],
               ],
+            )
+          : null,
+      overflowActions: isWide
+          ? const []
+          : [
+              if (widget.externalEditor.isSupported &&
+                  fullPath != null &&
+                  fullPath.isNotEmpty)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.fileOpenInIdeButton'),
+                  icon: FLucideIcons.externalLink,
+                  label: '在 IDE 中打开',
+                  semanticLabel: '在 IDE 中打开文件',
+                  onPress: () => _openInIde(fullPath),
+                ),
+              if (canMutate &&
+                  state.scope == GitDiffScope.working &&
+                  file != null)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.stageFileButton'),
+                  icon: canUnstage
+                      ? FLucideIcons.circleMinus
+                      : FLucideIcons.circleCheck,
+                  label: canUnstage ? '取消暂存' : '暂存当前文件',
+                  semanticLabel: canUnstage ? '取消暂存文件' : '暂存文件',
+                  onPress: state.mutationBusy
+                      ? null
+                      : () {
+                          if (canUnstage) {
+                            unawaited(
+                              _cubit.unstageFiles(filePaths: [file.path]),
+                            );
+                          } else {
+                            unawaited(
+                              _cubit.stageFiles(filePaths: [file.path]),
+                            );
+                          }
+                        },
+                ),
+              if (widget.onQuoteFromFile != null &&
+                  diff != null &&
+                  !diff.binary &&
+                  state.hunks.isNotEmpty)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.quoteToChatButton'),
+                  icon: FLucideIcons.quote,
+                  label: selectedCount > 0 ? '引用 ($selectedCount)' : '引用到对话',
+                  semanticLabel: selectedCount > 0
+                      ? '引用已选 $selectedCount 行到对话'
+                      : '引用到对话',
+                  onPress: () => _quoteSelectedOrActiveDiff(_cubit.state),
+                ),
+              if (canMutate &&
+                  state.scope == GitDiffScope.working &&
+                  file != null)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.revertFileButton'),
+                  icon: FLucideIcons.undo2,
+                  label: '撤回文件修改',
+                  semanticLabel: '撤回文件修改',
+                  destructive: true,
+                  onPress: state.mutationBusy
+                      ? null
+                      : () => unawaited(_handleRevertFile(file.path)),
+                ),
+            ],
+      overflowButtonKey: const Key('shell.gitDiff.fileHeaderOverflow'),
+    );
+
+    return ColoredBox(
+      key: const Key('shell.gitDiff.diffPane'),
+      color: tokens.canvas,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Slim file header
+          if (isWide)
+            buildFileHeader()
+          else
+            BlocSelector<GitDiffCubit, GitDiffState, int>(
+              selector: (s) => s.selectedLineCount,
+              builder: (context, selectedCount) =>
+                  buildFileHeader(selectedCount: selectedCount),
             ),
-          ),
           Expanded(
             child: QuoteIntentScope(
               handleQuote: (selectedText, {target}) {
@@ -2994,7 +3157,9 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
                   FocusableInteractiveControl(
                     semanticLabel: '使用引用 ${_query.trim()}',
                     onTap: () => widget.onSelect(_query.trim()),
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -3104,7 +3269,7 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
       semanticLabel: ref,
       selected: selected,
       onTap: () => widget.onSelect(ref),
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(
@@ -3120,8 +3285,8 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
                 ref,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.xs.copyWith(
-                  fontFamily: 'monospace',
+                style: buildMonoTextStyle(
+                  base: theme.typography.body.xs,
                   fontSize: 11,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   color: tokens.textPrimary,
@@ -3155,12 +3320,12 @@ class _ModeSegmentButton extends StatelessWidget {
       semanticLabel: label,
       selected: active,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         decoration: BoxDecoration(
           color: active ? tokens.canvas : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
         ),
         child: Text(
           label,
@@ -3248,7 +3413,7 @@ class _ChangedFileTile extends StatelessWidget {
         onTap: onTap,
         hoverColor: tokens.hover,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
             color: active ? tokens.active : Colors.transparent,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
@@ -3262,7 +3427,8 @@ class _ChangedFileTile extends StatelessWidget {
                     child: Text(
                       file.fileName,
                       style: theme.typography.body.xs.copyWith(
-                        fontSize: 12,
+                        fontSize: 11.5,
+                        height: 1.25,
                         fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                         color: active
                             ? tokens.textPrimary
@@ -3276,7 +3442,8 @@ class _ChangedFileTile extends StatelessWidget {
                   Text(
                     file.status,
                     style: theme.typography.body.xs.copyWith(
-                      fontSize: 11,
+                      fontSize: 10.5,
+                      height: 1.2,
                       fontWeight: FontWeight.w600,
                       color: statusColor,
                     ),
@@ -3284,18 +3451,19 @@ class _ChangedFileTile extends StatelessWidget {
                 ],
               ),
               if (file.directoryPath != null) ...[
-                const SizedBox(height: 1),
+                const SizedBox(height: 2),
                 Text(
                   file.directoryPath!,
                   style: theme.typography.body.xs.copyWith(
                     fontSize: 10,
+                    height: 1.2,
                     color: tokens.textTertiary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
-              const SizedBox(height: 2),
+              const SizedBox(height: 3),
               Row(
                 children: [
                   if (file.binary)
@@ -3334,7 +3502,9 @@ class _ChangedFileTile extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.actionBg,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusFull,
+                        ),
                       ),
                       child: Text(
                         '$commentCount',
@@ -3474,7 +3644,7 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
       DiffLineKind.context => Colors.transparent,
     };
     final effectiveBg = selected
-        ? Color.alphaBlend(tokens.active.withValues(alpha: 0.6), bgColor)
+        ? Color.alphaBlend(tokens.diffActiveOverlay, bgColor)
         : bgColor;
     final markerColor = switch (line.kind) {
       DiffLineKind.added => tokens.diffAddedMarker,
@@ -3647,7 +3817,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
       (c) => current != null && c.state.isLineSelected(current.flatIndex),
     );
     if (current == null) {
-      return ColoredBox(color: tokens.panel.withValues(alpha: 0.5));
+      return ColoredBox(color: tokens.panelSubtle);
     }
 
     final bgColor = switch (current.kind) {
@@ -3656,7 +3826,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
       DiffLineKind.context => Colors.transparent,
     };
     final effectiveBg = selected
-        ? Color.alphaBlend(tokens.active.withValues(alpha: 0.6), bgColor)
+        ? Color.alphaBlend(tokens.diffActiveOverlay, bgColor)
         : bgColor;
     final lineNumber = widget.showOldNumber ? current.oldLine : current.newLine;
     final numColor = switch (current.kind) {
@@ -3773,7 +3943,7 @@ class _GutterAddCommentButton extends StatelessWidget {
     return FocusableInteractiveControl(
       semanticLabel: '添加行内评审意见',
       onTap: onTap,
-      borderRadius: BorderRadius.circular(3),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       child: AppTooltip(
         message: '添加行内评审意见',
         excludeFromSemantics: true,
@@ -3783,7 +3953,7 @@ class _GutterAddCommentButton extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: tokens.actionBg,
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
           ),
           child: Text(
             '+',

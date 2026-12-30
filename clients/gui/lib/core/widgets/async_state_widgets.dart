@@ -85,6 +85,28 @@ class AsyncLoadingIndicator extends StatelessWidget {
   }
 }
 
+/// Decorative inline spinner for already-labeled busy buttons.
+///
+/// Wrapped in [ExcludeSemantics] without [LiveStatusRegion] because the
+/// enclosing button label already announces the busy state.
+class ButtonLoadingSpinner extends StatelessWidget {
+  /// Square width/height of the spinner box.
+  final double dimension;
+
+  const ButtonLoadingSpinner({super.key, this.dimension = 14});
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: dimension,
+        height: dimension,
+        child: const FCircularProgress(size: FCircularProgressSizeVariant.xs),
+      ),
+    );
+  }
+}
+
 /// Semantic visual tone for [AsyncErrorCard].
 enum AsyncCardTone {
   /// Destructive/error tone for failed async fetches.
@@ -143,9 +165,7 @@ class AsyncErrorCard extends StatelessWidget {
         ? tokens.statusWarningBorder
         : tokens.alertBorder;
     final titleColor = isWarning ? tokens.statusWarning : tokens.dangerText;
-    final messageColor = isWarning
-        ? tokens.textSecondary
-        : tokens.dangerText.withValues(alpha: 0.9);
+    final messageColor = isWarning ? tokens.textSecondary : tokens.dangerText;
     final resolvedIcon =
         icon ??
         (isWarning ? FLucideIcons.triangleAlert : FLucideIcons.circleAlert);

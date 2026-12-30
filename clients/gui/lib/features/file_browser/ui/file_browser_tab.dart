@@ -735,7 +735,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                   CompactInteractiveChip(
                     enabled: seg != dir,
                     onTap: seg == dir ? null : () => _navigateTo(seg),
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
                     semanticLabel: seg == '/' ? '根目录' : _basename(seg),
                     builder: (context, hovered, _) => Container(
                       padding: const EdgeInsets.symmetric(
@@ -746,7 +748,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                         color: hovered
                             ? context.visualTokens.hover
                             : Colors.transparent,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                       ),
                       child: Text(
                         seg == '/' ? '/' : _basename(seg),
@@ -767,7 +771,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                   AppIconButton.compact(
                     key: const Key('shell.fileBrowser.parentDir'),
                     semanticLabel: '返回上一级',
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 3,
                       vertical: 2,
@@ -811,7 +817,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
       decoration: BoxDecoration(
         border: Border.all(color: context.visualTokens.borderSubtle),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -848,7 +854,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       // must be built with the controller and wire `controller.toggle`.
       builder: (context, controller, _) => CompactInteractiveChip(
         onTap: controller.toggle,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         semanticLabel: '切换根目录：$label',
         child: trigger,
       ),
@@ -900,19 +906,18 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     required IconData icon,
     VoidCallback? onTap,
   }) {
-    final theme = context.theme;
     return AppIconButton.compact(
       key: key,
       semanticLabel: semanticLabel,
       onPress: onTap,
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       padding: const EdgeInsets.all(4),
       child: Icon(
         icon,
         size: 14,
         color: onTap == null
-            ? theme.colors.mutedForeground.withValues(alpha: 0.4)
-            : theme.colors.mutedForeground,
+            ? AppVisualTokens.disabledOf(context.visualTokens.textSecondary)
+            : context.visualTokens.textSecondary,
       ),
     );
   }
@@ -1628,7 +1633,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                           ),
                           decoration: BoxDecoration(
                             color: theme.colors.secondary,
-                            borderRadius: BorderRadius.circular(3),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radius2xs,
+                            ),
                           ),
                           child: Text(
                             '已截断',
@@ -2141,7 +2148,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           border: Border.all(color: context.visualTokens.borderSubtle),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2278,9 +2285,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                         style: mono.copyWith(
                           color: isHighlighted
                               ? theme.colors.primary
-                              : theme.colors.mutedForeground.withValues(
-                                  alpha: 0.55,
-                                ),
+                              : context.visualTokens.textTertiary,
                           fontWeight: isHighlighted ? FontWeight.w600 : null,
                           fontSize: widget.layout.monoFontSize - 1.5,
                         ),
@@ -2311,7 +2316,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                   ? Container(
                       key: Key('shell.fileBrowser.line.$lineNo'),
                       decoration: BoxDecoration(
-                        color: theme.colors.primary.withValues(alpha: 0.14),
+                        color: context.visualTokens.selectionHighlight,
                         border: Border(
                           left: BorderSide(
                             color: theme.colors.primary,

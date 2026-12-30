@@ -225,7 +225,7 @@ class _EdgeRipplePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..isAntiAlias = true
       ..strokeWidth = 1.25 - 0.5 * t
-      ..color = color.withValues(alpha: alpha);
+      ..color = AppVisualTokens.animatedRipple(color, alpha);
     canvas.drawCircle(center, radius, paint);
   }
 
@@ -366,12 +366,14 @@ class StatusDotPainter extends CustomPainter {
           canvas.drawPath(_diamondPath(center, innerRadius), fillPaint);
         }
       case StatusDotShape.roundedSquare:
+        const cornerRatio = 0.26;
         final outerRect = Rect.fromCenter(
           center: center,
           width: minDim,
           height: minDim,
         );
-        final outerRadius = Radius.circular(minDim * 0.26);
+        final outerCorner = minDim * cornerRatio;
+        final outerRadius = Radius.circular(outerCorner);
         if (borderFillPaint != null) {
           canvas.drawRRect(
             RRect.fromRectAndRadius(outerRect, outerRadius),
@@ -385,11 +387,9 @@ class StatusDotPainter extends CustomPainter {
             width: innerSide,
             height: innerSide,
           );
+          final innerCorner = innerSide * cornerRatio;
           canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              innerRect,
-              Radius.circular(innerSide * 0.26),
-            ),
+            RRect.fromRectAndRadius(innerRect, Radius.circular(innerCorner)),
             fillPaint,
           );
         }
@@ -484,8 +484,8 @@ class StatusBadge extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: tintColor.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+        color: AppVisualTokens.accentSurface(tintColor),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

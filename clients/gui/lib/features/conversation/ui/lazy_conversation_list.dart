@@ -10,6 +10,7 @@ import 'chat_scroll_coordinator.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/chat_scroll_constants.dart';
+import '../../../core/theme/app_visual_tokens.dart';
 
 /// Computes virtual scrollbar geometry for a reverse-anchored (`reverse: true`)
 /// conversation list, remaining invariant as older pages append above
@@ -904,7 +905,6 @@ class _VirtualConversationScrollbarState
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification.depth == 0) {
@@ -988,13 +988,12 @@ class _VirtualConversationScrollbarState
                               height: thumbLength,
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: theme.colors.mutedForeground
-                                      .withValues(
-                                        alpha: _hovered || _dragging
-                                            ? 0.55
-                                            : 0.35,
-                                      ),
-                                  borderRadius: BorderRadius.circular(4),
+                                  color: _hovered || _dragging
+                                      ? context.visualTokens.borderFocus
+                                      : context.visualTokens.borderSubtle,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radius2xs,
+                                  ),
                                 ),
                               ),
                             ),
