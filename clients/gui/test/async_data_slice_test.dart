@@ -856,14 +856,16 @@ void main() {
 
         // 1. Initial failure -> stacked AsyncErrorCard, not idle prompt.
         expect(
-          find.byKey(const Key('shell.inspector.contextError')),
+          find.byKey(const Key('shell.inspector.contextErrorBanner')),
           findsOneWidget,
         );
         expect(find.text('点击右上角刷新按钮加载当前会话上下文分段与 Token 水位。'), findsNothing);
 
         // 2. Tap retry -> loads snapshot.
         failContext = false;
-        await tester.tap(find.byKey(const Key('shell.inspector.contextRetry')));
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.contextErrorRetry')),
+        );
         await _until(
           detail,
           (s) => s.contextSnapshotSlice.hasLoaded && !s.loadingContext,
@@ -871,7 +873,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('shell.inspector.contextError')),
+          find.byKey(const Key('shell.inspector.contextErrorBanner')),
           findsNothing,
         );
         expect(
@@ -904,7 +906,9 @@ void main() {
 
         // 4. Retry from warning banner -> recovers and dismisses banner.
         failContext = false;
-        await tester.tap(find.byKey(const Key('shell.inspector.contextRetry')));
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.contextErrorRetry')),
+        );
         await _until(
           detail,
           (s) => !s.contextSnapshotSlice.hasError && !s.loadingContext,

@@ -136,6 +136,7 @@ class TicketDetailState extends Equatable {
   final AsyncDataSlice<SessionContextView?>? _explicitContextSnapshotSlice;
   final SessionContextView? _contextSnapshotFallback;
   final bool _loadingContextFallback;
+  final String? _contextErrorFallback;
   final String contextTarget;
   final bool compactingContext;
   final List<DeliverableView> deliverables;
@@ -193,6 +194,7 @@ class TicketDetailState extends Equatable {
     this.contextTarget = 'ticket',
     bool loadingContext = false,
     this.compactingContext = false,
+    String? contextError,
     this.deliverables = const [],
     this.globalDeliverables = const [],
     this.globalDeliverablesLoaded = false,
@@ -228,7 +230,8 @@ class TicketDetailState extends Equatable {
     this.lastActionOutcome,
   }) : _explicitContextSnapshotSlice = contextSnapshotSlice,
        _contextSnapshotFallback = contextSnapshot,
-       _loadingContextFallback = loadingContext;
+       _loadingContextFallback = loadingContext,
+       _contextErrorFallback = contextError;
 
   /// Async slice backing the ticket/main context inspector snapshot.
   AsyncDataSlice<SessionContextView?> get contextSnapshotSlice =>
@@ -237,6 +240,7 @@ class TicketDetailState extends Equatable {
         data: _contextSnapshotFallback,
         isLoading: _loadingContextFallback,
         hasLoaded: _contextSnapshotFallback != null,
+        error: _contextErrorFallback,
       );
 
   /// Backward-compatible read-only accessors backed by [contextSnapshotSlice].
@@ -281,6 +285,8 @@ class TicketDetailState extends Equatable {
     String? contextTarget,
     bool? loadingContext,
     bool? compactingContext,
+    String? contextError,
+    bool clearContextError = false,
     List<DeliverableView>? deliverables,
     List<DeliverableView>? globalDeliverables,
     bool? globalDeliverablesLoaded,
@@ -342,9 +348,12 @@ class TicketDetailState extends Equatable {
                   isLoading:
                       loadingContext ?? this.contextSnapshotSlice.isLoading,
                   hasLoaded: false,
-                  error: null,
+                  error: clearContextError ? null : contextError,
                 )
-              : (contextSnapshot != null || loadingContext != null)
+              : (contextSnapshot != null ||
+                    loadingContext != null ||
+                    contextError != null ||
+                    clearContextError)
               ? AsyncDataSlice<SessionContextView?>(
                   data: contextSnapshot ?? this.contextSnapshotSlice.data,
                   isLoading:
@@ -352,7 +361,9 @@ class TicketDetailState extends Equatable {
                   hasLoaded:
                       contextSnapshot != null ||
                       this.contextSnapshotSlice.hasLoaded,
-                  error: this.contextSnapshotSlice.error,
+                  error: clearContextError
+                      ? null
+                      : (contextError ?? this.contextSnapshotSlice.error),
                 )
               : this.contextSnapshotSlice),
       contextTarget: contextTarget ?? this.contextTarget,
@@ -2837,6 +2848,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     );
     try {
       final snap = await active.fetchContext(target: apiTarget);
+      if (isClosed || !identical(_client, active)) return;
       if (mode == 'ticket' &&
           state.openTicketId != null &&
           apiTarget != state.openTicketId) {
@@ -2848,13 +2860,19 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ),
       );
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
+      if (mode == 'ticket' &&
+          state.openTicketId != null &&
+          apiTarget != state.openTicketId) {
+        return;
+      }
       final msg = formatHubError(e, fallbackPrefix: '加载上下文失败');
       emit(
         state.copyWith(
           contextSnapshotSlice: state.contextSnapshotSlice.failed(msg),
         ),
       );
-      _connection.reportError(msg);
+      _reportError(e, '加载上下文失败');
     }
   }
 
@@ -2870,7 +2888,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       final compacted = await gov.compactMainSession(
         instructions: event.instructions,
       );
+      if (isClosed || !identical(_client, active)) return;
       final snap = compacted ?? await active.fetchContext(target: 'main');
+      if (isClosed || !identical(_client, active)) return;
       final stillMain =
           state.openTicketId == null || state.contextTarget == 'main';
       emit(
@@ -2883,6 +2903,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       emit(state.copyWith(compactingContext: false));
       _reportError(e, '压缩主会话上下文失败');
     }

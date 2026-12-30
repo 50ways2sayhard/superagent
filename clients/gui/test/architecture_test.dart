@@ -1119,4 +1119,84 @@ void main() {
       isEmpty,
     );
   });
+
+  test('feature ui and adapter layers reject forbidden English chrome and legacy jargon', () {
+    final scopeRe = RegExp(r'^features/[^/]+/(?:ui|adapter)/');
+    final forbiddenPatterns = <({String label, RegExp pattern})>[
+      (label: 'Auto-verify', pattern: RegExp(r'Auto-verify')),
+      (label: 'Verified badge', pattern: RegExp(r'''['"]Verified['"]''')),
+      (label: 'MANAGED SERVICES', pattern: RegExp(r'MANAGED SERVICES')),
+      (label: 'Edit launch.json', pattern: RegExp(r'Edit launch\.json')),
+      (label: 'Dev Servers', pattern: RegExp(r'Dev Servers')),
+      (label: 'Server Logs', pattern: RegExp(r'Server Logs')),
+      (
+        label: 'English log line counter',
+        pattern: RegExp(r'\$\{[^}]+\}\s+lines\b'),
+      ),
+      (
+        label: 'English turn counter',
+        pattern: RegExp(r'\$\{[^}]+\}\s+of\s+\$\{[^}]+\}'),
+      ),
+      (label: '@router fallback', pattern: RegExp(r'@router\b')),
+      (label: 'raw key hint', pattern: RegExp(r'可选\s*key\b')),
+      (label: '(Fork) suffix', pattern: RegExp(r'\(Fork\)')),
+      (label: 'legacy 总控 jargon', pattern: RegExp(r'总控')),
+    ];
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    List<String> findViolations(String source, String rel) {
+      final cleanedLines = stripLineComments(source).split('\n');
+      final found = <String>[];
+      for (var i = 0; i < cleanedLines.length; i++) {
+        final line = cleanedLines[i];
+        if (line.isEmpty) continue;
+        for (final entry in forbiddenPatterns) {
+          if (entry.pattern.hasMatch(line)) {
+            found.add('$rel:${i + 1} (${entry.label})');
+          }
+        }
+      }
+      return found;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      if (!scopeRe.hasMatch(rel)) continue;
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use centralized Simplified Chinese labels from lib/core/ui_labels.dart instead of hardcoded English chrome or legacy internal jargon (see clients/gui/DESIGN.md).',
+    );
+
+    // Self-checks: verify forbidden literals are caught while comments and API identifiers pass.
+    expect(
+      findViolations(
+        "const Text('Auto-verify');\nconst Text('Verified');\nconst Text('新建任务 (Fork)');\nconst Text('将由总控自动分派');",
+        'features/example/ui/sample.dart',
+      ),
+      [
+        'features/example/ui/sample.dart:1 (Auto-verify)',
+        'features/example/ui/sample.dart:2 (Verified badge)',
+        'features/example/ui/sample.dart:3 ((Fork) suffix)',
+        'features/example/ui/sample.dart:4 (legacy 总控 jargon)',
+      ],
+    );
+    expect(
+      findViolations(
+        "// Auto-verify Dev Servers Server Logs 总控\n/// Verified (Fork) @router\nfinal isVerified = method == 'squash';",
+        'features/example/adapter/sample.dart',
+      ),
+      isEmpty,
+    );
+  });
 }
