@@ -34,6 +34,7 @@ class TicketInspectorPane extends StatefulWidget {
   final TicketDetailState detail;
   final MainSessionState session;
   final bool isAdmin;
+  final bool isActiveDockTab;
   final bool showCloseButton;
   final VoidCallback? onClose;
 
@@ -44,6 +45,7 @@ class TicketInspectorPane extends StatefulWidget {
     required this.detail,
     required this.session,
     this.isAdmin = false,
+    this.isActiveDockTab = true,
     this.showCloseButton = true,
     this.onClose,
   });
@@ -57,7 +59,9 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
   bool _reportedExecutionVisible = false;
 
   void _syncExecutionVisibility() {
-    final nextVisible = widget.layout.inspectorTab == InspectorTab.execution;
+    final nextVisible =
+        widget.isActiveDockTab &&
+        widget.layout.inspectorTab == InspectorTab.execution;
     if (nextVisible == _reportedExecutionVisible) return;
     _reportedExecutionVisible = nextVisible;
     _detailBloc?.add(TicketExecutionVisibilityChanged(nextVisible));
@@ -521,6 +525,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                 ticket: selected,
                 detail: detail,
                 gov: gov,
+                isVisible: widget.isActiveDockTab,
                 monoFontFamily: layout.monoFontFamily,
                 monoFontSize: layout.monoFontSize,
               ),

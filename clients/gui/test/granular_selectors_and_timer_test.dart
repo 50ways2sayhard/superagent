@@ -14,8 +14,10 @@ import 'package:superagent_gui/features/main_session/state/main_session_bloc.dar
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/plans/ui/plan_conversation_tab.dart';
 import 'package:superagent_gui/features/shell/state/attention_summary.dart';
+import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/center/workbench_composer.dart';
+import 'package:superagent_gui/features/shell/ui/dock/right_dock_pane.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_search_query.dart';
@@ -1234,6 +1236,420 @@ void main() {
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 250));
+      },
+    );
+  });
+
+  group('RightDockPane dock tab visibility propagation', () {
+    testWidgets(
+      'switching away from ticket dock tab in raw mode pauses run/stream and trace polling and catches up on return',
+      (tester) async {
+        WorkerStreamTab.debugTailTimerCreationCount = 0;
+        const ticket = TicketSummary(
+          id: 'T-dock-raw',
+          shortName: 't-dock-raw',
+          title: 'Dock raw visibility',
+          phase: TicketPhase.working,
+        );
+        final fake = FakeTransport()
+          ..currentTickets = [ticket]
+          ..ticketActivity['T-dock-raw'] = [_makeActivity(1, target: 'init')]
+          ..ticketTraces['T-dock-raw'] = const [
+            TraceEntryView(
+              seq: 1,
+              at: 1_700_000_000_000,
+              kind: 'assignment.started',
+              ticketId: 'T-dock-raw',
+              assignmentId: 'A-dock-live',
+              data: {
+                'assignee': {'profile': 'coder'},
+              },
+            ),
+          ]
+          ..runStreams['A-dock-live'] = const RunStreamChunk(
+            assignmentId: 'A-dock-live',
+            running: true,
+            restricted: false,
+            events: [
+              RunStreamLine(
+                seq: 1,
+                kind: 'assistant',
+                summary: 'initial output',
+                raw: '{"seq":1}',
+                at: 1_700_000_000_100,
+              ),
+            ],
+            stderr: '',
+            nextOffset: 10,
+            nextStderrOffset: 0,
+          );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+        final govBloc = GovernanceBloc(connection: conn);
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+          pollInterval: const Duration(seconds: 2),
+          connectedPollInterval: const Duration(seconds: 2),
+        );
+        final sessionBloc = MainSessionBloc(
+          connection: conn,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          unawaited(plansBloc.close());
+          unawaited(sessionBloc.close());
+          unawaited(detailBloc.close());
+          unawaited(boardCubit.close());
+          unawaited(govBloc.close());
+          unawaited(dockCubit.close());
+          unawaited(layoutCubit.close());
+          unawaited(conn.close());
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-dock-raw',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+
+        layoutCubit.selectInspectorTab(InspectorTab.execution);
+        dockCubit.openTicketTab('T-dock-raw');
+        detailBloc.add(const TicketPanelOpened('T-dock-raw'));
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+              BlocProvider<GovernanceBloc>.value(value: govBloc),
+              BlocProvider<MainSessionBloc>.value(value: sessionBloc),
+              BlocProvider<TicketBoardCubit>.value(value: boardCubit),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+            ],
+            child: _wrapWithForui(
+              const SizedBox(
+                width: 560,
+                height: 820,
+                child: RightDockPane(sizeClass: WindowSizeClass.expanded),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Enter raw output sub-mode inside TicketExecutionView.
+        await tester.tap(find.byKey(const Key('shell.execution.mode.raw')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(WorkerStreamTab.debugTailTimerCreationCount, 1);
+        final streamCallsBeforeHide = fake.calls
+            .where((c) => c.startsWith('run/stream:'))
+            .length;
+        final traceCallsBeforeHide = fake.calls
+            .where((c) => c.startsWith('trace:T-dock-raw'))
+            .length;
+        expect(streamCallsBeforeHide, greaterThanOrEqualTo(1));
+        expect(traceCallsBeforeHide, greaterThanOrEqualTo(1));
+
+        // Switch right dock to Files tab, keeping TicketInspectorPane mounted in IndexedStack.
+        dockCubit.openFilesTab(rootPath: '/tmp/alpha', projectName: 'alpha');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Simulate new activity arriving while hidden so TicketDetailBloc polls see activityChanged.
+        fake.ticketActivity['T-dock-raw'] = [
+          _makeActivity(1, target: 'init'),
+          _makeActivity(2, target: 'while-hidden'),
+        ];
+
+        final streamCallsAfterHide = fake.calls
+            .where((c) => c.startsWith('run/stream:'))
+            .length;
+        final traceCallsAfterHide = fake.calls
+            .where((c) => c.startsWith('trace:T-dock-raw'))
+            .length;
+        final updateCallsAfterHide = fake.calls
+            .where((c) => c == 'updates:T-dock-raw')
+            .length;
+
+        // Advance 6 seconds of fake time while hidden (>= 5s requirement, spans 3 poll cycles & 4 tail ticks).
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        expect(
+          fake.calls.where((c) => c == 'updates:T-dock-raw').length,
+          greaterThan(updateCallsAfterHide),
+          reason: 'TicketDetailBloc polling must have ticked while hidden',
+        );
+
+        expect(
+          fake.calls.where((c) => c.startsWith('run/stream:')).length,
+          streamCallsAfterHide,
+          reason: 'Hidden ticket dock tab must emit zero run/stream RPCs',
+        );
+        expect(
+          fake.calls.where((c) => c.startsWith('trace:T-dock-raw')).length,
+          traceCallsAfterHide,
+          reason:
+              'Hidden ticket dock tab must emit zero trace RPCs during polling',
+        );
+        expect(
+          WorkerStreamTab.debugTailTimerCreationCount,
+          1,
+          reason: 'Hidden WorkerStreamTab must not recreate its periodic tail timer',
+        );
+
+        // Switch back to ticket dock tab -> should catch up trace & run/stream and start 1 fresh timer.
+        dockCubit.selectTab(RightPanelTab.ticketIdConst);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final streamCallsOnReturn = fake.calls
+            .where((c) => c.startsWith('run/stream:'))
+            .length;
+        final traceCallsOnReturn = fake.calls
+            .where((c) => c.startsWith('trace:T-dock-raw'))
+            .length;
+        expect(
+          traceCallsOnReturn,
+          greaterThan(traceCallsAfterHide),
+          reason: 'Reactivating ticket tab must fetch stale trace',
+        );
+        expect(
+          streamCallsOnReturn,
+          greaterThan(streamCallsAfterHide),
+          reason: 'Reactivating ticket tab in raw mode must perform catch-up run/stream fetch',
+        );
+        expect(
+          WorkerStreamTab.debugTailTimerCreationCount,
+          2,
+          reason: 'Reactivating ticket tab must create a single fresh 1.5s tail timer',
+        );
+
+        // Confirm the restarted 1.5s timer fires again on schedule.
+        await tester.pump(const Duration(milliseconds: 1600));
+        expect(
+          fake.calls.where((c) => c.startsWith('run/stream:')).length,
+          greaterThan(streamCallsOnReturn),
+          reason: 'Restarted tail timer must continue firing while visible',
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'switching away from ticket dock tab in diagnostics mode stops trace and run-archive polls and refreshes on return',
+      (tester) async {
+        const ticket = TicketSummary(
+          id: 'T-dock-diag',
+          shortName: 't-dock-diag',
+          title: 'Dock diagnostics visibility',
+          phase: TicketPhase.working,
+        );
+        final fake = FakeTransport()
+          ..currentTickets = [ticket]
+          ..ticketActivity['T-dock-diag'] = [_makeActivity(1, target: 'step-1')]
+          ..ticketTraces['T-dock-diag'] = const [
+            TraceEntryView(
+              seq: 1,
+              at: 1_700_000_000_000,
+              kind: 'assignment.ended',
+              ticketId: 'T-dock-diag',
+              assignmentId: 'A-diag-1',
+              data: {'durationMs': 1200},
+            ),
+          ];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+        final govBloc = GovernanceBloc(connection: conn);
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+          pollInterval: const Duration(seconds: 2),
+          connectedPollInterval: const Duration(seconds: 2),
+        );
+        final sessionBloc = MainSessionBloc(
+          connection: conn,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          unawaited(plansBloc.close());
+          unawaited(sessionBloc.close());
+          unawaited(detailBloc.close());
+          unawaited(boardCubit.close());
+          unawaited(govBloc.close());
+          unawaited(dockCubit.close());
+          unawaited(layoutCubit.close());
+          unawaited(conn.close());
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-dock-diag',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+
+        layoutCubit.selectInspectorTab(InspectorTab.execution);
+        dockCubit.openTicketTab('T-dock-diag');
+        detailBloc.add(const TicketPanelOpened('T-dock-diag'));
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+              BlocProvider<GovernanceBloc>.value(value: govBloc),
+              BlocProvider<MainSessionBloc>.value(value: sessionBloc),
+              BlocProvider<TicketBoardCubit>.value(value: boardCubit),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+            ],
+            child: _wrapWithForui(
+              const SizedBox(
+                width: 560,
+                height: 820,
+                child: RightDockPane(sizeClass: WindowSizeClass.expanded),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Enter diagnostics sub-mode inside TicketExecutionView.
+        await tester.tap(
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          fake.calls.where((c) => c == 'run:A-diag-1').length,
+          1,
+          reason:
+              'Diagnostics mode must fetch run archive for ended assignment',
+        );
+
+        // Switch right dock to Files tab while diagnostics mode stays mounted.
+        dockCubit.openFilesTab(rootPath: '/tmp/alpha', projectName: 'alpha');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Add new activity and a new ended assignment while hidden.
+        fake.ticketActivity['T-dock-diag'] = [
+          _makeActivity(1, target: 'step-1'),
+          _makeActivity(2, target: 'step-2'),
+        ];
+        fake.ticketTraces['T-dock-diag'] = const [
+          TraceEntryView(
+            seq: 1,
+            at: 1_700_000_000_000,
+            kind: 'assignment.ended',
+            ticketId: 'T-dock-diag',
+            assignmentId: 'A-diag-1',
+            data: {'durationMs': 1200},
+          ),
+          TraceEntryView(
+            seq: 2,
+            at: 1_700_000_005_000,
+            kind: 'assignment.ended',
+            ticketId: 'T-dock-diag',
+            assignmentId: 'A-diag-2',
+            data: {'durationMs': 2400},
+          ),
+        ];
+
+        final traceCallsAfterHide = fake.calls
+            .where((c) => c.startsWith('trace:T-dock-diag'))
+            .length;
+        final runCallsAfterHide = fake.calls
+            .where((c) => c.startsWith('run:'))
+            .length;
+        final updateCallsAfterHide = fake.calls
+            .where((c) => c == 'updates:T-dock-diag')
+            .length;
+
+        // Advance 6 seconds of fake time while hidden.
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        expect(
+          fake.calls.where((c) => c == 'updates:T-dock-diag').length,
+          greaterThan(updateCallsAfterHide),
+          reason: 'TicketDetailBloc polling must have ticked while hidden',
+        );
+
+        expect(
+          fake.calls.where((c) => c.startsWith('trace:T-dock-diag')).length,
+          traceCallsAfterHide,
+          reason: 'Hidden ticket dock tab must emit zero trace RPCs in diagnostics mode',
+        );
+        expect(
+          fake.calls.where((c) => c.startsWith('run:')).length,
+          runCallsAfterHide,
+          reason: 'Hidden ticket dock tab must emit zero run-archive RPCs',
+        );
+
+        // Switch back to ticket dock tab -> should refresh stale trace and fetch A-diag-2 archive.
+        dockCubit.selectTab(RightPanelTab.ticketIdConst);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          fake.calls.where((c) => c.startsWith('trace:T-dock-diag')).length,
+          greaterThan(traceCallsAfterHide),
+          reason: 'Reactivating ticket tab in diagnostics mode must refresh stale trace',
+        );
+        expect(
+          fake.calls.where((c) => c == 'run:A-diag-2').length,
+          1,
+          reason: 'Reactivating ticket tab in diagnostics mode must fetch new run archive',
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
       },
     );
   });

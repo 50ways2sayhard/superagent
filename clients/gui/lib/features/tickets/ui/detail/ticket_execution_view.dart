@@ -85,6 +85,7 @@ class TicketExecutionView extends StatefulWidget {
   final TicketSummary ticket;
   final TicketDetailState detail;
   final GovernanceState gov;
+  final bool isVisible;
   final String? monoFontFamily;
   final double monoFontSize;
 
@@ -93,6 +94,7 @@ class TicketExecutionView extends StatefulWidget {
     required this.ticket,
     required this.detail,
     required this.gov,
+    this.isVisible = true,
     this.monoFontFamily,
     this.monoFontSize = defaultMonoFontSize,
   });
@@ -131,7 +133,8 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
   }
 
   void _syncDiagnosticsVisibility() {
-    final nextVisible = _mode == _ExecutionViewMode.diagnostics;
+    final nextVisible =
+        widget.isVisible && _mode == _ExecutionViewMode.diagnostics;
     if (nextVisible == _reportedDiagnosticsVisible) return;
     _reportedDiagnosticsVisible = nextVisible;
     _detailBloc?.add(TicketDiagnosticsVisibilityChanged(nextVisible));
@@ -163,6 +166,9 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
       _lastActivityLength = widget.detail.activity.length;
       _rebuildAllCaches();
       return;
+    }
+    if (oldWidget.isVisible != widget.isVisible) {
+      _syncDiagnosticsVisibility();
     }
 
     final activityChanged = !identical(
@@ -648,6 +654,7 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
               ticket: t,
               detail: widget.detail,
               initialAssignmentId: _streamAssignmentId,
+              isVisible: widget.isVisible,
               monoFontFamily: widget.monoFontFamily,
               monoFontSize: widget.monoFontSize,
             ),
