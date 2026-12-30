@@ -3,12 +3,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/form_error_banner.dart';
+import '../../../../core/widgets/status_indicators.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
@@ -138,26 +139,101 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
     final tokens = context.visualTokens;
     final card = _card;
     final isDark = theme.colors.brightness == Brightness.dark;
-    final accentColor = card.isDestructive
-        ? tokens.dangerText
-        : card.isTerminalCommand
-        ? tokens.statusWarning
-        : theme.colors.primary;
     final statusLabel = _statusLabel(card.status);
-    final (IconData statusIcon, Color statusColor) = switch (card.status) {
-      'applied' => (FLucideIcons.circleCheck, tokens.statusSuccess),
-      'rejected' => (FLucideIcons.circleX, theme.colors.mutedForeground),
-      'expired' => (FLucideIcons.clock, tokens.statusWarning),
-      'stale' => (FLucideIcons.circleAlert, tokens.dangerText),
+    final (
+      StatusTone statusTone,
+      IconData? statusIconOverride,
+    ) = switch (card.status) {
+      'applied' => (StatusTone.success, null),
+      'rejected' => (StatusTone.muted, FLucideIcons.circleX),
+      'expired' => (StatusTone.warning, null),
+      'stale' => (StatusTone.attention, null),
       _ => (
+        StatusTone.attention,
         card.isTerminalCommand
             ? FLucideIcons.terminal
             : card.isDestructive
             ? FLucideIcons.triangleAlert
-            : FLucideIcons.circleDot,
-        accentColor,
+            : null,
       ),
     };
+    final riskLabel = _riskLabel(card);
+    final sourceTicketId = card.sourceTicketId?.trim();
+    final hasSourceTicket = sourceTicketId != null && sourceTicketId.isNotEmpty;
+
+    final Widget? sourceTicketChip = hasSourceTicket
+        ? FocusableInteractiveControl(
+            key: Key('shell.controlProposal.sourceTicket.${card.proposalId}'),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            semanticLabel: '来自工单 $sourceTicketId',
+            onTap: () {
+              final width = MediaQuery.sizeOf(context).width;
+              UiActionCoordinator.dispatch(
+                context,
+                UiActionEvent(
+                  actionId: 'proposal-source-${card.proposalId}',
+                  kind: 'open_ticket',
+                  label: '来自工单 $sourceTicketId',
+                  payload: {'ticketId': sourceTicketId},
+                  at: DateTime.now().millisecondsSinceEpoch,
+                ),
+                sizeClass: WindowSizeClass.fromWidth(width),
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: tokens.hover,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    FLucideIcons.ticket,
+                    size: 11,
+                    color: tokens.textSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      '来自工单 $sourceTicketId',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        color: tokens.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : null;
+
+    final pendingActions = card.isPending
+        ? <Widget>[
+            FButton(
+              key: Key('shell.controlProposal.cancel.${card.proposalId}'),
+              size: FButtonSizeVariant.xs,
+              variant: FButtonVariant.outline,
+              mainAxisSize: MainAxisSize.min,
+              onPress: _submitting ? null : _cancel,
+              child: const Text('取消'),
+            ),
+            FButton(
+              key: Key('shell.controlProposal.confirm.${card.proposalId}'),
+              size: FButtonSizeVariant.xs,
+              variant: card.isDestructive
+                  ? FButtonVariant.destructive
+                  : FButtonVariant.primary,
+              mainAxisSize: MainAxisSize.min,
+              onPress: _submitting ? null : _confirm,
+              child: Text(_submitting ? '应用中…' : '确认应用'),
+            ),
+          ]
+        : const <Widget>[];
 
     return EditorialCardSurface(
       cardKey: Key('shell.controlProposal.${card.proposalId}'),
@@ -165,40 +241,29 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
           ? EditorialCardVariant.elevated
           : EditorialCardVariant.soft,
       radius: 16.0,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              AppTooltip(
-                message: statusLabel,
-                child: Icon(
-                  statusIcon,
-                  key: Key('shell.controlProposal.status.${card.proposalId}'),
-                  size: 16,
-                  color: statusColor,
-                  semanticLabel: statusLabel,
+          EditorialMetaHeader(
+            leading: StatusIcon(
+              tone: statusTone,
+              size: 13.5,
+              iconOverride: statusIconOverride,
+            ),
+            statusLabel: statusLabel,
+            statusKey: Key('shell.controlProposal.status.${card.proposalId}'),
+            statusMuted: !card.isPending,
+            extraWidgets: [
+              if (riskLabel != null) ...[
+                Text(
+                  '·',
+                  style: TextStyle(fontSize: 12, color: tokens.textTertiary),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  card.summary,
-                  style: theme.typography.body.sm.copyWith(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                    height: 1.4,
-                    color: tokens.textPrimary,
-                  ),
-                ),
-              ),
-              if (_riskLabel(card) case final riskLabel?) ...[
-                const SizedBox(width: 8),
                 Text(
                   riskLabel,
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: card.isDestructive
                         ? tokens.dangerText
@@ -208,55 +273,16 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
               ],
             ],
           ),
-          if (card.sourceTicketId != null &&
-              card.sourceTicketId!.trim().isNotEmpty) ...[
-            const SizedBox(height: 8),
-            FocusableInteractiveControl(
-              key: Key('shell.controlProposal.sourceTicket.${card.proposalId}'),
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              semanticLabel: '来自工单 ${card.sourceTicketId!.trim()}',
-              onTap: () {
-                final ticketId = card.sourceTicketId!.trim();
-                final width = MediaQuery.sizeOf(context).width;
-                UiActionCoordinator.dispatch(
-                  context,
-                  UiActionEvent(
-                    actionId: 'proposal-source-${card.proposalId}',
-                    kind: 'open_ticket',
-                    label: '来自工单 $ticketId',
-                    payload: {'ticketId': ticketId},
-                    at: DateTime.now().millisecondsSinceEpoch,
-                  ),
-                  sizeClass: WindowSizeClass.fromWidth(width),
-                );
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: tokens.hover,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      FLucideIcons.ticket,
-                      size: 11,
-                      color: tokens.textSecondary,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '来自工单 ${card.sourceTicketId!.trim()}',
-                      style: theme.typography.body.xs.copyWith(
-                        color: tokens.textSecondary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          const SizedBox(height: 10),
+          Text(
+            card.summary,
+            style: theme.typography.body.md.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              height: 1.35,
+              color: tokens.textPrimary,
             ),
-          ],
+          ),
           if (card.diff.items.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
@@ -315,30 +341,11 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
               ),
             ),
           ],
-          if (card.isPending) ...[
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                FButton(
-                  key: Key('shell.controlProposal.confirm.${card.proposalId}'),
-                  size: FButtonSizeVariant.xs,
-                  variant: card.isDestructive
-                      ? FButtonVariant.destructive
-                      : FButtonVariant.primary,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _submitting ? null : _confirm,
-                  child: Text(_submitting ? '应用中…' : '确认应用'),
-                ),
-                const SizedBox(width: 10),
-                FButton(
-                  key: Key('shell.controlProposal.cancel.${card.proposalId}'),
-                  size: FButtonSizeVariant.xs,
-                  variant: FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _submitting ? null : _cancel,
-                  child: const Text('取消'),
-                ),
-              ],
+          if (hasSourceTicket || pendingActions.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            EditorialCardFooter(
+              leading: sourceTicketChip,
+              actions: pendingActions,
             ),
           ],
         ],
@@ -352,12 +359,17 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
     ControlProposalDiffItem item,
   ) {
     final isCodeField = item.field == 'command' || item.field == 'cwd';
-    final baseLineStyle = theme.typography.body.sm.copyWith(
-      fontSize: 12.5,
-      height: 1.65,
-      fontFamily: isCodeField ? 'monospace' : null,
-      color: theme.colors.foreground,
-    );
+    final baseLineStyle = isCodeField
+        ? buildMonoTextStyle(
+            fontSize: 12.5,
+            height: 1.65,
+            color: theme.colors.foreground,
+          )
+        : theme.typography.body.sm.copyWith(
+            fontSize: 12.5,
+            height: 1.65,
+            color: theme.colors.foreground,
+          );
     if (item.snippet != null && item.snippet!.trim().isNotEmpty) {
       final rawLines = item.snippet!.split('\n');
       final lines = [
@@ -400,12 +412,17 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
           ),
           TextSpan(
             text: detail,
-            style: theme.typography.body.sm.copyWith(
-              fontSize: 12.5,
-              height: 1.6,
-              fontFamily: isCodeField ? 'monospace' : null,
-              color: theme.colors.foreground,
-            ),
+            style: isCodeField
+                ? buildMonoTextStyle(
+                    fontSize: 12.5,
+                    height: 1.6,
+                    color: theme.colors.foreground,
+                  )
+                : theme.typography.body.sm.copyWith(
+                    fontSize: 12.5,
+                    height: 1.6,
+                    color: theme.colors.foreground,
+                  ),
           ),
         ],
       ),

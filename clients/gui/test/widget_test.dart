@@ -11218,18 +11218,15 @@ void main() {
         // destructive proposal still shows its '破坏性操作' warning while pending.
         expect(find.text('需确认'), findsNothing);
         expect(find.text('破坏性操作'), findsOneWidget);
-        // Left-side status icon reflects pending state (no right-side status pill).
-        final pendingIcon1 = tester.widget<Icon>(
+        // EditorialMetaHeader surfaces the status label directly alongside StatusIcon.
+        final pendingStatus1 = tester.widget<Text>(
           find.byKey(const Key('shell.controlProposal.status.prop_confirm_1')),
         );
-        expect(pendingIcon1.icon, FLucideIcons.circleDot);
-        expect(pendingIcon1.semanticLabel, '待确认');
-        final pendingIcon2 = tester.widget<Icon>(
+        expect(pendingStatus1.data, '待确认');
+        final pendingStatus2 = tester.widget<Text>(
           find.byKey(const Key('shell.controlProposal.status.prop_cancel_2')),
         );
-        expect(pendingIcon2.icon, FLucideIcons.triangleAlert);
-        expect(pendingIcon2.semanticLabel, '待确认');
-        expect(find.text('待确认'), findsNothing);
+        expect(pendingStatus2.data, '待确认');
         // Proposal with sourceTicketId shows provenance chip; proposal without omits it.
         expect(
           find.byKey(
@@ -11245,7 +11242,7 @@ void main() {
           findsNothing,
         );
 
-        // Tap confirm on prop_confirm_1 -> calls confirmProposal & updates status badge.
+        // Tap confirm on prop_confirm_1 -> calls confirmProposal & updates status label.
         await tester.tap(
           find.byKey(const Key('shell.controlProposal.confirm.prop_confirm_1')),
         );
@@ -11256,12 +11253,10 @@ void main() {
           findsNothing,
         );
         expect(find.text('需确认'), findsNothing);
-        final appliedIcon = tester.widget<Icon>(
+        final appliedStatus = tester.widget<Text>(
           find.byKey(const Key('shell.controlProposal.status.prop_confirm_1')),
         );
-        expect(appliedIcon.icon, FLucideIcons.circleCheck);
-        expect(appliedIcon.semanticLabel, '已应用');
-        expect(find.text('已应用'), findsNothing);
+        expect(appliedStatus.data, '已应用');
 
         // Tap cancel on prop_cancel_2 -> calls cancelProposal & hides buttons & risk badge.
         await tester.tap(
@@ -11274,12 +11269,10 @@ void main() {
           findsNothing,
         );
         expect(find.text('破坏性操作'), findsNothing);
-        final cancelledIcon = tester.widget<Icon>(
+        final cancelledStatus = tester.widget<Text>(
           find.byKey(const Key('shell.controlProposal.status.prop_cancel_2')),
         );
-        expect(cancelledIcon.icon, FLucideIcons.circleX);
-        expect(cancelledIcon.semanticLabel, '已取消');
-        expect(find.text('已取消'), findsNothing);
+        expect(cancelledStatus.data, '已取消');
 
         // Unauthorized open_terminal with runCommand (no proposalId) must NOT enqueue pendingCommand.
         fake.emitUiAction(

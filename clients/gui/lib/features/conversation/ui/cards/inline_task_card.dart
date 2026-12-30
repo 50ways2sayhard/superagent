@@ -20,7 +20,7 @@ import '../../../tickets/ui/shared/ticket_actions.dart';
 import '../../state/card_summary_formatter.dart';
 
 /// Compact live-hydrated task entry & summary card rendered in the main
-/// session inbox (used by both [ConversationBubble] and [RouterHistoryReplyBubble]).
+/// session inbox via [ConversationBubble].
 class InlineTaskCard extends StatelessWidget {
   final TaskCardMeta card;
   final ComposerReplyTarget? quoteTarget;
@@ -261,28 +261,28 @@ class InlineTaskCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Icon(
-                FLucideIcons.squareTerminal,
-                size: 12.5,
-                color: tokens.textTertiary,
-              ),
-              const SizedBox(width: 5),
-              Expanded(
-                child: Text(
-                  '@$footerHandle',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: tokens.textTertiary),
+          EditorialCardFooter(
+            leading: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  FLucideIcons.squareTerminal,
+                  size: 12.5,
+                  color: tokens.textTertiary,
                 ),
-              ),
-              if (showActions) ...[
-                const SizedBox(width: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    '@$footerHandle',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: tokens.textTertiary),
+                  ),
+                ),
+              ],
+            ),
+            actions: showActions
+                ? [
                     if (card.planId != null &&
                         context.read<PlansBloc?>() != null &&
                         context.read<ShellLayoutCubit?>() != null)
@@ -304,10 +304,8 @@ class InlineTaskCard extends StatelessWidget {
                       onPress: () => _openTicket(context),
                       child: Text(openLabel),
                     ),
-                  ],
-                ),
-              ],
-            ],
+                  ]
+                : const [],
           ),
         ],
       ),
