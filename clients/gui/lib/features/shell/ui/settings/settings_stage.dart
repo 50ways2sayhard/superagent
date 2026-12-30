@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -766,12 +767,18 @@ class _NotificationsSettingsStageState
       });
       return;
     }
-    await port.openSystemSettings();
+    if (port.supportsSystemSettings) {
+      await port.openSystemSettings();
+      return;
+    }
+    await _refreshPermission();
   }
 
   Future<void> _handleSendTestNotification() async {
     if (_sendingTest) return;
     final port = _resolvePort(context);
+    final isBrowserStyle =
+        kIsWeb || (port.isSupported && !port.supportsSystemSettings);
     final toast = ActionToastScope.maybeOf(context);
     setState(() => _sendingTest = true);
     try {
@@ -786,7 +793,9 @@ class _NotificationsSettingsStageState
         _loadingPermission = false;
       });
       if (!status.isGranted) {
-        toast?.showInfo('当前平台不支持或尚未授予系统通知权限');
+        toast?.showInfo(
+          isBrowserStyle ? '当前浏览器不支持或尚未授予浏览器通知权限' : '当前平台不支持或尚未授予系统通知权限',
+        );
         return;
       }
       final sent = await port.showNotification(
@@ -802,7 +811,9 @@ class _NotificationsSettingsStageState
       if (sent) {
         toast?.showInfo('已发送测试通知');
       } else {
-        toast?.showInfo('当前平台不支持或尚未授予系统通知权限');
+        toast?.showInfo(
+          isBrowserStyle ? '当前浏览器不支持或尚未授予浏览器通知权限' : '当前平台不支持或尚未授予系统通知权限',
+        );
       }
     } finally {
       if (mounted) {
@@ -818,6 +829,10 @@ class _NotificationsSettingsStageState
     final tokens = context.visualTokens;
     final port = _resolvePort(context);
     final isSupported = port.isSupported;
+    final supportsSystemSettings = port.supportsSystemSettings;
+    final supportsDockBadge = port.supportsDockBadge;
+    final isBrowserStyle = kIsWeb || (isSupported && !supportsSystemSettings);
+    final fallbackActionLabel = supportsSystemSettings ? '打开系统设置' : '刷新状态';
 
     final (
       String permissionLabel,
@@ -832,14 +847,14 @@ class _NotificationsSettingsStageState
         tokens.statusSuccessSurface,
         tokens.statusSuccessBorder,
         tokens.statusSuccess,
-        '打开系统设置',
+        fallbackActionLabel,
       ),
       NotificationPermissionStatus.denied => (
         '已拒绝',
         tokens.dangerSurface,
         tokens.alertBorder,
         tokens.dangerText,
-        '打开系统设置',
+        fallbackActionLabel,
       ),
       NotificationPermissionStatus.notDetermined => (
         '未授权',
@@ -849,13 +864,24 @@ class _NotificationsSettingsStageState
         '请求权限',
       ),
       NotificationPermissionStatus.unsupported => (
-        isSupported ? '检测中' : '仅限 macOS 桌面端',
+        isSupported ? '检测中' : (isBrowserStyle ? '当前浏览器不支持' : '当前平台不支持'),
         tokens.softCard,
         tokens.borderSubtle,
         tokens.textTertiary,
-        '打开系统设置',
+        fallbackActionLabel,
       ),
     };
+
+    final permissionTitle = isBrowserStyle ? '浏览器通知权限' : 'macOS 通知权限';
+    final String? permissionHint = isBrowserStyle
+        ? (!isSupported
+              ? '需要 HTTPS 或 localhost 安全上下文且浏览器支持通知 API。'
+              : _permissionStatus == NotificationPermissionStatus.denied
+              ? '通知权限已被浏览器阻止，请在浏览器地址栏的站点设置中允许通知后点击“刷新状态”。'
+              : _permissionStatus.isGranted
+              ? '已授予浏览器通知权限，切换标签页也能收到提醒。'
+              : '授予浏览器通知权限后，切换标签页也能收到提醒。')
+        : (!isSupported ? '仅支持 macOS 桌面端或支持浏览器通知的 Web 端。' : null);
 
     return StageScrollBody(
       scrollKey: const Key('shell.notificationsSettingsStage'),
@@ -883,59 +909,80 @@ class _NotificationsSettingsStageState
         ),
         const SizedBox(height: 12),
         const AppDivider(),
-        // Row 1: macOS Notification Permission status + action.
+        // Row 1: Notification permission status + action.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'macOS 通知权限',
-                    style: theme.typography.body.sm.copyWith(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textPrimary,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          permissionTitle,
+                          style: theme.typography.body.sm.copyWith(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        Container(
+                          key: const Key(
+                            'shell.settings.notificationPermissionBadge',
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _loadingPermission
+                                ? tokens.softCard
+                                : badgeBg,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
+                            ),
+                            border: Border.all(
+                              color: _loadingPermission
+                                  ? tokens.borderSubtle
+                                  : badgeBorder,
+                            ),
+                          ),
+                          child: Text(
+                            _loadingPermission ? '检测中' : permissionLabel,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: _loadingPermission
+                                  ? tokens.textTertiary
+                                  : badgeFg,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    key: const Key(
-                      'shell.settings.notificationPermissionBadge',
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _loadingPermission ? tokens.softCard : badgeBg,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusSm,
+                    if (permissionHint != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        permissionHint,
+                        key: const Key(
+                          'shell.settings.notificationPermissionHint',
+                        ),
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12.5,
+                          color: tokens.textSecondary,
+                        ),
                       ),
-                      border: Border.all(
-                        color: _loadingPermission
-                            ? tokens.borderSubtle
-                            : badgeBorder,
-                      ),
-                    ),
-                    child: Text(
-                      _loadingPermission ? '检测中' : permissionLabel,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: _loadingPermission
-                            ? tokens.textTertiary
-                            : badgeFg,
-                      ),
-                    ),
-                  ),
-                ],
+                    ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 16),
               FButton(
                 key: const Key('shell.settings.notificationPermissionAction'),
                 variant: FButtonVariant.outline,
@@ -968,7 +1015,9 @@ class _NotificationsSettingsStageState
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '当任务或计划需要你输入时发送原生 macOS 通知，点击通知将直接聚焦对应条目。',
+                      isBrowserStyle
+                          ? '当任务或计划需要你输入时发送浏览器通知，点击通知将聚焦当前标签页与对应条目。'
+                          : '当任务或计划需要你输入时发送原生 macOS 通知，点击通知将直接聚焦对应条目。',
                       style: theme.typography.body.xs.copyWith(
                         fontSize: 12.5,
                         color: tokens.textSecondary,
@@ -989,48 +1038,50 @@ class _NotificationsSettingsStageState
             ],
           ),
         ),
-        const AppDivider(),
-        // Row 3: Dock icon badge count.
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '程序坞图标角标计数',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textPrimary,
+        if (supportsDockBadge) ...[
+          const AppDivider(),
+          // Row 3: Dock icon badge count (macOS only).
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '程序坞图标角标计数',
+                        style: theme.typography.body.sm.copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.textPrimary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '在 SuperAgent 程序坞图标上实时同步待你决定的条目数量。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: tokens.textSecondary,
+                      const SizedBox(height: 3),
+                      Text(
+                        '在 SuperAgent 程序坞图标上实时同步待你决定的条目数量。',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12.5,
+                          color: tokens.textSecondary,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              FSwitch(
-                key: const Key('shell.settings.dockBadgeSwitch'),
-                semanticsLabel: '程序坞图标角标计数',
-                value: layout.dockBadgeEnabled,
-                onChange: (enabled) => context
-                    .read<ShellLayoutCubit>()
-                    .setDockBadgeEnabled(enabled),
-              ),
-            ],
+                const SizedBox(width: 16),
+                FSwitch(
+                  key: const Key('shell.settings.dockBadgeSwitch'),
+                  semanticsLabel: '程序坞图标角标计数',
+                  value: layout.dockBadgeEnabled,
+                  onChange: (enabled) => context
+                      .read<ShellLayoutCubit>()
+                      .setDockBadgeEnabled(enabled),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
         const AppDivider(),
         // Row 4: Verify delivery.
         Padding(
@@ -1052,7 +1103,9 @@ class _NotificationsSettingsStageState
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '发送一条示例 macOS 通知，确认桌面横幅正常显示。',
+                      isBrowserStyle
+                          ? '发送一条示例浏览器通知，确认通知横幅正常显示。'
+                          : '发送一条示例 macOS 通知，确认桌面横幅正常显示。',
                       style: theme.typography.body.xs.copyWith(
                         fontSize: 12.5,
                         color: tokens.textSecondary,

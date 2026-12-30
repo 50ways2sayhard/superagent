@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart'
     show MethodCall, MethodChannel, MissingPluginException, PlatformException;
 
+import 'desktop_notifications_stub.dart'
+    if (dart.library.js_interop) 'desktop_notifications_web.dart'
+    as platform_impl;
+
 /// Tracks whether the desktop application window currently has user focus.
 ///
 /// Kept separate from `ConnectionBloc.state.isForeground` so `inactive`
@@ -54,6 +58,25 @@ enum NotificationPermissionStatus {
       _ => NotificationPermissionStatus.unsupported,
     };
   }
+
+  static NotificationPermissionStatus fromWebPermission(String? raw) {
+    return switch (raw?.trim()) {
+      'granted' => NotificationPermissionStatus.authorized,
+      'denied' => NotificationPermissionStatus.denied,
+      'default' => NotificationPermissionStatus.notDetermined,
+      _ => NotificationPermissionStatus.unsupported,
+    };
+  }
+}
+
+/// Formats a [DesktopNotificationPayload] body for platforms without a separate
+/// subtitle field (such as the browser Web Notification API).
+String formatWebNotificationBody(DesktopNotificationPayload payload) {
+  final subtitle = payload.subtitle?.trim() ?? '';
+  final body = payload.body.trim();
+  if (subtitle.isEmpty) return body;
+  if (body.isEmpty) return subtitle;
+  return '$subtitle · $body';
 }
 
 /// Outbound native desktop notification banner payload.
@@ -157,9 +180,21 @@ class DesktopNotificationClick extends Equatable {
   ];
 }
 
-/// Narrow platform port for native macOS notifications and dock tile badges.
+/// Creates the platform-appropriate [DesktopNotificationsPort]:
+/// [WebDesktopNotificationsPort] on Flutter Web and
+/// [MethodChannelDesktopNotificationsPort] on native platforms.
+DesktopNotificationsPort createDesktopNotificationsPort() =>
+    platform_impl.createPlatformDesktopNotificationsPort();
+
+/// Narrow platform port for desktop/browser notifications and dock tile badges.
 abstract interface class DesktopNotificationsPort {
   bool get isSupported;
+
+  bool get supportsSystemSettings;
+
+  bool get supportsDockBadge;
+
+  bool get supportsAutoPermissionRequest;
 
   Stream<DesktopNotificationClick> get clicks;
 
@@ -187,6 +222,15 @@ class NoopDesktopNotificationsPort implements DesktopNotificationsPort {
 
   @override
   bool get isSupported => false;
+
+  @override
+  bool get supportsSystemSettings => false;
+
+  @override
+  bool get supportsDockBadge => false;
+
+  @override
+  bool get supportsAutoPermissionRequest => false;
 
   @override
   Stream<DesktopNotificationClick> get clicks =>
@@ -242,6 +286,15 @@ class MethodChannelDesktopNotificationsPort
 
   @override
   bool get isSupported => isDesktopNotificationsSupported;
+
+  @override
+  bool get supportsSystemSettings => isSupported;
+
+  @override
+  bool get supportsDockBadge => isSupported;
+
+  @override
+  bool get supportsAutoPermissionRequest => isSupported;
 
   @override
   Stream<DesktopNotificationClick> get clicks => _clicksController.stream;
