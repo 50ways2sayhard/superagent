@@ -143,39 +143,46 @@ class ComposerRoutingBar extends StatelessWidget {
       if (openTicket == null) {
         return const SizedBox.shrink();
       }
-      return Container(
-        key: const Key('shell.composer.routingBar'),
-        constraints: const BoxConstraints(minHeight: 28),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: tokens.hover,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            if (prediction.roleName != null) ...[
-              RoleAvatar(
-                roleName: prediction.roleName!,
-                avatar: roles
-                    .where((r) => r.name == prediction.roleName)
-                    .firstOrNull
-                    ?.avatar,
-                size: 16,
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 160),
+        child: Container(
+          key: const Key('shell.composer.routingBar'),
+          constraints: const BoxConstraints(minHeight: 28),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: tokens.hover,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (prediction.roleName != null) ...[
+                RoleAvatar(
+                  roleName: prediction.roleName!,
+                  avatar: roles
+                      .where((r) => r.name == prediction.roleName)
+                      .firstOrNull
+                      ?.avatar,
+                  size: 16,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: Text(
+                  prediction.label,
+                  key: const Key('shell.composer.responderHint'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.0,
+                    color: tokens.textSecondary,
+                  ),
+                ),
               ),
-              const SizedBox(width: 5),
             ],
-            Text(
-              prediction.label,
-              key: const Key('shell.composer.responderHint'),
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.0,
-                color: tokens.textSecondary,
-              ),
-            ),
-          ],
+          ),
         ),
       );
     }
@@ -263,60 +270,71 @@ class _RouteTriggerPill extends StatelessWidget {
         : roles.where((r) => r.name == explicit).firstOrNull;
     final radius = BorderRadius.circular(999);
     final label = role != null ? '分配角色：${role.name}' : '自动分配角色';
-    return FocusableInteractiveControl(
-      onTap: onTap,
-      semanticLabel: label,
-      borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
-        constraints: const BoxConstraints(minHeight: 30),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: hovered ? tokens.hover : tokens.hover.withValues(alpha: 0.0),
-          borderRadius: radius,
-          border: explicit != null
-              ? Border.all(color: tokens.borderSubtle)
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            if (role != null) ...[
-              RoleAvatar(roleName: role.name, avatar: role.avatar, size: 16),
-              const SizedBox(width: 5),
-              Text(
-                role.name,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.0,
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 160),
+      child: FocusableInteractiveControl(
+        onTap: onTap,
+        semanticLabel: label,
+        borderRadius: radius,
+        builder: (context, hovered, focused) => AnimatedContainer(
+          duration: FocusableInteractiveControl.transitionDuration(context),
+          constraints: const BoxConstraints(minHeight: 30),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: hovered ? tokens.hover : Colors.transparent,
+            borderRadius: radius,
+            border: explicit != null
+                ? Border.all(color: tokens.borderSubtle)
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (role != null) ...[
+                RoleAvatar(roleName: role.name, avatar: role.avatar, size: 16),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    role.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.0,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
                 ),
-              ),
-            ] else ...[
-              Icon(
-                FLucideIcons.sparkles,
-                size: 13,
-                color: tokens.textSecondary,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                '自动分配',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.0,
+              ] else ...[
+                Icon(
+                  FLucideIcons.sparkles,
+                  size: 13,
                   color: tokens.textSecondary,
                 ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    '自动分配',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.0,
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 3),
+              Icon(
+                FLucideIcons.chevronDown,
+                size: 12,
+                color: tokens.textTertiary,
               ),
             ],
-            const SizedBox(width: 3),
-            Icon(
-              FLucideIcons.chevronDown,
-              size: 12,
-              color: tokens.textTertiary,
-            ),
-          ],
+          ),
         ),
       ),
     );

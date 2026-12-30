@@ -240,6 +240,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'build kanban board view',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
@@ -421,6 +422,7 @@ void main() {
           matching: find.byKey(const Key('shell.composerSendButton')),
         );
         await tester.enterText(inspectorField, 'please add one more unit test');
+        await tester.pump();
         await tester.tap(inspectorSend);
         await tester.pumpAndSettle();
         expect(
@@ -1007,6 +1009,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'build kanban board view',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         // The working card animates a spinner, so pumpAndSettle would wait
         // forever — pump enough frames for the async ask flow instead.
@@ -1121,6 +1124,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'also add a card for it',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('reply:T-103:also add a card for it'));
@@ -1228,6 +1232,7 @@ void main() {
         find.byKey(const Key('shell.composerField')),
         'collect weather',
       );
+      await tester.pump();
       await tester.tap(find.byKey(const Key('shell.composerSendButton')));
       // Bounded pumps: the working card's spinner never settles.
       await tester.pump();
@@ -1571,6 +1576,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'audit auth edge cases',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
@@ -2689,6 +2695,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'Compare with GPT-6.2 instead',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
@@ -2743,6 +2750,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'And what about Haiku pricing?',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
@@ -2799,6 +2807,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'Please recheck Windows edge case',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
@@ -3006,6 +3015,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'Start fresh topic from old answer',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
@@ -3056,6 +3066,7 @@ void main() {
         );
 
         await tester.enterText(panelField, 'Follow up inside T-211');
+        await tester.pump();
         await tester.tap(panelSend);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
@@ -3406,6 +3417,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'Auto-scroll router check',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -5275,6 +5287,7 @@ void main() {
           matching: find.byKey(const Key('shell.composerSendButton')),
         );
         await tester.enterText(panelField, 'reopen from archived');
+        await tester.pump();
         await tester.tap(panelSend);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
@@ -5576,6 +5589,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           'Post-pagination router send',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -11420,6 +11434,7 @@ void main() {
           find.byKey(const Key('shell.composerField')),
           '打开 @superagent 里的 src/hub/hub.ts 第 685 行',
         );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pumpAndSettle();
 
