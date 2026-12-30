@@ -1,10 +1,115 @@
 import '../../../core/models/hub_models.dart';
 import 'service_notice.dart';
 
+final _dedupMarkdownPattern = RegExp(r'[#*_`>]');
+final _dedupWhitespacePattern = RegExp(r'\s+');
+final _dedupTrailingEllipsisPattern = RegExp(r'(?:\.{3}|…)+$');
+
+const _minSubstringDedupLength = 24;
+const _dedupChunkLength = 8;
+const _dedupChunkStride = 16;
+
 String _normalizeForDedup(String s) => s
-    .replaceAll(RegExp(r'[#*_`>]'), '')
-    .replaceAll(RegExp(r'\s+'), '')
-    .replaceFirst(RegExp(r'(?:\.{3}|…)+$'), '');
+    .replaceAll(_dedupMarkdownPattern, '')
+    .replaceAll(_dedupWhitespacePattern, '')
+    .replaceFirst(_dedupTrailingEllipsisPattern, '');
+
+/// Exact + prefix + strided-chunk substring index over normalized message
+/// bodies so `projectTaskDetailItems` preserves identical deduplication
+/// semantics without an `O(R * M * L)` scan.
+class _MessageBodyDedupIndex {
+  final Set<String> _exactBodies;
+  final List<String> _sortedBodies;
+  final int _maxBodyLength;
+  Map<String, List<int>>? _substringIndex;
+
+  _MessageBodyDedupIndex._(
+    this._exactBodies,
+    this._sortedBodies,
+    this._maxBodyLength,
+  );
+
+  factory _MessageBodyDedupIndex.fromMessages(List<TicketMessage> messages) {
+    final exact = <String>{};
+    var maxLen = 0;
+    for (final m in messages) {
+      final norm = _normalizeForDedup(m.body);
+      if (norm.isEmpty) continue;
+      if (exact.add(norm) && norm.length > maxLen) {
+        maxLen = norm.length;
+      }
+    }
+    final sorted = exact.toList()..sort();
+    return _MessageBodyDedupIndex._(exact, sorted, maxLen);
+  }
+
+  bool matches(String norm) {
+    if (_sortedBodies.isEmpty) return false;
+    if (_exactBodies.contains(norm)) return true;
+    if (_hasPrefixMatch(norm)) return true;
+    if (norm.length < _minSubstringDedupLength ||
+        norm.length > _maxBodyLength) {
+      return false;
+    }
+    return _hasSubstringMatch(norm);
+  }
+
+  bool _hasPrefixMatch(String norm) {
+    var lo = 0;
+    var hi = _sortedBodies.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_sortedBodies[mid].compareTo(norm) < 0) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo < _sortedBodies.length && _sortedBodies[lo].startsWith(norm);
+  }
+
+  Map<String, List<int>> _ensureSubstringIndex() {
+    final existing = _substringIndex;
+    if (existing != null) return existing;
+    final index = <String, List<int>>{};
+    for (var i = 0; i < _sortedBodies.length; i++) {
+      final body = _sortedBodies[i];
+      if (body.length < _minSubstringDedupLength) continue;
+      for (
+        var offset = 0;
+        offset + _dedupChunkLength <= body.length;
+        offset += _dedupChunkStride
+      ) {
+        final chunk = body.substring(offset, offset + _dedupChunkLength);
+        final bucket = index.putIfAbsent(chunk, () => <int>[]);
+        if (bucket.isEmpty || bucket.last != i) {
+          bucket.add(i);
+        }
+      }
+    }
+    _substringIndex = index;
+    return index;
+  }
+
+  bool _hasSubstringMatch(String norm) {
+    final index = _ensureSubstringIndex();
+    Set<int>? checked;
+    for (var delta = 0; delta < _dedupChunkStride; delta++) {
+      final chunk = norm.substring(delta, delta + _dedupChunkLength);
+      final candidates = index[chunk];
+      if (candidates == null) continue;
+      for (final bodyIdx in candidates) {
+        if (checked != null && !checked.add(bodyIdx)) continue;
+        final body = _sortedBodies[bodyIdx];
+        if (body.length >= norm.length && body.contains(norm)) {
+          return true;
+        }
+        checked ??= <int>{bodyIdx};
+      }
+    }
+    return false;
+  }
+}
 
 bool _hasVisualContent(ConversationItemView r) =>
     r.text.trim().isNotEmpty ||
@@ -29,27 +134,25 @@ List<ConversationItemView> projectTaskDetailItems({
     for (final m in messages)
       if (!isHubServiceNotice(m.body, ticketId)) m,
   ];
-  final messageBodies = [
-    for (final m in visibleMessages) _normalizeForDedup(m.body),
-  ];
-  final roleNotes = conversationItems.where((c) {
-    if (!c.isRole || c.ticketId != ticketId) return false;
-    // Main-session TaskCards are inbox summaries of this ticket's own
-    // report; once full ticket messages exist, never duplicate the card
-    // (and its self-pointing "查看完整结果" button) inside the detail pane.
-    if (visibleMessages.isNotEmpty &&
-        (c.taskCard != null || c.taskCards.isNotEmpty)) {
-      return false;
+  _MessageBodyDedupIndex? dedupIndex;
+  final roleNotes = <ConversationItemView>[];
+  for (final c in conversationItems) {
+    if (!c.isRole || c.ticketId != ticketId) continue;
+    if (visibleMessages.isNotEmpty) {
+      // Main-session TaskCards are inbox summaries of this ticket's own
+      // report; once full ticket messages exist, never duplicate the card
+      // (and its self-pointing "查看完整结果" button) inside the detail pane.
+      if (c.taskCard != null || c.taskCards.isNotEmpty) {
+        continue;
+      }
+      final norm = _normalizeForDedup(c.text);
+      if (norm.isNotEmpty) {
+        dedupIndex ??= _MessageBodyDedupIndex.fromMessages(visibleMessages);
+        if (dedupIndex.matches(norm)) continue;
+      }
     }
-    final norm = _normalizeForDedup(c.text);
-    if (norm.isNotEmpty &&
-        messageBodies.any(
-          (b) => b.startsWith(norm) || (norm.length >= 24 && b.contains(norm)),
-        )) {
-      return false;
-    }
-    return true;
-  }).toList();
+    roleNotes.add(c);
+  }
 
   final seenIds = <int>{};
   int nextSyntheticId(int preferred) {
