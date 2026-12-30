@@ -26,6 +26,7 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/ui_action_coordinator.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
@@ -1749,7 +1750,12 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  12,
+                  14,
+                  prRef != null && prLink != null ? 7 : 11,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -3012,87 +3018,84 @@ class _BoardPrRefActions extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        AppTooltip(
-          message: '在浏览器打开 ${prRef.ref}',
-          child: FocusableInteractiveControl(
-            key: Key('$keyPrefix.open'),
-            onTap: () => _openInBrowser(context),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            semanticLabel: '在浏览器打开 ${prRef.ref}',
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    prRef.isPr
-                        ? FLucideIcons.gitPullRequest
-                        : FLucideIcons.circleDot,
-                    size: iconSize,
-                    color: tokens.textTertiary,
-                  ),
-                  SizedBox(width: compact ? 4 : 6),
-                  Text(
-                    compact ? '${prRef.ref} ${prRef.stateLabel}' : prRef.ref,
-                    style: compact
-                        ? monoMuted
-                        : monoMeta.copyWith(
-                            color: tokens.textPrimary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                  ),
-                  if (!compact) ...[
-                    const SizedBox(width: 6),
-                    Text(prRef.stateLabel, style: monoMuted),
+        Flexible(
+          child: AppTooltip(
+            message: '在浏览器打开 ${prRef.ref}',
+            excludeFromSemantics: true,
+            child: FocusableInteractiveControl(
+              key: Key('$keyPrefix.open'),
+              onTap: () => _openInBrowser(context),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              semanticLabel: '在浏览器打开 ${prRef.ref}',
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      prRef.isPr
+                          ? FLucideIcons.gitPullRequest
+                          : FLucideIcons.circleDot,
+                      size: iconSize,
+                      color: tokens.textTertiary,
+                    ),
+                    SizedBox(width: compact ? 4 : 6),
+                    Flexible(
+                      child: Text(
+                        compact
+                            ? '${prRef.ref} ${prRef.stateLabel}'
+                            : prRef.ref,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: compact
+                            ? monoMuted
+                            : monoMeta.copyWith(
+                                color: tokens.textPrimary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                      ),
+                    ),
+                    if (!compact) ...[
+                      const SizedBox(width: 6),
+                      Text(prRef.stateLabel, style: monoMuted),
+                    ],
+                    const SizedBox(width: 3),
+                    Icon(
+                      FLucideIcons.externalLink,
+                      size: 10,
+                      color: tokens.textTertiary,
+                    ),
                   ],
-                  const SizedBox(width: 3),
-                  Icon(
-                    FLucideIcons.externalLink,
-                    size: 10,
-                    color: tokens.textTertiary,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
         ),
         if (prRef.isPr) ...[
           const SizedBox(width: 4),
-          AppTooltip(
-            message: '在右侧打开 Diff / PR 面板',
-            child: FocusableInteractiveControl(
-              key: Key('$keyPrefix.diff'),
-              onTap: () => _openDiffPanel(context),
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              semanticLabel: '打开 Diff / PR 面板',
-              child: Padding(
-                padding: const EdgeInsets.all(2),
-                child: Icon(
-                  FLucideIcons.gitCompareArrows,
-                  size: 11,
-                  color: tokens.textTertiary,
-                ),
-              ),
+          AppIconButton.compact(
+            key: Key('$keyPrefix.diff'),
+            semanticLabel: '打开 Diff / PR 面板',
+            tooltip: '在右侧打开 Diff / PR 面板',
+            onPress: () => _openDiffPanel(context),
+            padding: const EdgeInsets.all(2),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            child: Icon(
+              FLucideIcons.gitCompareArrows,
+              size: 11,
+              color: tokens.textTertiary,
             ),
           ),
         ],
         const SizedBox(width: 2),
-        AppTooltip(
-          message: '复制 $_entityLabel 链接',
-          child: FocusableInteractiveControl(
-            key: Key('$keyPrefix.copy'),
-            onTap: () => _copyUrl(context),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            semanticLabel: '复制 $_entityLabel 链接',
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: Icon(
-                FLucideIcons.copy,
-                size: 11,
-                color: tokens.textTertiary,
-              ),
-            ),
-          ),
+        AppIconButton.compact(
+          key: Key('$keyPrefix.copy'),
+          semanticLabel: '复制 $_entityLabel 链接',
+          tooltip: '复制 $_entityLabel 链接',
+          onPress: () => _copyUrl(context),
+          padding: const EdgeInsets.all(2),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+          child: Icon(FLucideIcons.copy, size: 11, color: tokens.textTertiary),
         ),
       ],
     );
