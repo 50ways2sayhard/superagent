@@ -20,6 +20,7 @@ import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/formatting.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../conversation/ui/activity_widgets.dart';
 import '../../../core/models/composer_reply_target.dart';
@@ -958,18 +959,26 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
               children: [
                 Row(
                   children: [
-                    Icon(
-                      FLucideIcons.triangleAlert,
-                      size: 15,
-                      color: tokens.dangerText,
-                    ),
-                    const SizedBox(width: 6),
                     Expanded(
-                      child: Text(
-                        '重大变更待重审',
-                        style: theme.typography.body.sm.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: tokens.dangerText,
+                      child: ExcludeSemantics(
+                        child: Row(
+                          children: [
+                            Icon(
+                              FLucideIcons.triangleAlert,
+                              size: 15,
+                              color: tokens.dangerText,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '重大变更待重审',
+                                style: theme.typography.body.sm.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.dangerText,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -987,11 +996,15 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  reapprovalReason,
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textPrimary,
-                    height: 1.45,
+                LiveStatusRegion(
+                  label: '重大变更待重审：$reapprovalReason',
+                  kind: LiveStatusKind.alert,
+                  child: Text(
+                    reapprovalReason,
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.textPrimary,
+                      height: 1.45,
+                    ),
                   ),
                 ),
               ],

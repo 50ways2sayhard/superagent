@@ -32,6 +32,7 @@ import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/motion_preferences.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/search_result_status.dart';
@@ -2073,11 +2074,16 @@ class _BulkTriageActionBar extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      '已选 $selectedCount 项',
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                    LiveStatusRegion(
+                      label: '已选 $selectedCount 项',
+                      kind: LiveStatusKind.status,
+                      minInterval: const Duration(milliseconds: 500),
+                      child: Text(
+                        '已选 $selectedCount 项',
+                        style: theme.typography.body.sm.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textPrimary,
+                        ),
                       ),
                     ),
                   ],

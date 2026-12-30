@@ -56,32 +56,32 @@ class FormErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!_inline) {
+      return ErrorCallout(
+        message: message,
+        messageKey: messageKey,
+        padding: padding,
+        margin: margin,
+        borderRadius: borderRadius,
+        width: width,
+        onAnnounced: onAnnounced,
+      );
+    }
+
     final theme = context.theme;
     final tokens = context.visualTokens;
-
-    final Widget visualChild = _inline
-        ? Text(
-            message,
-            key: messageKey,
-            textAlign: textAlign,
-            style:
-                style ??
-                theme.typography.body.xs.copyWith(color: tokens.dangerText),
-          )
-        : ErrorCallout(
-            message: message,
-            messageKey: messageKey,
-            padding: padding,
-            margin: margin,
-            borderRadius: borderRadius,
-            width: width,
-          );
-
     return LiveStatusRegion(
       label: message,
       kind: LiveStatusKind.alert,
       onAnnounced: onAnnounced,
-      child: visualChild,
+      child: Text(
+        message,
+        key: messageKey,
+        textAlign: textAlign,
+        style:
+            style ??
+            theme.typography.body.xs.copyWith(color: tokens.dangerText),
+      ),
     );
   }
 }

@@ -19,6 +19,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../file_browser/ui/code_syntax_highlighter.dart';
@@ -1846,11 +1847,15 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        statusErr,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.dangerText,
+                      child: LiveStatusRegion(
+                        label: statusErr,
+                        kind: LiveStatusKind.alert,
+                        child: Text(
+                          statusErr,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 10.5,
+                            color: tokens.dangerText,
+                          ),
                         ),
                       ),
                     ),
