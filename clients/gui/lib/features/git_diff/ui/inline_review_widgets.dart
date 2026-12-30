@@ -174,7 +174,9 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                           _setEditing(true);
                           widget.onDraftChanged?.call(_controller.text);
                         },
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -196,7 +198,9 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                         ),
                         semanticLabel: '删除行内评审意见',
                         onTap: widget.onDelete,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -519,7 +523,7 @@ class StickyReviewBar extends StatelessWidget {
             key: const Key('shell.gitDiff.clearReviewButton'),
             semanticLabel: '清空评审意见',
             onTap: onClear,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Text(

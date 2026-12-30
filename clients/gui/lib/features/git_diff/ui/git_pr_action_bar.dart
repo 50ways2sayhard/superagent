@@ -194,7 +194,9 @@ class GitPrActionBar extends StatelessWidget {
                       key: const Key('shell.gitDiff.prBadge'),
                       semanticLabel: '打开 PR #${pr.number}',
                       onTap: onOpenPr,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
+                      ),
                       child: _StatusPill(
                         label: pr.isDraft
                             ? 'PR #${pr.number} · 草稿'
@@ -509,7 +511,7 @@ class _StatusPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         border: Border.all(color: borderColor),
       ),
       child: Row(

@@ -16,6 +16,7 @@ import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Visual browser for machine-local Skills (`workers.yaml` `skills.local`, E8).
 class SkillsStage extends StatefulWidget {
@@ -269,14 +270,14 @@ class _SkillsStageState extends State<SkillsStage> {
       padding: const EdgeInsets.only(bottom: 6),
       child: FocusableInteractiveControl(
         key: Key('shell.skills.item.${s.name}'),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         selected: selected,
         onTap: () => _selectSkill(s),
         child: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: selected ? tokens.active : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -316,9 +317,9 @@ class _SkillsStageState extends State<SkillsStage> {
               const SizedBox(height: 4),
               Text(
                 '${s.files.length} 个文件 · $shortHash',
-                style: theme.typography.body.xs.copyWith(
+                style: buildMonoTextStyle(
+                  base: theme.typography.body.xs,
                   fontSize: 10,
-                  fontFamily: 'monospace',
                   color: theme.colors.mutedForeground,
                 ),
               ),
@@ -369,9 +370,9 @@ class _SkillsStageState extends State<SkillsStage> {
                   child: Text(
                     '${skill.name} / $_selectedFilePath',
                     overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.sm.copyWith(
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.sm,
                       fontWeight: FontWeight.w600,
-                      fontFamily: 'monospace',
                     ),
                   ),
                 ),
@@ -433,7 +434,9 @@ class _SkillsStageState extends State<SkillsStage> {
                   ),
                   decoration: BoxDecoration(
                     color: tokens.card,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusMd,
+                    ),
                     border: Border.all(color: tokens.borderSubtle),
                   ),
                   child: Column(
@@ -478,8 +481,8 @@ class _SkillsStageState extends State<SkillsStage> {
                                   padding: const EdgeInsets.only(bottom: 2),
                                   child: Text(
                                     '${e.key}: ${e.value}',
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontFamily: 'monospace',
+                                    style: buildMonoTextStyle(
+                                      base: theme.typography.body.xs,
                                       color: theme.colors.mutedForeground,
                                     ),
                                   ),
@@ -497,8 +500,8 @@ class _SkillsStageState extends State<SkillsStage> {
               else
                 SelectableText(
                   file.content,
-                  style: theme.typography.body.xs.copyWith(
-                    fontFamily: 'monospace',
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.xs,
                     height: 1.45,
                   ),
                 ),

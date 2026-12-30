@@ -225,7 +225,7 @@ class _EdgeRipplePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..isAntiAlias = true
       ..strokeWidth = 1.25 - 0.5 * t
-      ..color = color.withValues(alpha: alpha);
+      ..color = AppVisualTokens.animatedRipple(color, alpha);
     canvas.drawCircle(center, radius, paint);
   }
 
@@ -484,8 +484,8 @@ class StatusBadge extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: tintColor.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+        color: AppVisualTokens.accentSurface(tintColor),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

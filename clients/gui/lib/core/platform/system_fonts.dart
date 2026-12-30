@@ -1,10 +1,19 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/painting.dart'
-    show Color, FontWeight, TextLeadingDistribution, TextStyle;
+    show
+        Color,
+        FontStyle,
+        FontWeight,
+        TextDecoration,
+        TextLeadingDistribution,
+        TextStyle;
 import 'package:forui/forui.dart';
 
+import '../theme/app_visual_tokens.dart';
 import 'text_selection_colors.dart';
 
 /// Preferred Simplified-Chinese system font on Apple platforms.
@@ -50,17 +59,18 @@ FTypeface _withEvenLeading(FTypeface typeface) {
 /// widget styles derive from it.
 FThemeData buildSystemCjkTheme({required bool dark, bool touch = false}) {
   final base = dark ? FColors.neutralDark : FColors.neutralLight;
-  // Align the Forui palette with the DESIGN.md tonal tokens so `FColors` and
+  final tokens = dark ? AppVisualTokens.dark : AppVisualTokens.light;
+  // Derive the Forui palette directly from AppVisualTokens so `FColors` and
   // `AppVisualTokens` never disagree on the same surface.
   final colors = base.copyWith(
-    background: dark ? const Color(0xFF212121) : const Color(0xFFFFFFFF),
-    foreground: dark ? const Color(0xFFECECEC) : const Color(0xFF0D0D0D),
-    secondary: dark ? const Color(0xFF2F2F2F) : const Color(0xFFF4F4F4),
-    mutedForeground: dark ? const Color(0xFFB4B4B4) : const Color(0xFF5D5D5D),
-    border: dark ? const Color(0xFF333333) : const Color(0xFFE8E8E8),
-    card: dark ? const Color(0xFF252525) : const Color(0xFFFFFFFF),
-    primary: dark ? const Color(0xFFFFFFFF) : const Color(0xFF0D0D0D),
-    primaryForeground: dark ? const Color(0xFF0D0D0D) : const Color(0xFFFFFFFF),
+    background: tokens.canvas,
+    foreground: tokens.textPrimary,
+    secondary: tokens.userBubble,
+    mutedForeground: tokens.textSecondary,
+    border: tokens.borderSubtle,
+    card: tokens.card,
+    primary: tokens.actionBg,
+    primaryForeground: tokens.actionFg,
   );
   final typeface = _withEvenLeading(
     FTypeface.inherit(
@@ -94,15 +104,13 @@ FThemeData buildSystemCjkTheme({required bool dark, bool touch = false}) {
   // Explicit switch track/thumb contrast: default neutralDark maps unchecked
   // track to colors.secondary (#2F2F2F == AppVisualTokens.dark.elevated) and
   // checked track/thumb to white on near-white.
-  final offTrack = dark ? const Color(0xFF858585) : const Color(0xFF767676);
+  final offTrack = tokens.borderFocus;
   final offTrackDisabled = dark
       ? const Color(0xFF3E3E3E)
       : const Color(0xFFE4E4E7);
-  final onTrack = dark ? const Color(0xFF19C37D) : const Color(0xFF0B7259);
-  final onTrackDisabled = dark
-      ? const Color(0x7319C37D)
-      : const Color(0x730B7259);
-  final thumbColor = dark ? const Color(0xFF0D0D0D) : const Color(0xFFFFFFFF);
+  final onTrack = tokens.statusSuccess;
+  final onTrackDisabled = onTrack.withValues(alpha: 0.45);
+  final thumbColor = tokens.actionFg;
   final switchStyle = FSwitchStyle.inherit(colors: colors, style: style)
       .copyWith(
         trackColor: FVariants(
@@ -194,11 +202,18 @@ List<String> monoFontFallbackFor(
 /// ahead of the regular fallback chain so a missing custom font degrades to
 /// the same rendering as the default configuration.
 TextStyle buildMonoTextStyle({
+  TextStyle? base,
   String? fontFamilyOverride,
-  double fontSize = defaultMonoFontSize,
+  double? fontSize,
   double? height,
   Color? color,
   FontWeight? fontWeight,
+  double? letterSpacing,
+  TextDecoration? decoration,
+  FontStyle? fontStyle,
+  List<FontFeature>? fontFeatures,
+  Color? backgroundColor,
+  TextLeadingDistribution? leadingDistribution,
   TargetPlatform? platform,
   bool isWeb = kIsWeb,
 }) {
@@ -218,13 +233,35 @@ TextStyle buildMonoTextStyle({
     family = defaultFamily;
     fallback = baseFallback;
   }
+  if (base != null) {
+    return base.copyWith(
+      fontFamily: family,
+      fontFamilyFallback: fallback,
+      fontSize: fontSize,
+      height: height,
+      color: color,
+      fontWeight: fontWeight,
+      letterSpacing: letterSpacing,
+      decoration: decoration,
+      fontStyle: fontStyle,
+      fontFeatures: fontFeatures,
+      backgroundColor: backgroundColor,
+      leadingDistribution: leadingDistribution,
+    );
+  }
   return TextStyle(
     fontFamily: family,
     fontFamilyFallback: fallback,
-    fontSize: fontSize,
+    fontSize: fontSize ?? defaultMonoFontSize,
     height: height,
     color: color,
     fontWeight: fontWeight,
+    letterSpacing: letterSpacing,
+    decoration: decoration,
+    fontStyle: fontStyle,
+    fontFeatures: fontFeatures,
+    backgroundColor: backgroundColor,
+    leadingDistribution: leadingDistribution,
   );
 }
 

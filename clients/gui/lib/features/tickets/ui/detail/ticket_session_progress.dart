@@ -252,7 +252,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         border: border == null ? null : Border.all(color: border),
       ),
       child: SingleChildScrollView(
@@ -300,9 +300,9 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
         if (dur != null) ...[
           Text(
             dur,
-            style: theme.typography.body.xs.copyWith(
+            style: buildMonoTextStyle(
+              base: theme.typography.body.xs,
               fontSize: 10.5,
-              fontFamily: 'monospace',
               color: tokens.textTertiary,
             ),
           ),
@@ -339,8 +339,8 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: tokens.hover.withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(6),
+                  color: tokens.hoverSubtle,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 ),
                 child: SelectableText(
                   meta!.thinkingText!,
@@ -391,7 +391,6 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
   Widget _buildTool(BuildContext context, TicketActivity act) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final isDark = theme.colors.brightness == Brightness.dark;
     final meta = act.meta;
     final visual = activityToolVisual(act.toolName);
     final isError = meta?.isError == true;
@@ -449,9 +448,9 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
           const SizedBox(width: 6),
           Text(
             dur,
-            style: theme.typography.body.xs.copyWith(
+            style: buildMonoTextStyle(
+              base: theme.typography.body.xs,
               fontSize: 10.5,
-              fontFamily: 'monospace',
               color: isError ? errorColor : tokens.textTertiary,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
@@ -471,14 +470,14 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
         if (hasDetail)
           FocusableInteractiveControl(
             key: Key('shell.execution.stepToggle.${act.id}'),
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
             expanded: expanded,
             onTap: () => setState(() => _expanded = !expanded),
             builder: (context, hovered, _) => AnimatedContainer(
               duration: FocusableInteractiveControl.transitionDuration(context),
               decoration: BoxDecoration(
                 color: hovered ? tokens.hover : Colors.transparent,
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               ),
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: liveRow,
@@ -502,14 +501,14 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
                     boxKey: Key('shell.execution.inputBody.${act.id}'),
                     text: meta!.inputSummary!,
                     color: tokens.textSecondary,
-                    background: tokens.hover.withValues(alpha: 0.55),
+                    background: tokens.hoverSubtle,
                   )
                 else if (target.isNotEmpty)
                   _detailBox(
                     boxKey: Key('shell.execution.command.${act.id}'),
                     text: '\$ $target',
                     color: tokens.textPrimary,
-                    background: tokens.hover.withValues(alpha: 0.55),
+                    background: tokens.hoverSubtle,
                   ),
                 if (errorDetail != null) ...[
                   const SizedBox(height: 4),
@@ -517,10 +516,8 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
                     boxKey: Key('shell.execution.errorBody.${act.id}'),
                     text: errorDetail,
                     color: errorColor,
-                    background: errorColor.withValues(
-                      alpha: isDark ? 0.14 : 0.08,
-                    ),
-                    border: errorColor.withValues(alpha: 0.35),
+                    background: tokens.dangerSurface,
+                    border: tokens.dangerBorder,
                   ),
                 ],
                 if (hasOutput) ...[
@@ -530,7 +527,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
                     text: meta!.output!,
                     color: tokens.textPrimary,
                     maxHeight: 280,
-                    background: tokens.hover.withValues(alpha: 0.55),
+                    background: tokens.hoverSubtle,
                   ),
                 ],
               ],

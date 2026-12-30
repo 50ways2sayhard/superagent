@@ -191,8 +191,8 @@ class RoleAvatar extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: accent.withValues(alpha: 0.14),
-        border: Border.all(color: accent.withValues(alpha: 0.35)),
+        color: AppVisualTokens.accentSurface(accent),
+        border: Border.all(color: AppVisualTokens.accentBorder(accent)),
       ),
       child: _buildInner(accent),
     );
@@ -283,10 +283,7 @@ class MessageSignatureRow extends StatelessWidget {
     final tokens = context.visualTokens;
     final dot = Text(
       '·',
-      style: TextStyle(
-        fontSize: 11.5,
-        color: tokens.textTertiary.withValues(alpha: 0.7),
-      ),
+      style: TextStyle(fontSize: 11.5, color: tokens.textTertiary),
     );
     final signature = Wrap(
       spacing: 6,

@@ -480,18 +480,12 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                     width: cardWidth,
                     constraints: BoxConstraints(maxHeight: availableHeight),
                     decoration: BoxDecoration(
-                      color: tokens.canvas,
+                      color: tokens.elevated,
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusLg,
                       ),
                       border: Border.all(color: tokens.hairline),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.22),
-                          blurRadius: 28,
-                          offset: const Offset(0, 12),
-                        ),
-                      ],
+                      boxShadow: tokens.popoverShadow,
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: SingleChildScrollView(
@@ -619,7 +613,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                         decoration: BoxDecoration(
                                           color: tokens.statusWarningSurface,
                                           borderRadius: BorderRadius.circular(
-                                            8,
+                                            AppVisualTokens.radiusSm,
                                           ),
                                           border: Border.all(
                                             color: tokens.statusWarningBorder,
@@ -914,13 +908,13 @@ class _QuickSearchResultRow extends StatelessWidget {
         onTap: onTap,
         button: true,
         selected: selected,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
         semanticLabel: item.title,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
             border: Border.all(
               color: selected ? tokens.borderSubtle : Colors.transparent,
             ),
@@ -973,7 +967,9 @@ class _QuickSearchResultRow extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: tokens.statusInfoSurface,
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusFull,
+                    ),
                     border: Border.all(color: tokens.statusInfoBorder),
                   ),
                   child: Text(

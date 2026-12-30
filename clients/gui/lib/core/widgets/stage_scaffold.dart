@@ -245,7 +245,7 @@ class StageReadOnlyBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: tokens.card,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Text(
@@ -422,7 +422,7 @@ class StageEmptyCard extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? tokens.panel
             : tokens.canvas,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Padding(

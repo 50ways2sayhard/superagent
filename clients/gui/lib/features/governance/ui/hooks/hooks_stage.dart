@@ -16,6 +16,7 @@ import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
 import 'hook_editor_dialog.dart';
 import 'hook_test_result_panel.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Settings → Hooks management stage: configure global & project lifecycle Hooks
 /// and inspect recent execution runs with log viewing and manual retry.
@@ -119,8 +120,8 @@ class _HooksStageState extends State<HooksStage> {
                       (log?.content.isNotEmpty ?? false)
                           ? log!.content
                           : '（无日志输出）',
-                      style: innerCtx.theme.typography.body.xs.copyWith(
-                        fontFamily: 'monospace',
+                      style: buildMonoTextStyle(
+                        base: innerCtx.theme.typography.body.xs,
                       ),
                     ),
                   ),
@@ -327,7 +328,9 @@ class _HooksStageState extends State<HooksStage> {
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
                             color: tokens.panel,
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusMd,
+                            ),
                             border: Border.all(color: tokens.borderSubtle),
                           ),
                           child: Column(
@@ -525,7 +528,7 @@ class _HooksStageState extends State<HooksStage> {
                 ),
                 decoration: BoxDecoration(
                   color: tokens.panel,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
                   border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: Row(

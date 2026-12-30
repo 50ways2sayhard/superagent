@@ -58,7 +58,7 @@ class ExecutorCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: tokens.dangerSurface,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         border: Border.all(color: tokens.alertBorder),
       ),
       child: Row(
@@ -111,7 +111,7 @@ class ExecutorCard extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? context.visualTokens.panel
             : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
         border: Border.all(color: context.visualTokens.borderSubtle),
       ),
       key: Key('shell.executors.card.${profile.id}'),

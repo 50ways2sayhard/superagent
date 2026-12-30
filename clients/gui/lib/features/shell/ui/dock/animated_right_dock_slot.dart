@@ -257,7 +257,7 @@ class _AnimatedRightDockSlotState extends State<AnimatedRightDockSlot>
     return Container(
       width: _currentWidth + 1.0,
       decoration: BoxDecoration(
-        color: tokens.canvas,
+        color: tokens.panel,
         border: BorderDirectional(
           start: BorderSide(color: tokens.hairline, width: 1.0),
         ),

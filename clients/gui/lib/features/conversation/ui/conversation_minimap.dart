@@ -267,7 +267,7 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: surface,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
           border: Border.all(color: context.visualTokens.borderSubtle),
           boxShadow: context.visualTokens.popoverShadow,
         ),
@@ -433,7 +433,9 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
                 height: height,
                 decoration: BoxDecoration(
                   color: color,
-                  borderRadius: BorderRadius.circular(1.5),
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radiusMicro,
+                  ),
                 ),
               ),
             ),

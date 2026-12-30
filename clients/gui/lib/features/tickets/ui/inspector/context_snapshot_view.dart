@@ -15,6 +15,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/ticket_detail_bloc.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Reusable context snapshot viewer showing Token utilization, Prompt Cache
 /// hit rate, Stable/Adaptive prompt zones, and admin main-session compaction.
@@ -192,7 +193,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: tokens.card,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               border: Border.all(color: tokens.borderSubtle),
             ),
             child: Text(
@@ -250,7 +251,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: tokens.card,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Column(
@@ -283,7 +284,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
           ),
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
             child: FDeterminateProgress(
               value: ratio,
               style: .delta(
@@ -318,7 +319,9 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                     ),
                     decoration: BoxDecoration(
                       color: tokens.statusSuccessSurface,
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radius2xs,
+                      ),
                     ),
                     child: Text(
                       '缓存命中 ${(snap.cacheStats!.hitRate * 100).round()}%',
@@ -428,7 +431,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
           Container(
             decoration: BoxDecoration(
               color: tokens.card,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               border: Border.all(color: tokens.borderSubtle),
             ),
             clipBehavior: Clip.antiAlias,
@@ -486,14 +489,11 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                                         ),
                                         TextSpan(
                                           text: '  ${sec.id}',
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontSize: 10.5,
-                                                fontFamily: 'monospace',
-                                                color: theme
-                                                    .colors
-                                                    .mutedForeground,
-                                              ),
+                                          style: buildMonoTextStyle(
+                                            base: theme.typography.body.xs,
+                                            fontSize: 10.5,
+                                            color: theme.colors.mutedForeground,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -543,13 +543,15 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
                                 color: tokens.panel,
-                                borderRadius: BorderRadius.circular(6),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusXs,
+                                ),
                                 border: Border.all(color: tokens.borderSubtle),
                               ),
                               child: SelectableText(
                                 sec.text,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontFamily: 'monospace',
+                                style: buildMonoTextStyle(
+                                  base: theme.typography.body.xs,
                                   fontSize: 11,
                                   height: 1.45,
                                 ),

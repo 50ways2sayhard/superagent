@@ -211,9 +211,7 @@ class InlineTaskCard extends StatelessWidget {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: hovered
-                              ? tokens.active
-                              : tokens.hover.withValues(alpha: 0.75),
+                          color: hovered ? tokens.active : tokens.hoverSubtle,
                           borderRadius: BorderRadius.circular(
                             AppVisualTokens.radiusXs,
                           ),

@@ -959,14 +959,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                 decoration: BoxDecoration(
                   color: tokens.hover,
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radius2xs,
+                  ),
                 ),
                 child: Text(
                   activeEntry.effectiveRepoPath,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.xs.copyWith(
-                    fontFamily: 'monospace',
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.xs,
                     fontSize: 10.5,
                     color: tokens.textSecondary,
                   ),
@@ -1793,8 +1795,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             branchHint,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
                               fontSize: 10,
                               height: 1.25,
                               color: tokens.textTertiary,
@@ -1827,7 +1829,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.actionBg,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusFull,
+                        ),
                       ),
                       child: Text(
                         '$repoCommentCount',
@@ -2066,7 +2070,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             ),
                             decoration: BoxDecoration(
                               color: tokens.statusWarningSurface,
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radius2xs,
+                              ),
                               border: Border.all(
                                 color: tokens.statusWarningBorder,
                               ),
@@ -3049,7 +3055,9 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
                   FocusableInteractiveControl(
                     semanticLabel: '使用引用 ${_query.trim()}',
                     onTap: () => widget.onSelect(_query.trim()),
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -3159,7 +3167,7 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
       semanticLabel: ref,
       selected: selected,
       onTap: () => widget.onSelect(ref),
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(
@@ -3175,8 +3183,8 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
                 ref,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.xs.copyWith(
-                  fontFamily: 'monospace',
+                style: buildMonoTextStyle(
+                  base: theme.typography.body.xs,
                   fontSize: 11,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   color: tokens.textPrimary,
@@ -3210,12 +3218,12 @@ class _ModeSegmentButton extends StatelessWidget {
       semanticLabel: label,
       selected: active,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         decoration: BoxDecoration(
           color: active ? tokens.canvas : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
         ),
         child: Text(
           label,
@@ -3392,7 +3400,9 @@ class _ChangedFileTile extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.actionBg,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusFull,
+                        ),
                       ),
                       child: Text(
                         '$commentCount',
@@ -3532,7 +3542,7 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
       DiffLineKind.context => Colors.transparent,
     };
     final effectiveBg = selected
-        ? Color.alphaBlend(tokens.active.withValues(alpha: 0.6), bgColor)
+        ? Color.alphaBlend(tokens.diffActiveOverlay, bgColor)
         : bgColor;
     final markerColor = switch (line.kind) {
       DiffLineKind.added => tokens.diffAddedMarker,
@@ -3705,7 +3715,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
       (c) => current != null && c.state.isLineSelected(current.flatIndex),
     );
     if (current == null) {
-      return ColoredBox(color: tokens.panel.withValues(alpha: 0.5));
+      return ColoredBox(color: tokens.panelSubtle);
     }
 
     final bgColor = switch (current.kind) {
@@ -3714,7 +3724,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
       DiffLineKind.context => Colors.transparent,
     };
     final effectiveBg = selected
-        ? Color.alphaBlend(tokens.active.withValues(alpha: 0.6), bgColor)
+        ? Color.alphaBlend(tokens.diffActiveOverlay, bgColor)
         : bgColor;
     final lineNumber = widget.showOldNumber ? current.oldLine : current.newLine;
     final numColor = switch (current.kind) {
@@ -3831,7 +3841,7 @@ class _GutterAddCommentButton extends StatelessWidget {
     return FocusableInteractiveControl(
       semanticLabel: '添加行内评审意见',
       onTap: onTap,
-      borderRadius: BorderRadius.circular(3),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       child: AppTooltip(
         message: '添加行内评审意见',
         excludeFromSemantics: true,
@@ -3841,7 +3851,7 @@ class _GutterAddCommentButton extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: tokens.actionBg,
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
           ),
           child: Text(
             '+',

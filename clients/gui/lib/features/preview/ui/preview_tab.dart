@@ -345,7 +345,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                               ),
                               decoration: BoxDecoration(
                                 color: tokens.statusSuccessSurface,
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusLg,
+                                ),
                                 border: Border.all(
                                   color: tokens.statusSuccessBorder,
                                 ),
@@ -380,7 +382,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                               ),
                               decoration: BoxDecoration(
                                 color: tokens.dangerSurface,
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusLg,
+                                ),
                                 border: Border.all(color: tokens.alertBorder),
                               ),
                               child: Text(

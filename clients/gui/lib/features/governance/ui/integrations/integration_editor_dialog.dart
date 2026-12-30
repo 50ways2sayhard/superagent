@@ -13,6 +13,7 @@ import '../shared/governance_editor_dialog.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'mcp_form_controller.dart';
 import 'mcp_form_sections.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Opens the modal dialog for creating or editing an MCP integration.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -253,8 +254,8 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                             existing.id,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
                               color: tokens.textTertiary,
                             ),
                           )
@@ -516,7 +517,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                           ? tokens.statusSuccess
                           : tokens.dangerText,
                       bg: testRes.ok
-                          ? tokens.statusSuccess.withValues(alpha: 0.1)
+                          ? tokens.statusSuccessSurface
                           : tokens.dangerSurface,
                     ),
                     const SizedBox(height: 10),

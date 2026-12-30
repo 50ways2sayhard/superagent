@@ -37,6 +37,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/message_image_thumbnails.dart';
 import '../../../../core/widgets/modal_overlay_shell.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Holds composer draft state across section switches (so prefill/focus from
 /// `ProjectsStage` survives mounting `WorkbenchComposer`) and exposes the
@@ -2587,16 +2588,17 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                 ),
                                 decoration: BoxDecoration(
                                   color: context.theme.colors.secondary,
-                                  borderRadius: BorderRadius.circular(6),
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusXs,
+                                  ),
                                 ),
                                 child: Text(
                                   destinationBadge,
-                                  style: context.theme.typography.body.xs
-                                      .copyWith(
-                                        fontFamily: 'monospace',
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                  style: buildMonoTextStyle(
+                                    base: context.theme.typography.body.xs,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                               if (destinationMeta != null &&
@@ -2875,7 +2877,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                           '插入图片、文件或 @提及',
                                                       borderRadius:
                                                           BorderRadius.circular(
-                                                            999,
+                                                            AppVisualTokens
+                                                                .radiusFull,
                                                           ),
                                                       constraints:
                                                           const BoxConstraints.tightFor(
@@ -2988,7 +2991,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                         ? '发送消息 (Enter)'
                                                         : '请输入消息内容'),
                                               borderRadius:
-                                                  BorderRadius.circular(999),
+                                                  BorderRadius.circular(
+                                                    AppVisualTokens.radiusFull,
+                                                  ),
                                               constraints:
                                                   const BoxConstraints.tightFor(
                                                     width: 32,
@@ -3091,7 +3096,7 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
         padding: const EdgeInsets.only(left: 9, right: 2),
         decoration: BoxDecoration(
           color: _hovered ? tokens.active : tokens.hover,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -3101,7 +3106,7 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
               key: const Key('shell.composer.projectScopePill'),
               onTap: widget.onTap,
               semanticLabel: '切换项目范围：${widget.scope}',
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
@@ -3177,7 +3182,6 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final isDark = theme.colors.brightness == Brightness.dark;
     final target = widget.target;
     final clickable = widget.onJumpToMessage != null;
     final activeHover = clickable && _hovered;
@@ -3213,26 +3217,22 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                       text: '回复 ${target.author}',
                       style: theme.typography.body.xs.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: activeHover
-                            ? theme.colors.foreground
-                            : theme.colors.foreground.withValues(alpha: 0.88),
+                        color: context.visualTokens.textPrimary,
                       ),
                     ),
                     if (preview.isNotEmpty) ...[
                       TextSpan(
                         text: '  ·  ',
                         style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground.withValues(
-                            alpha: 0.55,
-                          ),
+                          color: context.visualTokens.textTertiary,
                         ),
                       ),
                       TextSpan(
                         text: preview,
                         style: theme.typography.body.xs.copyWith(
                           color: activeHover
-                              ? theme.colors.foreground.withValues(alpha: 0.78)
-                              : theme.colors.mutedForeground,
+                              ? context.visualTokens.textPrimary
+                              : context.visualTokens.textSecondary,
                         ),
                       ),
                     ],
@@ -3253,12 +3253,12 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
       curve: Curves.easeOut,
       padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
       decoration: BoxDecoration(
-        color: theme.colors.foreground.withValues(
-          alpha: activeHover
-              ? (isDark ? 0.065 : 0.045)
-              : (isDark ? 0.04 : 0.025),
+        color: activeHover
+            ? context.visualTokens.hover
+            : context.visualTokens.subtleTint,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AppVisualTokens.radiusLg),
         ),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(13)),
         border: Border(
           bottom: BorderSide(color: context.visualTokens.hairline),
         ),
@@ -3277,10 +3277,8 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
               key: const Key('shell.composerReplyPlanBadge'),
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
-                color: theme.colors.foreground.withValues(
-                  alpha: isDark ? 0.08 : 0.05,
-                ),
-                borderRadius: BorderRadius.circular(6),
+                color: context.visualTokens.subtleTint,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 border: Border.all(color: context.visualTokens.hairline),
               ),
               child: Text(
@@ -3412,7 +3410,9 @@ class _ComposerImageStaging extends StatelessWidget {
                       children: [
                         Positioned.fill(
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
+                            ),
                             child: Container(
                               color: theme.colors.secondary,
                               child: Image.memory(
@@ -3450,9 +3450,7 @@ class _ComposerImageStaging extends StatelessWidget {
                                 height: 20,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: theme.colors.background.withValues(
-                                    alpha: 0.82,
-                                  ),
+                                  color: context.visualTokens.elevatedSubtle,
                                   border: Border.all(
                                     color: context.visualTokens.borderSubtle,
                                   ),
@@ -3494,7 +3492,7 @@ class _ComposerDropOverlay extends StatelessWidget {
       child: Container(
         key: const Key('shell.composerDropOverlay'),
         decoration: BoxDecoration(
-          color: tokens.statusInfoSurface.withValues(alpha: 0.82),
+          color: tokens.statusInfoSurface,
           borderRadius: BorderRadius.circular(AppVisualTokens.radius2xl),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -3509,7 +3507,7 @@ class _ComposerDropOverlay extends StatelessWidget {
                   height: 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: tokens.statusInfo.withValues(alpha: 0.14),
+                    color: tokens.statusInfoSurface,
                   ),
                   child: Icon(
                     FLucideIcons.fileUp,

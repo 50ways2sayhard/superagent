@@ -2,6 +2,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import '../platform/system_fonts.dart';
 
 /// Displays a shell command in monospace, collapsing multi-line or long
 /// commands behind a compact expand/collapse toggle.
@@ -42,8 +43,8 @@ class _CollapsibleCommandPreviewState extends State<CollapsibleCommandPreview> {
     final lines = command.trimRight().split('\n');
     final isCollapsible =
         lines.length > widget.collapsedMaxLines || command.length > 240;
-    final textStyle = theme.typography.body.xs.copyWith(
-      fontFamily: 'monospace',
+    final textStyle = buildMonoTextStyle(
+      base: theme.typography.body.xs,
       color: theme.colors.mutedForeground,
     );
 

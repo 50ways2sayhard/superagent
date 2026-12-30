@@ -18,12 +18,21 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   final Color codeBg;
   final Color codeHeader;
   final Color hover;
+  final Color hoverSubtle;
   final Color active;
+  final Color panelSubtle;
+  final Color elevatedSubtle;
+  final Color selectionHighlight;
+  final Color subtleTint;
+  final Color searchHitSurface;
+  final Color diffActiveOverlay;
+  final Color scrim;
 
   // Borders.
   final Color hairline;
   final Color borderSubtle;
   final Color borderFocus;
+  final Color focusRingSubtle;
 
   // Text & actions.
   final Color textPrimary;
@@ -50,6 +59,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   final Color statusAttention;
   final Color statusLive;
   final Color dangerSurface;
+  final Color dangerBorder;
   final Color dangerText;
   final Color dangerBadgeBg;
   final Color dangerBadgeFg;
@@ -82,6 +92,19 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   final List<BoxShadow> floatingShadow;
   final List<BoxShadow> popoverShadow;
   final List<BoxShadow> cardShadow;
+  final List<BoxShadow> segmentShadow;
+
+  // Dynamic accent tint helpers (used for role/plugin/status accents & fades).
+  static Color transparentOf(Color color) => color.withValues(alpha: 0.0);
+  static Color opaqueOf(Color color) => color.withValues(alpha: 1.0);
+  static Color accentSurface(Color accent) => accent.withValues(alpha: 0.14);
+  static Color accentSubtleSurface(Color accent) =>
+      accent.withValues(alpha: 0.12);
+  static Color accentBorder(Color accent) => accent.withValues(alpha: 0.35);
+  static Color accentSubtleBorder(Color accent) =>
+      accent.withValues(alpha: 0.28);
+  static Color animatedRipple(Color color, double alpha) =>
+      color.withValues(alpha: alpha);
 
   // Layout constants (DESIGN.md `spacing:`).
   static const double headerHeight = 52.0;
@@ -93,12 +116,15 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   static const double minTargetSize = 24.0;
 
   // Radius constants (DESIGN.md `rounded:`).
+  static const double radiusMicro = 2.0;
+  static const double radius2xs = 4.0;
   static const double radiusXs = 6.0;
   static const double radiusSm = 8.0;
   static const double radiusMd = 10.0;
   static const double radiusLg = 14.0;
   static const double radiusXl = 20.0;
   static const double radius2xl = 24.0;
+  static const double radiusFull = 999.0;
 
   const AppVisualTokens({
     required this.sidebar,
@@ -112,10 +138,19 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     required this.codeBg,
     required this.codeHeader,
     required this.hover,
+    required this.hoverSubtle,
     required this.active,
+    required this.panelSubtle,
+    required this.elevatedSubtle,
+    required this.selectionHighlight,
+    required this.subtleTint,
+    required this.searchHitSurface,
+    required this.diffActiveOverlay,
+    required this.scrim,
     required this.hairline,
     required this.borderSubtle,
     required this.borderFocus,
+    required this.focusRingSubtle,
     required this.textPrimary,
     required this.textSecondary,
     required this.textTertiary,
@@ -138,6 +173,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     required this.statusAttention,
     required this.statusLive,
     required this.dangerSurface,
+    required this.dangerBorder,
     required this.dangerText,
     required this.dangerBadgeBg,
     required this.dangerBadgeFg,
@@ -160,6 +196,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     required this.floatingShadow,
     required this.popoverShadow,
     required this.cardShadow,
+    required this.segmentShadow,
   });
 
   static const light = AppVisualTokens(
@@ -174,10 +211,19 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     codeBg: Color(0xFFF7F7F8),
     codeHeader: Color(0xFFEFEFF1),
     hover: Color(0xFFF2F2F2),
+    hoverSubtle: Color(0xFFF6F6F6),
     active: Color(0xFFEBEBEB),
+    panelSubtle: Color(0x80FAFAFA),
+    elevatedSubtle: Color(0x8CFFFFFF),
+    selectionHighlight: Color(0x1F0D0D0D),
+    subtleTint: Color(0x0D0D0D0D),
+    searchHitSurface: Color(0x4D0D0D0D),
+    diffActiveOverlay: Color(0x99EBEBEB),
+    scrim: Color(0x57000000),
     hairline: Color(0xFFECECEC),
     borderSubtle: Color(0xFFE2E2E2),
     borderFocus: Color(0xFF767676),
+    focusRingSubtle: Color(0x730D0D0D),
     textPrimary: Color(0xFF0D0D0D),
     textSecondary: Color(0xFF5D5D5D),
     textTertiary: Color(0xFF595959),
@@ -200,6 +246,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     statusAttention: Color(0xFFE5484D),
     statusLive: Color(0xFF0B7259),
     dangerSurface: Color(0xFFFEF2F2),
+    dangerBorder: Color(0x47B91C1C),
     dangerText: Color(0xFFB91C1C),
     dangerBadgeBg: Color(0xFFB91C1C),
     dangerBadgeFg: Color(0xFFFFFFFF),
@@ -230,6 +277,9 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       BoxShadow(color: Color(0x0A000000), blurRadius: 14, offset: Offset(0, 2)),
       BoxShadow(color: Color(0x06000000), blurRadius: 3, offset: Offset(0, 1)),
     ],
+    segmentShadow: [
+      BoxShadow(color: Color(0x0D000000), blurRadius: 4, offset: Offset(0, 1)),
+    ],
   );
 
   static const dark = AppVisualTokens(
@@ -244,10 +294,19 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     codeBg: Color(0xFF0D0D0D),
     codeHeader: Color(0xFF1C1C1E),
     hover: Color(0xFF262626),
+    hoverSubtle: Color(0xFF242424),
     active: Color(0xFF2E2E2E),
+    panelSubtle: Color(0x801B1B1B),
+    elevatedSubtle: Color(0x8C2F2F2F),
+    selectionHighlight: Color(0x24FFFFFF),
+    subtleTint: Color(0x12FFFFFF),
+    searchHitSurface: Color(0x4DFFFFFF),
+    diffActiveOverlay: Color(0x992E2E2E),
+    scrim: Color(0x8F000000),
     hairline: Color(0xFF2E2E2E),
     borderSubtle: Color(0xFF383838),
     borderFocus: Color(0xFF858585),
+    focusRingSubtle: Color(0x73FFFFFF),
     textPrimary: Color(0xFFECECEC),
     textSecondary: Color(0xFFB4B4B4),
     textTertiary: Color(0xFFADADAD),
@@ -270,6 +329,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     statusAttention: Color(0xFFF87171),
     statusLive: Color(0xFF19C37D),
     dangerSurface: Color(0xFF3B181A),
+    dangerBorder: Color(0x47FCA5A5),
     dangerText: Color(0xFFFCA5A5),
     dangerBadgeBg: Color(0xFFDC2626),
     dangerBadgeFg: Color(0xFFFFFFFF),
@@ -302,6 +362,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     cardShadow: [
       BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 3)),
     ],
+    segmentShadow: [],
   );
 
   @override
@@ -317,10 +378,19 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     Color? codeBg,
     Color? codeHeader,
     Color? hover,
+    Color? hoverSubtle,
     Color? active,
+    Color? panelSubtle,
+    Color? elevatedSubtle,
+    Color? selectionHighlight,
+    Color? subtleTint,
+    Color? searchHitSurface,
+    Color? diffActiveOverlay,
+    Color? scrim,
     Color? hairline,
     Color? borderSubtle,
     Color? borderFocus,
+    Color? focusRingSubtle,
     Color? textPrimary,
     Color? textSecondary,
     Color? textTertiary,
@@ -343,6 +413,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     Color? statusAttention,
     Color? statusLive,
     Color? dangerSurface,
+    Color? dangerBorder,
     Color? dangerText,
     Color? dangerBadgeBg,
     Color? dangerBadgeFg,
@@ -365,6 +436,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     List<BoxShadow>? floatingShadow,
     List<BoxShadow>? popoverShadow,
     List<BoxShadow>? cardShadow,
+    List<BoxShadow>? segmentShadow,
   }) {
     return AppVisualTokens(
       sidebar: sidebar ?? this.sidebar,
@@ -378,10 +450,19 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       codeBg: codeBg ?? this.codeBg,
       codeHeader: codeHeader ?? this.codeHeader,
       hover: hover ?? this.hover,
+      hoverSubtle: hoverSubtle ?? this.hoverSubtle,
       active: active ?? this.active,
+      panelSubtle: panelSubtle ?? this.panelSubtle,
+      elevatedSubtle: elevatedSubtle ?? this.elevatedSubtle,
+      selectionHighlight: selectionHighlight ?? this.selectionHighlight,
+      subtleTint: subtleTint ?? this.subtleTint,
+      searchHitSurface: searchHitSurface ?? this.searchHitSurface,
+      diffActiveOverlay: diffActiveOverlay ?? this.diffActiveOverlay,
+      scrim: scrim ?? this.scrim,
       hairline: hairline ?? this.hairline,
       borderSubtle: borderSubtle ?? this.borderSubtle,
       borderFocus: borderFocus ?? this.borderFocus,
+      focusRingSubtle: focusRingSubtle ?? this.focusRingSubtle,
       textPrimary: textPrimary ?? this.textPrimary,
       textSecondary: textSecondary ?? this.textSecondary,
       textTertiary: textTertiary ?? this.textTertiary,
@@ -404,6 +485,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       statusAttention: statusAttention ?? this.statusAttention,
       statusLive: statusLive ?? this.statusLive,
       dangerSurface: dangerSurface ?? this.dangerSurface,
+      dangerBorder: dangerBorder ?? this.dangerBorder,
       dangerText: dangerText ?? this.dangerText,
       dangerBadgeBg: dangerBadgeBg ?? this.dangerBadgeBg,
       dangerBadgeFg: dangerBadgeFg ?? this.dangerBadgeFg,
@@ -427,6 +509,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       floatingShadow: floatingShadow ?? this.floatingShadow,
       popoverShadow: popoverShadow ?? this.popoverShadow,
       cardShadow: cardShadow ?? this.cardShadow,
+      segmentShadow: segmentShadow ?? this.segmentShadow,
     );
   }
 
@@ -455,10 +538,22 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       codeBg: lerpColor(codeBg, other.codeBg),
       codeHeader: lerpColor(codeHeader, other.codeHeader),
       hover: lerpColor(hover, other.hover),
+      hoverSubtle: lerpColor(hoverSubtle, other.hoverSubtle),
       active: lerpColor(active, other.active),
+      panelSubtle: lerpColor(panelSubtle, other.panelSubtle),
+      elevatedSubtle: lerpColor(elevatedSubtle, other.elevatedSubtle),
+      selectionHighlight: lerpColor(
+        selectionHighlight,
+        other.selectionHighlight,
+      ),
+      subtleTint: lerpColor(subtleTint, other.subtleTint),
+      searchHitSurface: lerpColor(searchHitSurface, other.searchHitSurface),
+      diffActiveOverlay: lerpColor(diffActiveOverlay, other.diffActiveOverlay),
+      scrim: lerpColor(scrim, other.scrim),
       hairline: lerpColor(hairline, other.hairline),
       borderSubtle: lerpColor(borderSubtle, other.borderSubtle),
       borderFocus: lerpColor(borderFocus, other.borderFocus),
+      focusRingSubtle: lerpColor(focusRingSubtle, other.focusRingSubtle),
       textPrimary: lerpColor(textPrimary, other.textPrimary),
       textSecondary: lerpColor(textSecondary, other.textSecondary),
       textTertiary: lerpColor(textTertiary, other.textTertiary),
@@ -493,6 +588,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       statusAttention: lerpColor(statusAttention, other.statusAttention),
       statusLive: lerpColor(statusLive, other.statusLive),
       dangerSurface: lerpColor(dangerSurface, other.dangerSurface),
+      dangerBorder: lerpColor(dangerBorder, other.dangerBorder),
       dangerText: lerpColor(dangerText, other.dangerText),
       dangerBadgeBg: lerpColor(dangerBadgeBg, other.dangerBadgeBg),
       dangerBadgeFg: lerpColor(dangerBadgeFg, other.dangerBadgeFg),
@@ -524,6 +620,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       floatingShadow: _lerpShadows(floatingShadow, other.floatingShadow, t),
       popoverShadow: _lerpShadows(popoverShadow, other.popoverShadow, t),
       cardShadow: _lerpShadows(cardShadow, other.cardShadow, t),
+      segmentShadow: _lerpShadows(segmentShadow, other.segmentShadow, t),
     );
   }
 }

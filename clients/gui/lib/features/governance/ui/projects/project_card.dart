@@ -6,6 +6,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/role_avatar.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Read-only card displaying a configured project and quick actions.
 class ProjectCard extends StatelessWidget {
@@ -38,7 +39,7 @@ class ProjectCard extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? context.visualTokens.panel
             : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
         border: Border.all(color: context.visualTokens.borderSubtle),
       ),
       key: Key('shell.projects.card.${project.name}'),
@@ -129,7 +130,7 @@ class ProjectCard extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               decoration: BoxDecoration(
                 color: context.visualTokens.sidebar,
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               ),
               child: Row(
                 children: [
@@ -144,8 +145,8 @@ class ProjectCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       '${project.location}${project.branch != null ? ' · 分支：${project.branch}' : ''}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontFamily: 'monospace',
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
                         color: theme.colors.mutedForeground,
                       ),
                     ),
@@ -219,7 +220,7 @@ class ProjectCard extends StatelessWidget {
                 project.description!,
                 style: theme.typography.body.xs.copyWith(
                   height: 1.6,
-                  color: theme.colors.foreground.withValues(alpha: 0.85),
+                  color: context.visualTokens.textPrimary,
                 ),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,

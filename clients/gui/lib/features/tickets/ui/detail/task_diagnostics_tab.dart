@@ -342,7 +342,9 @@ class _TaskDiagnosticsTabState extends State<TaskDiagnosticsTab> {
                     ),
                     decoration: BoxDecoration(
                       color: tokens.statusSuccessSurface,
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radius2xs,
+                      ),
                     ),
                     child: Text(
                       '运行中',
@@ -540,7 +542,7 @@ class _DiagnosticsTraceRowState extends State<_DiagnosticsTraceRow> {
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: tokens.card,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Column(

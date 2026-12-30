@@ -1013,7 +1013,9 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                               DecoratedBox(
                                 decoration: BoxDecoration(
                                   color: fTheme.colors.secondary,
-                                  borderRadius: BorderRadius.circular(7),
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusSm,
+                                  ),
                                 ),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(

@@ -57,11 +57,9 @@ class _OptionSelectorIndicator extends StatelessWidget {
         height: 17,
         decoration: BoxDecoration(
           color: selected ? tokens.textPrimary : Colors.transparent,
-          borderRadius: BorderRadius.circular(4.5),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
           border: Border.all(
-            color: selected
-                ? tokens.textPrimary
-                : tokens.textTertiary.withValues(alpha: 0.7),
+            color: selected ? tokens.textPrimary : tokens.borderFocus,
             width: 1.5,
           ),
         ),
@@ -76,9 +74,7 @@ class _OptionSelectorIndicator extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         border: Border.all(
-          color: selected
-              ? tokens.textPrimary
-              : tokens.textTertiary.withValues(alpha: 0.7),
+          color: selected ? tokens.textPrimary : tokens.borderFocus,
           width: selected ? 1.8 : 1.5,
         ),
       ),
@@ -630,7 +626,9 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                   ),
                   decoration: BoxDecoration(
                     color: tokens.hover,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -755,13 +753,13 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         key: chipKey,
         button: true,
         semanticLabel: tooltip,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         onTap: onTap,
         builder: (_, hovered, _) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
             color: hovered ? tokens.hover : null,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
             border: Border.all(color: tokens.borderSubtle),
           ),
           child: Row(
@@ -1290,7 +1288,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         enabled: !_submitting,
         selected: active,
         semanticLabel: label,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         onTap: _submitting
             ? null
             : () => setState(() => _rememberScopeKind = kind),
@@ -1298,7 +1296,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
             color: active || hovered ? tokens.hover : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
             border: Border.all(
               color: active ? tokens.textSecondary : tokens.borderSubtle,
             ),
@@ -1332,7 +1330,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                 enabled: !_submitting,
                 selected: _rememberEnabled,
                 semanticLabel: '记住偏好',
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 onTap: _submitting
                     ? null
                     : () =>
@@ -1346,7 +1344,9 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                     color: _rememberEnabled || hovered
                         ? tokens.hover
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusXs,
+                    ),
                     border: Border.all(
                       color: _rememberEnabled
                           ? tokens.textSecondary

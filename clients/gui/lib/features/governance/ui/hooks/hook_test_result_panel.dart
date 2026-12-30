@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Compact inline dry-run result panel shared by `HookEditorDialog` and
 /// `HooksStage` hook cards. Displays outcome status, exit code, duration,
@@ -105,8 +106,8 @@ class HookTestResultPanel extends StatelessWidget {
                 children: [
                   Text(
                     metaParts.join(' · '),
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       fontFeatures: const [FontFeature.tabularFigures()],
                       color: tokens.textSecondary,
                     ),
@@ -141,8 +142,8 @@ class HookTestResultPanel extends StatelessWidget {
               'cwd: ${result.cwd}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: theme.typography.body.xs.copyWith(
-                fontFamily: 'monospace',
+              style: buildMonoTextStyle(
+                base: theme.typography.body.xs,
                 color: tokens.textSecondary,
               ),
             ),
@@ -219,8 +220,8 @@ class _StreamOutputBox extends StatelessWidget {
             child: SingleChildScrollView(
               child: SelectableText(
                 content,
-                style: theme.typography.body.xs.copyWith(
-                  fontFamily: 'monospace',
+                style: buildMonoTextStyle(
+                  base: theme.typography.body.xs,
                   height: 1.45,
                   color: tokens.textPrimary,
                 ),

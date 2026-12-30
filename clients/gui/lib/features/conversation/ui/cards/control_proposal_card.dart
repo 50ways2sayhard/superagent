@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_tooltip.dart';
@@ -352,12 +353,18 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
     ControlProposalDiffItem item,
   ) {
     final isCodeField = item.field == 'command' || item.field == 'cwd';
-    final baseLineStyle = theme.typography.body.sm.copyWith(
-      fontSize: 12.5,
-      height: 1.65,
-      fontFamily: isCodeField ? 'monospace' : null,
-      color: theme.colors.foreground,
-    );
+    final baseLineStyle = isCodeField
+        ? buildMonoTextStyle(
+            base: theme.typography.body.sm,
+            fontSize: 12.5,
+            height: 1.65,
+            color: theme.colors.foreground,
+          )
+        : theme.typography.body.sm.copyWith(
+            fontSize: 12.5,
+            height: 1.65,
+            color: theme.colors.foreground,
+          );
     if (item.snippet != null && item.snippet!.trim().isNotEmpty) {
       final rawLines = item.snippet!.split('\n');
       final lines = [
@@ -400,12 +407,18 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
           ),
           TextSpan(
             text: detail,
-            style: theme.typography.body.sm.copyWith(
-              fontSize: 12.5,
-              height: 1.6,
-              fontFamily: isCodeField ? 'monospace' : null,
-              color: theme.colors.foreground,
-            ),
+            style: isCodeField
+                ? buildMonoTextStyle(
+                    base: theme.typography.body.sm,
+                    fontSize: 12.5,
+                    height: 1.6,
+                    color: theme.colors.foreground,
+                  )
+                : theme.typography.body.sm.copyWith(
+                    fontSize: 12.5,
+                    height: 1.6,
+                    color: theme.colors.foreground,
+                  ),
           ),
         ],
       ),
@@ -434,7 +447,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

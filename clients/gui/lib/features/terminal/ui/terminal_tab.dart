@@ -223,7 +223,9 @@ class _TerminalTabState extends State<TerminalTab> {
                     key: const Key('shell.terminal.clearButton'),
                     focusNode: _clearButtonFocusNode,
                     semanticLabel: '清屏',
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
                     onPress: kTerminalNativeSupported
                         ? () => session.adapter.clear()
                         : null,
@@ -237,7 +239,9 @@ class _TerminalTabState extends State<TerminalTab> {
                   AppIconButton.compact(
                     key: const Key('shell.terminal.restartButton'),
                     semanticLabel: '重启终端',
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
                     onPress: isBusy ? null : () => session.restart(),
                     child: Icon(
                       FLucideIcons.rotateCcw,

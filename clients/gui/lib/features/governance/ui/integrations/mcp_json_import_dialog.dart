@@ -13,6 +13,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 /// Opens the modal dialog for bulk-importing MCP servers from a standard
 /// `mcpServers` JSON block (Claude Code / Cursor format).
@@ -309,10 +310,22 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       maxLines: 10,
                       style: .delta(
                         contentTextStyle: .delta([
-                          .all(.delta(fontFamily: 'monospace')),
+                          .all(
+                            .delta(
+                              fontFamily: buildMonoTextStyle().fontFamily,
+                              fontFamilyFallback:
+                                  buildMonoTextStyle().fontFamilyFallback,
+                            ),
+                          ),
                         ]),
                         hintTextStyle: .delta([
-                          .all(.delta(fontFamily: 'monospace')),
+                          .all(
+                            .delta(
+                              fontFamily: buildMonoTextStyle().fontFamily,
+                              fontFamilyFallback:
+                                  buildMonoTextStyle().fontFamilyFallback,
+                            ),
+                          ),
                         ]),
                       ),
                     ),
@@ -574,8 +587,8 @@ class _PreviewEntryRow extends StatelessWidget {
                     entry.endpoint,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       color: tokens.textSecondary,
                     ),
                   ),

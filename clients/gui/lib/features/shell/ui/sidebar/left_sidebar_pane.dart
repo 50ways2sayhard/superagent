@@ -333,7 +333,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                       decoration: BoxDecoration(
                                         color: tokens.dangerSurface,
                                         borderRadius: BorderRadius.circular(
-                                          999,
+                                          AppVisualTokens.radiusFull,
                                         ),
                                       ),
                                       child: Text(
@@ -449,7 +449,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                           decoration: BoxDecoration(
                                             color: tokens.dangerBadgeBg,
                                             borderRadius: BorderRadius.circular(
-                                              999,
+                                              AppVisualTokens.radiusFull,
                                             ),
                                           ),
                                           constraints: const BoxConstraints(
@@ -1294,7 +1294,9 @@ class _SidebarNavEntryTile extends StatelessWidget {
                                         : Border.all(
                                             color: tokens.borderSubtle,
                                           ),
-                                    borderRadius: BorderRadius.circular(999),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusFull,
+                                    ),
                                   ),
                                   child: ExcludeSemantics(
                                     child: Text(
@@ -1528,7 +1530,9 @@ class _SidebarActivePlanTile extends StatelessWidget {
                         ),
                         decoration: BoxDecoration(
                           color: theme.colors.primary,
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusFull,
+                          ),
                         ),
                         child: Text(
                           unreadCount > 99 ? '99+' : '$unreadCount',

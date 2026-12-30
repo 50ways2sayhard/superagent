@@ -238,7 +238,9 @@ class RouterHistoryReplyBubble extends StatelessWidget {
     final tokens = context.visualTokens;
     final hasReply = rawPreview != null && rawPreview!.isNotEmpty;
     final hasError = item.outcomeError != null;
-    final bodyRadius = BorderRadius.circular(hasError ? 14 : 12);
+    final bodyRadius = BorderRadius.circular(
+      hasError ? AppVisualTokens.radiusLg : AppVisualTokens.radiusLg,
+    );
 
     final hasQuote =
         taskCard == null &&
@@ -293,14 +295,10 @@ class RouterHistoryReplyBubble extends StatelessWidget {
                       ? const EdgeInsets.symmetric(horizontal: 14, vertical: 12)
                       : EdgeInsets.zero,
                   decoration: BoxDecoration(
-                    color: hasError
-                        ? tokens.dangerSurface
-                        : tokens.dangerSurface.withValues(alpha: 0.0),
+                    color: hasError ? tokens.dangerSurface : Colors.transparent,
                     borderRadius: bodyRadius,
                     border: hasError
-                        ? Border.all(
-                            color: tokens.dangerText.withValues(alpha: 0.28),
-                          )
+                        ? Border.all(color: tokens.dangerBorder)
                         : null,
                   ),
                   foregroundDecoration: highlightOverlayDecoration(
@@ -716,7 +714,7 @@ class _ReplySoftBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(
         color: danger ? tokens.dangerSurface : tokens.hover,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
       ),
       child: Text(
         label,

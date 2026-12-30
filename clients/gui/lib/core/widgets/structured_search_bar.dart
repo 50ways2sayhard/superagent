@@ -729,7 +729,9 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                             color: item.negated
                                 ? tokens.dangerSurface
                                 : tokens.softCard,
-                            borderRadius: BorderRadius.circular(4),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radius2xs,
+                            ),
                           ),
                           child: Text(
                             item.syntaxBadge!,
@@ -848,7 +850,9 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
               if (_controller.text.isNotEmpty)
                 CompactInteractiveChip(
                   key: const Key('structuredSearch.popoverClearAll'),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radius2xs,
+                  ),
                   semanticLabel: '清空',
                   onTap: _handleClearAll,
                   builder: (context, hovered, _) => Container(
@@ -858,7 +862,9 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                     ),
                     decoration: BoxDecoration(
                       color: hovered ? tokens.hover : Colors.transparent,
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radius2xs,
+                      ),
                     ),
                     child: Text(
                       '清空',
@@ -944,7 +950,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
         key: Key('${widget.chipKeyPrefix}.${token.rawText}'),
         decoration: BoxDecoration(
           color: chipBg,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
           border: Border.all(
             color: token.negated ? tokens.alertBorder : tokens.borderSubtle,
           ),
@@ -955,7 +961,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
             CompactInteractiveChip(
               key: Key('${widget.chipKeyPrefix}.${token.rawText}.edit'),
               borderRadius: const BorderRadius.horizontal(
-                left: Radius.circular(999),
+                left: Radius.circular(AppVisualTokens.radiusFull),
               ),
               semanticLabel: '编辑筛选 $prefix$keyLabel: $displayValue',
               onTap: () => _editToken(token),
@@ -969,7 +975,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                 decoration: BoxDecoration(
                   color: hovered ? tokens.hover : Colors.transparent,
                   borderRadius: const BorderRadius.horizontal(
-                    left: Radius.circular(999),
+                    left: Radius.circular(AppVisualTokens.radiusFull),
                   ),
                 ),
                 child: Text.rich(
@@ -1003,7 +1009,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
               semanticLabel: '移除筛选 $prefix$keyLabel: $displayValue',
               showTooltip: false,
               borderRadius: const BorderRadius.horizontal(
-                right: Radius.circular(999),
+                right: Radius.circular(AppVisualTokens.radiusFull),
               ),
               padding: const EdgeInsets.fromLTRB(2, 0, 7, 0),
               onPress: () => _removeToken(token),
@@ -1070,7 +1076,9 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                         AppIconButton.compact(
                           key: widget.clearButtonKey,
                           semanticLabel: '清空搜索与筛选',
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
                           padding: const EdgeInsets.all(5),
                           onPress: _handleClearAll,
                           child: Icon(
@@ -1089,7 +1097,9 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                             ),
                             decoration: BoxDecoration(
                               color: tokens.hover,
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radius2xs,
+                              ),
                               border: Border.all(color: tokens.borderSubtle),
                             ),
                             child: Text(
@@ -1105,7 +1115,9 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                       AppIconButton.compact(
                         key: widget.filterToggleKey,
                         semanticLabel: '筛选条件',
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
                         padding: const EdgeInsets.all(5),
                         onPress: _handleFilterToggle,
                         child: Stack(

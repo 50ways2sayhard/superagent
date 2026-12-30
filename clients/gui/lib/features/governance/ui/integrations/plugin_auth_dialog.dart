@@ -14,6 +14,7 @@ import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 Future<bool?> showPluginAuthDialog(
   BuildContext context, {
@@ -346,7 +347,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   key: const Key('shell.plugins.auth.successBanner'),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: tokens.statusSuccess.withValues(alpha: 0.12),
+                    color: tokens.statusSuccessSurface,
                     borderRadius: BorderRadius.circular(
                       AppVisualTokens.radiusMd,
                     ),
@@ -466,8 +467,8 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                     Expanded(
                       child: SelectableText(
                         code,
-                        style: theme.typography.body.lg.copyWith(
-                          fontFamily: 'monospace',
+                        style: buildMonoTextStyle(
+                          base: theme.typography.body.lg,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1.5,
                           color: tokens.textPrimary,
@@ -492,8 +493,8 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   const SizedBox(height: 8),
                   SelectableText(
                     url,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       color: tokens.textTertiary,
                     ),
                   ),
@@ -557,8 +558,8 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   const SizedBox(height: 6),
                   SelectableText(
                     url,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       color: tokens.textPrimary,
                     ),
                   ),
@@ -567,8 +568,8 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   const SizedBox(height: 6),
                   Text(
                     '回调地址：$redirectUri',
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       color: tokens.textTertiary,
                     ),
                   ),
@@ -676,8 +677,8 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                     Expanded(
                       child: SelectableText(
                         cmd,
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
+                        style: buildMonoTextStyle(
+                          base: theme.typography.body.xs,
                           color: tokens.textPrimary,
                         ),
                       ),

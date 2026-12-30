@@ -548,7 +548,9 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                           ),
                           decoration: BoxDecoration(
                             color: tokens.card,
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
                             border: Border.all(color: tokens.borderSubtle),
                           ),
                           child: Column(
@@ -564,7 +566,9 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                                     ),
                                     decoration: BoxDecoration(
                                       color: kindColors.bg,
-                                      borderRadius: BorderRadius.circular(4),
+                                      borderRadius: BorderRadius.circular(
+                                        AppVisualTokens.radius2xs,
+                                      ),
                                     ),
                                     child: Text(
                                       line.kind,
@@ -636,7 +640,9 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                                       padding: const EdgeInsets.all(7),
                                       decoration: BoxDecoration(
                                         color: tokens.softCard,
-                                        borderRadius: BorderRadius.circular(5),
+                                        borderRadius: BorderRadius.circular(
+                                          AppVisualTokens.radius2xs,
+                                        ),
                                       ),
                                       child: SelectableText(
                                         line.detail!,
@@ -706,12 +712,12 @@ class _StreamChip extends StatelessWidget {
       onTap: onTap,
       selected: active,
       semanticLabel: label,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       builder: (context, hovered, _) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
           color: active || hovered ? tokens.active : tokens.hover,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
           border: Border.all(
             color: active ? tokens.borderFocus : tokens.hairline,
           ),

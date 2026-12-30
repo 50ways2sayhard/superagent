@@ -243,7 +243,7 @@ class SettingsStage extends StatelessWidget {
               child: Container(
                 width: 240,
                 decoration: BoxDecoration(
-                  color: guardCtx.visualTokens.canvas,
+                  color: guardCtx.visualTokens.sidebar,
                   border: BorderDirectional(
                     end: BorderSide(color: guardCtx.visualTokens.hairline),
                   ),
@@ -348,7 +348,7 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
     final tokens = context.visualTokens;
     final selected = widget.selected;
     final item = widget.item;
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusLg);
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: FocusableInteractiveControl(
@@ -661,7 +661,7 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                 ),
                 decoration: BoxDecoration(
                   color: context.visualTokens.codeBg,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
                   border: Border.all(color: context.visualTokens.hairline),
                 ),
                 child: Text(
