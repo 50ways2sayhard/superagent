@@ -835,8 +835,16 @@ void main() {
         final rects = <Rect>[];
         for (final k in keys) {
           final finder = find.byKey(Key(k));
-          _expectMinTarget(tester, finder, k);
-          rects.add(tester.getRect(finder));
+          final rect = tester.getRect(finder);
+          // Minimap ticks intentionally use a compact 10.5px vertical slot
+          // (4px vertical padding around the 2.5px bar) while keeping >= 24px
+          // horizontal hit width.
+          expect(
+            rect.width,
+            greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+          );
+          expect(rect.height, closeTo(10.5, 0.1));
+          rects.add(rect);
         }
         for (var i = 0; i < rects.length - 1; i++) {
           _expectNonOverlapping(rects[i], rects[i + 1], keys[i], keys[i + 1]);

@@ -4,7 +4,6 @@ import 'package:forui/forui.dart';
 import '../../../core/widgets/accessible_hover_focus_popover.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
-import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 
 /// Raw chronological conversation item fed into [buildMinimapTurns].
@@ -32,7 +31,7 @@ class MinimapRawEntry {
   });
 }
 
-/// One grouped conversation turn rendered as a single circular dot on
+/// One grouped conversation turn rendered as a tick indicator on
 /// [ConversationMinimap].
 class MinimapTurn {
   final String id;
@@ -381,7 +380,8 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
 
     return FocusableInteractiveControl(
       key: Key('shell.conversation.minimap.${turn.id}'),
-      shape: BoxShape.circle,
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+      enforceMinTargetSize: false,
       selected: isActive,
       semanticLabel: turn.promptPreview.isNotEmpty
           ? turn.promptPreview
@@ -393,14 +393,19 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
       },
       builder: (context, hovered, focused) {
         final isHighlighted = hovered || focused;
-        final diameter = isHighlighted
-            ? 8.5
+        final width = (isActive && isHighlighted)
+            ? 20.0
+            : (isActive || isHighlighted)
+            ? 18.0
+            : 10.0;
+        final height = isHighlighted ? 3.0 : 2.5;
+        final color = focused
+            ? tokens.borderFocus
+            : hovered
+            ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.65)!
             : isActive
-            ? 7.5
-            : 6.0;
-        final color = (isHighlighted || isActive)
-            ? tokens.textPrimary
-            : tokens.borderFocus;
+            ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.55)!
+            : tokens.borderSubtle;
         return AccessibleHoverFocusPopover(
           group: _popoverGroup,
           triggerHovered: hovered,
@@ -410,16 +415,27 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
           estimatedWidth: 300,
           estimatedHeight: 136,
           overlayBuilder: (ctx) => _buildPreviewCard(ctx, turn),
-          child: MinTargetBox(
-            child: AnimatedContainer(
-              duration: FocusableInteractiveControl.transitionDuration(
-                context,
-                normal: const Duration(milliseconds: 120),
+          // Compact 10.5px pitch (4px vertical padding around a 2.5px bar =
+          // 8px gap between adjacent ticks) with fixed slot height so hover
+          // thickening never shifts neighboring ticks; keep 24px hit width.
+          child: SizedBox(
+            width: AppVisualTokens.minTargetSize,
+            height: 10.5,
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: AnimatedContainer(
+                duration: FocusableInteractiveControl.transitionDuration(
+                  context,
+                  normal: const Duration(milliseconds: 120),
+                ),
+                curve: Curves.easeOut,
+                width: width,
+                height: height,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(1.5),
+                ),
               ),
-              curve: Curves.easeOut,
-              width: diameter,
-              height: diameter,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
             ),
           ),
         );

@@ -589,7 +589,11 @@ void main() {
   });
 
   test('unapproved enforceMinTargetSize: false or sub-24px minTargetSize overrides are forbidden in lib/', () {
-    const allowedOptOutFiles = <String>{};
+    const allowedOptOutFiles = <String>{
+      // Compact tick-rail minimap intentionally uses a 10.5px vertical pitch
+      // (4px vertical padding around the 2.5px bar) while keeping 24px width.
+      'features/conversation/ui/conversation_minimap.dart',
+    };
     final disableRe = RegExp(r'\benforceMinTargetSize\s*:\s*false\b');
     final subMinRe = RegExp(
       r'\bminTargetSize\s*:\s*(?:0(?:\.0+)?|1?\d(?:\.\d+)?|2[0-3](?:\.\d+)?)\b',
