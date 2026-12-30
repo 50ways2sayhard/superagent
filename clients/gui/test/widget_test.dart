@@ -726,11 +726,9 @@ void main() {
         detail.add(const TicketPanelOpened('T-102'));
         layoutCubit.openInspector();
         // Bounded pumps: live steps and the working indicator shimmer, so
-        // the frame schedule never settles. Advance past AnimatedRightDockSlot's
-        // 420ms slide-in animation so the inspector tab bar is on-screen.
+        // the frame schedule never settles.
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 1));
 
         final liveProgress = find.byKey(
           const Key('shell.rightPanel.liveProgress.T-102'),

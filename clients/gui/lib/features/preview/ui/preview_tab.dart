@@ -320,11 +320,8 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          FocusableInteractiveControl(
-                            enabled: isAdmin && !state.busy,
-                            semanticLabel: 'Auto-verify',
-                            checked: state.autoVerify,
-                            borderRadius: BorderRadius.circular(4),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
                             onTap: isAdmin && !state.busy
                                 ? () => cubit.setAutoVerify(!state.autoVerify)
                                 : null,
