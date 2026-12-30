@@ -43,10 +43,10 @@ export async function clientHub(
     },
     ...opts.overrides,
   })
-  const api = createClientApi({
-    ...hub.apiDeps,
-    ...(opts.externalIssues ? { externalIssues: opts.externalIssues } : {}),
-  })
+  const apiDeps = opts.externalIssues
+    ? Object.assign(Object.create(hub.apiDeps), { externalIssues: opts.externalIssues })
+    : hub.apiDeps
+  const api = createClientApi(apiDeps)
   hub.start({ pumpMs: 20 })
   const server = createServer((req, res) => {
     if (req.url?.startsWith('/api/')) return api.clientApi(req, res)

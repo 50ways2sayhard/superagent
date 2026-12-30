@@ -200,11 +200,15 @@ class _ExternalIssuesDrawerOverlayState
             return Stack(
               children: [
                 Positioned.fill(
-                  child: GestureDetector(
-                    key: const Key('shell.externalIssues.scrim'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onClose,
-                    child: Container(color: tokens.scrim),
+                  child: ExcludeSemantics(
+                    child: ExcludeFocus(
+                      child: FocusableInteractiveControl(
+                        key: const Key('shell.externalIssues.scrim'),
+                        onTap: widget.onClose,
+                        borderRadius: BorderRadius.zero,
+                        child: ColoredBox(color: tokens.scrim),
+                      ),
+                    ),
                   ),
                 ),
                 Positioned(
