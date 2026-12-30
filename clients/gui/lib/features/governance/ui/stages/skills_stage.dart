@@ -157,29 +157,40 @@ class _SkillsStageState extends State<SkillsStage> {
         const SizedBox(height: 12),
         _buildToolbar(),
         const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 780;
-            final listPane = _buildListPane(theme, filtered);
-            final viewerPane = _buildViewerPane(context, theme, selectedSkill);
-
-            if (wide) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(width: 280, child: listPane),
-                  const SizedBox(width: 14),
-                  Expanded(child: viewerPane),
-                ],
+        if (!widget.gov.isLoading && widget.gov.skills.isEmpty)
+          const StageEmptyCard(
+            icon: FLucideIcons.sparkles,
+            title: '当前未配置本地 Skills',
+            description: '可在 workers.yaml 的 skills.local 中添加技能目录。',
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 780;
+              final listPane = _buildListPane(theme, filtered);
+              final viewerPane = _buildViewerPane(
+                context,
+                theme,
+                selectedSkill,
               );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [listPane, const SizedBox(height: 12), viewerPane],
-            );
-          },
-        ),
+
+              if (wide) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 280, child: listPane),
+                    const SizedBox(width: 14),
+                    Expanded(child: viewerPane),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [listPane, const SizedBox(height: 12), viewerPane],
+              );
+            },
+          ),
       ],
     );
   }
@@ -226,18 +237,12 @@ class _SkillsStageState extends State<SkillsStage> {
               skeletonKey: const Key('shell.skills.loading'),
               emptyBuilder: (_) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                child: widget.gov.skills.isEmpty
-                    ? const StageEmptyCard(
-                        icon: FLucideIcons.sparkles,
-                        title: '当前未配置本地 Skills',
-                        description: '可在 workers.yaml 的 skills.local 中添加技能目录。',
-                      )
-                    : SearchResultStatus(
-                        message: '没有匹配当前筛选条件的技能。',
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
+                child: SearchResultStatus(
+                  message: '没有匹配当前筛选条件的技能。',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
               ),
               contentBuilder: (_) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

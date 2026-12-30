@@ -11,6 +11,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/ui_labels.dart';
 import 'package:superagent_gui/core/widgets/async_state_widgets.dart';
 import 'package:superagent_gui/core/widgets/live_status_region.dart';
 import 'package:superagent_gui/core/widgets/stage_scaffold.dart';
@@ -203,6 +204,14 @@ void main() {
           ),
           findsOneWidget,
         );
+        final liveRegionFinder = find.descendant(
+          of: find.byKey(const Key('connect.localPanel')),
+          matching: find.byType(LiveStatusRegion),
+        );
+        expect(liveRegionFinder, findsOneWidget);
+        final liveRegion = tester.widget<LiveStatusRegion>(liveRegionFinder);
+        expect(liveRegion.label, '正在检测本机服务状态…');
+        expect(liveRegion.kind, LiveStatusKind.status);
         expect(
           find.descendant(
             of: find.byKey(const Key('connect.localPanel')),
@@ -216,7 +225,7 @@ void main() {
         );
         final button = tester.widget<FButton>(buttonFinder);
         expect(button.onPress, isNull);
-        expect(find.text('正在检测本机服务...'), findsOneWidget);
+        expect(find.text('正在检测本机服务…'), findsOneWidget);
         await tester.tap(buttonFinder);
         await tester.pump(const Duration(milliseconds: 200));
         expect(supervisor.initAndStartCalls, 0);
@@ -254,6 +263,7 @@ void main() {
         );
         await tester.pump();
 
+        final localPanel = find.byKey(const Key('connect.localPanel'));
         final localButton = find.byKey(const Key('connect.localConnectButton'));
         expect(
           find.descendant(
@@ -262,8 +272,26 @@ void main() {
           ),
           findsOneWidget,
         );
+        // Simultaneous localInspection == null && connecting == true aligns
+        // status copy and avoids rendering a second competing spinner.
         expect(
-          find.descendant(of: localButton, matching: find.text('正在连接本机服务...')),
+          find.descendant(
+            of: localPanel,
+            matching: find.byType(FCircularProgress),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('正在检测本机服务状态…'), findsNothing);
+        final connectingLiveRegion = tester.widget<LiveStatusRegion>(
+          find.descendant(
+            of: localPanel,
+            matching: find.byType(LiveStatusRegion),
+          ),
+        );
+        expect(connectingLiveRegion.label, '正在连接本机服务…');
+        expect(connectingLiveRegion.kind, LiveStatusKind.status);
+        expect(
+          find.descendant(of: localButton, matching: find.text('正在连接本机服务…')),
           findsOneWidget,
         );
 
@@ -310,7 +338,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(of: submitButton, matching: find.text('正在验证身份...')),
+          find.descendant(of: submitButton, matching: find.text('正在验证身份…')),
           findsOneWidget,
         );
 
@@ -439,7 +467,107 @@ void main() {
         );
 
         expect(find.byType(StageEmptyCard), findsOneWidget);
+        expect(
+          find.ancestor(
+            of: find.byType(StageEmptyCard),
+            matching: find.byType(FCard),
+          ),
+          findsNothing,
+        );
         expect(find.textContaining('当前未配置本地 Skills'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'hides reloadButton for non-admin users and switches layout across 780px content breakpoint',
+      (tester) async {
+        final fake = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await gov.close();
+          await conn.close();
+        });
+
+        const nonAdminConn = HubConnectionState(
+          phase: HubConnectionPhase.connected,
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok',
+          user: HubUser(login: 'bob', admin: false),
+        );
+        const sampleSkill = LocalSkillSummaryView(
+          name: 'local/tdd',
+          description: 'Test driven development workflow',
+          bind: 'always',
+          version: 'abcdef1234567890',
+          files: ['SKILL.md'],
+        );
+
+        Widget buildAtWidth(double width) {
+          return _wrapApp(
+            MultiBlocProvider(
+              providers: [
+                BlocProvider<ConnectionBloc>.value(value: conn),
+                BlocProvider<GovernanceBloc>.value(value: gov),
+              ],
+              child: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: width,
+                    height: 700,
+                    child: SkillsStage(
+                      conn: nonAdminConn,
+                      gov: const GovernanceState(
+                        isLoading: false,
+                        hasLoaded: true,
+                        skillsReloadable: true,
+                        skills: [sampleSkill],
+                      ),
+                      scrollController: scrollController,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        // Narrow viewport (720px -> inner content width 680px < 780px):
+        // stacked Column layout, reload button hidden for non-admin.
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(buildAtWidth(720));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.skills.reloadButton')),
+          findsNothing,
+        );
+        final narrowCards = find.byType(FCard);
+        expect(narrowCards, findsNWidgets(2));
+        final narrowListRect = tester.getRect(narrowCards.at(0));
+        final narrowViewerRect = tester.getRect(narrowCards.at(1));
+        expect(
+          narrowViewerRect.top,
+          greaterThanOrEqualTo(narrowListRect.bottom),
+        );
+
+        // Wide viewport (900px -> inner content width 860px >= 780px):
+        // side-by-side Row layout.
+        await tester.pumpWidget(buildAtWidth(900));
+        await tester.pumpAndSettle();
+
+        final wideCards = find.byType(FCard);
+        expect(wideCards, findsNWidgets(2));
+        final wideListRect = tester.getRect(wideCards.at(0));
+        final wideViewerRect = tester.getRect(wideCards.at(1));
+        expect(wideViewerRect.left, greaterThanOrEqualTo(wideListRect.right));
       },
     );
   });
@@ -526,6 +654,15 @@ void main() {
 
         expect(find.byType(AsyncLoadingIndicator), findsNothing);
         expect(find.text('暂无 stderr 输出'), findsOneWidget);
+
+        // Switch back to raw stream ('all') and verify non-loading empty copy.
+        await tester.tap(
+          find.byKey(const Key('shell.execution.stream.filter.all')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AsyncLoadingIndicator), findsNothing);
+        expect(find.text(executorStreamWaitingHint), findsOneWidget);
       },
     );
 

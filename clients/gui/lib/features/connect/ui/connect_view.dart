@@ -263,7 +263,7 @@ class _ConnectViewState extends State<ConnectView> {
     final running = info?.running == true;
     final initialized = info?.initialized == true;
     final statusLabel = inspecting
-        ? '正在检测本机服务状态…'
+        ? (connecting ? '正在连接本机服务…' : '正在检测本机服务状态…')
         : running
         ? '运行中（${info.hubUrl}）'
         : initialized
@@ -284,7 +284,7 @@ class _ConnectViewState extends State<ConnectView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (inspecting)
+              if (inspecting && !connecting)
                 AsyncLoadingIndicator(
                   label: statusLabel,
                   size: FCircularProgressSizeVariant.xs,
@@ -293,6 +293,33 @@ class _ConnectViewState extends State<ConnectView> {
                   labelStyle: theme.typography.body.sm.copyWith(
                     fontWeight: FontWeight.w500,
                     color: theme.colors.mutedForeground,
+                  ),
+                )
+              else if (inspecting && connecting)
+                LiveStatusRegion(
+                  label: statusLabel,
+                  kind: LiveStatusKind.status,
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          statusLabel,
+                          style: theme.typography.body.sm.copyWith(
+                            fontWeight: FontWeight.w500,
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 )
               else
@@ -362,17 +389,7 @@ class _ConnectViewState extends State<ConnectView> {
         const SizedBox(height: 18),
         FButton(
           key: const Key('connect.localConnectButton'),
-          prefix: connecting
-              ? const ExcludeSemantics(
-                  child: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: FCircularProgress(
-                      size: FCircularProgressSizeVariant.xs,
-                    ),
-                  ),
-                )
-              : null,
+          prefix: connecting ? const ButtonLoadingSpinner() : null,
           onPress: (connecting || inspecting)
               ? null
               : () {
@@ -385,9 +402,9 @@ class _ConnectViewState extends State<ConnectView> {
                 },
           child: Text(
             connecting
-                ? '正在连接本机服务...'
+                ? '正在连接本机服务…'
                 : inspecting
-                ? '正在检测本机服务...'
+                ? '正在检测本机服务…'
                 : running
                 ? '连接本机服务'
                 : (!initialized ? '初始化并启动本机服务' : '启动并连接本机服务'),
@@ -535,19 +552,9 @@ class _ConnectViewState extends State<ConnectView> {
         const SizedBox(height: 20),
         FButton(
           key: const Key('connect.submitButton'),
-          prefix: connecting
-              ? const ExcludeSemantics(
-                  child: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: FCircularProgress(
-                      size: FCircularProgressSizeVariant.xs,
-                    ),
-                  ),
-                )
-              : null,
+          prefix: connecting ? const ButtonLoadingSpinner() : null,
           onPress: connecting ? null : _submitRemote,
-          child: Text(connecting ? '正在验证身份...' : '连接进入工作台'),
+          child: Text(connecting ? '正在验证身份…' : '连接进入工作台'),
         ),
       ],
     );

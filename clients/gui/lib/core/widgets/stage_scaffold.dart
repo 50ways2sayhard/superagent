@@ -140,8 +140,9 @@ class StageHeader extends StatelessWidget {
   }
 }
 
-/// Shared scrollable shell for secondary stages (`maxWidth: 920`, centered,
-/// consistent padding) so Projects, Roles/Fleet, Decisions, and Observability
+/// Shared scrollable shell for secondary stages (default `maxWidth: 760`,
+/// overridable for wider layouts such as `920` or `1080`, centered, consistent
+/// padding) so Projects, Roles/Fleet, Decisions, Skills, and Observability
 /// share one visual rhythm.
 class StageScrollBody extends StatelessWidget {
   final Key? scrollKey;

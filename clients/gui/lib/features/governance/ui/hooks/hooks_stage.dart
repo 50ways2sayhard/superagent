@@ -444,17 +444,12 @@ class _HooksStageState extends State<HooksStage> {
                               ),
                               if (activeTestingHookId == hook.id) ...[
                                 const SizedBox(height: 8),
-                                AsyncLoadingIndicator(
+                                buildHookTestingIndicator(
+                                  context,
                                   key: Key(
                                     'shell.hooks.card.${hook.id}.testing',
                                   ),
-                                  label: '正在试运行$hookTabLabel…',
-                                  size: FCircularProgressSizeVariant.xs,
                                   dimension: 13,
-                                  showLabel: true,
-                                  labelStyle: theme.typography.body.xs.copyWith(
-                                    color: tokens.textSecondary,
-                                  ),
                                 ),
                               ] else if (matchedTestResult != null &&
                                   matchedTestHookId == hook.id) ...[

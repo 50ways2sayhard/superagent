@@ -547,13 +547,11 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const ExcludeSemantics(
-                      child: SizedBox(
-                        width: 11,
-                        height: 11,
-                        child: FCircularProgress(
-                          size: FCircularProgressSizeVariant.xs,
-                        ),
+                    const SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: FCircularProgress(
+                        size: FCircularProgressSizeVariant.xs,
                       ),
                     ),
                     const SizedBox(width: 6),
