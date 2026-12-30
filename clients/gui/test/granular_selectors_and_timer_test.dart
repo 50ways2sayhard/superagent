@@ -1456,7 +1456,18 @@ void main() {
           reason: 'Restarted tail timer must continue firing while visible',
         );
 
+        // Unmount cleanly, flush Forui timers, and close manually owned BLoCs
+        // before testWidgets asserts !timersPending (addTearDown runs after).
         await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 250));
+        unawaited(plansBloc.close());
+        unawaited(sessionBloc.close());
+        unawaited(detailBloc.close());
+        unawaited(boardCubit.close());
+        unawaited(govBloc.close());
+        unawaited(dockCubit.close());
+        unawaited(layoutCubit.close());
+        unawaited(conn.close());
         await tester.pump();
       },
     );
@@ -1648,7 +1659,18 @@ void main() {
           reason: 'Reactivating ticket tab in diagnostics mode must fetch new run archive',
         );
 
+        // Unmount cleanly, flush Forui timers, and close manually owned BLoCs
+        // before testWidgets asserts !timersPending (addTearDown runs after).
         await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 250));
+        unawaited(plansBloc.close());
+        unawaited(sessionBloc.close());
+        unawaited(detailBloc.close());
+        unawaited(boardCubit.close());
+        unawaited(govBloc.close());
+        unawaited(dockCubit.close());
+        unawaited(layoutCubit.close());
+        unawaited(conn.close());
         await tester.pump();
       },
     );
