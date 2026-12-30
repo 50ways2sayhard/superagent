@@ -1831,12 +1831,13 @@ function ticketMatchesProjectAndRole(
 ): boolean {
   if (filter.role !== undefined && (role?.toLowerCase() ?? '') !== filter.role) return false
   if (filter.project !== undefined) {
-    if (!meta.project && !meta.projectId) {
-      return filter.role !== undefined
-    }
     const p = meta.project?.toLowerCase() ?? ''
     const pid = meta.projectId?.toLowerCase() ?? ''
-    if (p !== filter.project && pid !== filter.project) return false
+    if (p === filter.project || pid === filter.project) return true
+    if (!meta.project || !meta.projectId) {
+      return filter.role !== undefined
+    }
+    return false
   }
   return true
 }
@@ -2527,6 +2528,7 @@ function deliverablesWithBoundedBatches(
 
     if (hasSqlPreFilter && batch.length > 0) {
       const candidateTicketIds: string[] = []
+      const candidateTicketIdSet = new Set<string>()
       const candidateBatchReportIds: number[] = []
       for (const r of batch) {
         const st = ticketStates.get(r.ticketId)
@@ -2536,23 +2538,26 @@ function deliverablesWithBoundedBatches(
           // - With a SQL query pre-filter, a non-matching project/role sibling may be the only
           //   row returned for a shared PR whose newer sibling matches project/role.
           // - Without a SQL query pre-filter (kind-only), mergeDeliverableInto never changes
-          //   role or an existing project, so only tickets missing project metadata under a
-          //   project-only filter can inherit a matching project from a PR sibling.
+          //   role or an already-populated project/projectId, so only tickets missing project
+          //   or projectId whose role (if filtered) matches can inherit a matching project
+          //   from a PR sibling.
           const canSeedCrossTicketPr =
             hasSqlQueryPreFilter ||
             (filter.project !== undefined &&
-              filter.role === undefined &&
-              !st.meta.project &&
-              !st.meta.projectId)
+              (!st.meta.project || !st.meta.projectId) &&
+              (filter.role === undefined || (st.role?.toLowerCase() ?? '') === filter.role))
           if (!canSeedCrossTicketPr) continue
           forceIncludeTicketIds.add(r.ticketId)
           dirtyTicketIds.add(r.ticketId)
         }
-        candidateBatchReportIds.push(r.id)
         if (!hydratedTicketIds.has(r.ticketId)) {
           hydratedTicketIds.add(r.ticketId)
           pendingPrHydrationTickets.delete(r.ticketId)
           candidateTicketIds.push(r.ticketId)
+          candidateTicketIdSet.add(r.ticketId)
+        }
+        if (candidateTicketIdSet.has(r.ticketId)) {
+          candidateBatchReportIds.push(r.id)
         }
       }
       if (candidateTicketIds.length > 0) {

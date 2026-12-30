@@ -2779,6 +2779,52 @@ test('Conjunctive kind + query and bounded project/role + query/kind preserve si
     at: (now += 100),
   })
 
+  // Case E: Cross-ticket PR merge where newer ticket has placement.scope ('org/repo') without
+  // projectId (partial project metadata), while older sibling has kind='document' and
+  // projectId='proj-apollo'. Tests bounded/unbounded parity for:
+  // - { project: 'proj-apollo', kind: 'pr', limit: 10 }
+  // - { project: 'proj-apollo', role: 'coder', kind: 'pr', limit: 10 }
+  // - { project: 'org/repo', limit: 10 } (direct partial-project match without role filter)
+  const sharedPr603 = 'https://github.com/org/repo/pull/603'
+  addTicket('T-PR603-OLD', 't-pr603-old', {
+    initiator: 'alice',
+    role: 'planner',
+    projectId: 'proj-apollo',
+  })
+  addAssign('A-PR603-OLD', 'T-PR603-OLD', 'planner')
+  insertReport(db, {
+    ticketId: 'T-PR603-OLD',
+    assignmentId: 'A-PR603-OLD',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'older sibling with proj-apollo',
+      pr: sharedPr603,
+      deliverable: { kind: 'document', title: 'PR 603 Plan Doc', body: 'plan doc 603' },
+    },
+    at: (now += 100),
+  })
+  addTicket('T-PR603-NEW', 't-pr603-new', {
+    initiator: 'alice',
+    role: 'coder',
+    scope: 'org/repo',
+  })
+  addAssign('A-PR603-NEW', 'T-PR603-NEW', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR603-NEW',
+    assignmentId: 'A-PR603-NEW',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'newer sibling with scope only',
+      pr: sharedPr603,
+      deliverable: { title: 'PR 603 Implementation', body: 'impl 603' },
+    },
+    at: (now += 100),
+  })
+
   const ctx = { db, now: () => now + 1000, projects }
 
   for (const limit of [undefined, 10]) {
@@ -2842,6 +2888,39 @@ test('Conjunctive kind + query and bounded project/role + query/kind preserve si
     assert.ok(
       mergedProjectKind.some((d) => d.ticketId === 'T-PR504-NEW' && d.projectId === 'proj-apollo'),
       `expected cross-ticket project+kind PR match (limit=${limit})`,
+    )
+    assert.ok(
+      mergedProjectKind.some(
+        (d) =>
+          d.ticketId === 'T-PR603-NEW' && d.project === 'org/repo' && d.projectId === 'proj-apollo',
+      ),
+      `expected partial-project (scope-only) cross-ticket project+kind PR match (limit=${limit})`,
+    )
+
+    const mergedProjectRoleKind = deliverables(ctx, {
+      project: 'proj-apollo',
+      role: 'coder',
+      kind: 'pr',
+      limit,
+    })
+    assert.ok(
+      mergedProjectRoleKind.some(
+        (d) =>
+          d.ticketId === 'T-PR603-NEW' &&
+          d.role === 'coder' &&
+          d.project === 'org/repo' &&
+          d.projectId === 'proj-apollo',
+      ),
+      `expected partial-project (scope-only) cross-ticket project+role+kind PR match (limit=${limit})`,
+    )
+
+    const directScopeProject = deliverables(ctx, {
+      project: 'org/repo',
+      limit,
+    })
+    assert.ok(
+      directScopeProject.some((d) => d.ticketId === 'T-PR603-NEW' && d.project === 'org/repo'),
+      `expected direct partial-project match without role filter (limit=${limit})`,
     )
   }
 })
