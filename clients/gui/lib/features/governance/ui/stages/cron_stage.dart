@@ -654,9 +654,17 @@ class _CronStageState extends State<CronStage> {
               const SizedBox(height: 12),
             ],
 
-            AsyncListSection(
-              isLoading: gov.isLoading,
-              isEmpty: jobs.isEmpty,
+            AsyncSliceSection<List<CronJobView>>(
+              slice: gov.cronJobsSlice,
+              isEmpty: (items) => items.isEmpty,
+              errorTitle: '加载定时任务失败',
+              staleErrorTitle: '定时任务刷新失败',
+              errorCardKey: const Key('shell.cron.loadError'),
+              retryButtonKey: const Key('shell.cron.retry'),
+              staleBannerKey: const Key('shell.cron.staleError'),
+              onRetry: () => context.read<GovernanceBloc>().add(
+                const GovernanceCronReloadRequested(),
+              ),
               skeletonKey: const Key('shell.cron.loading'),
               emptyBuilder: (_) => StageEmptyCard.roleAware(
                 cardKey: const Key('shell.cron.empty'),
@@ -666,7 +674,7 @@ class _CronStageState extends State<CronStage> {
                 adminDescription: '点击右上角「新建任务」配置周期调度。',
                 readOnlyDescription: '暂未配置周期调度，请联系管理员新建。',
               ),
-              contentBuilder: (_) => filteredJobs.isEmpty
+              contentBuilder: (_, _) => filteredJobs.isEmpty
                   ? Container(
                       key: const Key('shell.cron.emptyFiltered'),
                       width: double.infinity,

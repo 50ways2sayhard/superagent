@@ -4,6 +4,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/state/async_data_slice.dart';
 import '../../../core/ui_labels.dart';
 import '../../../data/repositories/governance_repository.dart';
 import '../../../data/repositories/workspace_fs_repository.dart';
@@ -15,16 +16,19 @@ class GovernanceState extends Equatable {
   final List<RoleView> roles;
   final String? defaultRole;
   final List<ProjectView> projects;
-  final List<CronJobView> cronJobs;
+  final AsyncDataSlice<List<CronJobView>>? _explicitCronJobsSlice;
+  final List<CronJobView> _cronJobsFallback;
   final bool cronConfigurable;
   final Set<String> runningCronJobs;
-  final List<HookConfigView> hooks;
+  final AsyncDataSlice<List<HookConfigView>>? _explicitHooksSlice;
+  final List<HookConfigView> _hooksFallback;
   final bool hooksConfigurable;
   final bool hooksSupported;
   final List<HookRunView> hookRuns;
   final String? testingHookId;
   final HookTestResultView? lastHookTestResult;
-  final List<IntegrationView> integrations;
+  final AsyncDataSlice<List<IntegrationView>>? _explicitIntegrationsSlice;
+  final List<IntegrationView> _integrationsFallback;
   final List<IntegrationDriverView> integrationDrivers;
   final List<InstalledPluginView> installedPlugins;
   final bool integrationsConfigurable;
@@ -59,16 +63,19 @@ class GovernanceState extends Equatable {
     this.roles = const [],
     this.defaultRole,
     this.projects = const [],
-    this.cronJobs = const [],
+    AsyncDataSlice<List<CronJobView>>? cronJobsSlice,
+    List<CronJobView> cronJobs = const [],
     this.cronConfigurable = false,
     this.runningCronJobs = const {},
-    this.hooks = const [],
+    AsyncDataSlice<List<HookConfigView>>? hooksSlice,
+    List<HookConfigView> hooks = const [],
     this.hooksConfigurable = false,
     this.hooksSupported = true,
     this.hookRuns = const [],
     this.testingHookId,
     this.lastHookTestResult,
-    this.integrations = const [],
+    AsyncDataSlice<List<IntegrationView>>? integrationsSlice,
+    List<IntegrationView> integrations = const [],
     this.integrationDrivers = const [],
     this.installedPlugins = const [],
     this.integrationsConfigurable = false,
@@ -98,7 +105,48 @@ class GovernanceState extends Equatable {
     this.saveError,
     this.pendingForceDeleteRole,
     this.lastClearedProjectOwners = const [],
-  });
+  }) : _explicitCronJobsSlice = cronJobsSlice,
+       _cronJobsFallback = cronJobs,
+       _explicitHooksSlice = hooksSlice,
+       _hooksFallback = hooks,
+       _explicitIntegrationsSlice = integrationsSlice,
+       _integrationsFallback = integrations;
+
+  /// Async slice backing the scheduled cron jobs list.
+  AsyncDataSlice<List<CronJobView>> get cronJobsSlice =>
+      _explicitCronJobsSlice ??
+      AsyncDataSlice<List<CronJobView>>(
+        data: _cronJobsFallback,
+        isLoading: isLoading,
+        hasLoaded: hasLoaded,
+      );
+
+  /// Async slice backing the lifecycle hooks list.
+  AsyncDataSlice<List<HookConfigView>> get hooksSlice =>
+      _explicitHooksSlice ??
+      AsyncDataSlice<List<HookConfigView>>(
+        data: _hooksFallback,
+        isLoading: isLoading,
+        hasLoaded: hasLoaded,
+      );
+
+  /// Async slice backing the MCP & plugin integrations list.
+  AsyncDataSlice<List<IntegrationView>> get integrationsSlice =>
+      _explicitIntegrationsSlice ??
+      AsyncDataSlice<List<IntegrationView>>(
+        data: _integrationsFallback,
+        isLoading: isLoading,
+        hasLoaded: hasLoaded,
+      );
+
+  /// Backward-compatible read-only view of [cronJobsSlice].
+  List<CronJobView> get cronJobs => cronJobsSlice.data;
+
+  /// Backward-compatible read-only view of [hooksSlice].
+  List<HookConfigView> get hooks => hooksSlice.data;
+
+  /// Backward-compatible read-only view of [integrationsSlice].
+  List<IntegrationView> get integrations => integrationsSlice.data;
 
   /// Looks up the configured avatar string (emoji or image URL) for [roleName].
   String? avatarForRole(String? roleName) {
@@ -177,9 +225,11 @@ class GovernanceState extends Equatable {
     String? defaultRole,
     bool clearDefaultRole = false,
     List<ProjectView>? projects,
+    AsyncDataSlice<List<CronJobView>>? cronJobsSlice,
     List<CronJobView>? cronJobs,
     bool? cronConfigurable,
     Set<String>? runningCronJobs,
+    AsyncDataSlice<List<HookConfigView>>? hooksSlice,
     List<HookConfigView>? hooks,
     bool? hooksConfigurable,
     bool? hooksSupported,
@@ -188,6 +238,7 @@ class GovernanceState extends Equatable {
     bool clearTestingHookId = false,
     HookTestResultView? lastHookTestResult,
     bool clearLastHookTestResult = false,
+    AsyncDataSlice<List<IntegrationView>>? integrationsSlice,
     List<IntegrationView>? integrations,
     List<IntegrationDriverView>? integrationDrivers,
     List<InstalledPluginView>? installedPlugins,
@@ -230,10 +281,16 @@ class GovernanceState extends Equatable {
       roles: roles ?? this.roles,
       defaultRole: clearDefaultRole ? null : (defaultRole ?? this.defaultRole),
       projects: projects ?? this.projects,
-      cronJobs: cronJobs ?? this.cronJobs,
+      cronJobsSlice:
+          cronJobsSlice ??
+          (cronJobs != null
+              ? this.cronJobsSlice.loaded(cronJobs)
+              : this.cronJobsSlice),
       cronConfigurable: cronConfigurable ?? this.cronConfigurable,
       runningCronJobs: runningCronJobs ?? this.runningCronJobs,
-      hooks: hooks ?? this.hooks,
+      hooksSlice:
+          hooksSlice ??
+          (hooks != null ? this.hooksSlice.loaded(hooks) : this.hooksSlice),
       hooksConfigurable: hooksConfigurable ?? this.hooksConfigurable,
       hooksSupported: hooksSupported ?? this.hooksSupported,
       hookRuns: hookRuns ?? this.hookRuns,
@@ -243,7 +300,11 @@ class GovernanceState extends Equatable {
       lastHookTestResult: clearLastHookTestResult
           ? null
           : (lastHookTestResult ?? this.lastHookTestResult),
-      integrations: integrations ?? this.integrations,
+      integrationsSlice:
+          integrationsSlice ??
+          (integrations != null
+              ? this.integrationsSlice.loaded(integrations)
+              : this.integrationsSlice),
       integrationDrivers: integrationDrivers ?? this.integrationDrivers,
       installedPlugins: installedPlugins ?? this.installedPlugins,
       integrationsConfigurable:
@@ -299,16 +360,16 @@ class GovernanceState extends Equatable {
     roles,
     defaultRole,
     projects,
-    cronJobs,
+    cronJobsSlice,
     cronConfigurable,
     runningCronJobs,
-    hooks,
+    hooksSlice,
     hooksConfigurable,
     hooksSupported,
     hookRuns,
     testingHookId,
     lastHookTestResult,
-    integrations,
+    integrationsSlice,
     integrationDrivers,
     installedPlugins,
     integrationsConfigurable,
@@ -524,6 +585,10 @@ final class GovernanceHooksReloadRequested extends GovernanceEvent {
   const GovernanceHooksReloadRequested();
 }
 
+final class GovernanceCronReloadRequested extends GovernanceEvent {
+  const GovernanceCronReloadRequested();
+}
+
 final class GovernanceHookTested extends GovernanceEvent {
   final String? id;
   final HookConfigView? hook;
@@ -717,6 +782,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     on<GovernanceCronJobSaved>(_onCronJobSaved);
     on<GovernanceCronJobDeleted>(_onCronJobDeleted);
     on<GovernanceCronJobRunNow>(_onCronJobRunNow);
+    on<GovernanceCronReloadRequested>(_onCronReloadRequested);
     on<GovernanceHookSaved>(_onHookSaved);
     on<GovernanceHookDeleted>(_onHookDeleted);
     on<GovernanceHookRunsRequested>(_onHookRunsRequested);
@@ -1185,15 +1251,22 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       ModelCatalogView? models,
     })?
     mainRes;
-    ({List<CronJobView> jobs, bool configurable})? cronRes;
-    ({List<HookConfigView> hooks, bool configurable, bool supported})? hooksRes;
+    ({List<CronJobView>? jobs, bool? configurable, String? error})? cronRes;
+    ({
+      List<HookConfigView>? hooks,
+      bool? configurable,
+      bool? supported,
+      String? error,
+    })?
+    hooksRes;
     List<HookRunView>? hookRuns;
     ({List<LocalSkillSummaryView> skills, bool reloadable})? skillsRes;
     ({
-      List<IntegrationView> integrations,
-      List<IntegrationDriverView> drivers,
-      List<InstalledPluginView> plugins,
-      bool configurable,
+      List<IntegrationView>? integrations,
+      List<IntegrationDriverView>? drivers,
+      List<InstalledPluginView>? plugins,
+      bool? configurable,
+      String? error,
     })?
     integrationsRes;
     ({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})?
@@ -1205,16 +1278,33 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         if (needProjects) _fetchProjectsSafe(active).then((v) => projects = v),
         if (needMainSession)
           _fetchMainSessionSafe(active).then((v) => mainRes = v),
-        if (needCron) _fetchCronJobsSafe(active).then((v) => cronRes = v),
-        if (needHooks) _fetchHooksSafe(active).then((v) => hooksRes = v),
+        if (needCron) _fetchCronJobsIsolated(active).then((v) => cronRes = v),
+        if (needHooks) _fetchHooksIsolated(active).then((v) => hooksRes = v),
         if (needHookRuns) _fetchHookRunsSafe(active).then((v) => hookRuns = v),
         if (needSkills) _fetchSkillsSafe(active).then((v) => skillsRes = v),
         if (needIntegrations)
-          _fetchIntegrationsSafe(active).then((v) => integrationsRes = v),
+          _fetchIntegrationsIsolated(active).then((v) => integrationsRes = v),
         if (needWatches) _fetchWatchesSafe(active).then((v) => watchesRes = v),
       ];
       await Future.wait(tasks);
       if (isClosed || _client != active) return;
+
+      final nextCronSlice = cronRes == null
+          ? null
+          : cronRes!.error != null
+          ? state.cronJobsSlice.failed(cronRes!.error!)
+          : state.cronJobsSlice.loaded(cronRes!.jobs!);
+      final nextHooksSlice = hooksRes == null
+          ? null
+          : hooksRes!.error != null
+          ? state.hooksSlice.failed(hooksRes!.error!)
+          : state.hooksSlice.loaded(hooksRes!.hooks!);
+      final nextIntegrationsSlice = integrationsRes == null
+          ? null
+          : integrationsRes!.error != null
+          ? state.integrationsSlice.failed(integrationsRes!.error!)
+          : state.integrationsSlice.loaded(integrationsRes!.integrations!);
+
       emit(
         state.copyWith(
           profiles: rolesRes?.profiles,
@@ -1226,16 +1316,26 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           clearMainSessionModel: mainRes != null && mainRes!.model == null,
           mainSessionConfigurable: mainRes?.configurable,
           projects: projects,
-          cronJobs: cronRes?.jobs,
-          cronConfigurable: cronRes?.configurable,
-          hooks: hooksRes?.hooks,
-          hooksConfigurable: hooksRes?.configurable,
-          hooksSupported: hooksRes?.supported,
+          cronJobsSlice: nextCronSlice,
+          cronConfigurable: cronRes?.error == null
+              ? cronRes?.configurable
+              : null,
+          hooksSlice: nextHooksSlice,
+          hooksConfigurable: hooksRes?.error == null
+              ? hooksRes?.configurable
+              : null,
+          hooksSupported: hooksRes?.error == null ? hooksRes?.supported : null,
           hookRuns: hookRuns,
-          integrations: integrationsRes?.integrations,
-          integrationDrivers: integrationsRes?.drivers,
-          installedPlugins: integrationsRes?.plugins,
-          integrationsConfigurable: integrationsRes?.configurable,
+          integrationsSlice: nextIntegrationsSlice,
+          integrationDrivers: integrationsRes?.error == null
+              ? integrationsRes?.drivers
+              : null,
+          installedPlugins: integrationsRes?.error == null
+              ? integrationsRes?.plugins
+              : null,
+          integrationsConfigurable: integrationsRes?.error == null
+              ? integrationsRes?.configurable
+              : null,
           watches: watchesRes?.watches,
           wakeups: watchesRes?.wakeups,
           skills: skillsRes?.skills,
@@ -1243,11 +1343,27 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           hasLoaded: true,
         ),
       );
+      final firstError =
+          hooksRes?.error ?? integrationsRes?.error ?? cronRes?.error;
+      if (firstError != null) {
+        _connection.reportError(firstError);
+      }
     } catch (e) {
       if (isClosed || _client != active) return;
-      _connection.reportError(
-        formatHubError(e, fallbackPrefix: _loadKindsErrorPrefix(kinds)),
+      final msg = formatHubError(
+        e,
+        fallbackPrefix: _loadKindsErrorPrefix(kinds),
       );
+      emit(
+        state.copyWith(
+          cronJobsSlice: needCron ? state.cronJobsSlice.failed(msg) : null,
+          hooksSlice: needHooks ? state.hooksSlice.failed(msg) : null,
+          integrationsSlice: needIntegrations
+              ? state.integrationsSlice.failed(msg)
+              : null,
+        ),
+      );
+      _connection.reportError(msg);
     }
   }
 
@@ -1275,16 +1391,25 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     Emitter<GovernanceState> emit, {
     required bool showLoading,
   }) async {
-    if (showLoading) emit(state.copyWith(isLoading: true));
+    if (showLoading) {
+      emit(
+        state.copyWith(
+          isLoading: true,
+          cronJobsSlice: state.cronJobsSlice.loading(),
+          hooksSlice: state.hooksSlice.loading(),
+          integrationsSlice: state.integrationsSlice.loading(),
+        ),
+      );
+    }
     try {
       final rolesFuture = _fetchRolesSafe(active);
       final projectsFuture = _fetchProjectsSafe(active);
       final mainSessionFuture = _fetchMainSessionSafe(active);
-      final cronFuture = _fetchCronJobsSafe(active);
-      final hooksFuture = _fetchHooksSafe(active);
+      final cronFuture = _fetchCronJobsIsolated(active);
+      final hooksFuture = _fetchHooksIsolated(active);
       final hookRunsFuture = _fetchHookRunsSafe(active);
       final skillsFuture = _fetchSkillsSafe(active);
-      final integrationsFuture = _fetchIntegrationsSafe(active);
+      final integrationsFuture = _fetchIntegrationsIsolated(active);
       final watchesFuture = _fetchWatchesSafe(active);
       final results = await Future.wait([
         rolesFuture,
@@ -1297,6 +1422,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         hooksFuture,
         hookRunsFuture,
       ]);
+      if (isClosed || _client != active) return;
       final rolesRes =
           results[0]
               as ({
@@ -1314,16 +1440,18 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
                 ModelCatalogView? models,
               });
       final cronRes =
-          results[3] as ({List<CronJobView> jobs, bool configurable});
+          results[3]
+              as ({List<CronJobView>? jobs, bool? configurable, String? error});
       final skillsRes =
           results[4] as ({List<LocalSkillSummaryView> skills, bool reloadable});
       final integrationsRes =
           results[5]
               as ({
-                List<IntegrationView> integrations,
-                List<IntegrationDriverView> drivers,
-                List<InstalledPluginView> plugins,
-                bool configurable,
+                List<IntegrationView>? integrations,
+                List<IntegrationDriverView>? drivers,
+                List<InstalledPluginView>? plugins,
+                bool? configurable,
+                String? error,
               });
       final watchesRes =
           results[6]
@@ -1334,11 +1462,23 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       final hooksRes =
           results[7]
               as ({
-                List<HookConfigView> hooks,
-                bool configurable,
-                bool supported,
+                List<HookConfigView>? hooks,
+                bool? configurable,
+                bool? supported,
+                String? error,
               });
       final hookRuns = results[8] as List<HookRunView>;
+
+      final nextCronSlice = cronRes.error != null
+          ? state.cronJobsSlice.failed(cronRes.error!)
+          : state.cronJobsSlice.loaded(cronRes.jobs!);
+      final nextHooksSlice = hooksRes.error != null
+          ? state.hooksSlice.failed(hooksRes.error!)
+          : state.hooksSlice.loaded(hooksRes.hooks!);
+      final nextIntegrationsSlice = integrationsRes.error != null
+          ? state.integrationsSlice.failed(integrationsRes.error!)
+          : state.integrationsSlice.loaded(integrationsRes.integrations!);
+
       emit(
         state.copyWith(
           profiles: rolesRes.profiles,
@@ -1350,16 +1490,24 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           clearMainSessionModel: mainRes.model == null,
           mainSessionConfigurable: mainRes.configurable,
           projects: projects,
-          cronJobs: cronRes.jobs,
-          cronConfigurable: cronRes.configurable,
-          hooks: hooksRes.hooks,
-          hooksConfigurable: hooksRes.configurable,
-          hooksSupported: hooksRes.supported,
+          cronJobsSlice: nextCronSlice,
+          cronConfigurable: cronRes.error == null ? cronRes.configurable : null,
+          hooksSlice: nextHooksSlice,
+          hooksConfigurable: hooksRes.error == null
+              ? hooksRes.configurable
+              : null,
+          hooksSupported: hooksRes.error == null ? hooksRes.supported : null,
           hookRuns: hookRuns,
-          integrations: integrationsRes.integrations,
-          integrationDrivers: integrationsRes.drivers,
-          installedPlugins: integrationsRes.plugins,
-          integrationsConfigurable: integrationsRes.configurable,
+          integrationsSlice: nextIntegrationsSlice,
+          integrationDrivers: integrationsRes.error == null
+              ? integrationsRes.drivers
+              : null,
+          installedPlugins: integrationsRes.error == null
+              ? integrationsRes.plugins
+              : null,
+          integrationsConfigurable: integrationsRes.error == null
+              ? integrationsRes.configurable
+              : null,
           watches: watchesRes.watches,
           wakeups: watchesRes.wakeups,
           skills: skillsRes.skills,
@@ -1368,9 +1516,30 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           hasLoaded: true,
         ),
       );
+      final firstIsolatedError =
+          hooksRes.error ?? integrationsRes.error ?? cronRes.error;
+      if (firstIsolatedError != null) {
+        _connection.reportError(firstIsolatedError);
+      }
     } catch (e) {
-      emit(state.copyWith(isLoading: false, hasLoaded: true));
-      _connection.reportError(formatHubError(e, fallbackPrefix: '加载角色与项目失败'));
+      if (isClosed || _client != active) return;
+      final msg = formatHubError(e, fallbackPrefix: '加载角色与项目失败');
+      emit(
+        state.copyWith(
+          isLoading: false,
+          hasLoaded: true,
+          cronJobsSlice: state.cronJobsSlice.isLoading
+              ? state.cronJobsSlice.failed(msg)
+              : null,
+          hooksSlice: state.hooksSlice.isLoading
+              ? state.hooksSlice.failed(msg)
+              : null,
+          integrationsSlice: state.integrationsSlice.isLoading
+              ? state.integrationsSlice.failed(msg)
+              : null,
+        ),
+      );
+      _connection.reportError(msg);
     }
   }
 
@@ -1769,6 +1938,20 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     }
   }
 
+  Future<({List<CronJobView>? jobs, bool? configurable, String? error})>
+  _fetchCronJobsIsolated(GovernanceRepository client) async {
+    try {
+      final res = await _fetchCronJobsSafe(client);
+      return (jobs: res.jobs, configurable: res.configurable, error: null);
+    } catch (e) {
+      return (
+        jobs: null,
+        configurable: null,
+        error: formatHubError(e, fallbackPrefix: '加载定时任务失败'),
+      );
+    }
+  }
+
   Future<({List<HookConfigView> hooks, bool configurable, bool supported})>
   _fetchHooksSafe(GovernanceRepository client) async {
     try {
@@ -1794,6 +1977,33 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         );
       }
       rethrow;
+    }
+  }
+
+  Future<
+    ({
+      List<HookConfigView>? hooks,
+      bool? configurable,
+      bool? supported,
+      String? error,
+    })
+  >
+  _fetchHooksIsolated(GovernanceRepository client) async {
+    try {
+      final res = await _fetchHooksSafe(client);
+      return (
+        hooks: res.hooks,
+        configurable: res.configurable,
+        supported: res.supported,
+        error: null,
+      );
+    } catch (e) {
+      return (
+        hooks: null,
+        configurable: null,
+        supported: null,
+        error: formatHubError(e, fallbackPrefix: '加载$hookTabLabel失败'),
+      );
     }
   }
 
@@ -1910,32 +2120,66 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    try {
-      final results = await Future.wait([
-        _fetchHooksSafe(active),
-        _fetchHookRunsSafe(active),
-      ]);
-      if (isClosed || _client != active) return;
-      final hooksRes =
-          results[0]
-              as ({
-                List<HookConfigView> hooks,
-                bool configurable,
-                bool supported,
-              });
-      final hookRuns = results[1] as List<HookRunView>;
+    emit(state.copyWith(hooksSlice: state.hooksSlice.loading()));
+    final results = await Future.wait([
+      _fetchHooksIsolated(active),
+      _fetchHookRunsSafe(active)
+          .then<List<HookRunView>?>((v) => v, onError: (_, _) => null),
+    ]);
+    if (isClosed || _client != active) return;
+    final hooksRes =
+        results[0]
+            as ({
+              List<HookConfigView>? hooks,
+              bool? configurable,
+              bool? supported,
+              String? error,
+            });
+    final hookRuns = results[1] as List<HookRunView>?;
+    if (hooksRes.error != null) {
       emit(
         state.copyWith(
-          hooks: hooksRes.hooks,
-          hooksConfigurable: hooksRes.configurable,
-          hooksSupported: hooksRes.supported,
+          hooksSlice: state.hooksSlice.failed(hooksRes.error!),
           hookRuns: hookRuns,
         ),
       );
-    } catch (e) {
-      if (isClosed || _client != active) return;
-      _reportError(e, '加载$hookTabLabel失败');
+      _connection.reportError(hooksRes.error!);
+      return;
     }
+    emit(
+      state.copyWith(
+        hooksSlice: state.hooksSlice.loaded(hooksRes.hooks!),
+        hooksConfigurable: hooksRes.configurable,
+        hooksSupported: hooksRes.supported,
+        hookRuns: hookRuns,
+      ),
+    );
+  }
+
+  Future<void> _onCronReloadRequested(
+    GovernanceCronReloadRequested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(cronJobsSlice: state.cronJobsSlice.loading()));
+    final cronRes = await _fetchCronJobsIsolated(active);
+    if (isClosed || _client != active) return;
+    if (cronRes.error != null) {
+      emit(
+        state.copyWith(
+          cronJobsSlice: state.cronJobsSlice.failed(cronRes.error!),
+        ),
+      );
+      _connection.reportError(cronRes.error!);
+      return;
+    }
+    emit(
+      state.copyWith(
+        cronJobsSlice: state.cronJobsSlice.loaded(cronRes.jobs!),
+        cronConfigurable: cronRes.configurable,
+      ),
+    );
   }
 
   Future<void> _onHookRunsRequested(
@@ -2222,6 +2466,36 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     }
   }
 
+  Future<
+    ({
+      List<IntegrationView>? integrations,
+      List<IntegrationDriverView>? drivers,
+      List<InstalledPluginView>? plugins,
+      bool? configurable,
+      String? error,
+    })
+  >
+  _fetchIntegrationsIsolated(GovernanceRepository client) async {
+    try {
+      final res = await _fetchIntegrationsSafe(client);
+      return (
+        integrations: res.integrations,
+        drivers: res.drivers,
+        plugins: res.plugins,
+        configurable: res.configurable,
+        error: null,
+      );
+    } catch (e) {
+      return (
+        integrations: null,
+        drivers: null,
+        plugins: null,
+        configurable: null,
+        error: formatHubError(e, fallbackPrefix: '加载外部接入失败'),
+      );
+    }
+  }
+
   Future<({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})>
   _fetchWatchesSafe(GovernanceRepository client) async {
     try {
@@ -2499,22 +2773,52 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    try {
-      final listRes = await _fetchIntegrationsSafe(active);
-      final watchesRes = await _fetchWatchesSafe(active);
+    emit(state.copyWith(integrationsSlice: state.integrationsSlice.loading()));
+    final results = await Future.wait([
+      _fetchIntegrationsIsolated(active),
+      _fetchWatchesSafe(active).then<
+        ({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})?
+      >((v) => v, onError: (_, _) => null),
+    ]);
+    if (isClosed || _client != active) return;
+    final listRes =
+        results[0]
+            as ({
+              List<IntegrationView>? integrations,
+              List<IntegrationDriverView>? drivers,
+              List<InstalledPluginView>? plugins,
+              bool? configurable,
+              String? error,
+            });
+    final watchesRes =
+        results[1]
+            as ({
+              List<ExternalWatchView> watches,
+              List<ScheduledWakeupView> wakeups,
+            })?;
+    if (listRes.error != null) {
       emit(
         state.copyWith(
-          integrations: listRes.integrations,
-          integrationDrivers: listRes.drivers,
-          installedPlugins: listRes.plugins,
-          integrationsConfigurable: listRes.configurable,
-          watches: watchesRes.watches,
-          wakeups: watchesRes.wakeups,
+          integrationsSlice: state.integrationsSlice.failed(listRes.error!),
+          watches: watchesRes?.watches,
+          wakeups: watchesRes?.wakeups,
         ),
       );
-    } catch (e) {
-      _reportError(e, '刷新外部接入状态失败');
+      _connection.reportError(listRes.error!);
+      return;
     }
+    emit(
+      state.copyWith(
+        integrationsSlice: state.integrationsSlice.loaded(
+          listRes.integrations!,
+        ),
+        integrationDrivers: listRes.drivers,
+        installedPlugins: listRes.plugins,
+        integrationsConfigurable: listRes.configurable,
+        watches: watchesRes?.watches,
+        wakeups: watchesRes?.wakeups,
+      ),
+    );
   }
 
   Future<void> _onWatchesReloadRequested(
