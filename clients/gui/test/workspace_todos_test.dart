@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -6,14 +7,55 @@ import 'package:forui/forui.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/protocol/superagent_client.dart';
+import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
 import 'package:superagent_gui/features/shell/ui/center/composer_mentions.dart';
 import 'package:superagent_gui/features/shell/ui/center/project_mention.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/workspace_todo_checklist.dart';
+
+import 'support/fake_transport.dart';
+
+class _ControlledTodoTransport extends FakeTransport {
+  Future<TicketTodosSnapshot> Function(String ticketId)? onTicketTodos;
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> Function({
+    required String ticketId,
+    required String content,
+    String? status,
+  })?
+  onCreateTicketTodo;
+
+  @override
+  Future<TicketTodosSnapshot> ticketTodos(String ticketId) {
+    final handler = onTicketTodos;
+    if (handler != null) return handler(ticketId);
+    return super.ticketTodos(ticketId);
+  }
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> createTicketTodo({
+    required String ticketId,
+    required String content,
+    String? status,
+  }) {
+    final handler = onCreateTicketTodo;
+    if (handler != null) {
+      return handler(ticketId: ticketId, content: content, status: status);
+    }
+    return super.createTicketTodo(
+      ticketId: ticketId,
+      content: content,
+      status: status,
+    );
+  }
+}
 
 Widget _wrap(Widget child) {
   final theme = buildSystemCjkTheme(dark: false);
@@ -561,5 +603,185 @@ void main() {
         expect(mergeTapped, isTrue);
       },
     );
+  });
+
+  group('TicketDetailBloc todo refresh vs mutation sequencing', () {
+    test('failed refresh while a mutation is in flight does not leave todosMutating stuck true', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = _ControlledTodoTransport();
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(detail.state.openTicketId, 'T-101');
+      expect(detail.state.todosMutating, isFalse);
+
+      // 1) Start a mutation that stays in flight, then trigger a refresh that fails.
+      final createCompleter =
+          Completer<({TicketTodoItem item, List<TicketTodoItem> todos})>();
+      fake.onCreateTicketTodo = ({
+        required ticketId,
+        required content,
+        status,
+      }) => createCompleter.future;
+
+      detail.add(
+        const TicketTodoCreateRequested(
+          ticketId: 'T-101',
+          content: 'Survive failed refresh',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isTrue);
+
+      // Concurrent refresh fails.
+      fake.onTicketTodos = (_) async {
+        throw const SuperAgentApiException(503, 'transient refresh error');
+      };
+      detail.add(const TicketTodosRefreshRequested('T-101'));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isTrue);
+
+      // Mutation succeeds -> updates todos and clears todosMutating.
+      const created = TicketTodoItem(
+        id: 'todo-new-1',
+        ticketId: 'T-101',
+        content: 'Survive failed refresh',
+        status: 'pending',
+        source: 'user',
+        sortOrder: 0,
+        createdAt: 1000,
+        updatedAt: 1000,
+      );
+      createCompleter.complete((item: created, todos: const [created]));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isFalse);
+      expect(detail.state.todos, hasLength(1));
+      expect(detail.state.todos.first.id, 'todo-new-1');
+      expect(detail.state.todosError, isNull);
+
+      // 2) Same race when the mutation itself fails -> still clears todosMutating and reports error.
+      final failingCompleter =
+          Completer<({TicketTodoItem item, List<TicketTodoItem> todos})>();
+      fake.onCreateTicketTodo = ({
+        required ticketId,
+        required content,
+        status,
+      }) => failingCompleter.future;
+
+      detail.add(
+        const TicketTodoCreateRequested(
+          ticketId: 'T-101',
+          content: 'Fail after failed refresh',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isTrue);
+
+      detail.add(const TicketTodosRefreshRequested('T-101'));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      failingCompleter.completeError(
+        const SuperAgentApiException(500, 'write failed'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isFalse);
+      expect(detail.state.todosError, contains('write failed'));
+    });
+
+    test('stale refresh started before a mutation does not overwrite or clear todosMutating', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = _ControlledTodoTransport();
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+
+      // Start a slow refresh first.
+      final refreshCompleter = Completer<TicketTodosSnapshot>();
+      fake.onTicketTodos = (_) => refreshCompleter.future;
+      detail.add(const TicketTodosRefreshRequested('T-101'));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // Start a mutation while the refresh is still in flight.
+      final createCompleter =
+          Completer<({TicketTodoItem item, List<TicketTodoItem> todos})>();
+      fake.onCreateTicketTodo = ({
+        required ticketId,
+        required content,
+        status,
+      }) => createCompleter.future;
+      detail.add(
+        const TicketTodoCreateRequested(
+          ticketId: 'T-101',
+          content: 'Fresh mutation item',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isTrue);
+
+      // Stale refresh resolves with empty list -> must be dropped and keep todosMutating true.
+      refreshCompleter.complete(
+        const TicketTodosSnapshot(ticketId: 'T-101', todos: []),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isTrue);
+
+      // Mutation resolves -> applies fresh list and clears todosMutating.
+      const created = TicketTodoItem(
+        id: 'todo-fresh',
+        ticketId: 'T-101',
+        content: 'Fresh mutation item',
+        status: 'pending',
+        source: 'user',
+        sortOrder: 0,
+        createdAt: 2000,
+        updatedAt: 2000,
+      );
+      createCompleter.complete((item: created, todos: const [created]));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(detail.state.todosMutating, isFalse);
+      expect(detail.state.todos.map((t) => t.id), ['todo-fresh']);
+    });
   });
 }

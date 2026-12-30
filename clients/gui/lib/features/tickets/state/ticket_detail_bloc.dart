@@ -951,11 +951,18 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _runArchiveSeq.clear();
   }
 
-  final Map<String, int> _todosSeq = {};
+  final Map<String, int> _todosRefreshSeq = {};
+  final Map<String, int> _todosMutationSeq = {};
 
-  int _nextTodosSeq(String ticketId) {
-    final next = (_todosSeq[ticketId] ?? 0) + 1;
-    _todosSeq[ticketId] = next;
+  int _nextTodosRefreshSeq(String ticketId) {
+    final next = (_todosRefreshSeq[ticketId] ?? 0) + 1;
+    _todosRefreshSeq[ticketId] = next;
+    return next;
+  }
+
+  int _nextTodosMutationSeq(String ticketId) {
+    final next = (_todosMutationSeq[ticketId] ?? 0) + 1;
+    _todosMutationSeq[ticketId] = next;
     return next;
   }
 
@@ -3006,8 +3013,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   void _applyTodosUpdate(
     String ticketId,
     List<TicketTodoItem> todos,
-    Emitter<TicketDetailState> emit,
-  ) {
+    Emitter<TicketDetailState> emit, {
+    required bool clearMutating,
+  }) {
     final existing = _snapshotCache[ticketId];
     if (existing != null) {
       _cacheSnapshot(
@@ -3047,7 +3055,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         state.copyWith(
           todos: todos,
           todosLoaded: true,
-          todosMutating: false,
+          todosMutating: clearMutating ? false : null,
           clearTodosError: true,
         ),
       );
@@ -3060,15 +3068,17 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    final seq = _nextTodosSeq(event.ticketId);
+    final refreshSeq = _nextTodosRefreshSeq(event.ticketId);
+    final mutationSeqAtStart = _todosMutationSeq[event.ticketId] ?? 0;
     try {
       final snap = await active.todos(event.ticketId);
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosRefreshSeq[event.ticketId] != refreshSeq ||
+          (_todosMutationSeq[event.ticketId] ?? 0) != mutationSeqAtStart) {
         return;
       }
-      _applyTodosUpdate(event.ticketId, snap.todos, emit);
+      _applyTodosUpdate(event.ticketId, snap.todos, emit, clearMutating: false);
     } catch (_) {
       // Non-fatal background refresh error.
     }
@@ -3081,7 +3091,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     final active = _client;
     final trimmed = event.content.trim();
     if (active == null || trimmed.isEmpty) return;
-    final seq = _nextTodosSeq(event.ticketId);
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3093,14 +3104,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       );
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
-      _applyTodosUpdate(event.ticketId, res.todos, emit);
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, res.todos, emit, clearMutating: true);
     } catch (e) {
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
       final msg = formatHubError(e, fallbackPrefix: '添加待办失败');
@@ -3117,7 +3129,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    final seq = _nextTodosSeq(event.ticketId);
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3130,14 +3143,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       );
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
-      _applyTodosUpdate(event.ticketId, res.todos, emit);
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, res.todos, emit, clearMutating: true);
     } catch (e) {
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
       final msg = formatHubError(e, fallbackPrefix: '更新待办失败');
@@ -3154,7 +3168,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    final seq = _nextTodosSeq(event.ticketId);
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3165,14 +3180,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       );
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
-      _applyTodosUpdate(event.ticketId, res.todos, emit);
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, res.todos, emit, clearMutating: true);
     } catch (e) {
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
       final msg = formatHubError(e, fallbackPrefix: '切换待办状态失败');
@@ -3189,7 +3205,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    final seq = _nextTodosSeq(event.ticketId);
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3200,14 +3217,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       );
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
-      _applyTodosUpdate(event.ticketId, todos, emit);
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, todos, emit, clearMutating: true);
     } catch (e) {
       if (isClosed ||
           !identical(_client, active) ||
-          _todosSeq[event.ticketId] != seq) {
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
         return;
       }
       final msg = formatHubError(e, fallbackPrefix: '删除待办失败');
@@ -3224,7 +3242,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _deliverableSearchDebounce = null;
     _board.setPinnedTicketId(null);
     _snapshotCache.clear();
-    _todosSeq.clear();
+    _todosRefreshSeq.clear();
+    _todosMutationSeq.clear();
     _inputsCursors.clear();
     _traceCursors.clear();
     _traceLoadedTickets.clear();
