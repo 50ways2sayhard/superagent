@@ -13,6 +13,7 @@ import {
 } from '../format.ts'
 import type { Opts } from '../options.ts'
 import { runWatchLoop } from '../watch.ts'
+import type { ProposalCard, ProposalReceipt, QuestionCard } from './governance.ts'
 import { tickets } from './inspect.ts'
 
 const PIPED_STDIN_IDLE_MS = 100
@@ -192,22 +193,159 @@ export async function instruct(api: Client, o: Opts, rest: string[]): Promise<nu
   )
 }
 
+interface CliUiActionLink {
+  kind: string
+  label: string
+  payload?: Record<string, unknown>
+}
+
+interface CliConversationItem {
+  id: number
+  speaker: string
+  author: string
+  ticketId?: string
+  text: string
+  at: number
+  proposalCard?: ProposalCard
+  proposalCards?: ProposalCard[]
+  questionCard?: QuestionCard
+  actionReceipts?: ProposalReceipt[]
+  uiLinks?: CliUiActionLink[]
+}
+
+function collectProposalCards(item: CliConversationItem): ProposalCard[] {
+  const seen = new Set<string>()
+  const out: ProposalCard[] = []
+  const push = (card: ProposalCard | undefined) => {
+    if (!card?.proposalId || seen.has(card.proposalId)) return
+    seen.add(card.proposalId)
+    out.push(card)
+  }
+  if (item.proposalCards?.length) {
+    for (const card of item.proposalCards) push(card)
+  }
+  push(item.proposalCard)
+  return out
+}
+
+function formatUiLinkDetail(link: CliUiActionLink): string | undefined {
+  const payload = link.payload ?? {}
+  const str = (key: string): string | undefined => {
+    const val = payload[key]
+    return typeof val === 'string' && val.trim() ? val.trim() : undefined
+  }
+  const path = str('path')
+  if (path) return path
+  const ticketId = str('ticketId')
+  if (ticketId) return ticketId
+  if (typeof payload.planId === 'number') return `plan #${payload.planId}`
+  const slug = str('slug')
+  if (slug) return slug
+  const section = str('section')
+  if (section) return section
+  return undefined
+}
+
+function printConversationItem(item: CliConversationItem): void {
+  console.log(
+    `[${formatTimestamp(item.at)}] ${item.author}${item.ticketId ? ` (${item.ticketId})` : ''}: ${item.text}`,
+  )
+  for (const p of collectProposalCards(item)) {
+    console.log(
+      `  [proposal] ${line([p.proposalId, p.status, `${p.domain}.${p.action}`], {
+        risk: p.riskLevel,
+        ticket: p.sourceTicketId,
+        summary: p.summary,
+      })}`,
+    )
+    if (p.status === 'pending') {
+      console.log(
+        `    next: superagent proposal confirm ${p.proposalId} | superagent proposal cancel ${p.proposalId}`,
+      )
+    }
+  }
+  if (item.questionCard) {
+    const q = item.questionCard
+    console.log(
+      `  [question] ${line([q.questionId, q.status], {
+        title: q.title,
+        ticket: q.ticketId,
+        plan: q.planId,
+        role: q.role,
+      })}`,
+    )
+    for (const qi of q.questions ?? []) {
+      console.log(`    [${qi.id}] ${qi.prompt}${qi.multiSelect ? ' (multi-select)' : ''}`)
+      for (const opt of qi.options ?? []) {
+        const label = opt.label && opt.label !== opt.key ? opt.label : opt.key
+        console.log(`      - ${opt.key}: ${label}${opt.description ? ` — ${opt.description}` : ''}`)
+      }
+    }
+    if (q.status === 'pending') {
+      console.log(`    next: superagent question answer ${q.questionId}`)
+    }
+  }
+  for (const r of item.actionReceipts ?? []) {
+    console.log(
+      `  [receipt] ${line([`${r.domain}.${r.action}`], {
+        target: r.target,
+        proposal: r.proposalId,
+        summary: r.summary,
+      })}`,
+    )
+  }
+  for (const u of item.uiLinks ?? []) {
+    const label = u.label?.trim() || u.kind
+    const detail = formatUiLinkDetail(u)
+    const suffix = detail && detail !== label ? ` (${detail})` : ''
+    console.log(`  [link] [${u.kind}] ${label}${suffix}`)
+  }
+}
+
+async function printWaitingBlockers(api: Client, ticketId: string): Promise<void> {
+  const [qRes, pRes] = await Promise.all([
+    api
+      .call<{ questions?: QuestionCard[] }>('questions', { status: 'pending', ticketId })
+      .catch(() => ({ questions: [] as QuestionCard[] })),
+    api
+      .call<{ proposals?: ProposalCard[] }>('proposals', { status: 'pending' })
+      .catch(() => ({ proposals: [] as ProposalCard[] })),
+  ])
+  const pendingQuestions = (qRes.questions ?? []).filter(
+    (q) => q.status === 'pending' && (!q.ticketId || q.ticketId === ticketId),
+  )
+  const pendingProposals = (pRes.proposals ?? []).filter(
+    (p) => p.status === 'pending' && p.sourceTicketId === ticketId,
+  )
+  for (const q of pendingQuestions) {
+    console.log(
+      `  waiting on question ${line([q.questionId], {
+        title: q.title,
+        role: q.role,
+      })}`,
+    )
+    console.log(`    next: superagent question answer ${q.questionId}`)
+  }
+  for (const p of pendingProposals) {
+    console.log(
+      `  waiting on proposal ${line([p.proposalId, `${p.domain}.${p.action}`], {
+        risk: p.riskLevel,
+        summary: p.summary,
+      })}`,
+    )
+    console.log(
+      `    next: superagent proposal confirm ${p.proposalId} | superagent proposal cancel ${p.proposalId}`,
+    )
+  }
+}
+
 export async function conversation(api: Client, o: Opts): Promise<number> {
   if (!o.follow) {
     const r = await api.call('conversation', { after: 0 })
     if (o.json) return print(r.items)
-    const items = r.items as {
-      id: number
-      speaker: string
-      author: string
-      ticketId?: string
-      text: string
-      at: number
-    }[]
+    const items = r.items as CliConversationItem[]
     for (const item of items) {
-      console.log(
-        `[${formatTimestamp(item.at)}] ${item.author}${item.ticketId ? ` (${item.ticketId})` : ''}: ${item.text}`,
-      )
+      printConversationItem(item)
     }
     if (items.length === 0 && process.stdout.isTTY) console.log('No conversation messages yet.')
     return 0
@@ -227,19 +365,9 @@ export async function conversation(api: Client, o: Opts): Promise<number> {
         { after: cursor, waitMs: Math.min(20_000, ctx.remainingMs()) },
         { signal: ctx.signal },
       )
-      for (const item of r.items as {
-        id: number
-        speaker: string
-        author: string
-        ticketId?: string
-        text: string
-        at: number
-      }[]) {
+      for (const item of r.items as CliConversationItem[]) {
         if (o.json) console.log(JSON.stringify(item))
-        else
-          console.log(
-            `[${formatTimestamp(item.at)}] ${item.author}${item.ticketId ? ` (${item.ticketId})` : ''}: ${item.text}`,
-          )
+        else printConversationItem(item)
       }
       cursor = r.cursor
       return { done: false }
@@ -394,7 +522,12 @@ async function watchTicketUpdates(
       }
       cursor = u.cursor
       if (u.settled) {
-        if (!o.json) console.log(`${ticketId}  ${u.phase}`)
+        if (!o.json) {
+          console.log(`${ticketId}  ${u.phase}`)
+          if (u.phase === 'person/waiting') {
+            await printWaitingBlockers(api, ticketId)
+          }
+        }
         return {
           done: true,
           exitCode: ['person/failed', 'person/blocked'].includes(u.phase) ? 1 : 0,
@@ -801,6 +934,9 @@ async function submit(
           print(u)
         } else {
           console.log(`${u.ticketId}  ${u.phase}`)
+          if (u.phase === 'person/waiting') {
+            await printWaitingBlockers(api, u.ticketId)
+          }
         }
         return {
           done: true,

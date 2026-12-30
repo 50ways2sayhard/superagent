@@ -29,6 +29,7 @@ import type {
   SessionTarget,
 } from '../domain/integration.ts'
 import type { Source, SourceEvent } from '../domain/source.ts'
+import type { ChannelAddress } from '../domain/trigger.ts'
 import {
   cancelActiveWatchesForIntegration,
   cancelActiveWatchesForOwner,
@@ -115,7 +116,14 @@ import {
   findLatestTriggerByPrefix,
 } from './repos/triggers.ts'
 import { getQuestionInitiator } from './repos/questions.ts'
-import { notePhase, type Ctx, type HubChangeEvent } from './engine/context.ts'
+import {
+  enqueueReply,
+  notePhase,
+  ticketChannel,
+  type Ctx,
+  type HubChangeEvent,
+} from './engine/context.ts'
+import { formatProposalPlainText } from './control/plain-text.ts'
 import { journal } from './store/journal.ts'
 import { receive, type Disposition } from './engine/intake.ts'
 import { failEval, runEval, runTitle } from './engine/eval.ts'
@@ -1462,6 +1470,19 @@ export function openHub(opts: HubOptions): Hub {
           },
           ctx.notifyChange,
         )
+        if (input.sourceTicketId) {
+          let channel: ChannelAddress | undefined
+          try {
+            channel = ticketChannel(ctx, input.sourceTicketId)
+          } catch {
+            // Ticket may not exist in synthetic setups; skip channel notification.
+          }
+          if (channel && channel.source !== 'gui') {
+            enqueueReply(ctx, input.sourceTicketId, channel, formatProposalPlainText(cardPayload), {
+              skipConversation: true,
+            })
+          }
+        }
         return { proposalId: rec.id, status: 'pending' as const }
       },
     },
