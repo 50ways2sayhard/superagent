@@ -85,15 +85,152 @@ async function resolvePromptText(words: string[], usage: string): Promise<string
   return text
 }
 
+interface PlanMessageResponse {
+  ok: true
+  planId: number
+  sessionId?: string
+  messageId?: number
+  routedTo: string
+}
+
+interface PlanActivityEntry {
+  id: number
+  planId: number
+  turnId: string
+  kind: string
+  text: string
+  at: number
+}
+
+async function fetchInitialPlanActivityCursor(
+  api: Client,
+  planRef: number | string,
+): Promise<number> {
+  try {
+    const res = await api.call<{ items?: PlanActivityEntry[] }>('plans/activity', {
+      planId: planRef,
+      after: 0,
+    })
+    return res.items?.at(-1)?.id ?? 0
+  } catch {
+    return 0
+  }
+}
+
+async function watchPlanTurn(
+  api: Client,
+  o: Opts,
+  sendRes: PlanMessageResponse,
+  initialActivityCursor: number,
+  timeoutSec: number,
+  rawTimeout: string,
+): Promise<number> {
+  const { planId } = sendRes
+  const planScope = `plan:${planId}`
+  if (!o.json) {
+    console.log(
+      line([planScope, 'sent'], {
+        session: sendRes.sessionId,
+        message: sendRes.messageId,
+      }),
+    )
+  }
+
+  let activityCursor = initialActivityCursor
+  let convCursor = typeof sendRes.messageId === 'number' ? sendRes.messageId : 0
+  let seenReply = false
+  const collectedReplies: CliConversationItem[] = []
+  const collectedActivity: PlanActivityEntry[] = []
+
+  const processConversationItems = (items: CliConversationItem[], cursor?: number) => {
+    for (const item of items) {
+      if (item.id > convCursor) convCursor = item.id
+      if (item.speaker !== 'user') {
+        seenReply = true
+        if (o.json) collectedReplies.push(item)
+        else printConversationItem(item)
+      }
+    }
+    if (typeof cursor === 'number' && cursor > convCursor) {
+      convCursor = cursor
+    }
+  }
+
+  return runWatchLoop({
+    timeoutMs: timeoutSec * 1000,
+    onInterrupt: () =>
+      `\nDetached from ${planScope}. Follow again with: superagent plan activity ${planId} --follow`,
+    onTimeout: () =>
+      `${planScope} still active after ${rawTimeout}; resume with: superagent plan activity ${planId} --follow`,
+    step: async (ctx) => {
+      const actRes = await api.call<{ items?: PlanActivityEntry[] }>(
+        'plans/activity',
+        { planId, after: activityCursor },
+        { signal: ctx.signal },
+      )
+      for (const item of actRes.items ?? []) {
+        if (item.id > activityCursor) activityCursor = item.id
+        if (o.json) collectedActivity.push(item)
+        else printActivity(planScope, item)
+      }
+
+      const convNow = await api.call<{ items?: CliConversationItem[]; cursor?: number }>(
+        'conversation',
+        { to: planScope, after: convCursor, waitMs: 0 },
+        { signal: ctx.signal },
+      )
+      processConversationItems(convNow.items ?? [], convNow.cursor)
+
+      const detailRes = await api.call<{ plan?: { sessionActive?: boolean } }>(
+        'plans/detail',
+        { planId },
+        { signal: ctx.signal },
+      )
+      const sessionActive = Boolean(detailRes.plan?.sessionActive)
+
+      if (seenReply && !sessionActive) {
+        if (o.json) {
+          print({
+            ...sendRes,
+            messages: collectedReplies,
+            activity: collectedActivity,
+            sessionActive: false,
+          })
+        }
+        return { done: true, exitCode: 0 }
+      }
+
+      const waitMs = Math.min(500, ctx.remainingMs())
+      if (waitMs <= 0) {
+        return { done: false }
+      }
+
+      const pollStart = Date.now()
+      const convWait = await api.call<{ items?: CliConversationItem[]; cursor?: number }>(
+        'conversation',
+        { to: planScope, after: convCursor, waitMs },
+        { signal: ctx.signal },
+      )
+      const waitedItems = convWait.items ?? []
+      processConversationItems(waitedItems, convWait.cursor)
+
+      const elapsedMs = Date.now() - pollStart
+      if (waitedItems.length === 0 && elapsedMs < 100) {
+        return { done: false, delayMs: Math.min(200, ctx.remainingMs()) }
+      }
+      return { done: false }
+    },
+  })
+}
+
 export async function ask(api: Client, o: Opts, rest: string[]): Promise<number> {
   if (o.plan && o.to) {
     throw new UsageError('pass either --plan <id|slug> or --to <target>, not both')
   }
-  const isPlanChannel = Boolean(o.plan) || Boolean(o.to && /^plan:\d+$/.test(o.to.trim()))
+  const toPlanMatch = o.to ? /^plan:(\d+)$/.exec(o.to.trim()) : null
+  const isPlanChannel = Boolean(o.plan) || Boolean(toPlanMatch)
   if (isPlanChannel) {
     const unsupported: string[] = []
-    if (o.wait) unsupported.push('--wait')
-    if (o.explicitOptions?.has('timeout')) unsupported.push('--timeout')
     if (o.scope) unsupported.push('--scope')
     if (o['main-session']) unsupported.push('--main-session')
     if (o.file?.length) unsupported.push('--file')
@@ -102,21 +239,22 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       throw new UsageError(`${unsupported.join(', ')} cannot be used when messaging a plan session`)
     }
   }
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = isPlanChannel && o.wait ? parseTimeoutSeconds(rawTimeout) : 0
   const text = await resolvePromptText(rest, 'superagent ask <task...>')
   const files = o.file?.length ? o.file : undefined
   const role = o.role?.trim() || undefined
   if (o.plan) {
-    const res = await api.call<{
-      ok: true
-      planId: number
-      sessionId?: string
-      messageId?: number
-      routedTo: string
-    }>('plans/message', {
-      planId: normalizePlanRef(o.plan),
+    const planRef = normalizePlanRef(o.plan)
+    const initialActivityCursor = o.wait ? await fetchInitialPlanActivityCursor(api, planRef) : 0
+    const res = await api.call<PlanMessageResponse>('plans/message', {
+      planId: planRef,
       text,
       requestId: randomUUID(),
     })
+    if (o.wait) {
+      return watchPlanTurn(api, o, res, initialActivityCursor, timeoutSec, rawTimeout)
+    }
     if (o.json) return print(res)
     console.log(
       line([`plan:${res.planId}`, 'sent'], {
@@ -127,6 +265,8 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
     return 0
   }
   if (o['main-session'] || o.to) {
+    const initialActivityCursor =
+      toPlanMatch && o.wait ? await fetchInitialPlanActivityCursor(api, Number(toPlanMatch[1])) : 0
     const res = await api.call('instruct', {
       text,
       requestId: randomUUID(),
@@ -136,6 +276,16 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       ...(role ? { role } : {}),
     })
     if (res.routedTo === 'plan_session') {
+      if (o.wait) {
+        return watchPlanTurn(
+          api,
+          o,
+          res as PlanMessageResponse,
+          initialActivityCursor,
+          timeoutSec,
+          rawTimeout,
+        )
+      }
       if (o.json) return print(res)
       console.log(
         line([`plan:${res.planId}`, 'sent'], {
