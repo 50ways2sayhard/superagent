@@ -143,12 +143,13 @@ class SegmentedPillControl<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final t = context.saTokens;
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: tokens.hover,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        color: t.surfaceContainer,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: t.outlineVariant),
       ),
       child: Row(
         mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -186,9 +187,10 @@ class _SegmentedPillOption<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = context.saTokens;
     final tokens = context.visualTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
+    final radius = BorderRadius.circular(SaTokens.radiusSm);
     return FocusableInteractiveControl(
       key: item.key,
       onTap: onTap,
@@ -196,17 +198,21 @@ class _SegmentedPillOption<T> extends StatelessWidget {
       semanticLabel: item.label,
       borderRadius: radius,
       builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        duration: SaMotion.navRow,
+        curve: SaMotion.linear,
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
         decoration: BoxDecoration(
           color: selected
-              ? (isDark ? tokens.active : tokens.elevated)
+              ? (isDark ? t.surfaceContainerHighest : t.surface)
               : hovered
-              ? (isDark
-                    ? Color.lerp(tokens.hover, tokens.elevated, 0.55)!
-                    : tokens.hoverSubtle)
+              ? t.hoverOverlay
               : Colors.transparent,
           borderRadius: radius,
+          border: Border.all(
+            color: selected
+                ? (isDark ? t.controlBorder : t.outlineVariant)
+                : Colors.transparent,
+          ),
           boxShadow: selected && !isDark ? tokens.segmentShadow : null,
         ),
         child: Row(

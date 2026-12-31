@@ -700,8 +700,6 @@ class _EmptyDockLauncher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
     final isAdmin = context.select(
       (ConnectionBloc b) => b.state.user?.admin == true,
     );
@@ -709,72 +707,142 @@ class _EmptyDockLauncher extends StatelessWidget {
     final canOpenTerminal =
         kTerminalNativeSupported && isAdmin && dock.canAddTerminalTab;
 
-    Widget launcherItem({
+    final t = context.saTokens;
+    final groupRadius = BorderRadius.circular(SaTokens.radiusDefault);
+
+    Widget launcherRow({
       required Key key,
       required IconData icon,
       required String title,
       required String subtitle,
       required VoidCallback? onTap,
+      required bool showBottomDivider,
     }) {
       final enabled = onTap != null;
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: FocusableInteractiveControl(
-          key: key,
-          enabled: enabled,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          onTap: onTap ?? () {},
-          builder: (ctx, hovered, _) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: enabled && hovered ? tokens.hover : tokens.softCard,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 16,
-                  color: enabled ? tokens.textPrimary : tokens.textTertiary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: theme.typography.body.sm.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: enabled
-                              ? tokens.textPrimary
-                              : tokens.textTertiary,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        subtitle,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11.5,
-                          color: tokens.textTertiary,
-                        ),
-                      ),
-                    ],
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FocusableInteractiveControl(
+            key: key,
+            button: true,
+            enabled: enabled,
+            semanticLabel: title,
+            borderRadius: BorderRadius.zero,
+            onTap: onTap ?? () {},
+            builder: (ctx, hovered, _) => AnimatedContainer(
+              duration: SaMotion.navRow,
+              curve: SaMotion.linear,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              color: enabled && hovered ? t.surfaceContainerLow : t.surface,
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: t.surfaceContainer,
+                      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      icon,
+                      size: 14,
+                      color: enabled ? t.onSurface : t.outline,
+                    ),
                   ),
-                ),
-                if (enabled)
-                  Icon(
-                    LucideIcons.chevronRight,
-                    size: 14,
-                    color: tokens.textTertiary,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          textHeightBehavior: SaTypography.textHeightBehavior,
+                          style: SaTypography.labelMd.copyWith(
+                            fontWeight: SaTypography.weightMedium,
+                            color: enabled ? t.onSurface : t.outline,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          subtitle,
+                          textHeightBehavior: SaTypography.textHeightBehavior,
+                          style: SaTypography.bodySm.copyWith(
+                            fontSize: 11.5,
+                            color: t.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-              ],
+                  if (enabled)
+                    Icon(
+                      LucideIcons.chevronRight,
+                      size: 14,
+                      color: hovered ? t.onSurface : t.outline,
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
+          if (showBottomDivider) Container(height: 1, color: t.outlineVariant),
+        ],
       );
     }
+
+    final items =
+        <
+          ({
+            Key key,
+            IconData icon,
+            String title,
+            String subtitle,
+            VoidCallback? onTap,
+          })
+        >[
+          if (activePlanId != null)
+            (
+              key: const Key('shell.rightDock.launch.plan'),
+              icon: LucideIcons.listTodo,
+              title: '计划产出与任务',
+              subtitle: '查看核心产物、步骤报告与任务列表',
+              onTap: () => context.read<RightDockCubit>().openPlanTab(
+                planId: activePlanId,
+              ),
+            ),
+          (
+            key: const Key('shell.rightDock.launch.files'),
+            icon: LucideIcons.folderTree,
+            title: '文件浏览器',
+            subtitle: '浏览项目目录并预览源码文件',
+            onTap: dock.canAddFilesTab ? () => _openDockFiles(context) : null,
+          ),
+          (
+            key: const Key('shell.rightDock.launch.diff'),
+            icon: LucideIcons.fileDiff,
+            title: 'Git Diff',
+            subtitle: '查看工作区或计划/工单代码变更',
+            onTap: dock.canAddDiffTab ? () => _openDockDiff(context) : null,
+          ),
+          (
+            key: const Key('shell.rightDock.launch.context'),
+            icon: LucideIcons.layers,
+            title: '当前上下文',
+            subtitle: 'Token 水位、Prompt Cache 与提示词分区',
+            onTap: () => context.read<RightDockCubit>().openContextTab(),
+          ),
+          (
+            key: const Key('shell.rightDock.launch.terminal'),
+            icon: LucideIcons.terminal,
+            title: '终端',
+            subtitle: !kTerminalNativeSupported
+                ? '当前 Web 端暂不支持'
+                : !isAdmin
+                ? '仅管理员可用'
+                : '在项目工作区中打开终端',
+            onTap: canOpenTerminal ? () => _openDockTerminal(context) : null,
+          ),
+        ];
 
     return SingleChildScrollView(
       key: const Key('shell.rightDock.launcher'),
@@ -786,61 +854,47 @@ class _EmptyDockLauncher extends StatelessWidget {
             level: 2,
             child: Text(
               '选择右侧面板',
-              style: theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
+              textHeightBehavior: SaTypography.textHeightBehavior,
+              style: SaTypography.labelLg.copyWith(
+                fontWeight: SaTypography.weightSemibold,
+                color: t.onSurface,
               ),
             ),
           ),
           const SizedBox(height: 4),
           Text(
             '按需打开工具或查看当前会话上下文',
-            style: theme.typography.body.xs.copyWith(
-              color: tokens.textTertiary,
-            ),
+            textHeightBehavior: SaTypography.textHeightBehavior,
+            style: SaTypography.bodySm.copyWith(color: t.onSurfaceVariant),
           ),
           const SizedBox(height: 16),
-          if (activePlanId != null)
-            launcherItem(
-              key: const Key('shell.rightDock.launch.plan'),
-              icon: LucideIcons.listTodo,
-              title: '计划产出与任务',
-              subtitle: '查看核心产物、步骤报告与任务列表',
-              onTap: () => context.read<RightDockCubit>().openPlanTab(
-                planId: activePlanId,
+          Container(
+            decoration: BoxDecoration(
+              color: t.surface,
+              borderRadius: groupRadius,
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: groupRadius,
+              border: Border.all(color: t.outlineVariant),
+            ),
+            child: ClipRRect(
+              borderRadius: groupRadius,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    launcherRow(
+                      key: items[i].key,
+                      icon: items[i].icon,
+                      title: items[i].title,
+                      subtitle: items[i].subtitle,
+                      onTap: items[i].onTap,
+                      showBottomDivider: i < items.length - 1,
+                    ),
+                ],
               ),
             ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.files'),
-            icon: LucideIcons.folderTree,
-            title: '文件浏览器',
-            subtitle: '浏览项目目录并预览源码文件',
-            onTap: dock.canAddFilesTab ? () => _openDockFiles(context) : null,
-          ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.diff'),
-            icon: LucideIcons.fileDiff,
-            title: 'Git Diff',
-            subtitle: '查看工作区或计划/工单代码变更',
-            onTap: dock.canAddDiffTab ? () => _openDockDiff(context) : null,
-          ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.context'),
-            icon: LucideIcons.layers,
-            title: '当前上下文',
-            subtitle: 'Token 水位、Prompt Cache 与提示词分区',
-            onTap: () => context.read<RightDockCubit>().openContextTab(),
-          ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.terminal'),
-            icon: LucideIcons.terminal,
-            title: '终端',
-            subtitle: !kTerminalNativeSupported
-                ? '当前 Web 端暂不支持'
-                : !isAdmin
-                ? '仅管理员可用'
-                : '在项目工作区中打开终端',
-            onTap: canOpenTerminal ? () => _openDockTerminal(context) : null,
           ),
         ],
       ),

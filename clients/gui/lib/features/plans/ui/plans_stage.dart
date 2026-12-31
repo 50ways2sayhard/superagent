@@ -376,215 +376,223 @@ class _PlanListCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final t = context.saTokens;
     final tone = planSummaryStatusTone(plan);
     final hasTasks = plan.totalTaskCount > 0;
     final progress = hasTasks
         ? (plan.completedTaskCount / plan.totalTaskCount).clamp(0.0, 1.0)
         : null;
+    final isCompleted = plan.status == PlanStatus.completed;
+    final cardRadius = BorderRadius.circular(SaTokens.radiusDefault);
 
     Widget chip(Widget child) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: tokens.hover,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        color: t.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+        border: Border.all(color: t.outlineVariant),
       ),
       child: child,
     );
 
-    return InkWell(
+    return FocusableInteractiveControl(
       key: Key('plans.item.${plan.slug}'),
       onTap: onOpen,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-      child: Container(
+      borderRadius: cardRadius,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: SaMotion.navRow,
+        curve: SaMotion.linear,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: tokens.card,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-          border: Border.all(color: tokens.borderSubtle),
+          color: hovered ? t.surfaceContainerLow : t.surface,
+          borderRadius: cardRadius,
+          border: Border.all(color: hovered ? t.outline : t.outlineVariant),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                StatusIcon(
-                  tone: tone,
-                  live: plan.sessionActive,
-                  size: 13,
-                  slotSize: 16,
-                  iconOverride: planSummaryStatusIcon(plan),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    plan.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
+        child: SelectionContainer.disabled(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  StatusIcon(
+                    tone: tone,
+                    live: plan.sessionActive,
+                    size: 13,
+                    slotSize: 16,
+                    iconOverride: planSummaryStatusIcon(plan),
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      plan.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textHeightBehavior: SaTypography.textHeightBehavior,
+                      style: SaTypography.labelLg.copyWith(
+                        fontWeight: SaTypography.weightSemibold,
+                        color: t.onSurface,
+                      ),
                     ),
                   ),
+                  if (pendingQuestions > 0) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      key: Key('plans.item.pendingQuestion.${plan.slug}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.statusWarningSurface,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusFull,
+                        ),
+                      ),
+                      child: Text(
+                        '待你回答',
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.statusWarning,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (plan.summary.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  plan.summary,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textHeightBehavior: SaTypography.textHeightBehavior,
+                  style: SaTypography.bodySm.copyWith(
+                    color: t.onSurfaceVariant,
+                    height: 1.45,
+                  ),
                 ),
-                if (pendingQuestions > 0) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    key: Key('plans.item.pendingQuestion.${plan.slug}'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  SizedBox(
+                    width: 88,
+                    child: SaProgress(
+                      value: progress ?? 0,
+                      showPercentage: false,
+                      height: 4,
+                      trackColor: t.surfaceContainerHigh,
+                      fillColor: isCompleted ? tokens.statusSuccess : t.primary,
                     ),
-                    decoration: BoxDecoration(
-                      color: tokens.statusWarningSurface,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusFull,
-                      ),
-                    ),
-                    child: Text(
-                      '待你回答',
-                      style: theme.typography.body.xs.copyWith(
-                        color: tokens.statusWarning,
-                        fontWeight: FontWeight.w600,
-                      ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    hasTasks
+                        ? '任务 ${plan.completedTaskCount}/${plan.totalTaskCount}'
+                        : '步骤 ${plan.stepCount}',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
+                      color: t.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
-              ],
-            ),
-            if (plan.summary.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                plan.summary,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                  height: 1.4,
-                ),
               ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(
-                    AppVisualTokens.radiusMicro,
-                  ),
-                  child: SizedBox(
-                    width: 64,
-                    height: 4,
-                    child: LinearProgressIndicator(
-                      value: progress ?? 0,
-                      backgroundColor: tokens.hairline,
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        tokens.textTertiary,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  hasTasks
-                      ? '任务 ${plan.completedTaskCount}/${plan.totalTaskCount}'
-                      : '步骤 ${plan.stepCount}',
-                  style: buildMonoTextStyle(
-                    base: theme.typography.body.xs,
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      FocusableInteractiveControl(
-                        onTap: () {
-                          Clipboard.setData(
-                            ClipboardData(text: '@plan:${plan.slug}'),
-                          );
-                          ActionToastScope.maybeOf(context)
-                              ?.showInfo('已复制 @plan:${plan.slug}');
-                        },
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusXs,
-                        ),
-                        builder: (context, hovered, _) => DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: hovered ? tokens.hover : Colors.transparent,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusXs,
-                            ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FocusableInteractiveControl(
+                          onTap: () {
+                            Clipboard.setData(
+                              ClipboardData(text: '@plan:${plan.slug}'),
+                            );
+                            ActionToastScope.maybeOf(context)
+                                ?.showInfo('已复制 @plan:${plan.slug}');
+                          },
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusSm,
                           ),
-                          child: chip(
-                            Text(
-                              '@plan:${plan.slug}',
-                              style: buildMonoTextStyle(
-                                base: theme.typography.body.xs,
-                                color: hovered
-                                    ? tokens.textPrimary
-                                    : theme.colors.mutedForeground,
+                          builder: (context, chipHovered, _) => DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: chipHovered
+                                  ? t.surfaceContainer
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(
+                                SaTokens.radiusSm,
+                              ),
+                            ),
+                            child: chip(
+                              Text(
+                                '@plan:${plan.slug}',
+                                style: buildMonoTextStyle(
+                                  base: theme.typography.body.xs,
+                                  color: chipHovered
+                                      ? t.onSurface
+                                      : t.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      if (plan.project != null)
+                        if (plan.project != null)
+                          chip(
+                            Text(
+                              plan.project!,
+                              style: theme.typography.body.xs.copyWith(
+                                color: t.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
                         chip(
                           Text(
-                            plan.project!,
+                            '产物 ${plan.artifactCount}',
                             style: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
                             ),
                           ),
                         ),
-                      chip(
-                        Text(
-                          '产物 ${plan.artifactCount}',
-                          style: theme.typography.body.xs.copyWith(
-                            color: theme.colors.mutedForeground,
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    formatTimestampShort(plan.updatedAt),
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                  if (plan.roles.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final rName in plan.roles.take(3))
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: RoleAvatar(
+                              roleName: rName,
+                              avatar: roles
+                                  .where((r) => r.name == rName)
+                                  .firstOrNull
+                                  ?.avatar,
+                              size: 18,
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  formatTimestampShort(plan.updatedAt),
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-                if (plan.roles.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final rName in plan.roles.take(3))
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4),
-                          child: RoleAvatar(
-                            roleName: rName,
-                            avatar: roles
-                                .where((r) => r.name == rName)
-                                .firstOrNull
-                                ?.avatar,
-                            size: 18,
-                          ),
-                        ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                 ],
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );
