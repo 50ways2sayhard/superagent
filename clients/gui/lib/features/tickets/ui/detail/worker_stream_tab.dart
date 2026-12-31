@@ -232,11 +232,13 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
       return;
     }
     _syncTailTimer(activeId);
-    if (becameVisible && !_paused) {
+    final isRestricted = widget.detail.runStreams[activeId]?.restricted == true;
+    if (becameVisible && !_paused && !isRestricted) {
       final catchUpId = activeId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !widget.isVisible || _paused) return;
         if (_selectedAssignmentId != catchUpId) return;
+        if (widget.detail.runStreams[catchUpId]?.restricted == true) return;
         context.read<TicketDetailBloc>().add(
           TicketRunStreamRequested(catchUpId),
         );

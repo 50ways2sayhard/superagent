@@ -1650,8 +1650,8 @@ void main() {
 
         expect(
           fake.calls.where((c) => c.startsWith('trace:T-dock-diag')).length,
-          greaterThan(traceCallsAfterHide),
-          reason: 'Reactivating ticket tab in diagnostics mode must refresh stale trace',
+          traceCallsAfterHide + 1,
+          reason: 'Reactivating ticket tab in diagnostics mode must refresh stale trace with a single deduplicated RPC',
         );
         expect(
           fake.calls.where((c) => c == 'run:A-diag-2').length,
@@ -1661,6 +1661,163 @@ void main() {
 
         // Unmount cleanly, flush Forui timers, and close manually owned BLoCs
         // before testWidgets asserts !timersPending (addTearDown runs after).
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 250));
+        unawaited(plansBloc.close());
+        unawaited(sessionBloc.close());
+        unawaited(detailBloc.close());
+        unawaited(boardCubit.close());
+        unawaited(govBloc.close());
+        unawaited(dockCubit.close());
+        unawaited(layoutCubit.close());
+        unawaited(conn.close());
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'switching back to ticket dock tab in raw mode skips run/stream catch-up when restricted == true',
+      (tester) async {
+        WorkerStreamTab.debugTailTimerCreationCount = 0;
+        const ticket = TicketSummary(
+          id: 'T-dock-restricted',
+          shortName: 't-dock-restricted',
+          title: 'Dock restricted stream',
+          phase: TicketPhase.working,
+        );
+        final fake = FakeTransport()
+          ..currentTickets = [ticket]
+          ..ticketActivity['T-dock-restricted'] = [
+            _makeActivity(1, target: 'init'),
+          ]
+          ..ticketTraces['T-dock-restricted'] = const [
+            TraceEntryView(
+              seq: 1,
+              at: 1_700_000_000_000,
+              kind: 'assignment.started',
+              ticketId: 'T-dock-restricted',
+              assignmentId: 'A-dock-restricted',
+              data: {
+                'assignee': {'profile': 'coder'},
+              },
+            ),
+          ]
+          ..runStreams['A-dock-restricted'] = const RunStreamChunk(
+            assignmentId: 'A-dock-restricted',
+            running: true,
+            restricted: true,
+            restrictionReason: 'admin required',
+            events: [],
+            stderr: '',
+            nextOffset: 0,
+            nextStderrOffset: 0,
+          );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+        final govBloc = GovernanceBloc(connection: conn);
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+          pollInterval: const Duration(seconds: 2),
+          connectedPollInterval: const Duration(seconds: 2),
+        );
+        final sessionBloc = MainSessionBloc(
+          connection: conn,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          unawaited(plansBloc.close());
+          unawaited(sessionBloc.close());
+          unawaited(detailBloc.close());
+          unawaited(boardCubit.close());
+          unawaited(govBloc.close());
+          unawaited(dockCubit.close());
+          unawaited(layoutCubit.close());
+          unawaited(conn.close());
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-dock-restricted',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+
+        layoutCubit.selectInspectorTab(InspectorTab.execution);
+        dockCubit.openTicketTab('T-dock-restricted');
+        detailBloc.add(const TicketPanelOpened('T-dock-restricted'));
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+              BlocProvider<GovernanceBloc>.value(value: govBloc),
+              BlocProvider<MainSessionBloc>.value(value: sessionBloc),
+              BlocProvider<TicketBoardCubit>.value(value: boardCubit),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+            ],
+            child: _wrapWithForui(
+              const SizedBox(
+                width: 560,
+                height: 820,
+                child: RightDockPane(sizeClass: WindowSizeClass.expanded),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        await tester.tap(find.byKey(const Key('shell.execution.mode.raw')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final streamCallsAfterInitial = fake.calls
+            .where((c) => c.startsWith('run/stream:'))
+            .length;
+        final timerCountAfterInitial =
+            WorkerStreamTab.debugTailTimerCreationCount;
+        expect(streamCallsAfterInitial, 1);
+
+        // Hide ticket dock tab and then switch back.
+        dockCubit.openFilesTab(rootPath: '/tmp/alpha', projectName: 'alpha');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        dockCubit.selectTab(RightPanelTab.ticketIdConst);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(seconds: 3));
+
+        expect(
+          fake.calls.where((c) => c.startsWith('run/stream:')).length,
+          streamCallsAfterInitial,
+          reason: 'Reactivating ticket tab must skip run/stream catch-up when restricted == true',
+        );
+        expect(
+          WorkerStreamTab.debugTailTimerCreationCount,
+          timerCountAfterInitial,
+          reason: 'Restricted run stream must not start a new periodic tail timer on return',
+        );
+
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 250));
         unawaited(plansBloc.close());
