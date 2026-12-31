@@ -1125,30 +1125,24 @@ class _BoardStageState extends State<BoardStage> {
                         if (viewMode != 'plans')
                           Semantics(
                             container: true,
-                            child: FPopover(
-                              popoverBuilder: (popoverCtx, controller) =>
-                                  Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: SizedBox(
-                                      width: 220,
-                                      child: SaCheckbox(
-                                        key: const Key(
-                                          'shell.board.toggleTokens',
-                                        ),
-                                        labelWidget: const Text(
-                                          '显示 Token 与成本用量',
-                                        ),
-                                        value: showTokens,
-                                        onChanged: (raw) {
-                                          final v = raw ?? false;
-                                          context
-                                              .read<ShellLayoutCubit>()
-                                              .setBoardShowTokens(v);
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                              builder: (btnCtx, controller, _) =>
+                            child: SaPopover(
+                              alignEnd: true,
+                              padding: const EdgeInsets.all(12),
+                              contentBuilder: (popoverCtx, close) => SizedBox(
+                                width: 220,
+                                child: SaCheckbox(
+                                  key: const Key('shell.board.toggleTokens'),
+                                  labelWidget: const Text('显示 Token 与成本用量'),
+                                  value: showTokens,
+                                  onChanged: (raw) {
+                                    final v = raw ?? false;
+                                    context
+                                        .read<ShellLayoutCubit>()
+                                        .setBoardShowTokens(v);
+                                  },
+                                ),
+                              ),
+                              triggerBuilder: (btnCtx, _, toggle) =>
                                   _BoardActionPill(
                                     key: const Key(
                                       'shell.board.viewOptionsButton',
@@ -1156,7 +1150,7 @@ class _BoardStageState extends State<BoardStage> {
                                     icon: FLucideIcons.slidersHorizontal,
                                     label: '视图',
                                     active: showTokens,
-                                    onTap: controller.toggle,
+                                    onTap: toggle,
                                   ),
                             ),
                           ),

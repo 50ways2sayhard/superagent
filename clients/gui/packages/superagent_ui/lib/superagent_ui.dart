@@ -29,6 +29,7 @@ export 'src/composites/sa_composer.dart';
 export 'src/composites/sa_decision_gate.dart';
 export 'src/composites/sa_dialog.dart';
 export 'src/composites/sa_dispatch_strip.dart';
+export 'src/composites/sa_multi_select.dart';
 export 'src/composites/sa_popover.dart';
 export 'src/composites/sa_segmented_tabs.dart';
 export 'src/composites/sa_select.dart';

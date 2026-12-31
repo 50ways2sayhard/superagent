@@ -661,23 +661,14 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
         if (skillItems.isNotEmpty) ...[
           const SizedBox(height: 10),
-          FMultiSelect<String>(
+          SaMultiSelect<String>(
             key: const Key('shell.roles.skillsSelect'),
-            label: const Text('绑定本地技能（可选）'),
-            hint: const Text('选择该角色执行时固定注入的本地 Skill'),
+            labelWidget: const Text('绑定本地技能（可选）'),
+            hintWidget: const Text('选择该角色执行时固定注入的本地 Skill'),
             items: skillItems,
-            control: FMultiValueControl.lifted(
-              value: _selectedSkills,
-              onChange: (next) => setState(() => _selectedSkills = next),
-            ),
-            contentEmptyBuilder: (_, style) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
-              child: Text(
-                '暂无可用的本地技能',
-                style: style.emptyTextStyle,
-                textAlign: TextAlign.center,
-              ),
-            ),
+            selectedValues: _selectedSkills,
+            emptyText: '暂无可用的本地技能',
+            onChanged: (next) => setState(() => _selectedSkills = next),
           ),
         ],
         if (widget.gov.integrations.any((i) => i.isMcp)) ...[

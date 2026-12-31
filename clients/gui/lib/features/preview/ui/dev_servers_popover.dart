@@ -1,4 +1,5 @@
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
@@ -49,11 +50,11 @@ class DevServersPopover extends StatelessWidget {
     final tokens = context.visualTokens;
     final theme = context.theme;
 
-    return FPopover(
-      popoverAnchor: Alignment.topRight,
-      childAnchor: Alignment.bottomRight,
-      spacing: const FPortalSpacing(6),
-      popoverBuilder: (popoverCtx, controller) => Container(
+    return SaPopover(
+      alignEnd: true,
+      popupGap: 6,
+      bare: true,
+      contentBuilder: (popoverCtx, close) => Container(
         key: const Key('preview.devServers.popover'),
         width: 310,
         decoration: BoxDecoration(
@@ -89,7 +90,7 @@ class DevServersPopover extends StatelessWidget {
                         AppVisualTokens.radiusXs,
                       ),
                       onTap: () {
-                        controller.hide();
+                        close();
                         onEditLaunchJson!();
                       },
                       child: Padding(
@@ -146,7 +147,7 @@ class DevServersPopover extends StatelessWidget {
                                     AppVisualTokens.radiusSm,
                                   ),
                                   onTap: () {
-                                    controller.hide();
+                                    close();
                                     onSelectServer(s);
                                   },
                                   builder: (ctx, hovered, _) => Container(
@@ -250,7 +251,7 @@ class DevServersPopover extends StatelessWidget {
                                     onPress: busy
                                         ? null
                                         : () {
-                                            controller.hide();
+                                            close();
                                             onRestartServer(s);
                                           },
                                     child: Icon(
@@ -268,7 +269,7 @@ class DevServersPopover extends StatelessWidget {
                                     onPress: busy
                                         ? null
                                         : () {
-                                            controller.hide();
+                                            close();
                                             onStopServer(s);
                                           },
                                     child: Icon(
@@ -287,7 +288,7 @@ class DevServersPopover extends StatelessWidget {
                                     onPress: busy
                                         ? null
                                         : () {
-                                            controller.hide();
+                                            close();
                                             onStartServer(s);
                                           },
                                     child: Icon(
@@ -314,7 +315,7 @@ class DevServersPopover extends StatelessWidget {
                 onPress: (!isAdmin || busy)
                     ? null
                     : () {
-                        controller.hide();
+                        close();
                         onDetectServers();
                       },
                 prefix: const Icon(FLucideIcons.sparkles, size: 13),
@@ -324,12 +325,12 @@ class DevServersPopover extends StatelessWidget {
           ],
         ),
       ),
-      builder: (context, controller, _) => FocusableInteractiveControl(
+      triggerBuilder: (context, _, toggle) => FocusableInteractiveControl(
         key: const Key('preview.devServers.trigger'),
         button: true,
         semanticLabel: '管理开发服务',
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-        onTap: controller.toggle,
+        onTap: toggle,
         builder: (ctx, hovered, _) => Container(
           constraints: const BoxConstraints(minHeight: 28),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

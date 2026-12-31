@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -777,29 +778,28 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final display = (currentValue != null && currentValue.trim().isNotEmpty)
         ? currentValue.trim()
         : placeholder;
-    return FPopover(
-      popoverAnchor: Alignment.topLeft,
-      childAnchor: Alignment.bottomLeft,
-      spacing: const FPortalSpacing(4),
-      hideRegion: FPopoverHideRegion.excludeChild,
-      popoverBuilder: (menuContext, controller) => _BranchPickerMenuBody(
+    return SaPopover(
+      alignEnd: false,
+      popupGap: 4,
+      padding: EdgeInsets.zero,
+      contentBuilder: (menuContext, close) => _BranchPickerMenuBody(
         entryId: entry.id,
         cubit: _cubit,
         currentValue: currentValue,
         label: semanticLabel,
         onSelect: (ref) {
-          unawaited(controller.hide());
+          close();
           onSelected(ref);
         },
       ),
-      builder: (ctx, controller, _) => FocusableInteractiveControl(
+      triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
         key: buttonKey,
         semanticLabel: '$semanticLabel：$display',
         onTap: () {
           if (entry.refs == null && !entry.refsLoading) {
             unawaited(_cubit.loadRefs(entry.id));
           }
-          controller.toggle();
+          toggle();
         },
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         child: Container(

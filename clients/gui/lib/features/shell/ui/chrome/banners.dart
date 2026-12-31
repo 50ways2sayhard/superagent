@@ -309,12 +309,11 @@ class ShellBannerHost extends StatelessWidget {
       final viewportWidth = MediaQuery.sizeOf(context).width;
       final popoverMaxWidth = (viewportWidth - 24).clamp(0.0, 460.0);
       final overflowLabel = formatShellBannerOverflowLabel(secondary);
-      overflowTrigger = FPopover(
-        popoverAnchor: Alignment.topRight,
-        childAnchor: Alignment.bottomRight,
-        hideRegion: FPopoverHideRegion.excludeChild,
-        constraints: FPortalConstraints(maxWidth: popoverMaxWidth),
-        popoverBuilder: (popoverContext, controller) {
+      overflowTrigger = SaPopover(
+        alignEnd: true,
+        padding: EdgeInsets.zero,
+        maxWidth: popoverMaxWidth,
+        contentBuilder: (popoverContext, close) {
           final tokens = popoverContext.visualTokens;
           final clampedWidth = (MediaQuery.sizeOf(popoverContext).width - 24)
               .clamp(0.0, 460.0);
@@ -344,7 +343,7 @@ class ShellBannerHost extends StatelessWidget {
                           horizontal: 12,
                           vertical: 10,
                         ),
-                        onActionTriggered: controller.hide,
+                        onActionTriggered: close,
                         navigationContext: context,
                       ),
                     ),
@@ -353,12 +352,12 @@ class ShellBannerHost extends StatelessWidget {
             ),
           );
         },
-        builder: (context, controller, child) => FButton(
+        triggerBuilder: (context, _, toggle) => FButton(
           key: const Key('shell.bannerOverflowTrigger'),
           variant: FButtonVariant.outline,
           size: FButtonSizeVariant.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: controller.toggle,
+          onPress: toggle,
           child: Text(overflowLabel),
         ),
       );

@@ -943,15 +943,13 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           ],
         ),
         const SizedBox(height: 10),
-        FMultiSelect<String>(
+        SaMultiSelect<String>(
           key: const Key('shell.executors.satisfiesSelect'),
-          label: const Text('适用能力类'),
-          hint: const Text('选择该执行器可承接的能力类型'),
+          labelWidget: const Text('适用能力类'),
+          hintWidget: const Text('选择该执行器可承接的能力类型'),
           items: satisfiesItems,
-          control: FMultiValueControl.lifted(
-            value: _selectedSatisfies,
-            onChange: _onSatisfiesChanged,
-          ),
+          selectedValues: _selectedSatisfies,
+          onChanged: _onSatisfiesChanged,
         ),
         const SizedBox(height: 10),
         Row(

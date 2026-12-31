@@ -1,6 +1,7 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -256,33 +257,21 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                 ),
                 if (depItems.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  FMultiSelect<String>(
+                  SaMultiSelect<String>(
                     key: const Key('shell.board.create.depsSelect'),
-                    label: const Text('前置依赖'),
-                    description: Text(
+                    labelWidget: const Text('前置依赖'),
+                    descriptionWidget: Text(
                       '可选：所选工单全部完成后再自动启动本任务',
                       style: helperStyle,
                     ),
-                    hint: const Text('选择前置工单（可多选）'),
+                    hintWidget: const Text('选择前置工单（可多选）'),
                     items: depItems,
-                    control: FMultiValueControl.lifted(
-                      value: _selectedDeps,
-                      onChange: (next) {
-                        setState(() => _selectedDeps = next);
-                        _syncGuard();
-                      },
-                    ),
-                    contentEmptyBuilder: (_, style) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 12,
-                      ),
-                      child: Text(
-                        '暂无可选前置工单',
-                        style: style.emptyTextStyle,
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
+                    selectedValues: _selectedDeps,
+                    emptyText: '暂无可选前置工单',
+                    onChanged: (next) {
+                      setState(() => _selectedDeps = next);
+                      _syncGuard();
+                    },
                   ),
                 ],
                 const SizedBox(height: 14),

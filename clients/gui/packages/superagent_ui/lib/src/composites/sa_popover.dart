@@ -49,6 +49,9 @@ class SaPopover extends StatefulWidget {
     this.alignEnd = true,
     this.popupGap = 6,
     this.minWidth = 188,
+    this.maxWidth,
+    this.padding = const EdgeInsets.all(6),
+    this.bare = false,
     this.reducedMotionOverride,
     super.key,
   });
@@ -60,6 +63,13 @@ class SaPopover extends StatefulWidget {
   final bool alignEnd;
   final double popupGap;
   final double minWidth;
+  final double? maxWidth;
+  final EdgeInsetsGeometry padding;
+
+  /// When `true`, renders [contentBuilder] directly without wrapping it in
+  /// the default elevated card chrome (useful when the caller provides its own
+  /// styled overlay surface).
+  final bool bare;
   final bool? reducedMotionOverride;
 
   @override
@@ -202,27 +212,38 @@ class _SaPopoverState extends State<SaPopover>
               },
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minWidth: widget.minWidth,
+                  minWidth: widget.maxWidth != null
+                      ? math.min(widget.minWidth, widget.maxWidth!)
+                      : widget.minWidth,
+                  maxWidth: widget.maxWidth ?? double.infinity,
                   maxHeight: math.max(
                     120.0,
                     openAbove ? spaceAbove : spaceBelow,
                   ),
                 ),
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: t.overlayBg,
-                    borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-                    boxShadow: t.overlayShadow,
-                  ),
-                  foregroundDecoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-                    border: Border.all(color: t.overlayBorder),
-                  ),
-                  child: SingleChildScrollView(
-                    child: widget.contentBuilder(context, _close),
-                  ),
-                ),
+                child: widget.bare
+                    ? SingleChildScrollView(
+                        child: widget.contentBuilder(context, _close),
+                      )
+                    : Container(
+                        padding: widget.padding,
+                        decoration: BoxDecoration(
+                          color: t.overlayBg,
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusDefault,
+                          ),
+                          boxShadow: t.overlayShadow,
+                        ),
+                        foregroundDecoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusDefault,
+                          ),
+                          border: Border.all(color: t.overlayBorder),
+                        ),
+                        child: SingleChildScrollView(
+                          child: widget.contentBuilder(context, _close),
+                        ),
+                      ),
               ),
             ),
           ),
