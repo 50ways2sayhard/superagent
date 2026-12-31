@@ -2,13 +2,13 @@
 // Spawns child processes in isolated process groups, runs loopback health checks,
 // buffers stdout/stderr/verify logs, and terminates all process groups cleanly on stop/close.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { stat } from 'node:fs/promises'
+import { open, stat, type FileHandle } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
 import {
   detectLaunchServers,
   launchConfigPathFor,
-  readLaunchConfig,
+  parseLaunchConfigText,
   writeLaunchConfig,
 } from '../../config/launch.ts'
 import {
@@ -41,9 +41,10 @@ interface ReadConfigResult {
 }
 
 interface CachedLaunchConfig {
-  exists: boolean
-  mtimeMs: number
-  size: number
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
   result: ReadConfigResult
 }
 
@@ -73,6 +74,7 @@ interface WorkspaceRuntime {
   nextSeq: number
   verification: PreviewVerificationState
   configCache?: CachedLaunchConfig
+  configGeneration: number
   detectCache?: CachedDetection
   detectInFlight?: Promise<DetectedLaunchServer[]>
   detectGeneration: number
@@ -215,6 +217,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
           consoleErrorCount: 0,
           consoleWarningCount: 0,
         },
+        configGeneration: 0,
         detectGeneration: 0,
       }
       this.#workspaces.set(root, ws)
@@ -286,6 +289,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
 
   #invalidateWorkspaceCache(ws: WorkspaceRuntime): void {
     ws.configCache = undefined
+    ws.configGeneration++
     ws.detectCache = undefined
     ws.detectInFlight = undefined
     ws.detectGeneration++
@@ -294,52 +298,94 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async #readConfigOrDefault(root: string): Promise<ReadConfigResult> {
     const ws = this.#getWorkspace(root)
     const configPath = launchConfigPathFor(root)
+    const gen = ws.configGeneration
+
     try {
-      const st = await stat(configPath)
+      const st = await stat(configPath, { bigint: true })
       if (
+        ws.configGeneration === gen &&
         ws.configCache &&
-        ws.configCache.exists &&
-        ws.configCache.mtimeMs === st.mtimeMs &&
-        ws.configCache.size === st.size
+        ws.configCache.ino === st.ino &&
+        ws.configCache.size === st.size &&
+        ws.configCache.mtimeNs === st.mtimeNs &&
+        ws.configCache.ctimeNs === st.ctimeNs
       ) {
         return ws.configCache.result
       }
-      const res = await readLaunchConfig(root)
-      if (!res.exists) {
-        const result: ReadConfigResult = {
-          hasLaunchConfig: false,
-          configPath: res.configPath,
-          config: null,
-        }
-        ws.configCache = { exists: false, mtimeMs: 0, size: 0, result }
-        return result
-      }
-      const result: ReadConfigResult =
-        'error' in res
-          ? { hasLaunchConfig: true, configPath: res.configPath, config: null, error: res.error }
-          : { hasLaunchConfig: true, configPath: res.configPath, config: res.config }
-      ws.configCache = { exists: true, mtimeMs: st.mtimeMs, size: st.size, result }
-      return result
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        const result: ReadConfigResult = { hasLaunchConfig: false, configPath, config: null }
-        ws.configCache = { exists: false, mtimeMs: 0, size: 0, result }
-        return result
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (ws.configGeneration === gen) {
+        ws.configCache = undefined
       }
-      ws.configCache = undefined
-      const res = await readLaunchConfig(root)
-      if (!res.exists) {
-        return { hasLaunchConfig: false, configPath: res.configPath, config: null }
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return { hasLaunchConfig: false, configPath, config: null }
       }
-      if ('error' in res) {
+      return {
+        hasLaunchConfig: true,
+        configPath,
+        config: null,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+
+    let fh: FileHandle | undefined
+    try {
+      fh = await open(configPath, 'r')
+      const before = await fh.stat({ bigint: true })
+      const rawText = await fh.readFile('utf8')
+      const after = await fh.stat({ bigint: true })
+      const parsed = parseLaunchConfigText(rawText, root, configPath)
+      if ('error' in parsed) {
+        if (ws.configGeneration === gen) {
+          ws.configCache = undefined
+        }
         return {
           hasLaunchConfig: true,
-          configPath: res.configPath,
+          configPath: parsed.configPath,
           config: null,
-          error: res.error,
+          error: parsed.error,
         }
       }
-      return { hasLaunchConfig: true, configPath: res.configPath, config: res.config }
+      const result: ReadConfigResult = {
+        hasLaunchConfig: true,
+        configPath: parsed.configPath,
+        config: parsed.config,
+      }
+      const stable =
+        before.ino === after.ino &&
+        before.size === after.size &&
+        before.mtimeNs === after.mtimeNs &&
+        before.ctimeNs === after.ctimeNs
+      if (!this.#closed && ws.configGeneration === gen && stable) {
+        ws.configCache = {
+          ino: after.ino,
+          size: after.size,
+          mtimeNs: after.mtimeNs,
+          ctimeNs: after.ctimeNs,
+          result,
+        }
+      } else if (ws.configGeneration === gen && !stable) {
+        ws.configCache = undefined
+      }
+      return result
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (ws.configGeneration === gen) {
+        ws.configCache = undefined
+      }
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return { hasLaunchConfig: false, configPath, config: null }
+      }
+      return {
+        hasLaunchConfig: true,
+        configPath,
+        config: null,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    } finally {
+      if (fh) {
+        await fh.close().catch(() => {})
+      }
     }
   }
 
@@ -347,7 +393,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const gen = ++ws.detectGeneration
     const promise = detectLaunchServers(ws.root)
       .then((detected) => {
-        if (ws.detectGeneration === gen) {
+        if (!this.#closed && ws.detectGeneration === gen) {
           ws.detectCache = {
             detected,
             expiresAt: this.#now() + DETECT_CACHE_TTL_MS,
@@ -853,6 +899,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
     this.#logSubscribers.clear()
     const stops: Promise<void>[] = []
     for (const ws of this.#workspaces.values()) {
+      this.#invalidateWorkspaceCache(ws)
       for (const rt of ws.servers.values()) {
         if (rt.child) {
           rt.stopping = true

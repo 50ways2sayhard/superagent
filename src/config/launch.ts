@@ -160,27 +160,13 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
-export async function readLaunchConfig(
+export function parseLaunchConfigText(
+  rawText: string,
   workspaceRoot: string,
-): Promise<
-  | { exists: false; configPath: string }
+  configPath = launchConfigPathFor(workspaceRoot),
+):
   | { exists: true; configPath: string; config: LaunchConfigFile }
-  | { exists: true; configPath: string; error: string }
-> {
-  const configPath = launchConfigPathFor(workspaceRoot)
-  let rawText: string
-  try {
-    rawText = await readFile(configPath, 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      return { exists: false, configPath }
-    }
-    return {
-      exists: true,
-      configPath,
-      error: err instanceof Error ? err.message : String(err),
-    }
-  }
+  | { exists: true; configPath: string; error: string } {
   try {
     const raw = JSON.parse(rawText)
     const validated = validateLaunchConfig(raw, workspaceRoot)
@@ -193,6 +179,31 @@ export async function readLaunchConfig(
       error: err instanceof Error ? err.message : String(err),
     }
   }
+}
+
+export async function readLaunchConfig(
+  workspaceRoot: string,
+): Promise<
+  | { exists: false; configPath: string }
+  | { exists: true; configPath: string; config: LaunchConfigFile }
+  | { exists: true; configPath: string; error: string }
+> {
+  const configPath = launchConfigPathFor(workspaceRoot)
+  let rawText: string
+  try {
+    rawText = await readFile(configPath, 'utf8')
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { exists: false, configPath }
+    }
+    return {
+      exists: true,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+  return parseLaunchConfigText(rawText, workspaceRoot, configPath)
 }
 
 export async function writeLaunchConfig(

@@ -1,7 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -1032,6 +1042,91 @@ test('DevServerSupervisor caches launch config & detection, deduplicates in-flig
     const externalEditSnap = await supervisor.getSnapshot(dir)
     assert.equal(externalEditSnap.autoVerify, true)
     assert.equal(externalEditSnap.servers.length, 2)
+
+    // 8. Same-tick equal-length atomic replacement (identical size & mtime, different ino/ctime) invalidates cache.
+    const configPath = join(dir, '.superagent', 'launch.json')
+    const baseConfig = (port: number) =>
+      `${JSON.stringify(
+        {
+          version: 1,
+          autoVerify: true,
+          servers: [
+            {
+              name: 'web',
+              framework: 'vite',
+              command: 'npm run dev',
+              cwd: 'web',
+              port,
+              url: `http://localhost:${port}`,
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`
+
+    writeFileSync(configPath, baseConfig(5173), 'utf8')
+    const beforeAtomic = await supervisor.getSnapshot(dir)
+    assert.equal(beforeAtomic.servers[0]?.port, 5173)
+    const origStat = statSync(configPath)
+
+    const tmpConfigPath = join(dir, '.superagent', 'launch.json.tmp')
+    writeFileSync(tmpConfigPath, baseConfig(5174), 'utf8')
+    // Preserve identical mtime & atime and exact byte length to ensure ino/ctimeNs invalidation works.
+    utimesSync(tmpConfigPath, origStat.atime, origStat.mtime)
+    assert.equal(statSync(tmpConfigPath).size, origStat.size)
+    renameSync(tmpConfigPath, configPath)
+
+    const afterAtomic = await supervisor.getSnapshot(dir)
+    assert.equal(afterAtomic.servers[0]?.port, 5174)
+
+    // 9. Concurrent getSnapshot + saveConfig must never let a stale read repopulate configCache.
+    await Promise.all([
+      supervisor.getSnapshot(dir),
+      supervisor.saveConfig(dir, {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          {
+            name: 'web',
+            framework: 'vite',
+            command: 'npm run dev',
+            cwd: 'web',
+            port: 5175,
+            url: 'http://localhost:5175',
+          },
+        ],
+      }),
+      supervisor.getSnapshot(dir),
+    ])
+    const postConcurrentSnap = await supervisor.getSnapshot(dir)
+    assert.equal(postConcurrentSnap.servers[0]?.port, 5175)
+
+    // 10. Transient parse/read errors must NOT be cached.
+    writeFileSync(configPath, '{ "version": 1, "servers": [', 'utf8')
+    const partialSnap = await supervisor.getSnapshot(dir)
+    assert.equal(partialSnap.hasLaunchConfig, true)
+    assert.equal(partialSnap.servers.length, 0)
+
+    writeFileSync(configPath, baseConfig(5176), 'utf8')
+    const recoveredParseSnap = await supervisor.getSnapshot(dir)
+    assert.equal(recoveredParseSnap.hasLaunchConfig, true)
+    assert.equal(recoveredParseSnap.servers[0]?.port, 5176)
+
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      chmodSync(configPath, 0o000)
+      try {
+        const eaccesSnap = await supervisor.getSnapshot(dir)
+        assert.equal(eaccesSnap.hasLaunchConfig, true)
+        assert.equal(eaccesSnap.servers.length, 0)
+      } finally {
+        chmodSync(configPath, 0o644)
+      }
+      // Restoring permissions without changing mtime or size must still recover immediately.
+      const recoveredPermSnap = await supervisor.getSnapshot(dir)
+      assert.equal(recoveredPermSnap.hasLaunchConfig, true)
+      assert.equal(recoveredPermSnap.servers[0]?.port, 5176)
+    }
   } finally {
     await supervisor.close()
     rmSync(dir, { recursive: true, force: true })
@@ -1070,10 +1165,17 @@ test('preview subsystem uses zero synchronous node:fs imports or calls during ge
     assert.deepEqual(snap.detected, [])
 
     await findChromeBinary()
+    const beforeTmpDirs = new Set(
+      (await readdir(tmpdir())).filter((name) => name.startsWith('superagent-preview-cdp-')),
+    )
     const verifier = createChromePreviewVerifier({ chromeBin: process.execPath })
     const res = await verifier.consoleLogs({ url: 'http://127.0.0.1:1' })
     assert.equal(res.ok, false)
     assert.ok(res.error)
+    const leakedTmpDirs = (await readdir(tmpdir())).filter(
+      (name) => name.startsWith('superagent-preview-cdp-') && !beforeTmpDirs.has(name),
+    )
+    assert.deepEqual(leakedTmpDirs, [], 'withChromeCdp must clean up superagent-preview-cdp-* dirs')
   } finally {
     await supervisor.close()
     rmSync(dir, { recursive: true, force: true })
