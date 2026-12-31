@@ -36,6 +36,11 @@ const REQUIRED_INDEXES = [
   'ticket_created_id',
   'ticket_live',
   'ticket_unarchived_created_id',
+  'hook_run_created_id',
+  'hook_run_plan_created_id',
+  'hook_run_hook_created_id',
+  'hook_run_project_created_id',
+  'hook_run_status_created_id',
 ] as const
 
 interface HotPathQuery {
@@ -208,6 +213,34 @@ const HOT_PATH_QUERIES: readonly HotPathQuery[] = [
     sql: "SELECT 1 FROM conversation WHERE trigger_id = ? AND speaker = 'router' LIMIT 1",
     params: ['TR-10-1'],
   },
+  {
+    name: 'hook_run: list runs by plan_id ordered by recency',
+    table: 'hook_run',
+    requiredIndex: 'hook_run_plan_created_id',
+    sql: 'SELECT id, status, created_at FROM hook_run WHERE plan_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+    params: [1, 50],
+  },
+  {
+    name: 'hook_run: list runs by hook_id ordered by recency',
+    table: 'hook_run',
+    requiredIndex: 'hook_run_hook_created_id',
+    sql: 'SELECT id, status, created_at FROM hook_run WHERE hook_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+    params: ['hook-1', 50],
+  },
+  {
+    name: 'hook_run: list runs by project_id ordered by recency',
+    table: 'hook_run',
+    requiredIndex: 'hook_run_project_created_id',
+    sql: 'SELECT id, status, created_at FROM hook_run WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+    params: ['prj-1', 50],
+  },
+  {
+    name: 'hook_run: list runs by status ordered by recency',
+    table: 'hook_run',
+    requiredIndex: 'hook_run_status_created_id',
+    sql: 'SELECT id, status, created_at FROM hook_run WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+    params: ['failed', 50],
+  },
 ]
 
 function seedSampleData(db: Db): void {
@@ -239,6 +272,13 @@ function seedSampleData(db: Db): void {
     'INSERT INTO outbox (ticket_id, address, body, attempts, next_at, sent, last_error) VALUES (?, ?, ?, ?, ?, ?, ?)',
   )
   const insConv = db.prepare('INSERT INTO conversation (body, at) VALUES (?, ?)')
+  const insHookRun = db.prepare(
+    `INSERT INTO hook_run (
+       id, hook_id, hook_name, source_scope, event, entity_type, entity_id,
+       plan_id, project_id, command, cwd, timeout_ms, visibility, status,
+       triggered_by, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
 
   for (let i = 1; i <= 25; i++) {
     const tid = `T-${i}`
@@ -321,6 +361,24 @@ function seedSampleData(db: Db): void {
       }),
       baseAt + i,
     )
+    insHookRun.run(
+      `HR-${i}`,
+      `hook-${(i % 3) + 1}`,
+      `Hook ${(i % 3) + 1}`,
+      'project',
+      'plan.completed',
+      'plan',
+      `plan-${(i % 3) + 1}`,
+      null,
+      `prj-${(i % 3) + 1}`,
+      'echo ok',
+      '/tmp',
+      5_000,
+      'summary',
+      i % 5 === 0 ? 'failed' : 'succeeded',
+      'alice',
+      baseAt + i,
+    )
   }
   db.exec('COMMIT')
 }
@@ -359,6 +417,13 @@ test('all hot-path queries use secondary or expression indexes without unindexed
       false,
       'superseded expression index conversation_trigger must be absent',
     )
+    for (const legacy of ['hook_run_plan', 'hook_run_hook', 'hook_run_created']) {
+      assert.equal(
+        existingIndexes.has(legacy),
+        false,
+        `superseded legacy index ${legacy} must be absent`,
+      )
+    }
 
     for (const q of HOT_PATH_QUERIES) {
       const details = explainDetails(db, q.sql, q.params)
@@ -474,6 +539,10 @@ test('openStore idempotently creates missing secondary indexes on pre-existing d
     )
     assert.equal(
       (upgraded.prepare('SELECT COUNT(*) AS n FROM journal').get() as { n: number }).n,
+      25,
+    )
+    assert.equal(
+      (upgraded.prepare('SELECT COUNT(*) AS n FROM hook_run').get() as { n: number }).n,
       25,
     )
   } finally {

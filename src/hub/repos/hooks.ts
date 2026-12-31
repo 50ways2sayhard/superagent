@@ -354,40 +354,13 @@ function mapHookRunViewRow(r: HookRunViewDbRow): HookRunView {
 }
 
 function mapHookRunRow(r: HookRunDbRow): HookRunRecord {
-  const artifacts = r.artifacts_json ? parseJsonObject<unknown[]>(r.artifacts_json, []) : undefined
   const context = r.context_json
     ? parseJsonObject<HookContextPayload | undefined>(r.context_json, undefined)
     : undefined
   return {
-    id: r.id,
-    hookId: r.hook_id,
-    hookName: r.hook_name,
-    sourceScope: r.source_scope,
-    event: r.event,
-    entityType: r.entity_type,
-    entityId: r.entity_id,
-    ...(r.plan_id !== null ? { planId: r.plan_id } : {}),
-    ...(r.plan_slug ? { planSlug: r.plan_slug } : {}),
-    ...(r.project_id ? { projectId: r.project_id } : {}),
-    ...(r.project_name ? { project: r.project_name } : {}),
-    command: r.command,
+    ...mapHookRunViewRow(r),
     cwd: r.cwd,
-    timeoutMs: r.timeout_ms,
-    visibility: r.visibility,
-    status: r.status,
-    ...(r.exit_code !== null ? { exitCode: r.exit_code } : {}),
-    ...(r.duration_ms !== null ? { durationMs: r.duration_ms } : {}),
-    ...(r.summary ? { summary: r.summary } : {}),
-    ...(r.error ? { error: r.error } : {}),
-    ...(r.log_path ? { logPath: r.log_path } : {}),
-    ...(r.context_path ? { contextPath: r.context_path } : {}),
-    ...(artifacts?.length ? { artifacts } : {}),
     ...(context ? { context } : {}),
-    triggeredBy: r.triggered_by,
-    ...(r.retry_of_run_id ? { retryOfRunId: r.retry_of_run_id } : {}),
-    createdAt: r.created_at,
-    ...(r.started_at !== null ? { startedAt: r.started_at } : {}),
-    ...(r.finished_at !== null ? { finishedAt: r.finished_at } : {}),
   }
 }
 

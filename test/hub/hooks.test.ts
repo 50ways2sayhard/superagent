@@ -2702,6 +2702,41 @@ test('listHookRuns projects view columns, uses composite *_created_id indexes wi
     seedDb.close()
   }
 
+  // Verify readOnly openStore does not drop legacy indexes or create composite indexes.
+  const roDb = openStore(dbPath, { readOnly: true })
+  try {
+    const roIndexNames = new Set(
+      (
+        roDb
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'hook_run'")
+          .all() as { name: string }[]
+      ).map((r) => r.name),
+    )
+    for (const legacy of ['hook_run_plan', 'hook_run_hook', 'hook_run_created']) {
+      assert.equal(
+        roIndexNames.has(legacy),
+        true,
+        `readOnly openStore must not drop legacy index ${legacy}`,
+      )
+    }
+    for (const composite of [
+      'hook_run_created_id',
+      'hook_run_plan_created_id',
+      'hook_run_hook_created_id',
+      'hook_run_project_created_id',
+      'hook_run_status_created_id',
+    ]) {
+      assert.equal(
+        roIndexNames.has(composite),
+        false,
+        `readOnly openStore must not create composite index ${composite}`,
+      )
+    }
+    assert.deepStrictEqual(listHookRuns(roDb), [])
+  } finally {
+    roDb.close()
+  }
+
   const db = openStore(dbPath)
   try {
     const indexNames = new Set(
