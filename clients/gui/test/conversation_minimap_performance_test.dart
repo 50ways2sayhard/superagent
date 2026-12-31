@@ -11,8 +11,35 @@ import 'package:superagent_gui/features/conversation/ui/conversation_minimap.dar
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/main_session/ui/router_conversation_view.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+
+class _SetPlansState extends PlansEvent {
+  const _SetPlansState(this.next);
+  final PlansState next;
+
+  @override
+  List<Object?> get props => [next];
+}
+
+class _TestPlansBloc extends PlansBloc {
+  _TestPlansBloc({required super.connection}) : super(pollInterval: null) {
+    on<_SetPlansState>((event, emit) => emit(event.next));
+  }
+}
+
+class _OverrideTicketsByIdBoardState extends TicketBoardState {
+  final Map<String, TicketSummary> _overrideTicketsById;
+
+  const _OverrideTicketsByIdBoardState({
+    required super.tickets,
+    required Map<String, TicketSummary> ticketsById,
+  }) : _overrideTicketsById = ticketsById;
+
+  @override
+  Map<String, TicketSummary> get ticketsById => _overrideTicketsById;
+}
 
 Widget _wrapApp(Widget child) {
   return MaterialApp(
@@ -108,6 +135,16 @@ void main() {
       expect(cjkResult.contains('\t'), isFalse);
       // Ensure runes iteration decodes cleanly without unpaired surrogates.
       expect(cjkResult.runes.length, greaterThan(0));
+    });
+
+    test('skips more than 256 leading Unicode spaces before slicing', () {
+      final fullWidthLeading = '${'\u3000' * 300}你好\u3000世界';
+      expect(collapseMinimapWhitespace(fullWidthLeading), '你好 世界');
+
+      final nbspLeading = '${'\u00A0' * 300}Hello\u00A0World';
+      expect(collapseMinimapWhitespace(nbspLeading), 'Hello World');
+
+      expect(collapseMinimapWhitespace('\u3000\u00A0\u2003' * 100), '');
     });
   });
 
@@ -354,6 +391,120 @@ void main() {
               .selected,
           isTrue,
         );
+
+        // Minimap ListView must opt out of PrimaryScrollController.
+        final minimapListView = tester.widget<ListView>(
+          find.descendant(
+            of: find.byKey(const Key('shell.conversation.minimap')),
+            matching: find.byType(ListView),
+          ),
+        );
+        expect(minimapListView.primary, isFalse);
+      },
+    );
+
+    testWidgets(
+      'shrinking turns while active index exceeds new maxIdx does not call setState during build',
+      (tester) async {
+        final scrollController = ScrollController();
+        addTearDown(scrollController.dispose);
+
+        final initialTurns = _makeTurns(10);
+        await tester.pumpWidget(
+          _wrapApp(
+            Row(
+              children: [
+                Expanded(
+                  child: ListView.builder(
+                    controller: scrollController,
+                    itemCount: 20,
+                    itemExtent: 80,
+                    itemBuilder: (_, i) => Text('Item $i'),
+                  ),
+                ),
+                ConversationMinimap(
+                  turns: initialTurns,
+                  scrollController: scrollController,
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Jump to the end so active index is 9 (> new maxIdx 3).
+        scrollController.jumpTo(scrollController.position.maxScrollExtent);
+        await tester.pump();
+        expect(
+          tester
+              .widget<FocusableInteractiveControl>(
+                find.byKey(const Key('shell.conversation.minimap.turn-9')),
+              )
+              .selected,
+          isTrue,
+        );
+
+        // Shrink turns from 10 -> 4 while activeIndex == 9.
+        final shrunkTurns = _makeTurns(4);
+        await tester.pumpWidget(
+          _wrapApp(
+            Row(
+              children: [
+                Expanded(
+                  child: ListView.builder(
+                    controller: scrollController,
+                    itemCount: 20,
+                    itemExtent: 80,
+                    itemBuilder: (_, i) => Text('Item $i'),
+                  ),
+                ),
+                ConversationMinimap(
+                  turns: shrunkTurns,
+                  scrollController: scrollController,
+                ),
+              ],
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<FocusableInteractiveControl>(
+                find.byKey(const Key('shell.conversation.minimap.turn-3')),
+              )
+              .selected,
+          isTrue,
+        );
+
+        // Shrink turns from 4 -> 1 (below 2-turn visibility threshold).
+        final singleTurn = _makeTurns(1);
+        await tester.pumpWidget(
+          _wrapApp(
+            Row(
+              children: [
+                Expanded(
+                  child: ListView.builder(
+                    controller: scrollController,
+                    itemCount: 20,
+                    itemExtent: 80,
+                    itemBuilder: (_, i) => Text('Item $i'),
+                  ),
+                ),
+                ConversationMinimap(
+                  turns: singleTurn,
+                  scrollController: scrollController,
+                ),
+              ],
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.conversation.minimap')),
+          findsNothing,
+        );
       },
     );
   });
@@ -494,6 +645,213 @@ void main() {
         layout.setMainSessionQuietMode(false);
         await tester.pump();
         expect(RouterConversationView.debugMinimapTurnsBuildCount, 2);
+      },
+    );
+
+    testWidgets(
+      'invalidates minimap turn cache on plans, deletedPlanIds, ticketsById, and quiet fold toggles',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        final scrollCtrl = ScrollController();
+        final connBloc = ConnectionBloc();
+        final plansBloc = _TestPlansBloc(connection: connBloc);
+        final layout = ShellLayoutCubit()
+          ..setConversationMinimapEnabled(true)
+          ..setMainSessionQuietMode(true);
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scrollCtrl.dispose();
+          await plansBloc.close();
+          await connBloc.close();
+          await layout.close();
+        });
+
+        final conversationItems = <ConversationItemView>[
+          const ConversationItemView(
+            id: 1,
+            speaker: 'person',
+            author: 'Alice',
+            text: 'First prompt',
+            at: 1700000000000,
+          ),
+          const ConversationItemView(
+            id: 2,
+            speaker: 'role',
+            role: 'router',
+            author: 'Router',
+            text: 'First reply',
+            at: 1700000001000,
+          ),
+          // Two contiguous system items form a collapsible quiet fold.
+          const ConversationItemView(
+            id: 10,
+            speaker: 'system',
+            origin: ConversationOrigin.system,
+            author: 'System',
+            text: 'Background notice 1',
+            at: 1700000002000,
+          ),
+          const ConversationItemView(
+            id: 11,
+            speaker: 'system',
+            origin: ConversationOrigin.system,
+            author: 'System',
+            text: 'Background notice 2',
+            at: 1700000003000,
+          ),
+          const ConversationItemView(
+            id: 12,
+            speaker: 'person',
+            author: 'Alice',
+            text: 'Second prompt',
+            at: 1700000004000,
+          ),
+          const ConversationItemView(
+            id: 13,
+            speaker: 'role',
+            role: 'router',
+            author: 'Router',
+            text: 'Second reply',
+            at: 1700000005000,
+          ),
+        ];
+
+        final session = MainSessionState(
+          initialLoaded: true,
+          conversationItems: conversationItems,
+        );
+        const gov = GovernanceState(hasLoaded: true);
+        const conn = HubConnectionState(
+          phase: HubConnectionPhase.connected,
+          user: HubUser(login: 'admin', admin: true),
+        );
+        final sharedTickets = <TicketSummary>[];
+
+        Widget buildTree({required TicketBoardState board}) {
+          return MaterialApp(
+            theme: ThemeData(
+              brightness: Brightness.light,
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider<ShellLayoutCubit>.value(value: layout),
+                  BlocProvider<PlansBloc>.value(value: plansBloc),
+                ],
+                child: Scaffold(
+                  body: RouterConversationView(
+                    conn: conn,
+                    gov: gov,
+                    board: board,
+                    session: session,
+                    scrollControllerFor: (_) => scrollCtrl,
+                    onUserScroll: (_) => false,
+                    highlightedMessageKey: null,
+                    wrapTarget: (_, child) => child,
+                    onJumpToMessage: (_) {},
+                    onSelectReplyTarget: (_) {},
+                    readPaginationAnchor: (_) => null,
+                    writePaginationAnchor: (_, _) {},
+                    isSlotReadyForLoadMore: (_) => true,
+                    isSlotVisuallySettled: (_) => true,
+                    onLoadMoreOlder: () {},
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        final initialTicketsById = <String, TicketSummary>{};
+        final initialBoard = _OverrideTicketsByIdBoardState(
+          tickets: sharedTickets,
+          ticketsById: initialTicketsById,
+        );
+
+        RouterConversationView.debugMinimapTurnsBuildCount = 0;
+        RouterConversationView.debugTimelinePlanBuildCount = 0;
+
+        await tester.pumpWidget(buildTree(board: initialBoard));
+        await tester.pumpAndSettle();
+        expect(RouterConversationView.debugMinimapTurnsBuildCount, 1);
+
+        // 1. Updating PlansState.plans invalidates minimap turns cache.
+        const samplePlan = PlanSummary(
+          id: 42,
+          slug: 'plan-42',
+          title: 'Sample Plan',
+          status: PlanStatus.drafting,
+          initiator: 'admin',
+          version: 1,
+          syncToProjectFile: false,
+          stepCount: 1,
+          expandedStepCount: 0,
+          completedTaskCount: 0,
+          totalTaskCount: 1,
+          backlogTaskCount: 0,
+          needsAttentionCount: 0,
+          artifactCount: 0,
+          roles: [],
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+        );
+        final nextPlansList = <PlanSummary>[samplePlan];
+        plansBloc.add(
+          _SetPlansState(PlansState(plans: nextPlansList, hasLoaded: true)),
+        );
+        await tester.pumpAndSettle();
+        expect(RouterConversationView.debugMinimapTurnsBuildCount, 2);
+
+        // 2. Updating PlansState.deletedPlanIds invalidates minimap turns cache.
+        plansBloc.add(
+          _SetPlansState(
+            PlansState(
+              plans: nextPlansList,
+              deletedPlanIds: const {42},
+              hasLoaded: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(RouterConversationView.debugMinimapTurnsBuildCount, 3);
+
+        // 3. Updating ticketsById invalidates minimap turns cache even when
+        //    the underlying timeline plan is unchanged.
+        final planBuildsBeforeTicketsById =
+            RouterConversationView.debugTimelinePlanBuildCount;
+        final updatedBoard = _OverrideTicketsByIdBoardState(
+          tickets: sharedTickets,
+          ticketsById: {
+            'T-1': const TicketSummary(
+              id: 'T-1',
+              shortName: 'T-1',
+              phase: TicketPhase.working,
+            ),
+          },
+        );
+        await tester.pumpWidget(buildTree(board: updatedBoard));
+        await tester.pump();
+        expect(
+          RouterConversationView.debugTimelinePlanBuildCount,
+          planBuildsBeforeTicketsById,
+        );
+        expect(RouterConversationView.debugMinimapTurnsBuildCount, 4);
+
+        // 4. Expanding and collapsing a quiet fold invalidates minimap turns cache.
+        final foldChip = find.byKey(const Key('shell.quietFold.fold:10:11'));
+        expect(foldChip, findsOneWidget);
+        await tester.tap(foldChip);
+        await tester.pumpAndSettle();
+        expect(RouterConversationView.debugMinimapTurnsBuildCount, 5);
+
+        // Collapse the fold back via the same header chip.
+        await tester.tap(foldChip);
+        await tester.pumpAndSettle();
+        expect(RouterConversationView.debugMinimapTurnsBuildCount, 6);
       },
     );
   });

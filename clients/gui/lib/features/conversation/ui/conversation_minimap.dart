@@ -69,6 +69,21 @@ class MinimapTurn {
       : (entryIndex / (totalEntries - 1)).clamp(0.0, 1.0);
 }
 
+bool _isWhitespaceCodeUnit(int cu) {
+  if (cu == 0x20 || (cu >= 0x09 && cu <= 0x0D)) return true;
+  if (cu < 0x85) return false;
+  return cu == 0x0085 ||
+      cu == 0x00A0 ||
+      cu == 0x1680 ||
+      (cu >= 0x2000 && cu <= 0x200A) ||
+      cu == 0x2028 ||
+      cu == 0x2029 ||
+      cu == 0x202F ||
+      cu == 0x205F ||
+      cu == 0x3000 ||
+      cu == 0xFEFF;
+}
+
 /// Collapses runs of whitespace in a bounded prefix of [raw] suitable for the
 /// 2-line prompt / 3-line reply minimap preview card.
 @visibleForTesting
@@ -76,13 +91,8 @@ String collapseMinimapWhitespace(String raw) {
   if (raw.isEmpty) return '';
   final len = raw.length;
   var start = 0;
-  while (start < len) {
-    final cu = raw.codeUnitAt(start);
-    if (cu == 0x20 || (cu >= 0x09 && cu <= 0x0D)) {
-      start++;
-    } else {
-      break;
-    }
+  while (start < len && _isWhitespaceCodeUnit(raw.codeUnitAt(start))) {
+    start++;
   }
   if (start == len) return '';
   var end = len;
@@ -288,14 +298,37 @@ class ConversationMinimap extends StatefulWidget {
   State<ConversationMinimap> createState() => _ConversationMinimapState();
 }
 
+class _ActiveIndexNotifier extends ChangeNotifier
+    implements ValueListenable<int> {
+  _ActiveIndexNotifier(this._value);
+
+  int _value;
+
+  @override
+  int get value => _value;
+
+  set value(int next) {
+    if (_value == next) return;
+    _value = next;
+    notifyListeners();
+  }
+
+  /// Updates [value] without notifying listeners. Safe to call during
+  /// `didUpdateWidget` where mounted [_MinimapTick] descendants re-read
+  /// `activeIndexListenable.value` in their own `didUpdateWidget`/`build`.
+  void setSilently(int next) {
+    _value = next;
+  }
+}
+
 class _ConversationMinimapState extends State<ConversationMinimap> {
   final AccessiblePopoverGroup _popoverGroup = AccessiblePopoverGroup();
-  late final ValueNotifier<int> _activeIndexNotifier;
+  late final _ActiveIndexNotifier _activeIndexNotifier;
 
   @override
   void initState() {
     super.initState();
-    _activeIndexNotifier = ValueNotifier<int>(
+    _activeIndexNotifier = _ActiveIndexNotifier(
       widget.turns.isEmpty ? 0 : widget.turns.length - 1,
     );
     widget.scrollController?.addListener(_syncActiveIndex);
@@ -313,7 +346,7 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
     }
     final maxIdx = widget.turns.isEmpty ? 0 : widget.turns.length - 1;
     if (_activeIndexNotifier.value > maxIdx) {
-      _activeIndexNotifier.value = maxIdx;
+      _activeIndexNotifier.setSilently(maxIdx);
     }
     if (oldWidget.turns.length != widget.turns.length) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -490,7 +523,12 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
       height: railHeight,
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        // Virtualize ticks to keep mount/layout cost O(viewport) on long
+        // sessions. Trade-off: off-screen ticks outside the viewport and
+        // cacheExtent are not eagerly present in the focus/semantics tree
+        // until the minimap rail is scrolled.
         child: ListView.builder(
+          primary: false,
           padding: const EdgeInsets.symmetric(
             vertical: ConversationMinimap._railVerticalPadding,
           ),
