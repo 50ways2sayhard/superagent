@@ -534,9 +534,11 @@ CREATE TABLE IF NOT EXISTS hook_run (
   started_at INTEGER,
   finished_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS hook_run_plan ON hook_run (plan_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS hook_run_hook ON hook_run (hook_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS hook_run_created ON hook_run (created_at DESC);
+CREATE INDEX IF NOT EXISTS hook_run_created_id ON hook_run (created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_plan_created_id ON hook_run (plan_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_hook_created_id ON hook_run (hook_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_project_created_id ON hook_run (project_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_status_created_id ON hook_run (status, created_at DESC, id DESC);
 `
 
 function tightenDbFilePermissions(path: string): void {
@@ -722,6 +724,22 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   )
   db.exec(
     'CREATE INDEX IF NOT EXISTS conversation_by_trigger_speaker ON conversation (trigger_id, speaker, id)',
+  )
+  db.exec('DROP INDEX IF EXISTS hook_run_plan')
+  db.exec('DROP INDEX IF EXISTS hook_run_hook')
+  db.exec('DROP INDEX IF EXISTS hook_run_created')
+  db.exec('CREATE INDEX IF NOT EXISTS hook_run_created_id ON hook_run (created_at DESC, id DESC)')
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_plan_created_id ON hook_run (plan_id, created_at DESC, id DESC)',
+  )
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_hook_created_id ON hook_run (hook_id, created_at DESC, id DESC)',
+  )
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_project_created_id ON hook_run (project_id, created_at DESC, id DESC)',
+  )
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_status_created_id ON hook_run (status, created_at DESC, id DESC)',
   )
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS conversation_sync_index_cols_after_insert
