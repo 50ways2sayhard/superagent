@@ -228,7 +228,9 @@ class _FocusableInteractiveControlState
         child: GestureDetector(
           behavior: widget.behavior,
           onTap: canActivate ? widget.onTap : null,
-          child: content,
+          child: widget.button
+              ? SelectionContainer.disabled(child: content)
+              : content,
         ),
       ),
     );

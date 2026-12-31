@@ -226,62 +226,70 @@ class _SaButtonState extends State<SaButton> {
                     })
                   : null,
               child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTapDown: enabled ? (_) => _setPressed(true) : null,
                 onTapUp: enabled ? (_) => _setPressed(false) : null,
                 onTapCancel: enabled ? () => _setPressed(false) : null,
                 onTap: widget.onPressed,
-                child: AnimatedContainer(
-                  duration: _pressed ? SaMotion.resizeHandle : SaMotion.navRow,
-                  curve: SaMotion.linear,
-                  height: height,
-                  constraints: BoxConstraints(
-                    minWidth:
-                        widget.minWidth ??
-                        (widget.variant == SaButtonVariant.secondary ? 72 : 0),
-                  ),
-                  padding: EdgeInsets.symmetric(horizontal: hPad),
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: radius,
-                    border: Border.all(color: border),
-                    boxShadow:
-                        widget.variant == SaButtonVariant.secondary && !t.isDark
-                        ? const <BoxShadow>[
-                            BoxShadow(
-                              color: Color(0x0D000000),
-                              blurRadius: 2,
-                              offset: Offset(0, 1),
-                            ),
-                          ]
+                child: SelectionContainer.disabled(
+                  child: AnimatedContainer(
+                    duration: _pressed
+                        ? SaMotion.resizeHandle
+                        : SaMotion.navRow,
+                    curve: SaMotion.linear,
+                    height: height,
+                    constraints: BoxConstraints(
+                      minWidth:
+                          widget.minWidth ??
+                          (widget.variant == SaButtonVariant.secondary
+                              ? 72
+                              : 0),
+                    ),
+                    padding: EdgeInsets.symmetric(horizontal: hPad),
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: radius,
+                      border: Border.all(color: border),
+                      boxShadow:
+                          widget.variant == SaButtonVariant.secondary &&
+                              !t.isDark
+                          ? const <BoxShadow>[
+                              BoxShadow(
+                                color: Color(0x0D000000),
+                                blurRadius: 2,
+                                offset: Offset(0, 1),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    foregroundDecoration: (_focused && enabled)
+                        ? BoxDecoration(
+                            borderRadius: radius,
+                            border: Border.all(color: t.primary),
+                          )
                         : null,
-                  ),
-                  foregroundDecoration: (_focused && enabled)
-                      ? BoxDecoration(
-                          borderRadius: radius,
-                          border: Border.all(color: t.primary),
-                        )
-                      : null,
-                  child: IconTheme(
-                    data: IconThemeData(color: fg, size: iconSize),
-                    child: DefaultTextStyle.merge(
-                      style: textStyle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textHeightBehavior: SaTypography.textHeightBehavior,
-                      child: Row(
-                        mainAxisSize: widget.mainAxisSize,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          if (widget.leading != null) ...<Widget>[
-                            widget.leading!,
-                            const SizedBox(width: 6),
+                    child: IconTheme(
+                      data: IconThemeData(color: fg, size: iconSize),
+                      child: DefaultTextStyle.merge(
+                        style: textStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textHeightBehavior: SaTypography.textHeightBehavior,
+                        child: Row(
+                          mainAxisSize: widget.mainAxisSize,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            if (widget.leading != null) ...<Widget>[
+                              widget.leading!,
+                              const SizedBox(width: 6),
+                            ],
+                            contentChild,
+                            if (widget.trailing != null) ...<Widget>[
+                              const SizedBox(width: 6),
+                              widget.trailing!,
+                            ],
                           ],
-                          contentChild,
-                          if (widget.trailing != null) ...<Widget>[
-                            const SizedBox(width: 6),
-                            widget.trailing!,
-                          ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -475,29 +483,35 @@ class _SaIconButtonState extends State<SaIconButton> {
                 onTapCancel: enabled ? () => _setPressed(false) : null,
                 onTap: widget.onPressed,
                 onLongPress: enabled ? widget.onLongPress : null,
-                child: AnimatedContainer(
-                  duration: _pressed ? SaMotion.resizeHandle : SaMotion.navRow,
-                  curve: SaMotion.linear,
-                  width: widget.constraints == null ? widget.size : null,
-                  height: widget.constraints == null ? widget.size : null,
-                  constraints: widget.constraints,
-                  padding: widget.padding,
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: radius,
-                    border: isBordered ? Border.all(color: borderColor) : null,
-                  ),
-                  foregroundDecoration:
-                      (widget.showFocusRing && _focused && enabled)
-                      ? BoxDecoration(
-                          borderRadius: radius,
-                          border: Border.all(color: t.primary),
-                        )
-                      : null,
-                  alignment: Alignment.center,
-                  child: IconTheme(
-                    data: IconThemeData(color: fg, size: widget.iconSize),
-                    child: ExcludeSemantics(child: widget.icon),
+                child: SelectionContainer.disabled(
+                  child: AnimatedContainer(
+                    duration: _pressed
+                        ? SaMotion.resizeHandle
+                        : SaMotion.navRow,
+                    curve: SaMotion.linear,
+                    width: widget.constraints == null ? widget.size : null,
+                    height: widget.constraints == null ? widget.size : null,
+                    constraints: widget.constraints,
+                    padding: widget.padding,
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: radius,
+                      border: isBordered
+                          ? Border.all(color: borderColor)
+                          : null,
+                    ),
+                    foregroundDecoration:
+                        (widget.showFocusRing && _focused && enabled)
+                        ? BoxDecoration(
+                            borderRadius: radius,
+                            border: Border.all(color: t.primary),
+                          )
+                        : null,
+                    alignment: Alignment.center,
+                    child: IconTheme(
+                      data: IconThemeData(color: fg, size: widget.iconSize),
+                      child: ExcludeSemantics(child: widget.icon),
+                    ),
                   ),
                 ),
               ),

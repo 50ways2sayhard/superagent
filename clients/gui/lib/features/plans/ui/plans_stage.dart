@@ -153,9 +153,9 @@ class _PlansStageState extends State<PlansStage> {
         key: const Key('plans.moreMenu'),
         semanticLabel: '新建计划',
         variant: SaButtonVariant.outline,
-        size: SaButtonSize.xs,
+        size: SaButtonSize.md,
         onPress: toggle,
-        child: const Icon(FLucideIcons.plus, size: 15),
+        child: const Icon(FLucideIcons.plus, size: 16),
       ),
     );
 
@@ -221,7 +221,10 @@ class _PlansStageState extends State<PlansStage> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                buildCreateMenu(),
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: buildCreateMenu(),
+                ),
               ],
             ),
           ),
