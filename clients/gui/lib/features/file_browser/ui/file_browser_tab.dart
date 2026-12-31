@@ -533,43 +533,39 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             builder: (context, value, _) {
               return Semantics(
                 label: '搜索文件名',
-                child: FTextField(
+                child: SaTextField(
                   key: const Key('shell.fileBrowser.searchField'),
-                  control: FTextFieldControl.managed(
-                    controller: _searchController,
-                    onChange: (v) {
-                      if (v.text == _lastSearchText) return;
-                      _lastSearchText = v.text;
-                      _cubit.setSearchQuery(v.text);
-                    },
-                  ),
+                  controller: _searchController,
+                  onChanged: (v) {
+                    if (v == _lastSearchText) return;
+                    _lastSearchText = v;
+                    _cubit.setSearchQuery(v);
+                  },
                   hint: '搜索文件名…',
-                  prefixBuilder: (_, _, _) => Padding(
-                    padding: const EdgeInsets.only(left: 10, right: 6),
-                    child: Icon(
-                      FLucideIcons.search,
-                      size: 13,
-                      color: theme.colors.mutedForeground,
-                    ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
                   ),
-                  suffixBuilder: value.text.isNotEmpty
-                      ? (_, _, _) => Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: AppIconButton.compact(
-                            key: const Key('shell.fileBrowser.clearSearch'),
-                            semanticLabel: '清除搜索词',
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusXs,
-                            ),
-                            padding: const EdgeInsets.all(4),
-                            onPress: () {
-                              _clearSearchField(notifyCubit: true);
-                            },
-                            child: Icon(
-                              FLucideIcons.x,
-                              size: 13,
-                              color: theme.colors.mutedForeground,
-                            ),
+                  leading: Icon(
+                    FLucideIcons.search,
+                    size: 13,
+                    color: theme.colors.mutedForeground,
+                  ),
+                  trailing: value.text.isNotEmpty
+                      ? AppIconButton.compact(
+                          key: const Key('shell.fileBrowser.clearSearch'),
+                          semanticLabel: '清除搜索词',
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
+                          padding: const EdgeInsets.all(4),
+                          onPress: () {
+                            _clearSearchField(notifyCubit: true);
+                          },
+                          child: Icon(
+                            FLucideIcons.x,
+                            size: 13,
+                            color: theme.colors.mutedForeground,
                           ),
                         )
                       : null,

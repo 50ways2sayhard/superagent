@@ -450,26 +450,24 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                 ),
               ),
               const SizedBox(height: 12),
-              FTextField(
+              SaTextField(
                 key: const Key('shell.cron.nameField'),
                 enabled: isAdmin,
-                control: FTextFieldControl.managed(
-                  controller: _nameCtrl,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('任务标识'),
-                description: Text('仅支持字母、数字、. _ -', style: helperStyle),
+                controller: _nameCtrl,
+                onChanged: (_) => setState(() {}),
+                labelWidget: const Text('任务标识'),
+                descriptionWidget: Text('仅支持字母、数字、. _ -', style: helperStyle),
                 hint: '例如：daily-digest',
               ),
               const SizedBox(height: 12),
-              FTextField.multiline(
+              SaTextField(
                 key: const Key('shell.cron.promptField'),
                 enabled: isAdmin,
                 minLines: 3,
                 maxLines: 5,
-                control: FTextFieldControl.managed(controller: _promptCtrl),
-                label: const Text('执行指令'),
-                description: Text(
+                controller: _promptCtrl,
+                labelWidget: const Text('执行指令'),
+                descriptionWidget: Text(
                   'Prompt，可留空以使用 rules.yaml 规则',
                   style: helperStyle,
                 ),
@@ -748,52 +746,50 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
               ],
               if (_mode == _CronScheduleMode.daily ||
                   _mode == _CronScheduleMode.weekly) ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.cron.timesField'),
                   enabled: isAdmin,
-                  control: FTextFieldControl.managed(
-                    controller: _timesCtrl,
-                    onChange: (_) => setState(() {}),
+                  controller: _timesCtrl,
+                  onChanged: (_) => setState(() {}),
+                  labelWidget: const Text('触发时间'),
+                  descriptionWidget: Text(
+                    'HH:MM 格式，多个用逗号分隔',
+                    style: helperStyle,
                   ),
-                  label: const Text('触发时间'),
-                  description: Text('HH:MM 格式，多个用逗号分隔', style: helperStyle),
                   hint: '09:00, 18:00',
                 ),
               ] else if (_mode == _CronScheduleMode.interval) ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.cron.intervalField'),
                   enabled: isAdmin,
                   keyboardType: TextInputType.number,
-                  control: FTextFieldControl.managed(
-                    controller: _intervalMinsCtrl,
-                    onChange: (_) => setState(() {}),
-                  ),
-                  label: const Text('间隔分钟数'),
+                  controller: _intervalMinsCtrl,
+                  onChanged: (_) => setState(() {}),
+                  labelWidget: const Text('间隔分钟数'),
                   hint: '60',
                 ),
               ] else ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.cron.exprField'),
                   enabled: isAdmin,
-                  control: FTextFieldControl.managed(
-                    controller: _cronExprCtrl,
-                    onChange: (_) => setState(() {}),
+                  controller: _cronExprCtrl,
+                  onChanged: (_) => setState(() {}),
+                  labelWidget: const Text('Cron 表达式'),
+                  descriptionWidget: Text(
+                    '标准 5 段格式：分 时 日 月 周',
+                    style: helperStyle,
                   ),
-                  label: const Text('Cron 表达式'),
-                  description: Text('标准 5 段格式：分 时 日 月 周', style: helperStyle),
                   hint: '0 9 * * 1-5',
                 ),
               ],
               const SizedBox(height: 10),
-              FTextField(
+              SaTextField(
                 key: const Key('shell.cron.tzField'),
                 enabled: isAdmin,
-                control: FTextFieldControl.managed(
-                  controller: _tzCtrl,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('时区'),
-                description: Text('可选，留空为本机时区', style: helperStyle),
+                controller: _tzCtrl,
+                onChanged: (_) => setState(() {}),
+                labelWidget: const Text('时区'),
+                descriptionWidget: Text('可选，留空为本机时区', style: helperStyle),
                 hint: '例如：Asia/Shanghai 或 UTC',
               ),
               const SizedBox(height: 14),

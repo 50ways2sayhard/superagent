@@ -501,34 +501,34 @@ class _ConnectViewState extends State<ConnectView> {
           const SizedBox(height: 14),
         ],
         if (state.localHubSupported) ...[
-          FTextField(
+          SaTextField(
             key: const Key('connect.profileNameField'),
-            control: FTextFieldControl.managed(
-              controller: _profileNameController,
-            ),
-            label: const Text('服务名称（可选）'),
+            controller: _profileNameController,
+            labelWidget: const Text('服务名称（可选）'),
             hint: '例如：团队测试机 / 云端 Hub',
             enabled: !connecting,
           ),
           const SizedBox(height: 12),
         ],
-        FTextField(
+        SaTextField(
           key: const Key('connect.hubUrlField'),
-          control: FTextFieldControl.managed(controller: _hubUrlController),
-          label: const Text('服务地址'),
+          controller: _hubUrlController,
+          labelWidget: const Text('服务地址'),
           hint: AppDefaults.defaultHubUrl,
           enabled: !connecting,
-          onSubmit: (_) => _tokenFocusNode.requestFocus(),
+          onSubmitted: (_) => _tokenFocusNode.requestFocus(),
         ),
         const SizedBox(height: 14),
-        FTextField.password(
+        SaTextField(
+          obscureText: true,
+          showPasswordToggle: true,
           key: const Key('connect.tokenField'),
           focusNode: _tokenFocusNode,
-          control: FTextFieldControl.managed(controller: _tokenController),
-          label: const Text('访问令牌 (Access Token)'),
+          controller: _tokenController,
+          labelWidget: const Text('访问令牌 (Access Token)'),
           hint: '粘贴访问令牌',
           enabled: !connecting,
-          onSubmit: (_) => _submitRemote(),
+          onSubmitted: (_) => _submitRemote(),
         ),
         if (state.errorMessage != null) ...[
           const SizedBox(height: 14),

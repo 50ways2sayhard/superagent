@@ -539,10 +539,10 @@ class _McpDetailViewState extends State<McpDetailView> {
                   message: _formError!,
                   margin: const EdgeInsets.only(bottom: 12),
                 ),
-              FTextField(
+              SaTextField(
                 key: const Key('shell.mcps.detail.name'),
-                control: FTextFieldControl.managed(controller: _form.nameCtrl),
-                label: const Text('显示名称'),
+                controller: _form.nameCtrl,
+                labelWidget: const Text('显示名称'),
                 hint: '例如：GitLab (gitlab.example.com)',
               ),
               const SizedBox(height: 12),
@@ -590,28 +590,24 @@ class _McpDetailViewState extends State<McpDetailView> {
               ),
               const SizedBox(height: 12),
               if (isStdio) ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.mcps.detail.command'),
-                  control: FTextFieldControl.managed(
-                    controller: _form.commandCtrl,
-                  ),
-                  label: const Text('启动命令'),
+                  controller: _form.commandCtrl,
+                  labelWidget: const Text('启动命令'),
                   hint: '/opt/homebrew/bin/glab',
                 ),
                 const SizedBox(height: 12),
-                FTextField(
+                SaTextField(
                   key: const Key('shell.mcps.detail.args'),
-                  control: FTextFieldControl.managed(
-                    controller: _form.argsCtrl,
-                  ),
-                  label: const Text('启动参数'),
+                  controller: _form.argsCtrl,
+                  labelWidget: const Text('启动参数'),
                   hint: 'mcp serve',
                 ),
               ] else
-                FTextField(
+                SaTextField(
                   key: const Key('shell.mcps.detail.url'),
-                  control: FTextFieldControl.managed(controller: _form.urlCtrl),
-                  label: const Text('服务地址 URL'),
+                  controller: _form.urlCtrl,
+                  labelWidget: const Text('服务地址 URL'),
                   hint: 'https://mcp.example.com/mcp',
                 ),
               const SizedBox(height: 14),

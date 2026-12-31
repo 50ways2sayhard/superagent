@@ -272,12 +272,10 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: FTextField(
+                  child: SaTextField(
                     key: Key('${widget.keyPrefix}.customProviderField'),
-                    control: FTextFieldControl.managed(
-                      controller: _customProviderController,
-                    ),
-                    label: const Text('服务商标识'),
+                    controller: _customProviderController,
+                    labelWidget: const Text('服务商标识'),
                     hint: '例如 openrouter / local-vllm',
                     enabled: !isSaving,
                   ),
@@ -310,12 +308,10 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
               ],
             ),
             const SizedBox(height: 12),
-            FTextField(
+            SaTextField(
               key: Key('${widget.keyPrefix}.customBaseUrlField'),
-              control: FTextFieldControl.managed(
-                controller: _customBaseUrlController,
-              ),
-              label: const Text('Base URL'),
+              controller: _customBaseUrlController,
+              labelWidget: const Text('Base URL'),
               hint: 'https://api.example.com/v1',
               enabled: !isSaving,
             ),
@@ -333,12 +329,10 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FTextField(
+                  child: SaTextField(
                     key: Key('${widget.keyPrefix}.customModelField'),
-                    control: FTextFieldControl.managed(
-                      controller: _customModelController,
-                    ),
-                    label: const Text('默认模型'),
+                    controller: _customModelController,
+                    labelWidget: const Text('默认模型'),
                     hint: 'model-id',
                     enabled: !isSaving,
                   ),
@@ -466,29 +460,26 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
     required bool isSaving,
     required bool requiredKey,
   }) {
-    return FTextField(
+    return SaTextField(
       key: Key('${widget.keyPrefix}.apiKeyField'),
-      control: FTextFieldControl.managed(controller: _apiKeyController),
-      label: Text(requiredKey ? 'API Key' : 'API Key（可选）'),
+      controller: _apiKeyController,
+      labelWidget: Text(requiredKey ? 'API Key' : 'API Key（可选）'),
       hint: '输入 API Key（仅保存在本机 Hub）',
       obscureText: _obscureApiKey,
       enabled: !isSaving,
       autocorrect: false,
       enableSuggestions: false,
-      suffixBuilder: (context, styles, child) => Padding(
-        padding: const EdgeInsetsDirectional.only(end: 6),
-        child: FocusableInteractiveControl(
-          key: Key('${widget.keyPrefix}.toggleApiKeyVisibility'),
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-          semanticLabel: _obscureApiKey ? '显示 API Key' : '隐藏 API Key',
-          onTap: () => setState(() => _obscureApiKey = !_obscureApiKey),
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Icon(
-              _obscureApiKey ? FLucideIcons.eye : FLucideIcons.eyeOff,
-              size: 16,
-              color: tokens.textSecondary,
-            ),
+      trailing: FocusableInteractiveControl(
+        key: Key('${widget.keyPrefix}.toggleApiKeyVisibility'),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        semanticLabel: _obscureApiKey ? '显示 API Key' : '隐藏 API Key',
+        onTap: () => setState(() => _obscureApiKey = !_obscureApiKey),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            _obscureApiKey ? FLucideIcons.eye : FLucideIcons.eyeOff,
+            size: 16,
+            color: tokens.textSecondary,
           ),
         ),
       ),

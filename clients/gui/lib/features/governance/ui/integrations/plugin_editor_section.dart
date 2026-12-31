@@ -122,12 +122,12 @@ class PluginSchemaFieldInput extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FTextField(
+          SaTextField(
             key: Key('shell.integrations.editor.schema.${field.key}'),
-            control: FTextFieldControl.managed(controller: ctrl),
+            controller: ctrl,
             obscureText: true,
-            label: Text(labelText),
-            description: field.description != null
+            labelWidget: Text(labelText),
+            descriptionWidget: field.description != null
                 ? Text(field.description!)
                 : null,
             hint: hint,
@@ -149,11 +149,13 @@ class PluginSchemaFieldInput extends StatelessWidget {
       );
     }
 
-    return FTextField(
+    return SaTextField(
       key: Key('shell.integrations.editor.schema.${field.key}'),
-      control: FTextFieldControl.managed(controller: ctrl),
-      label: Text(labelText),
-      description: field.description != null ? Text(field.description!) : null,
+      controller: ctrl,
+      labelWidget: Text(labelText),
+      descriptionWidget: field.description != null
+          ? Text(field.description!)
+          : null,
       hint: field.placeholder ?? (field.type == 'string_list' ? '逗号分隔' : null),
       maxLines: field.type == 'string_list' ? 2 : 1,
     );

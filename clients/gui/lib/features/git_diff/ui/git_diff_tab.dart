@@ -3112,14 +3112,12 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
               children: [
                 Semantics(
                   label: '搜索或输入${widget.label}',
-                  child: FTextField(
+                  child: SaTextField(
                     key: Key('shell.gitDiff.refInput.${widget.label}'),
-                    control: FTextFieldControl.managed(
-                      controller: _controller,
-                      onChange: (v) => setState(() => _query = v.text),
-                    ),
+                    controller: _controller,
+                    onChanged: (v) => setState(() => _query = v),
                     hint: '搜索分支或输入 commit SHA…',
-                    onSubmit: (v) {
+                    onSubmitted: (v) {
                       final trimmed = v.trim();
                       if (trimmed.isNotEmpty) widget.onSelect(trimmed);
                     },

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../search/structured_search_query.dart';
 import '../theme/app_visual_tokens.dart';
@@ -1049,107 +1050,104 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
           children: [
             Semantics(
               label: widget.hint.trim().isNotEmpty ? widget.hint : '搜索与筛选',
-              child: FTextField(
+              child: SaTextField(
                 key: widget.fieldKey,
                 focusNode: _focusNode,
                 groupId: _tapGroupId,
-                control: FTextFieldControl.managed(controller: _controller),
+                controller: _controller,
                 hint: widget.hint,
                 onTap: _handleFieldTap,
-                onTapAlwaysCalled: true,
-                prefixBuilder: (_, _, _) => Padding(
-                  padding: const EdgeInsets.only(left: 10, right: 6),
-                  child: Icon(
-                    FLucideIcons.search,
-                    size: 14,
-                    color: parsed.hasActiveFilters
-                        ? theme.colors.primary
-                        : theme.colors.mutedForeground,
-                  ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
                 ),
-                suffixBuilder: (_, _, _) => Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_controller.text.isNotEmpty)
-                        AppIconButton.compact(
-                          key: widget.clearButtonKey,
-                          semanticLabel: '清空搜索与筛选',
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
-                          ),
-                          padding: const EdgeInsets.all(5),
-                          onPress: _handleClearAll,
-                          child: Icon(
-                            FLucideIcons.x,
-                            size: 13,
-                            color: theme.colors.mutedForeground,
-                          ),
-                        )
-                      else if (shortcutHint != null && shortcutHint.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 2),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.hover,
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radius2xs,
-                              ),
-                              border: Border.all(color: tokens.borderSubtle),
-                            ),
-                            child: Text(
-                              shortcutHint,
-                              style: theme.typography.body.xs.copyWith(
-                                fontSize: 10,
-                                color: theme.colors.mutedForeground,
-                                height: 1.1,
-                              ),
-                            ),
-                          ),
-                        ),
+                leading: Icon(
+                  FLucideIcons.search,
+                  size: 14,
+                  color: parsed.hasActiveFilters
+                      ? theme.colors.primary
+                      : theme.colors.mutedForeground,
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_controller.text.isNotEmpty)
                       AppIconButton.compact(
-                        key: widget.filterToggleKey,
-                        semanticLabel: '筛选条件',
+                        key: widget.clearButtonKey,
+                        semanticLabel: '清空搜索与筛选',
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusXs,
                         ),
                         padding: const EdgeInsets.all(5),
-                        onPress: _handleFilterToggle,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Icon(
-                              FLucideIcons.slidersHorizontal,
-                              size: 13,
-                              color:
-                                  _portalController.isShowing ||
-                                      activeQualifiers.isNotEmpty
-                                  ? theme.colors.primary
-                                  : theme.colors.mutedForeground,
+                        onPress: _handleClearAll,
+                        child: Icon(
+                          FLucideIcons.x,
+                          size: 13,
+                          color: theme.colors.mutedForeground,
+                        ),
+                      )
+                    else if (shortcutHint != null && shortcutHint.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.hover,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radius2xs,
                             ),
-                            if (activeQualifiers.isNotEmpty)
-                              Positioned(
-                                right: -2,
-                                top: -2,
-                                child: Container(
-                                  width: 5,
-                                  height: 5,
-                                  decoration: BoxDecoration(
-                                    color: theme.colors.primary,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              ),
-                          ],
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Text(
+                            shortcutHint,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 10,
+                              color: theme.colors.mutedForeground,
+                              height: 1.1,
+                            ),
+                          ),
                         ),
                       ),
-                    ],
-                  ),
+                    AppIconButton.compact(
+                      key: widget.filterToggleKey,
+                      semanticLabel: '筛选条件',
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                      padding: const EdgeInsets.all(5),
+                      onPress: _handleFilterToggle,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            FLucideIcons.slidersHorizontal,
+                            size: 13,
+                            color:
+                                _portalController.isShowing ||
+                                    activeQualifiers.isNotEmpty
+                                ? theme.colors.primary
+                                : theme.colors.mutedForeground,
+                          ),
+                          if (activeQualifiers.isNotEmpty)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: theme.colors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

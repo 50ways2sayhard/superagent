@@ -1813,14 +1813,12 @@ class _JournalSectionState extends State<_JournalSection> {
               constraints: const BoxConstraints(maxWidth: 240),
               child: Semantics(
                 label: '按工单 ID 筛选',
-                child: FTextField(
+                child: SaTextField(
                   key: const Key('shell.observability.journalTicketFilter'),
-                  control: FTextFieldControl.managed(
-                    controller: _ticketIdCtrl,
-                    onChange: (_) => setState(() {}),
-                  ),
+                  controller: _ticketIdCtrl,
+                  onChanged: (_) => setState(() {}),
                   hint: '按工单 ID 筛选（如 T-101）',
-                  onSubmit: (_) {
+                  onSubmitted: (_) {
                     if (!widget.isLoading) _applyTicketFilter();
                   },
                 ),

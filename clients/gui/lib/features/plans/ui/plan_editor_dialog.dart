@@ -401,26 +401,22 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                                     borderRadius: AppVisualTokens.radiusSm,
                                   ),
                                 ],
-                                FTextField(
+                                SaTextField(
                                   key: const Key('plans.editor.titleField'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _titleCtrl,
-                                  ),
-                                  label: const Text('计划标题 *'),
+                                  controller: _titleCtrl,
+                                  labelWidget: const Text('计划标题 *'),
                                   hint: '例如：登录鉴权模块重构',
                                 ),
                                 const SizedBox(height: 10),
                                 Row(
                                   children: [
                                     Expanded(
-                                      child: FTextField(
+                                      child: SaTextField(
                                         key: const Key(
                                           'plans.editor.slugField',
                                         ),
-                                        control: FTextFieldControl.managed(
-                                          controller: _slugCtrl,
-                                        ),
-                                        label: const Text('短标识 slug'),
+                                        controller: _slugCtrl,
+                                        labelWidget: const Text('短标识 slug'),
                                         hint: 'auth-refactor',
                                       ),
                                     ),
@@ -489,20 +485,16 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                                   ],
                                 ),
                                 const SizedBox(height: 10),
-                                FTextField(
+                                SaTextField(
                                   key: const Key('plans.editor.summaryField'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _summaryCtrl,
-                                  ),
-                                  label: const Text('简短摘要'),
+                                  controller: _summaryCtrl,
+                                  labelWidget: const Text('简短摘要'),
                                 ),
                                 const SizedBox(height: 10),
-                                FTextField.multiline(
+                                SaTextField(
                                   key: const Key('plans.editor.bodyField'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _bodyCtrl,
-                                  ),
-                                  label: const Text('方案正文（Markdown）'),
+                                  controller: _bodyCtrl,
+                                  labelWidget: const Text('方案正文（Markdown）'),
                                   minLines: 5,
                                   maxLines: 10,
                                 ),
@@ -618,22 +610,18 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
             children: [
               SizedBox(
                 width: 72,
-                child: FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: step.keyCtrl,
-                    onChange: (_) => setState(() {}),
-                  ),
+                child: SaTextField(
+                  controller: step.keyCtrl,
+                  onChanged: (_) => setState(() {}),
                   enabled: !step.isBound,
-                  label: const Text('编号'),
+                  labelWidget: const Text('编号'),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: step.titleCtrl,
-                  ),
-                  label: const Text('步骤标题 *'),
+                child: SaTextField(
+                  controller: step.titleCtrl,
+                  labelWidget: const Text('步骤标题 *'),
                 ),
               ),
               const SizedBox(width: 8),
@@ -680,9 +668,9 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
             ],
           ),
           const SizedBox(height: 8),
-          FTextField.multiline(
-            control: FTextFieldControl.managed(controller: step.descCtrl),
-            label: const Text('任务说明与验收要点（可选）'),
+          SaTextField(
+            controller: step.descCtrl,
+            labelWidget: const Text('任务说明与验收要点（可选）'),
             minLines: 1,
             maxLines: 3,
           ),

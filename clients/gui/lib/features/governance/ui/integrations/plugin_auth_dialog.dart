@@ -632,12 +632,10 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox(height: 6),
-                FTextField(
+                SaTextField(
                   key: const Key('shell.plugins.auth.manualCodeField'),
-                  control: FTextFieldControl.managed(
-                    controller: _manualCodeCtrl,
-                  ),
-                  label: const Text('授权码 (code)'),
+                  controller: _manualCodeCtrl,
+                  labelWidget: const Text('授权码 (code)'),
                   hint: '粘贴回调 URL 中的 code 参数',
                 ),
                 const SizedBox(height: 8),

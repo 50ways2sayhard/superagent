@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -1297,7 +1298,7 @@ index 3333333..4444444 100644
         // Enter edit mode on the saved comment card
         await tester.tap(find.text('编辑'));
         await tester.pumpAndSettle();
-        await tester.enterText(find.byType(FTextField), 'Edited body');
+        await tester.enterText(find.byType(SaTextField), 'Edited body');
         await tester.pumpAndSettle();
 
         // Ctrl+Enter saves the edit and does NOT submit the review batch
@@ -1452,14 +1453,14 @@ index 3333333..4444444 100644
         // Enter edit mode on the second comment card (the first card keeps its Delete action)
         await tester.tap(find.text('编辑').last);
         await tester.pumpAndSettle();
-        expect(find.byType(FTextField), findsOneWidget);
+        expect(find.byType(SaTextField), findsOneWidget);
 
         // 1. Delete the first card -> must not throw and second card keeps its own keyed edit state
         await tester.tap(find.text('删除').first);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('First comment'), findsNothing);
-        expect(find.byType(FTextField), findsOneWidget);
+        expect(find.byType(SaTextField), findsOneWidget);
 
         // 2. Switch files while the remaining card is still in edit mode -> must unmount cleanly without throwing
         await tester.tap(find.text('other.dart'));
@@ -1471,7 +1472,7 @@ index 3333333..4444444 100644
         await tester.pumpAndSettle();
         await tester.tap(find.text('编辑'));
         await tester.pumpAndSettle();
-        expect(find.byType(FTextField), findsOneWidget);
+        expect(find.byType(SaTextField), findsOneWidget);
 
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.clearReviewButton')),
@@ -4219,7 +4220,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
 
         final editorField = find.descendant(
           of: find.byKey(const Key('shell.gitDiff.commentEditor')),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         expect(editorField, findsOneWidget);
         await tester.enterText(editorField, 'Draft kept on same-line re-tap');
@@ -4467,7 +4468,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
 
         final editorFieldA = find.descendant(
           of: find.byKey(const Key('shell.gitDiff.commentEditor')),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         expect(editorFieldA, findsOneWidget);
         await tester.enterText(editorFieldA, 'Repo A secret draft');
@@ -4516,7 +4517,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
 
         final editorFieldCompare = find.descendant(
           of: find.byKey(const Key('shell.gitDiff.commentEditor')),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         expect(editorFieldCompare, findsOneWidget);
         await tester.enterText(editorFieldCompare, 'Compare ref draft');

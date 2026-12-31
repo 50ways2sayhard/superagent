@@ -519,16 +519,14 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                       ),
                       if (_customModelMode) ...[
                         const SizedBox(height: 10),
-                        FTextField(
+                        SaTextField(
                           key: const Key('shell.mainSession.customModelField'),
-                          control: FTextFieldControl.managed(
-                            controller: _customModelController,
-                            onChange: (_) => setState(() {
-                              _dirty = true;
-                              _formError = null;
-                            }),
-                          ),
-                          label: const Text('自定义模型标识'),
+                          controller: _customModelController,
+                          onChanged: (_) => setState(() {
+                            _dirty = true;
+                            _formError = null;
+                          }),
+                          labelWidget: const Text('自定义模型标识'),
                           hint: '输入完整模型名称',
                         ),
                       ],

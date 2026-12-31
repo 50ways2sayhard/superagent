@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -450,7 +451,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final field = tester.widget<FTextField>(
+      final field = tester.widget<SaTextField>(
         find.byKey(const Key('shell.questionCard.rememberKey.Q-loc-1')),
       );
       expect(field.hint, questionPreferenceKeyHint);

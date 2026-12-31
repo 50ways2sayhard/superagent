@@ -683,16 +683,14 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
             ),
           ),
           const SizedBox(height: 12),
-          FTextField(
+          SaTextField(
             key: const Key('shell.gitDiff.commitMessageField'),
-            control: FTextFieldControl.managed(
-              controller: _controller,
-              onChange: (_) {
-                setState(() {});
-                _syncDirty();
-              },
-            ),
-            label: const Text('提交说明'),
+            controller: _controller,
+            onChanged: (_) {
+              setState(() {});
+              _syncDirty();
+            },
+            labelWidget: const Text('提交说明'),
             hint: 'feat: 描述本次改动',
             maxLines: 3,
           ),
@@ -878,37 +876,31 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FTextField(
+          SaTextField(
             key: const Key('shell.gitDiff.prTitleField'),
-            control: FTextFieldControl.managed(
-              controller: _titleController,
-              onChange: (_) {
-                setState(() {});
-                _syncDirty();
-              },
-            ),
-            label: const Text('标题'),
+            controller: _titleController,
+            onChanged: (_) {
+              setState(() {});
+              _syncDirty();
+            },
+            labelWidget: const Text('标题'),
             hint: '输入 PR 标题',
           ),
           const SizedBox(height: 10),
-          FTextField(
+          SaTextField(
             key: const Key('shell.gitDiff.prBodyField'),
-            control: FTextFieldControl.managed(
-              controller: _bodyController,
-              onChange: (_) => _syncDirty(),
-            ),
-            label: const Text('说明'),
+            controller: _bodyController,
+            onChanged: (_) => _syncDirty(),
+            labelWidget: const Text('说明'),
             hint: '简述本次改动内容...',
             maxLines: 4,
           ),
           const SizedBox(height: 10),
-          FTextField(
+          SaTextField(
             key: const Key('shell.gitDiff.prBaseField'),
-            control: FTextFieldControl.managed(
-              controller: _baseController,
-              onChange: (_) => _syncDirty(),
-            ),
-            label: const Text('目标基线分支（可选）'),
+            controller: _baseController,
+            onChanged: (_) => _syncDirty(),
+            labelWidget: const Text('目标基线分支（可选）'),
             hint: '留空使用仓库默认分支',
           ),
           const SizedBox(height: 10),

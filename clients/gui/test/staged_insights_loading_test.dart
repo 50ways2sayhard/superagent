@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -597,7 +598,7 @@ void main() {
         );
         expect(
           tester
-              .widget<FTextField>(
+              .widget<SaTextField>(
                 find.byKey(const Key('shell.memories.contentField')),
               )
               .enabled,
@@ -620,7 +621,7 @@ void main() {
         expect(find.text(hydratedBody), findsOneWidget);
         expect(
           tester
-              .widget<FTextField>(
+              .widget<SaTextField>(
                 find.byKey(const Key('shell.memories.contentField')),
               )
               .enabled,

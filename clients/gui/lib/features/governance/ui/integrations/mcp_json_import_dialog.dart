@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -297,40 +298,16 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    FTextField.multiline(
+                    SaTextField(
                       key: const Key('shell.mcps.importJson.input'),
                       enabled: !isSaving,
-                      control: FTextFieldControl.managed(
-                        controller: _jsonCtrl,
-                        onChange: (v) => _onJsonChanged(v.text),
-                      ),
-                      label: const Text('MCP Servers JSON'),
+                      controller: _jsonCtrl,
+                      onChanged: _onJsonChanged,
+                      labelWidget: const Text('MCP Servers JSON'),
                       hint: _sampleHint,
                       minLines: 7,
                       maxLines: 10,
-                      style: () {
-                        final monoStyle = buildMonoTextStyle();
-                        return FTextFieldStyleDelta.delta(
-                          contentTextStyle: .delta([
-                            .all(
-                              .delta(
-                                fontFamily: monoStyle.fontFamily,
-                                fontFamilyFallback:
-                                    monoStyle.fontFamilyFallback,
-                              ),
-                            ),
-                          ]),
-                          hintTextStyle: .delta([
-                            .all(
-                              .delta(
-                                fontFamily: monoStyle.fontFamily,
-                                fontFamilyFallback:
-                                    monoStyle.fontFamilyFallback,
-                              ),
-                            ),
-                          ]),
-                        );
-                      }(),
+                      mono: true,
                     ),
                     if (_syntaxError != null || _previewError != null) ...[
                       const SizedBox(height: 10),

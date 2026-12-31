@@ -211,12 +211,10 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
                       ),
                     ],
                     const SizedBox(height: 12),
-                    FTextField(
+                    SaTextField(
                       key: const Key('plans.cancel.reason'),
-                      control: FTextFieldControl.managed(
-                        controller: _reasonCtrl,
-                      ),
-                      label: const Text('取消原因（可选）'),
+                      controller: _reasonCtrl,
+                      labelWidget: const Text('取消原因（可选）'),
                       hint: '例如：需求变更、方案调整…',
                       maxLines: 1,
                     ),

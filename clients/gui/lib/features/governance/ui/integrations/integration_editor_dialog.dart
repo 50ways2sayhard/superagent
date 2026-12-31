@@ -309,27 +309,23 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                       children: [
                         Expanded(
                           flex: 6,
-                          child: FTextField(
+                          child: SaTextField(
                             key: const Key('shell.integrations.editor.name'),
-                            control: FTextFieldControl.managed(
-                              controller: _form.nameCtrl,
-                              onChange: (v) => _onNameChanged(v.text),
-                            ),
-                            label: const Text('显示名称'),
+                            controller: _form.nameCtrl,
+                            onChanged: (v) => _onNameChanged(v),
+                            labelWidget: const Text('显示名称'),
                             hint: '例如：GitLab (gitlab.example.com)',
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           flex: 5,
-                          child: FTextField(
+                          child: SaTextField(
                             key: const Key('shell.integrations.editor.id'),
                             enabled: !_isEditing,
-                            control: FTextFieldControl.managed(
-                              controller: _idCtrl,
-                              onChange: (v) => _onIdChanged(v.text),
-                            ),
-                            label: const Text('ID'),
+                            controller: _idCtrl,
+                            onChanged: (v) => _onIdChanged(v),
+                            labelWidget: const Text('ID'),
                             hint: '例如：gitlab-selfhosted',
                           ),
                         ),
@@ -422,40 +418,34 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                               children: [
                                 Expanded(
                                   flex: 5,
-                                  child: FTextField(
+                                  child: SaTextField(
                                     key: const Key(
                                       'shell.integrations.editor.command',
                                     ),
-                                    control: FTextFieldControl.managed(
-                                      controller: _form.commandCtrl,
-                                    ),
-                                    label: const Text('启动命令'),
+                                    controller: _form.commandCtrl,
+                                    labelWidget: const Text('启动命令'),
                                     hint: '/opt/homebrew/bin/glab',
                                   ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   flex: 5,
-                                  child: FTextField(
+                                  child: SaTextField(
                                     key: const Key(
                                       'shell.integrations.editor.args',
                                     ),
-                                    control: FTextFieldControl.managed(
-                                      controller: _form.argsCtrl,
-                                    ),
-                                    label: const Text('启动参数'),
+                                    controller: _form.argsCtrl,
+                                    labelWidget: const Text('启动参数'),
                                     hint: 'mcp serve',
                                   ),
                                 ),
                               ],
                             )
                           else
-                            FTextField(
+                            SaTextField(
                               key: const Key('shell.integrations.editor.url'),
-                              control: FTextFieldControl.managed(
-                                controller: _form.urlCtrl,
-                              ),
-                              label: const Text('服务地址 URL'),
+                              controller: _form.urlCtrl,
+                              labelWidget: const Text('服务地址 URL'),
                               hint: 'https://mcp.example.com/mcp',
                             ),
                           const SizedBox(height: 14),

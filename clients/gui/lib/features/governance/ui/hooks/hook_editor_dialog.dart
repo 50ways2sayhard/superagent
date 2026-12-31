@@ -698,24 +698,20 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           isNarrow: isNarrow,
                           firstFlex: 6,
                           secondFlex: 5,
-                          first: FTextField(
+                          first: SaTextField(
                             key: const Key('hooks.editor.name'),
                             enabled: !isSaving,
-                            control: FTextFieldControl.managed(
-                              controller: _nameCtrl,
-                              onChange: (_) => _onTestRelevantFieldChanged(),
-                            ),
-                            label: const Text('显示名称'),
+                            controller: _nameCtrl,
+                            onChanged: (_) => _onTestRelevantFieldChanged(),
+                            labelWidget: const Text('显示名称'),
                             hint: '例如：验收后清理工作区',
                           ),
-                          second: FTextField(
+                          second: SaTextField(
                             key: const Key('hooks.editor.id'),
                             enabled: !isSaving,
-                            control: FTextFieldControl.managed(
-                              controller: _idCtrl,
-                              onChange: (_) => _onTestRelevantFieldChanged(),
-                            ),
-                            label: Text(hookIdLabel),
+                            controller: _idCtrl,
+                            onChanged: (_) => _onTestRelevantFieldChanged(),
+                            labelWidget: Text(hookIdLabel),
                             hint: '例如：superagent-cleanup',
                           ),
                         ),
@@ -811,40 +807,16 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                         // Section 3: 执行脚本
                         const _SectionLabel('执行脚本'),
                         const SizedBox(height: 8),
-                        FTextField.multiline(
+                        SaTextField(
                           key: const Key('hooks.editor.command'),
                           enabled: !isSaving,
-                          control: FTextFieldControl.managed(
-                            controller: _commandCtrl,
-                            onChange: (_) => _onTestRelevantFieldChanged(),
-                          ),
-                          label: const Text('执行命令'),
+                          controller: _commandCtrl,
+                          onChanged: (_) => _onTestRelevantFieldChanged(),
+                          labelWidget: const Text('执行命令'),
                           minLines: 2,
                           maxLines: 5,
+                          mono: true,
                           hint: './scripts/clean-workspace.sh --context "\$SA_HOOK_CONTEXT_FILE"',
-                          style: () {
-                            final monoStyle = buildMonoTextStyle();
-                            return FTextFieldStyleDelta.delta(
-                              contentTextStyle: .delta([
-                                .all(
-                                  .delta(
-                                    fontFamily: monoStyle.fontFamily,
-                                    fontFamilyFallback:
-                                        monoStyle.fontFamilyFallback,
-                                  ),
-                                ),
-                              ]),
-                              hintTextStyle: .delta([
-                                .all(
-                                  .delta(
-                                    fontFamily: monoStyle.fontFamily,
-                                    fontFamilyFallback:
-                                        monoStyle.fontFamilyFallback,
-                                  ),
-                                ),
-                              ]),
-                            );
-                          }(),
                         ),
                         const SizedBox(height: 6),
                         Row(
@@ -937,18 +909,16 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  FTextField(
+                                  SaTextField(
                                     key: const Key('hooks.editor.cwd'),
                                     enabled: !isSaving,
-                                    control: FTextFieldControl.managed(
-                                      controller: _cwdCtrl,
-                                      onChange: (_) =>
-                                          _onTestRelevantFieldChanged(
-                                            updateAdvancedSummary: true,
-                                          ),
-                                    ),
-                                    label: const Text('工作目录'),
-                                    description: const Text(
+                                    controller: _cwdCtrl,
+                                    onChanged: (_) =>
+                                        _onTestRelevantFieldChanged(
+                                          updateAdvancedSummary: true,
+                                        ),
+                                    labelWidget: const Text('工作目录'),
+                                    descriptionWidget: const Text(
                                       '支持 project、hub_dir 或本机绝对路径',
                                     ),
                                     hint: 'project',
@@ -956,37 +926,33 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   const SizedBox(height: 12),
                                   _responsivePair(
                                     isNarrow: isNarrow,
-                                    first: FTextField(
+                                    first: SaTextField(
                                       key: const Key('hooks.editor.timeout'),
                                       enabled: !isSaving,
-                                      control: FTextFieldControl.managed(
-                                        controller: _timeoutCtrl,
-                                        onChange: (_) =>
-                                            _onTestRelevantFieldChanged(
-                                              updateAdvancedSummary: true,
-                                            ),
-                                      ),
-                                      label: const Text('超时时间（秒）'),
+                                      controller: _timeoutCtrl,
+                                      onChanged: (_) =>
+                                          _onTestRelevantFieldChanged(
+                                            updateAdvancedSummary: true,
+                                          ),
+                                      labelWidget: const Text('超时时间（秒）'),
                                       hint: '60',
                                       keyboardType: TextInputType.number,
                                     ),
-                                    second: FTextField(
+                                    second: SaTextField(
                                       key: const Key('hooks.editor.priority'),
                                       enabled: !isSaving,
-                                      control: FTextFieldControl.managed(
-                                        controller: _priorityCtrl,
-                                        onChange: (_) {
-                                          final nextKey = _advancedSummaryKey();
-                                          if (nextKey !=
-                                              _lastAdvancedSummaryKey) {
-                                            setState(
-                                              () => _lastAdvancedSummaryKey =
-                                                  nextKey,
-                                            );
-                                          }
-                                        },
-                                      ),
-                                      label: const Text('优先级'),
+                                      controller: _priorityCtrl,
+                                      onChanged: (_) {
+                                        final nextKey = _advancedSummaryKey();
+                                        if (nextKey !=
+                                            _lastAdvancedSummaryKey) {
+                                          setState(
+                                            () => _lastAdvancedSummaryKey =
+                                                nextKey,
+                                          );
+                                        }
+                                      },
+                                      labelWidget: const Text('优先级'),
                                       hint: '100',
                                       keyboardType: TextInputType.number,
                                     ),

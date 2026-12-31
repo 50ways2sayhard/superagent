@@ -226,13 +226,11 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                         child: Semantics(
                           label: '预览地址',
                           textField: true,
-                          child: FTextField(
+                          child: SaTextField(
                             key: const Key('preview.toolbar.urlField'),
-                            control: FTextFieldControl.managed(
-                              controller: _urlController,
-                            ),
+                            controller: _urlController,
                             hint: 'http://localhost:3000',
-                            onSubmit: (value) => cubit.navigateToUrl(value),
+                            onSubmitted: (value) => cubit.navigateToUrl(value),
                           ),
                         ),
                       ),

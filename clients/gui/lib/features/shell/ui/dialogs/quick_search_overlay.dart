@@ -514,27 +514,23 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                 Expanded(
                                   child: Semantics(
                                     label: '快速搜索工单、计划、产物',
-                                    child: FTextField(
+                                    child: SaTextField(
                                       key: const Key('shell.quickSearch.input'),
-                                      control: FTextFieldControl.managed(
-                                        controller: _controller,
-                                        onChange: (value) {
-                                          final nextQuery = value.text;
-                                          _selectedIndexNotifier.value = 0;
-                                          setState(() {
-                                            _query = nextQuery;
-                                          });
-                                          final trimmed = nextQuery.trim();
-                                          _setArchiveSearchActive(
-                                            trimmed.isNotEmpty &&
-                                                !trimmed.startsWith('>'),
-                                          );
-                                          _syncRemoteDeliverableSearch(
-                                            nextQuery,
-                                          );
-                                          _scrollSelectedIntoView();
-                                        },
-                                      ),
+                                      controller: _controller,
+                                      onChanged: (value) {
+                                        final nextQuery = value;
+                                        _selectedIndexNotifier.value = 0;
+                                        setState(() {
+                                          _query = nextQuery;
+                                        });
+                                        final trimmed = nextQuery.trim();
+                                        _setArchiveSearchActive(
+                                          trimmed.isNotEmpty &&
+                                              !trimmed.startsWith('>'),
+                                        );
+                                        _syncRemoteDeliverableSearch(nextQuery);
+                                        _scrollSelectedIntoView();
+                                      },
                                       focusNode: _inputFocusNode,
                                       autofocus: true,
                                       hint: '输入 > 执行命令，或搜索工单、计划、产物…',

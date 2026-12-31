@@ -748,14 +748,12 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                             ],
                             if (isPortConflict) ...[
                               const SizedBox(height: 12),
-                              FTextField(
+                              SaTextField(
                                 key: const Key(
                                   'connect.localPortOverrideField',
                                 ),
-                                control: FTextFieldControl.managed(
-                                  controller: _portController,
-                                ),
-                                label: const Text('改用其他本机端口启动（可选）'),
+                                controller: _portController,
+                                labelWidget: const Text('改用其他本机端口启动（可选）'),
                                 hint: '例如 8788',
                               ),
                             ],

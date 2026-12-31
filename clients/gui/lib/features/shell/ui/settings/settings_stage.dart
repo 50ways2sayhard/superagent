@@ -1800,12 +1800,10 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
-                        child: FTextField(
+                        child: SaTextField(
                           key: const Key('shell.localHub.customExeField'),
-                          control: FTextFieldControl.managed(
-                            controller: _customExeController,
-                          ),
-                          label: const Text('自定义 CLI 或仓库路径（留空则自动探测）'),
+                          controller: _customExeController,
+                          labelWidget: const Text('自定义 CLI 或仓库路径（留空则自动探测）'),
                           hint: '例如：/opt/homebrew/bin/superagent 或源码根目录',
                         ),
                       ),

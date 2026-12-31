@@ -106,14 +106,12 @@ class GithubRepoPickerPanel extends StatelessWidget {
         const SizedBox(height: 10),
         Semantics(
           label: '搜索 GitHub 仓库',
-          child: FTextField(
+          child: SaTextField(
             key: const Key('shell.projects.github.searchField'),
-            control: FTextFieldControl.managed(
-              controller: searchController,
-              onChange: (value) => onSearchChanged(value.text),
-            ),
+            controller: searchController,
+            onChanged: (value) => onSearchChanged(value),
             hint: '搜索 GitHub 仓库…',
-            clearable: (v) => v.text.isNotEmpty,
+            clearable: true,
           ),
         ),
         const SizedBox(height: 10),

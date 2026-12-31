@@ -80,39 +80,35 @@ class PlanHooksPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FTextField(
+                SaTextField(
                   key: const Key('plans.hooks.addId'),
-                  label: const Text('触发器标识'),
-                  control: FTextFieldControl.managed(
-                    controller: idCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('触发器标识'),
+                  controller: idCtrl,
+                  onChanged: (_) => clearError(),
                   hint: 'hook-id（例如 clean-tmp）',
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.hooks.addName'),
-                  label: const Text('名称'),
-                  control: FTextFieldControl.managed(controller: nameCtrl),
+                  labelWidget: const Text('名称'),
+                  controller: nameCtrl,
                   hint: '名称（例如 清理联调临时目录）',
                 ),
                 const SizedBox(height: 8),
-                FTextField.multiline(
+                SaTextField(
                   key: const Key('plans.hooks.addCommand'),
-                  label: const Text('Shell 命令'),
-                  control: FTextFieldControl.managed(
-                    controller: cmdCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('Shell 命令'),
+                  controller: cmdCtrl,
+                  onChanged: (_) => clearError(),
                   minLines: 2,
                   maxLines: 3,
                   hint: '要执行的 Shell 命令',
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.hooks.addCwd'),
-                  label: const Text('工作目录'),
-                  control: FTextFieldControl.managed(controller: cwdCtrl),
+                  labelWidget: const Text('工作目录'),
+                  controller: cwdCtrl,
                   hint: '工作目录（默认 project）',
                 ),
                 if (validationError != null) ...[
@@ -238,23 +234,19 @@ class PlanHooksPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FTextField(
+                SaTextField(
                   key: const Key('plans.targets.addKey'),
-                  label: const Text('标识'),
-                  control: FTextFieldControl.managed(
-                    controller: keyCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('标识'),
+                  controller: keyCtrl,
+                  onChanged: (_) => clearError(),
                   hint: '标识（例如 repo-a）',
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.targets.addPath'),
-                  label: const Text('目录路径'),
-                  control: FTextFieldControl.managed(
-                    controller: pathCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('目录路径'),
+                  controller: pathCtrl,
+                  onChanged: (_) => clearError(),
                   hint: '目录路径（绝对路径或 ~/...）',
                 ),
                 const SizedBox(height: 8),
@@ -283,10 +275,10 @@ class PlanHooksPanel extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.targets.addNote'),
-                  label: const Text('备注'),
-                  control: FTextFieldControl.managed(controller: noteCtrl),
+                  labelWidget: const Text('备注'),
+                  controller: noteCtrl,
                   hint: '备注（可选）',
                 ),
                 if (validationError != null) ...[

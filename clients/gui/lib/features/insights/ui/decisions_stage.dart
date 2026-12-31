@@ -1152,9 +1152,9 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
             ),
             if (_targetKind != 'global') ...[
               const SizedBox(height: 8),
-              FTextField(
-                control: FTextFieldControl.managed(controller: _scopeIdCtrl),
-                label: const Text(memoryScopeTargetLabel),
+              SaTextField(
+                controller: _scopeIdCtrl,
+                labelWidget: const Text(memoryScopeTargetLabel),
                 hint: memoryPromoteScopeIdHint,
               ),
               if (quickIds.isNotEmpty) ...[
@@ -1178,14 +1178,11 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
               ],
             ],
             const SizedBox(height: 8),
-            FTextField(
-              control: FTextFieldControl.managed(controller: _keyCtrl),
-              label: const Text('Key'),
-            ),
+            SaTextField(controller: _keyCtrl, labelWidget: const Text('Key')),
             const SizedBox(height: 8),
-            FTextField(
-              control: FTextFieldControl.managed(controller: _abstractCtrl),
-              label: const Text('精简摘要（≤100 字符）'),
+            SaTextField(
+              controller: _abstractCtrl,
+              labelWidget: const Text('精简摘要（≤100 字符）'),
             ),
             if (widget.insights.memorySaveError != null) ...[
               const SizedBox(height: 10),
@@ -1491,17 +1488,17 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
           ),
         ),
         const SizedBox(height: 12),
-        FTextField(
+        SaTextField(
           key: const Key('shell.decisions.topicField'),
-          control: FTextFieldControl.managed(controller: _topicCtrl),
-          label: const Text('定论主题'),
+          controller: _topicCtrl,
+          labelWidget: const Text('定论主题'),
           hint: '例如：接口鉴权规范 / 错误处理要求',
         ),
         const SizedBox(height: 10),
-        FTextField.multiline(
+        SaTextField(
           key: const Key('shell.decisions.quoteField'),
-          control: FTextFieldControl.managed(controller: _quoteCtrl),
-          label: const Text('定论内容'),
+          controller: _quoteCtrl,
+          labelWidget: const Text('定论内容'),
           hint: '输入明确的约定规则或禁止事项…',
           minLines: 2,
           maxLines: 4,

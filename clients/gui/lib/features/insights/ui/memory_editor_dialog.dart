@@ -455,10 +455,10 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FTextField(
+                SaTextField(
                   key: const Key('shell.memories.scopeIdField'),
-                  control: FTextFieldControl.managed(controller: _scopeIdCtrl),
-                  label: const Text(memoryScopeTargetLabel),
+                  controller: _scopeIdCtrl,
+                  labelWidget: const Text(memoryScopeTargetLabel),
                   hint: memoryScopeIdHint(_scopeKind),
                 ),
                 if (quickTargets.isNotEmpty) ...[
@@ -580,12 +580,12 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
           ),
           const SizedBox(height: 10),
         ],
-        FTextField(
+        SaTextField(
           key: const Key('shell.memories.keyField'),
-          control: FTextFieldControl.managed(controller: _keyCtrl),
-          label: const Text('记忆 Key'),
+          controller: _keyCtrl,
+          labelWidget: const Text('记忆 Key'),
           hint: '例如：git.push_policy / verify.device / workflow.approval_policy',
-          description: Text(
+          descriptionWidget: Text(
             '点分小写命名；同作用域同 Key 会自动覆盖旧规则',
             style: theme.typography.body.xs.copyWith(
               color: theme.colors.mutedForeground,
@@ -593,12 +593,12 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
           ),
         ),
         const SizedBox(height: 10),
-        FTextField(
+        SaTextField(
           key: const Key('shell.memories.abstractField'),
-          control: FTextFieldControl.managed(controller: _abstractCtrl),
-          label: Text('精简摘要（$abstractLength/100）'),
+          controller: _abstractCtrl,
+          labelWidget: Text('精简摘要（$abstractLength/100）'),
           hint: '一句话说清规范或结论，如：仅本地 commit，未复验禁止 push',
-          description: Text(
+          descriptionWidget: Text(
             '始终注入会话，Agent 一眼可见',
             style: theme.typography.body.xs.copyWith(
               color: theme.colors.mutedForeground,
@@ -606,13 +606,13 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
           ),
         ),
         const SizedBox(height: 10),
-        FTextField.multiline(
+        SaTextField(
           key: const Key('shell.memories.contentField'),
-          control: FTextFieldControl.managed(controller: _contentCtrl),
+          controller: _contentCtrl,
           enabled: !detailBlocked,
-          label: const Text('详细背景 / 例外条件（可选）'),
+          labelWidget: const Text('详细背景 / 例外条件（可选）'),
           hint: isDetailLoading ? '正在加载详细内容…' : '需要补充设备 UDID、分支例外或复验步骤细节时填写…',
-          description: Text(
+          descriptionWidget: Text(
             isDetailLoading
                 ? '正在从 Hub 拉取完整正文，加载完成后即可编辑保存'
                 : '≤2000 字符，Agent 需要时按需读取',

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
@@ -296,7 +297,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Value field is obscured by default; tapping reveal toggles obscureText.
-      final valueFieldBefore = tester.widget<FTextField>(
+      final valueFieldBefore = tester.widget<SaTextField>(
         find.byKey(const Key('shell.executors.envValue.0')),
       );
       expect(valueFieldBefore.obscureText, isTrue);
@@ -304,7 +305,7 @@ void main() {
       await tester.tap(find.byKey(const Key('shell.executors.envReveal.0')));
       await tester.pumpAndSettle();
 
-      final valueFieldAfter = tester.widget<FTextField>(
+      final valueFieldAfter = tester.widget<SaTextField>(
         find.byKey(const Key('shell.executors.envValue.0')),
       );
       expect(valueFieldAfter.obscureText, isFalse);
@@ -418,7 +419,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Saved secret field must start empty with saved hint (never pre-filled with bullets).
-        final valueField = tester.widget<FTextField>(
+        final valueField = tester.widget<SaTextField>(
           find.byKey(const Key('shell.executors.envValue.0')),
         );
         expect(valueField.hint, '已保存（留空保持不变）');

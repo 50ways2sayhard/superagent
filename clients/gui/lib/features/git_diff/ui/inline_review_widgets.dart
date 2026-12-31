@@ -8,6 +8,8 @@ import '../../../core/widgets/dock_toolbar.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../state/review_comment.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Embedded inline review comment card rendered directly beneath a diff line,
 /// matching the approved Stitch design (`SA` avatar, reviewer label, line info,
 /// edit and delete actions).
@@ -240,17 +242,15 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                       children: [
                         Semantics(
                           label: '编辑行内评审意见',
-                          child: FTextField(
+                          child: SaTextField(
                             key: Key(
                               'shell.gitDiff.commentEditField.${widget.draft.id}',
                             ),
-                            control: FTextFieldControl.managed(
-                              controller: _controller,
-                              onChange: (value) {
-                                widget.onDraftChanged?.call(value.text);
-                                setState(() {});
-                              },
-                            ),
+                            controller: _controller,
+                            onChanged: (value) {
+                              widget.onDraftChanged?.call(value);
+                              setState(() {});
+                            },
                             autofocus: true,
                             maxLines: 3,
                             minLines: 2,
@@ -406,15 +406,13 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                   const SizedBox(height: 6),
                   Semantics(
                     label: '添加行内评审意见',
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.gitDiff.commentEditorField'),
-                      control: FTextFieldControl.managed(
-                        controller: _controller,
-                        onChange: (value) {
-                          widget.onTextChanged?.call(value.text);
-                          setState(() {});
-                        },
-                      ),
+                      controller: _controller,
+                      onChanged: (value) {
+                        widget.onTextChanged?.call(value);
+                        setState(() {});
+                      },
                       autofocus: true,
                       maxLines: 3,
                       minLines: 2,

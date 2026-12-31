@@ -245,17 +245,15 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                FTextField.multiline(
+                SaTextField(
                   key: const Key('shell.board.create.promptField'),
-                  control: FTextFieldControl.managed(
-                    controller: _promptController,
-                    onChange: (_) {
-                      if (_error != null) setState(() => _error = null);
-                      _syncGuard();
-                    },
-                  ),
-                  label: const Text('任务要求'),
-                  description: Text(
+                  controller: _promptController,
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                    _syncGuard();
+                  },
+                  labelWidget: const Text('任务要求'),
+                  descriptionWidget: Text(
                     '支持 Markdown，描述要完成的目标、验收标准或上下文',
                     style: helperStyle,
                   ),

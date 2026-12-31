@@ -25,6 +25,8 @@ import '../../../../core/widgets/quote_intent_scope.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import 'question_context_block.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Neutral positional marker shown on an option (`A`, `B`, …).
 ///
 /// Option keys stay an internal selection id for `questions/answer.selectedKeys`;
@@ -1129,16 +1131,14 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                   ),
                   child: Semantics(
                     label: q.prompt,
-                    child: FTextField(
+                    child: SaTextField(
                       key: ValueKey('q-field-${card.questionId}-${q.id}'),
-                      control: FTextFieldControl.managed(
-                        controller: controller,
-                      ),
+                      controller: controller,
                       enabled: !_submitting,
                       textInputAction: isSingleOneTap
                           ? TextInputAction.done
                           : TextInputAction.next,
-                      onSubmit: isSingleOneTap
+                      onSubmitted: isSingleOneTap
                           ? (_) => _submitSingleFreeText(q)
                           : (_) {
                               if (safeIdx < questions.length - 1) {
@@ -1395,11 +1395,9 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
               padding: const EdgeInsets.only(top: 6),
               child: Semantics(
                 label: '记忆偏好键名（可选）',
-                child: FTextField(
+                child: SaTextField(
                   key: Key('shell.questionCard.rememberKey.${card.questionId}'),
-                  control: FTextFieldControl.managed(
-                    controller: _rememberKeyCtrl,
-                  ),
+                  controller: _rememberKeyCtrl,
                   enabled: !_submitting,
                   hint: questionPreferenceKeyHint,
                 ),

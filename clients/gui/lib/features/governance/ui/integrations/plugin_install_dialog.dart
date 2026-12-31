@@ -218,17 +218,17 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
           style: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
         ),
         const SizedBox(height: 12),
-        FTextField(
+        SaTextField(
           key: const Key('shell.plugins.install.sourceField'),
-          control: FTextFieldControl.managed(controller: _sourceCtrl),
-          label: const Text('插件来源 *'),
+          controller: _sourceCtrl,
+          labelWidget: const Text('插件来源 *'),
           hint: '本地路径、.tgz 归档、github:owner/repo 或 npm:<pkg>',
         ),
         const SizedBox(height: 10),
-        FTextField(
+        SaTextField(
           key: const Key('shell.plugins.install.refField'),
-          control: FTextFieldControl.managed(controller: _refCtrl),
-          label: const Text('Git Ref（可选）'),
+          controller: _refCtrl,
+          labelWidget: const Text('Git Ref（可选）'),
           hint: '可选分支 / Tag，如 v1.0.0',
         ),
         const SizedBox(height: 12),

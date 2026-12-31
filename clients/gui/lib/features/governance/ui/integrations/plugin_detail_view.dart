@@ -551,12 +551,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 flex: 4,
                 child: Semantics(
                   label: '配置键 ${i + 1}',
-                  child: FTextField(
-                    control: FTextFieldControl.managed(
-                      controller: rows[i].keyCtrl,
-                    ),
-                    hint: '键',
-                  ),
+                  child: SaTextField(controller: rows[i].keyCtrl, hint: '键'),
                 ),
               ),
               const SizedBox(width: 6),
@@ -564,12 +559,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 flex: 5,
                 child: Semantics(
                   label: '配置值 ${i + 1}',
-                  child: FTextField(
-                    control: FTextFieldControl.managed(
-                      controller: rows[i].valueCtrl,
-                    ),
-                    hint: '值',
-                  ),
+                  child: SaTextField(controller: rows[i].valueCtrl, hint: '值'),
                 ),
               ),
               const SizedBox(width: 4),
@@ -1092,21 +1082,19 @@ class _PluginDetailViewState extends State<PluginDetailView> {
               if (basicSchema.isNotEmpty)
                 for (final f in basicSchema) _buildSchemaField(f)
               else if (manifest == null) ...[
-                FTextField(
-                  control: FTextFieldControl.managed(controller: _commandCtrl),
-                  label: const Text('启动命令'),
+                SaTextField(
+                  controller: _commandCtrl,
+                  labelWidget: const Text('启动命令'),
                 ),
                 const SizedBox(height: 10),
-                FTextField(
-                  control: FTextFieldControl.managed(controller: _argsCtrl),
-                  label: const Text('参数'),
+                SaTextField(
+                  controller: _argsCtrl,
+                  labelWidget: const Text('参数'),
                 ),
                 const SizedBox(height: 10),
-                FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: _rawConfigJsonCtrl,
-                  ),
-                  label: const Text('配置 (JSON)'),
+                SaTextField(
+                  controller: _rawConfigJsonCtrl,
+                  labelWidget: const Text('配置 (JSON)'),
                   maxLines: 4,
                 ),
               ] else
@@ -1168,19 +1156,15 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                     const SizedBox(height: 8),
                     for (final f in advancedSchema) _buildSchemaField(f),
                     if (entry.supportsChannel) ...[
-                      FTextField(
-                        control: FTextFieldControl.managed(
-                          controller: _allowedSendersCtrl,
-                        ),
-                        label: const Text('允许发送者（可选）'),
+                      SaTextField(
+                        controller: _allowedSendersCtrl,
+                        labelWidget: const Text('允许发送者（可选）'),
                         hint: '逗号分隔；留空允许全部',
                       ),
                       const SizedBox(height: 10),
-                      FTextField(
-                        control: FTextFieldControl.managed(
-                          controller: _actorLoginCtrl,
-                        ),
-                        label: const Text('映射登录名（可选）'),
+                      SaTextField(
+                        controller: _actorLoginCtrl,
+                        labelWidget: const Text('映射登录名（可选）'),
                         hint: '将外部账号映射到指定用户名',
                       ),
                       const SizedBox(height: 10),

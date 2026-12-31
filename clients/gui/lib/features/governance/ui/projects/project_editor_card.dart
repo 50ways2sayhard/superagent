@@ -540,39 +540,37 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               Expanded(
                 child: Semantics(
                   label: '项目目录',
-                  child: FTextField(
+                  child: SaTextField(
                     key: const Key('shell.projects.pathField'),
-                    control: FTextFieldControl.managed(
-                      controller: _pathController,
-                      onChange: (value) {
-                        final raw = value.text.trim();
-                        if (RegExp(
-                              r'^(https?://|git@|ssh://)',
-                              caseSensitive: false,
-                            ).hasMatch(raw) ||
-                            raw.endsWith('.git')) {
-                          setState(() {
-                            _kind = 'git';
-                            _sourceMode = _ProjectSourceMode.git;
-                            _gitUrlController.text = raw;
-                            _pathController.clear();
-                            _formError = null;
-                            if (!_nameManuallyEdited) {
-                              final suggested = _suggestProjectNameFromGitUrl(
-                                raw,
-                              );
-                              _setAutoSuggestedName(suggested);
-                            }
-                          });
-                          return;
-                        }
-                        if (_formError != null) {
-                          setState(() => _formError = null);
-                        }
-                      },
-                    ),
+                    controller: _pathController,
+                    onChanged: (value) {
+                      final raw = value.trim();
+                      if (RegExp(
+                            r'^(https?://|git@|ssh://)',
+                            caseSensitive: false,
+                          ).hasMatch(raw) ||
+                          raw.endsWith('.git')) {
+                        setState(() {
+                          _kind = 'git';
+                          _sourceMode = _ProjectSourceMode.git;
+                          _gitUrlController.text = raw;
+                          _pathController.clear();
+                          _formError = null;
+                          if (!_nameManuallyEdited) {
+                            final suggested = _suggestProjectNameFromGitUrl(
+                              raw,
+                            );
+                            _setAutoSuggestedName(suggested);
+                          }
+                        });
+                        return;
+                      }
+                      if (_formError != null) {
+                        setState(() => _formError = null);
+                      }
+                    },
                     hint: '例如：~/Documents/projects/my-app 或 /abs/path（粘贴 Git 地址可自动切换）',
-                    clearable: (v) => v.text.isNotEmpty,
+                    clearable: true,
                   ),
                 ),
               ),
@@ -666,44 +664,40 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           ],
           LayoutBuilder(
             builder: (context, constraints) {
-              final gitUrlField = FTextField(
+              final gitUrlField = SaTextField(
                 key: const Key('shell.projects.gitUrlField'),
-                control: FTextFieldControl.managed(
-                  controller: _gitUrlController,
-                  onChange: (value) {
-                    if (_settingGitUrlProgrammatically) return;
-                    final raw = value.text.trim();
-                    if ((raw.startsWith('/') || raw.startsWith('~/')) &&
-                        !raw.endsWith('.git')) {
-                      setState(() {
-                        _kind = 'local';
-                        _sourceMode = _ProjectSourceMode.local;
-                        _selectedGithubRepoFullName = null;
-                        _pathController.text = raw;
-                        _gitUrlController.clear();
-                        _formError = null;
-                      });
-                      return;
-                    }
+                controller: _gitUrlController,
+                onChanged: (value) {
+                  if (_settingGitUrlProgrammatically) return;
+                  final raw = value.trim();
+                  if ((raw.startsWith('/') || raw.startsWith('~/')) &&
+                      !raw.endsWith('.git')) {
                     setState(() {
+                      _kind = 'local';
+                      _sourceMode = _ProjectSourceMode.local;
                       _selectedGithubRepoFullName = null;
-                      if (!_nameManuallyEdited) {
-                        final suggested = _suggestProjectNameFromGitUrl(raw);
-                        _setAutoSuggestedName(suggested);
-                      }
-                      if (_formError != null) _formError = null;
+                      _pathController.text = raw;
+                      _gitUrlController.clear();
+                      _formError = null;
                     });
-                  },
-                ),
-                label: const Text('Git 仓库地址'),
+                    return;
+                  }
+                  setState(() {
+                    _selectedGithubRepoFullName = null;
+                    if (!_nameManuallyEdited) {
+                      final suggested = _suggestProjectNameFromGitUrl(raw);
+                      _setAutoSuggestedName(suggested);
+                    }
+                    if (_formError != null) _formError = null;
+                  });
+                },
+                labelWidget: const Text('Git 仓库地址'),
                 hint: '例如：https://github.com/org/repo.git',
               );
-              final branchField = FTextField(
+              final branchField = SaTextField(
                 key: const Key('shell.projects.branchField'),
-                control: FTextFieldControl.managed(
-                  controller: _branchController,
-                ),
-                label: const Text('分支（可选）'),
+                controller: _branchController,
+                labelWidget: const Text('分支（可选）'),
                 hint: '默认主分支',
               );
               if (constraints.maxWidth >= 540) {
@@ -730,20 +724,18 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, constraints) {
-            final nameField = FTextField(
+            final nameField = SaTextField(
               key: const Key('shell.projects.nameField'),
-              control: FTextFieldControl.managed(
-                controller: _nameController,
-                onChange: (value) => setState(() {
-                  if (!_settingNameProgrammatically) {
-                    _nameManuallyEdited = value.text.trim().isNotEmpty;
-                  }
-                  if (_formError != null) _formError = null;
-                }),
-              ),
-              label: const Text('项目名称'),
+              controller: _nameController,
+              onChanged: (value) => setState(() {
+                if (!_settingNameProgrammatically) {
+                  _nameManuallyEdited = value.trim().isNotEmpty;
+                }
+                if (_formError != null) _formError = null;
+              }),
+              labelWidget: const Text('项目名称'),
               hint: '例如：superagent / app-web',
-              description: liveName.isNotEmpty
+              descriptionWidget: liveName.isNotEmpty
                   ? Text('在对话中输入 @$liveName 即可关联')
                   : null,
             );
@@ -779,12 +771,10 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           },
         ),
         const SizedBox(height: 12),
-        FTextField(
+        SaTextField(
           key: const Key('shell.projects.descriptionField'),
-          control: FTextFieldControl.managed(
-            controller: _descriptionController,
-          ),
-          label: const Text('项目说明（可选）'),
+          controller: _descriptionController,
+          labelWidget: const Text('项目说明（可选）'),
           hint: '说明项目背景、技术栈或关键词，方便自然对话自动匹配…',
           maxLines: 2,
         ),

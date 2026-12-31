@@ -2767,15 +2767,14 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                         child: Semantics(
                                           key: _composerFieldContainerKey,
                                           label: '消息输入框',
-                                          child: FTextField.multiline(
+                                          child: SaTextField(
                                             key: const Key(
                                               'shell.composerField',
                                             ),
-                                            control: FTextFieldControl.managed(
-                                              controller: _textController,
-                                            ),
+                                            controller: _textController,
                                             focusNode: _composerFocus,
                                             enabled: !sending,
+                                            bare: true,
                                             minLines: 1,
                                             maxLines: 6,
                                             keyboardType:
@@ -2784,42 +2783,18 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                 TextInputAction.newline,
                                             onTapOutside: (_) =>
                                                 _composerFocus.unfocus(),
-                                            onSubmit: _handleComposerSubmit,
+                                            onSubmitted: _handleComposerSubmit,
                                             hint: hint,
-                                            style: .delta(
-                                              color: .delta([
-                                                .base(null),
-                                                .removeAll(),
-                                              ]),
-                                              border: .delta([
-                                                .all(InputBorder.none),
-                                              ]),
-                                              constraints:
-                                                  const BoxConstraints(),
-                                              contentPadding: const .value(
-                                                EdgeInsets.fromLTRB(
+                                            contentPadding:
+                                                const EdgeInsets.fromLTRB(
                                                   18,
                                                   14,
                                                   18,
                                                   8,
                                                 ),
-                                              ),
-                                              contentTextStyle: .delta([
-                                                .all(
-                                                  .delta(
-                                                    fontSize: 14.5,
-                                                    height: 1.5,
-                                                  ),
-                                                ),
-                                              ]),
-                                              hintTextStyle: .delta([
-                                                .all(
-                                                  .delta(
-                                                    fontSize: 14.5,
-                                                    height: 1.5,
-                                                  ),
-                                                ),
-                                              ]),
+                                            textStyle: const TextStyle(
+                                              fontSize: 14.5,
+                                              height: 1.5,
                                             ),
                                           ),
                                         ),

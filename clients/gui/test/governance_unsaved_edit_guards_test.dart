@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -564,7 +565,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.plugins.row.feishu')));
         await tester.pumpAndSettle();
 
-        final appIdField = find.byType(FTextField).first;
+        final appIdField = find.byType(SaTextField).first;
         await tester.ensureVisible(appIdField);
         await tester.enterText(appIdField, 'cli_modified');
         await tester.pump();
@@ -1594,7 +1595,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final repoField = find.byType(FTextField).first;
+        final repoField = find.byType(SaTextField).first;
         await tester.ensureVisible(repoField);
         await tester.enterText(repoField, 'org/in-flight');
         await tester.pump();
@@ -1710,7 +1711,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final offlineRepoField = find.byType(FTextField).first;
+        final offlineRepoField = find.byType(SaTextField).first;
         await tester.ensureVisible(offlineRepoField);
         await tester.enterText(offlineRepoField, 'org/offline-edit');
         await tester.pump();

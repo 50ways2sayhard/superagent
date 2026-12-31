@@ -917,13 +917,11 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: FTextField(
+              child: SaTextField(
                 key: const Key('shell.executors.idField'),
-                control: FTextFieldControl.managed(
-                  controller: _idController,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('执行器标识'),
+                controller: _idController,
+                onChanged: (_) => setState(() {}),
+                labelWidget: const Text('执行器标识'),
                 hint: '例如：claude-opus / codex-review',
               ),
             ),
@@ -1020,30 +1018,26 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         ),
         if (_customModelMode) ...[
           const SizedBox(height: 10),
-          FTextField(
+          SaTextField(
             key: const Key('shell.executors.customModelField'),
-            control: FTextFieldControl.managed(
-              controller: _customModelController,
-            ),
-            label: const Text('自定义模型标识'),
+            controller: _customModelController,
+            labelWidget: const Text('自定义模型标识'),
             hint: '输入完整模型名称，例如：opus / gpt-5.5',
           ),
         ],
         if (_agent == 'pi') ...[
           const SizedBox(height: 10),
-          FTextField(
+          SaTextField(
             key: const Key('shell.executors.piProviderField'),
-            control: FTextFieldControl.managed(
-              controller: _piProviderController,
-              onChange: (v) {
-                setState(() {
-                  if (!_providerCustomized && v.text.trim().isNotEmpty) {
-                    _providerNameController.text = v.text.trim();
-                  }
-                });
-              },
-            ),
-            label: const Text('pi 模型服务标识（pi_provider）'),
+            controller: _piProviderController,
+            onChanged: (v) {
+              setState(() {
+                if (!_providerCustomized && v.trim().isNotEmpty) {
+                  _providerNameController.text = v.trim();
+                }
+              });
+            },
+            labelWidget: const Text('pi 模型服务标识（pi_provider）'),
             hint: '对应 ~/.pi/agent/models.json 中的 provider 键名',
           ),
         ],
@@ -1208,44 +1202,38 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
               const SizedBox(height: 10),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final maxConcurrentField = FTextField(
+                  final maxConcurrentField = SaTextField(
                     key: const Key('shell.executors.maxConcurrentField'),
-                    control: FTextFieldControl.managed(
-                      controller: _maxConcurrentController,
-                      onChange: (_) => setState(() {}),
-                    ),
+                    controller: _maxConcurrentController,
+                    onChanged: (_) => setState(() {}),
                     keyboardType: TextInputType.number,
-                    label: const Text('最大并发数'),
+                    labelWidget: const Text('最大并发数'),
                     hint: '例如：2',
-                    description: const Text('留空表示不限制'),
+                    descriptionWidget: const Text('留空表示不限制'),
                   );
-                  final maxCostUsdField = FTextField(
+                  final maxCostUsdField = SaTextField(
                     key: const Key('shell.executors.maxCostUsdField'),
-                    control: FTextFieldControl.managed(
-                      controller: _maxCostUsdController,
-                      onChange: (_) => setState(() {}),
-                    ),
+                    controller: _maxCostUsdController,
+                    onChanged: (_) => setState(() {}),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
-                    label: const Text('单次费用上限 (USD)'),
+                    labelWidget: const Text('单次费用上限 (USD)'),
                     hint: '例如：5.00',
-                    description: Text(
+                    descriptionWidget: Text(
                       _agent == 'codex'
                           ? '仅 Claude Code / pi 生效（Codex 不上报费用）'
                           : '单次运行硬上限',
                     ),
                   );
-                  final maxTurnsField = FTextField(
+                  final maxTurnsField = SaTextField(
                     key: const Key('shell.executors.maxTurnsField'),
-                    control: FTextFieldControl.managed(
-                      controller: _maxTurnsController,
-                      onChange: (_) => setState(() {}),
-                    ),
+                    controller: _maxTurnsController,
+                    onChanged: (_) => setState(() {}),
                     keyboardType: TextInputType.number,
-                    label: const Text('最大轮次'),
+                    labelWidget: const Text('最大轮次'),
                     hint: '例如：40',
-                    description: const Text('最大 Agent 轮次'),
+                    descriptionWidget: const Text('最大 Agent 轮次'),
                   );
                   final compact =
                       constraints.maxWidth < 520 ||
@@ -1317,14 +1305,12 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
               Row(
                 children: [
                   Expanded(
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.executors.providerNameField'),
-                      control: FTextFieldControl.managed(
-                        controller: _providerNameController,
-                        onChange: (_) =>
-                            setState(() => _providerCustomized = true),
-                      ),
-                      label: const Text('模型服务商名称'),
+                      controller: _providerNameController,
+                      onChanged: (_) =>
+                          setState(() => _providerCustomized = true),
+                      labelWidget: const Text('模型服务商名称'),
                       hint: '例如：anthropic / openai / corp-llm',
                     ),
                   ),
@@ -1354,37 +1340,31 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                 ],
               ),
               const SizedBox(height: 10),
-              FTextField(
+              SaTextField(
                 key: const Key('shell.executors.capabilitiesField'),
-                control: FTextFieldControl.managed(
-                  controller: _capabilitiesController,
-                  onChange: (_) => _capabilitiesCustomized = true,
-                ),
-                label: const Text('声明权限（逗号分隔）'),
+                controller: _capabilitiesController,
+                onChanged: (_) => _capabilitiesCustomized = true,
+                labelWidget: const Text('声明权限（逗号分隔）'),
                 hint: '例如：tools:write, network:git 或 tools:readonly',
               ),
               const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.executors.binField'),
-                      control: FTextFieldControl.managed(
-                        controller: _binController,
-                      ),
-                      label: const Text('可执行文件路径（可选）'),
+                      controller: _binController,
+                      labelWidget: const Text('可执行文件路径（可选）'),
                       hint: '留空使用 PATH 中的默认命令',
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.executors.argsField'),
-                      control: FTextFieldControl.managed(
-                        controller: _argsController,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      label: const Text('附加 CLI 参数（可选）'),
+                      controller: _argsController,
+                      onChanged: (_) => setState(() {}),
+                      labelWidget: const Text('附加 CLI 参数（可选）'),
                       hint: '空格分隔，例如：--verbose',
                     ),
                   ),
@@ -1458,12 +1438,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                               flex: 2,
                               child: Semantics(
                                 label: '环境变量名 ${i + 1}',
-                                child: FTextField(
+                                child: SaTextField(
                                   key: Key('shell.executors.envKey.$i'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _envRows[i].keyCtrl,
-                                    onChange: (_) => setState(() {}),
-                                  ),
+                                  controller: _envRows[i].keyCtrl,
+                                  onChanged: (_) => setState(() {}),
                                   hint: '例如：ANTHROPIC_BASE_URL',
                                 ),
                               ),
@@ -1473,12 +1451,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                               flex: 3,
                               child: Semantics(
                                 label: '环境变量值 ${i + 1}',
-                                child: FTextField(
+                                child: SaTextField(
                                   key: Key('shell.executors.envValue.$i'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _envRows[i].valueCtrl,
-                                    onChange: (_) => setState(() {}),
-                                  ),
+                                  controller: _envRows[i].valueCtrl,
+                                  onChanged: (_) => setState(() {}),
                                   obscureText: _envRows[i].obscure,
                                   hint: _envRows[i].hasUnchangedSavedValue
                                       ? '已保存（留空保持不变）'

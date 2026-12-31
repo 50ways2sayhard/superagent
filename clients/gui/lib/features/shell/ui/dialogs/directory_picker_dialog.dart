@@ -283,13 +283,11 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   Expanded(
                     child: Semantics(
                       label: '目录路径',
-                      child: FTextField(
+                      child: SaTextField(
                         key: Key('shell.$_keyPrefix.pathInput'),
-                        control: FTextFieldControl.managed(
-                          controller: _pathInputController,
-                        ),
+                        controller: _pathInputController,
                         hint: '输入或粘贴绝对路径，如 /Users/alice/projects/app…',
-                        onSubmit: (_) => _load(_pathInputController.text),
+                        onSubmitted: (_) => _load(_pathInputController.text),
                       ),
                     ),
                   ),
@@ -428,13 +426,11 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
               const SizedBox(height: 8),
               Semantics(
                 label: '筛选子文件夹',
-                child: FTextField(
+                child: SaTextField(
                   key: Key('shell.$_keyPrefix.filterField'),
-                  control: FTextFieldControl.managed(
-                    controller: _filterController,
-                    onChange: (_) => setState(() {}),
-                  ),
-                  clearable: (v) => v.text.isNotEmpty,
+                  controller: _filterController,
+                  onChanged: (_) => setState(() {}),
+                  clearable: true,
                   hint: '筛选当前目录下的子文件夹…',
                 ),
               ),

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1106,20 +1107,20 @@ void main() {
           ),
           findsOneWidget,
         );
-        final mainField = tester.widget<FTextField>(
+        final mainField = tester.widget<SaTextField>(
           find.byKey(const Key('shell.composerField')),
         );
         expect(mainField.focusNode?.hasFocus, isTrue);
-        final composerDecoration = tester
-            .widget<InputDecorator>(
-              find.descendant(
+        expect(mainField.bare, isTrue);
+        final composerContainer = tester.widget<AnimatedContainer>(
+          find
+              .descendant(
                 of: find.byKey(const Key('shell.composerField')),
-                matching: find.byType(InputDecorator),
-              ),
-            )
-            .decoration;
-        expect(composerDecoration.filled, isFalse);
-        expect(composerDecoration.fillColor, isNull);
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        expect(composerContainer.decoration, isNull);
 
         await tester.enterText(
           find.byKey(const Key('shell.composerField')),
@@ -2145,7 +2146,7 @@ void main() {
         await tester.tap(
           find.descendant(
             of: find.byKey(const Key('shell.roles.workersSelect')),
-            matching: find.text('可选：不选则由角色亲自完成'),
+            matching: find.byType(GestureDetector),
           ),
         );
         await tester.pumpAndSettle();

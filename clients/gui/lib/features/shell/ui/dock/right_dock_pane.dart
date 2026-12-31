@@ -995,9 +995,9 @@ class _RenameTerminalDialogState extends State<_RenameTerminalDialog> {
               ),
             ),
             const SizedBox(height: 10),
-            FTextField(
-              control: FTextFieldControl.managed(controller: _controller),
-              label: const Text('自定义名称'),
+            SaTextField(
+              controller: _controller,
+              labelWidget: const Text('自定义名称'),
               hint: '留空恢复自动命名',
             ),
             const SizedBox(height: 14),

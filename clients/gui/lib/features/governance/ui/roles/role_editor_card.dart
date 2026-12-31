@@ -502,13 +502,11 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
           const SizedBox(height: 10),
         ],
-        FTextField(
+        SaTextField(
           key: const Key('shell.roles.nameField'),
-          control: FTextFieldControl.managed(
-            controller: _nameController,
-            onChange: (_) => setState(() {}),
-          ),
-          label: const Text('角色名称'),
+          controller: _nameController,
+          onChanged: (_) => setState(() {}),
+          labelWidget: const Text('角色名称'),
           hint: '例如：开发工程师 / 调研助理 / 代码审查员',
         ),
         const SizedBox(height: 10),
@@ -527,13 +525,11 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: FTextField(
+              child: SaTextField(
                 key: const Key('shell.roles.avatarField'),
-                control: FTextFieldControl.managed(
-                  controller: _avatarController,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('角色头像（可选）'),
+                controller: _avatarController,
+                onChanged: (_) => setState(() {}),
+                labelWidget: const Text('角色头像（可选）'),
                 hint: '点击下方表情选择，或粘贴表情 / 图片链接',
               ),
             ),
@@ -643,12 +639,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
             onChanged: _onWorkersChanged,
           )
         else
-          FTextField(
+          SaTextField(
             key: const Key('shell.roles.workersField'),
-            control: FTextFieldControl.managed(
-              controller: _workersFallbackController,
-            ),
-            label: Text(
+            controller: _workersFallbackController,
+            labelWidget: Text(
               _collaboration == 'solo'
                   ? '可选执行器标识（留空则由角色直接完成）'
                   : '执行器标识（多个请用逗号分隔）',
@@ -753,10 +747,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
         ],
         const SizedBox(height: 10),
-        FTextField(
+        SaTextField(
           key: const Key('shell.roles.promptField'),
-          control: FTextFieldControl.managed(controller: _promptController),
-          label: const Text('角色职责说明'),
+          controller: _promptController,
+          labelWidget: const Text('角色职责说明'),
           hint: '描述该角色的职责范围、工作方式与汇报要求…',
           maxLines: 3,
         ),
@@ -854,13 +848,11 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
               ),
               if (_customModelMode) ...[
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('shell.roles.modelIdField'),
-                  control: FTextFieldControl.managed(
-                    controller: _customModelController,
-                    onChange: (_) => _advancedModelCustomized = true,
-                  ),
-                  label: const Text('自定义模型标识'),
+                  controller: _customModelController,
+                  onChanged: (_) => _advancedModelCustomized = true,
+                  labelWidget: const Text('自定义模型标识'),
                   hint: '输入完整模型名称',
                 ),
               ],
