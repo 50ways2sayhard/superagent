@@ -15,6 +15,8 @@ import 'mcp_form_controller.dart';
 import 'mcp_form_sections.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Opens the modal dialog for creating or editing an MCP integration.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
 /// after a save, and stays open on validation or server errors so user edits
@@ -272,11 +274,11 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   Transform.scale(
                     scale: 0.72,
                     alignment: Alignment.centerRight,
-                    child: FSwitch(
+                    child: SaSwitch(
                       key: const Key('shell.integrations.editor.enabled'),
-                      semanticsLabel: '启用 MCP 集成',
+                      semanticLabel: '启用 MCP 集成',
                       value: _enabled,
-                      onChange: (v) => setState(() => _enabled = v),
+                      onChanged: (v) => setState(() => _enabled = v),
                     ),
                   ),
                   const SizedBox(width: 6),

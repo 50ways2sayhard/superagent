@@ -1153,15 +1153,17 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                FCheckbox(
+                SaCheckbox(
                   key: const Key('shell.executors.isolatedSandboxCheckbox'),
-                  label: Text(
+                  labelWidget: Text(
                     '我确认此执行器运行在隔离沙箱环境中',
                     style: theme.typography.body.xs,
                   ),
                   value: _isolatedSandboxConfirmed,
-                  onChange: (v) =>
-                      setState(() => _isolatedSandboxConfirmed = v),
+                  onChanged: (raw) {
+                    final v = raw ?? false;
+                    setState(() => _isolatedSandboxConfirmed = v);
+                  },
                 ),
               ],
             ],

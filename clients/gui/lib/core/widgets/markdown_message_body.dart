@@ -15,6 +15,8 @@ import 'mermaid_code_block.dart';
 import 'semantic_heading.dart';
 import 'uniform_selection_area.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Builds a [GptMarkdownThemeData] aligned with SuperAgent's Forui [theme]
 /// tokens for compact, readable chat-bubble Markdown in light and dark modes.
 GptMarkdownThemeData buildMarkdownThemeData(
@@ -312,9 +314,10 @@ class MarkdownMessageBody extends StatelessWidget {
                   label: checked ? '已完成任务' : '未完成任务',
                   excludeSemantics: true,
                   child: IgnorePointer(
-                    child: FCheckbox(
+                    child: SaCheckbox(
                       value: checked,
-                      semanticsLabel: checked ? '已完成任务' : '未完成任务',
+                      semanticLabel: checked ? '已完成任务' : '未完成任务',
+                      onChanged: null,
                     ),
                   ),
                 ),

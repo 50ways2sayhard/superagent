@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -2053,7 +2054,7 @@ void main() {
         await tester.tap(find.text('ACCEPT'));
         await tester.pumpAndSettle();
 
-        final agentCheckbox = tester.widget<FCheckbox>(
+        final agentCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.accept.hook.agent-clean.checkbox')),
         );
         expect(agentCheckbox.enabled, isFalse);

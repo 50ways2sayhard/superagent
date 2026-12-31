@@ -408,11 +408,14 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
           ],
           if (hasInstallableMissing) ...[
             const SizedBox(height: 4),
-            FCheckbox(
+            SaCheckbox(
               key: const Key('shell.plugins.install.runPrereqsCheckbox'),
               value: _runPrerequisites,
-              onChange: (v) => setState(() => _runPrerequisites = v),
-              label: const Text('由 SuperAgent 代为执行缺失的系统前置安装命令'),
+              onChanged: (raw) {
+                final v = raw ?? false;
+                setState(() => _runPrerequisites = v);
+              },
+              labelWidget: const Text('由 SuperAgent 代为执行缺失的系统前置安装命令'),
             ),
           ],
         ],
@@ -458,11 +461,14 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
             ),
           ],
           const SizedBox(height: 4),
-          FCheckbox(
+          SaCheckbox(
             key: const Key('shell.plugins.install.runSetupCheckbox'),
             value: _runSetup,
-            onChange: (v) => setState(() => _runSetup = v),
-            label: const Text('执行插件目录内准备步骤'),
+            onChanged: (raw) {
+              final v = raw ?? false;
+              setState(() => _runSetup = v);
+            },
+            labelWidget: const Text('执行插件目录内准备步骤'),
           ),
         ],
         const SizedBox(height: 16),

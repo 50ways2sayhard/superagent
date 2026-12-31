@@ -690,20 +690,23 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
           const SizedBox(height: 4),
           for (final srv in widget.gov.integrations.where((i) => i.isMcp))
-            FCheckbox(
+            SaCheckbox(
               key: Key('shell.roles.mcp.${srv.id}'),
-              label: Text(
+              labelWidget: Text(
                 '${srv.name.isEmpty ? srv.id : srv.name} (${srv.id} · ${srv.accessMode == 'read_write' ? '读写' : '只读'})',
                 style: theme.typography.body.xs,
               ),
               value: _selectedMcpServers.contains(srv.id),
-              onChange: (v) => setState(() {
-                if (v) {
-                  _selectedMcpServers.add(srv.id);
-                } else {
-                  _selectedMcpServers.remove(srv.id);
-                }
-              }),
+              onChanged: (raw) {
+                final v = raw ?? false;
+                setState(() {
+                  if (v) {
+                    _selectedMcpServers.add(srv.id);
+                  } else {
+                    _selectedMcpServers.remove(srv.id);
+                  }
+                });
+              },
             ),
         ],
         if (_collaboration != 'solo' ||
@@ -714,15 +717,20 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: FCheckbox(
+                child: SaCheckbox(
                   key: const Key('shell.roles.leadFirstSwitch'),
-                  label: const Text('优先由角色回答执行器提问'),
-                  description: const Text('执行器遇到上下文内可解答的问题时，先由该角色自动解惑，减少打扰'),
+                  labelWidget: const Text('优先由角色回答执行器提问'),
+                  descriptionWidget: const Text(
+                    '执行器遇到上下文内可解答的问题时，先由该角色自动解惑，减少打扰',
+                  ),
                   value: _leadFirstAnswer,
-                  onChange: (v) => setState(() {
-                    _leadFirstAnswer = v;
-                    _leadFirstCustomized = true;
-                  }),
+                  onChanged: (raw) {
+                    final v = raw ?? false;
+                    setState(() {
+                      _leadFirstAnswer = v;
+                      _leadFirstCustomized = true;
+                    });
+                  },
                 ),
               ),
               if (_leadFirstAnswer) ...[

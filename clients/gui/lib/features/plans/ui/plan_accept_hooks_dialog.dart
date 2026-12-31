@@ -102,21 +102,27 @@ class PlanHookPreviewChecklist extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      FCheckbox(
+                      SaCheckbox(
                         key: Key('$keyPrefix.${h.id}.checkbox'),
                         enabled: !approvalBlocked,
                         value: approvalBlocked
                             ? false
                             : (checked[h.id] ?? false),
-                        label: Text(
+                        labelWidget: Text(
                           h.name,
                           style: theme.typography.body.xs.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        onChange: approvalBlocked
+                        onChanged:
+                            (approvalBlocked
+                                    ? null
+                                    : (v) => onChanged(h.id, v)) ==
+                                null
                             ? null
-                            : (v) => onChanged(h.id, v),
+                            : (v) => (approvalBlocked
+                                  ? null
+                                  : (v) => onChanged(h.id, v))!(v ?? false),
                       ),
                       const SizedBox(height: 6),
                       Padding(

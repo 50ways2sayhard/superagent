@@ -6,6 +6,8 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Descriptor for an overflow menu entry inside [GovernanceDetailTopBar].
 class GovernanceDetailMenuAction {
   final Key? key;
@@ -162,11 +164,11 @@ class GovernanceDetailHeroCard extends StatelessWidget {
     Widget toggle = Transform.scale(
       scale: 0.72,
       alignment: Alignment.centerRight,
-      child: FSwitch(
+      child: SaSwitch(
         key: switchKey,
-        semanticsLabel: switchLabel,
+        semanticLabel: switchLabel,
         value: active,
-        onChange: onSwitchChanged,
+        onChanged: onSwitchChanged,
       ),
     );
     if (switchTooltip != null) {

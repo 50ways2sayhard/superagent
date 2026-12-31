@@ -518,11 +518,13 @@ void main() {
     );
   });
 
-  test('every FTextField, FSelect, FSwitch, and FCheckbox in lib/ has a programmatic label', () {
+  test('every FTextField, SaTextField, FSelect, SaSelect, FSwitch, SaSwitch, FCheckbox, and SaCheckbox in lib/ has a programmatic label', () {
     final controlRe = RegExp(
-      r'\b(FTextField(?:\.(?:multiline|email|password))?|FSelect(?:<[^>()]+>)?(?:\.(?:rich|search|searchBuilder))?|FSwitch|FCheckbox)\s*\(',
+      r'\b(FTextField(?:\.(?:multiline|email|password))?|SaTextField|FSelect(?:<[^>()]+>)?(?:\.(?:rich|search|searchBuilder))?|SaSelect(?:<[^>()]+>)?|FSwitch|SaSwitch|FCheckbox|SaCheckbox)\s*\(',
     );
-    final labelPropRe = RegExp(r'\b(?:label|semanticsLabel)\s*:');
+    final labelPropRe = RegExp(
+      r'\b(?:label|labelWidget|semanticsLabel|semanticLabel)\s*:',
+    );
     final semanticsRe = RegExp(r'\bSemantics\s*\(');
     final violations = <String>[];
 

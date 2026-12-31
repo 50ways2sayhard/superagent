@@ -500,14 +500,16 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                                   maxLines: 10,
                                 ),
                                 const SizedBox(height: 8),
-                                FCheckbox(
+                                SaCheckbox(
                                   key: const Key('plans.editor.syncCheckbox'),
-                                  label: const Text(
+                                  labelWidget: const Text(
                                     '变更时同步导出到项目 .superagent/plans/<slug>.md',
                                   ),
                                   value: _syncToProjectFile,
-                                  onChange: (v) =>
-                                      setState(() => _syncToProjectFile = v),
+                                  onChanged: (raw) {
+                                    final v = raw ?? false;
+                                    setState(() => _syncToProjectFile = v);
+                                  },
                                 ),
                                 const SizedBox(height: 14),
                                 Row(

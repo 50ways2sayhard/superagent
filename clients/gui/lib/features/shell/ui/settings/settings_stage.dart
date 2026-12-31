@@ -36,6 +36,8 @@ import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../governance/ui/stages/skills_stage.dart';
 import '../../../../core/widgets/app_divider.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 typedef _SettingsNavItem = ({NavSection section, IconData icon, String label});
 
 const List<_SettingsNavItem> _kWorkspaceSettingsItems = [
@@ -680,14 +682,15 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
         // Row 3: conversation minimap toggle.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: FCheckbox(
+          child: SaCheckbox(
             key: const Key('shell.settings.minimapSwitch'),
-            label: const Text('对话索引 Minimap'),
-            description: const Text('在对话区右侧显示精简消息定位条，方便长会话快速跳转。'),
+            labelWidget: const Text('对话索引 Minimap'),
+            descriptionWidget: const Text('在对话区右侧显示精简消息定位条，方便长会话快速跳转。'),
             value: layout.conversationMinimapEnabled,
-            onChange: (v) => context
-                .read<ShellLayoutCubit>()
-                .setConversationMinimapEnabled(v),
+            onChanged: (raw) {
+              final v = raw ?? false;
+              context.read<ShellLayoutCubit>().setConversationMinimapEnabled(v);
+            },
           ),
         ),
       ],
@@ -978,11 +981,11 @@ class _NotificationsSettingsStageState
                 ),
               ),
               const SizedBox(width: 16),
-              FSwitch(
+              SaSwitch(
                 key: const Key('shell.settings.osNotificationsSwitch'),
-                semanticsLabel: '后台时发送桌面通知',
+                semanticLabel: '后台时发送桌面通知',
                 value: layout.osNotificationsEnabled,
-                onChange: (enabled) => context
+                onChanged: (enabled) => context
                     .read<ShellLayoutCubit>()
                     .setOsNotificationsEnabled(enabled),
               ),
@@ -1020,11 +1023,11 @@ class _NotificationsSettingsStageState
                 ),
               ),
               const SizedBox(width: 16),
-              FSwitch(
+              SaSwitch(
                 key: const Key('shell.settings.dockBadgeSwitch'),
-                semanticsLabel: '程序坞图标角标计数',
+                semanticLabel: '程序坞图标角标计数',
                 value: layout.dockBadgeEnabled,
-                onChange: (enabled) => context
+                onChanged: (enabled) => context
                     .read<ShellLayoutCubit>()
                     .setDockBadgeEnabled(enabled),
               ),
@@ -1732,32 +1735,40 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
         // Row 3: auto-start on launch.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: FCheckbox(
+          child: SaCheckbox(
             key: const Key('shell.localHub.autoStartSwitch'),
-            label: const Text('启动客户端时自动启动本机服务'),
-            description: const Text('上次使用本机模式时，打开客户端自动检测并拉起本机 Hub。'),
+            labelWidget: const Text('启动客户端时自动启动本机服务'),
+            descriptionWidget: const Text('上次使用本机模式时，打开客户端自动检测并拉起本机 Hub。'),
             value: prefs.autoStartOnLaunch,
-            onChange: (v) => context.read<ConnectionBloc>().add(
-              LocalHubPreferencesUpdated(prefs.copyWith(autoStartOnLaunch: v)),
-            ),
+            onChanged: (raw) {
+              final v = raw ?? false;
+              context.read<ConnectionBloc>().add(
+                LocalHubPreferencesUpdated(
+                  prefs.copyWith(autoStartOnLaunch: v),
+                ),
+              );
+            },
           ),
         ),
         const AppDivider(),
         // Row 4: stop-on-quit.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: FCheckbox(
+          child: SaCheckbox(
             key: const Key('shell.localHub.stopOnQuitSwitch'),
-            label: const Text('退出客户端时停止由客户端启动的本机服务'),
-            description: const Text(
+            labelWidget: const Text('退出客户端时停止由客户端启动的本机服务'),
+            descriptionWidget: const Text(
               '默认关闭：关闭窗口后本机 Hub 继续后台运行，不打断正在执行的异步 Agent 任务。',
             ),
             value: prefs.stopManagedHubOnQuit,
-            onChange: (v) => context.read<ConnectionBloc>().add(
-              LocalHubPreferencesUpdated(
-                prefs.copyWith(stopManagedHubOnQuit: v),
-              ),
-            ),
+            onChanged: (raw) {
+              final v = raw ?? false;
+              context.read<ConnectionBloc>().add(
+                LocalHubPreferencesUpdated(
+                  prefs.copyWith(stopManagedHubOnQuit: v),
+                ),
+              );
+            },
           ),
         ),
         const AppDivider(),

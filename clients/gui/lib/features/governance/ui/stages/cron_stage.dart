@@ -941,11 +941,11 @@ class _CronJobRow extends StatelessWidget {
                 Transform.scale(
                   scale: 0.68,
                   alignment: Alignment.centerRight,
-                  child: FSwitch(
+                  child: SaSwitch(
                     key: Key('shell.cron.toggle.${job.job}'),
-                    semanticsLabel: '启用定时任务 ${job.job}',
+                    semanticLabel: '启用定时任务 ${job.job}',
                     value: job.enabled,
-                    onChange: isBusy ? null : onToggle,
+                    onChanged: isBusy ? null : onToggle,
                   ),
                 ),
               ] else

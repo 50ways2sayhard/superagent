@@ -1131,13 +1131,16 @@ class _BoardStageState extends State<BoardStage> {
                                     padding: const EdgeInsets.all(12),
                                     child: SizedBox(
                                       width: 220,
-                                      child: FCheckbox(
+                                      child: SaCheckbox(
                                         key: const Key(
                                           'shell.board.toggleTokens',
                                         ),
-                                        label: const Text('显示 Token 与成本用量'),
+                                        labelWidget: const Text(
+                                          '显示 Token 与成本用量',
+                                        ),
                                         value: showTokens,
-                                        onChange: (v) {
+                                        onChanged: (raw) {
+                                          final v = raw ?? false;
                                           context
                                               .read<ShellLayoutCubit>()
                                               .setBoardShowTokens(v);

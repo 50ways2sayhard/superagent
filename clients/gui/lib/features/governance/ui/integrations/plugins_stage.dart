@@ -225,11 +225,14 @@ class _PluginsStageState extends State<PluginsStage> {
                         ),
                       ),
                     const SizedBox(height: 8),
-                    FCheckbox(
+                    SaCheckbox(
                       key: Key('shell.plugins.setup.runPrereqs.${plugin.id}'),
                       value: runPrerequisites,
-                      onChange: (v) => setLocal(() => runPrerequisites = v),
-                      label: const Text('自动安装缺失的系统依赖'),
+                      onChanged: (raw) {
+                        final v = raw ?? false;
+                        setLocal(() => runPrerequisites = v);
+                      },
+                      labelWidget: const Text('自动安装缺失的系统依赖'),
                     ),
                   ],
                   const SizedBox(height: 16),
@@ -959,11 +962,11 @@ class _PluginRow extends StatelessWidget {
               Transform.scale(
                 scale: 0.68,
                 alignment: Alignment.centerRight,
-                child: FSwitch(
+                child: SaSwitch(
                   key: Key('shell.plugins.toggle.${entry.id}'),
-                  semanticsLabel: '启用 ${entry.displayName}',
+                  semanticLabel: '启用 ${entry.displayName}',
                   value: entry.isEnabled,
-                  onChange: isAdmin && !isBusy ? onToggle : null,
+                  onChanged: isAdmin && !isBusy ? onToggle : null,
                 ),
               ),
               const SizedBox(width: 6),

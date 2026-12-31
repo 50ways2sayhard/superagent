@@ -21,6 +21,8 @@ import 'mcp_json_import_dialog.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Paseo-inspired MCP tools stage: unified grouped card list with search,
 /// compact switches, overflow menu for add/sync/disable-all, and in-page detail view.
 class McpStage extends StatefulWidget {
@@ -595,11 +597,11 @@ class _McpRow extends StatelessWidget {
               Transform.scale(
                 scale: 0.68,
                 alignment: Alignment.centerRight,
-                child: FSwitch(
+                child: SaSwitch(
                   key: Key('shell.mcps.toggle.${item.id}'),
-                  semanticsLabel: '启用 ${item.name}',
+                  semanticLabel: '启用 ${item.name}',
                   value: item.enabled,
-                  onChange: isAdmin && !isBusy ? onToggle : null,
+                  onChanged: isAdmin && !isBusy ? onToggle : null,
                 ),
               ),
               const SizedBox(width: 6),

@@ -17,6 +17,8 @@ import '../shared/governance_unsaved_guard.dart';
 import 'hook_test_result_panel.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Opens a modal dialog to create or edit a global/project lifecycle Hook.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
 /// after a save, and stays open on validation or server errors so user edits
@@ -565,12 +567,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                   Transform.scale(
                     scale: 0.72,
                     alignment: Alignment.centerRight,
-                    child: FSwitch(
+                    child: SaSwitch(
                       key: const Key('hooks.editor.enabled'),
-                      semanticsLabel: '启用 Hook',
+                      semanticLabel: '启用 Hook',
                       value: _enabled,
                       enabled: !isSaving,
-                      onChange: (v) => setState(() => _enabled = v),
+                      onChanged: (v) => setState(() => _enabled = v),
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -1321,10 +1323,12 @@ class _TriggerEventTile extends StatelessWidget {
             IgnorePointer(
               child: ExcludeFocus(
                 child: ExcludeSemantics(
-                  child: FCheckbox(
-                    semanticsLabel: title,
+                  child: SaCheckbox(
+                    semanticLabel: title,
                     value: selected,
-                    onChange: (_) {},
+                    onChanged: (raw) {
+                      final _ = raw ?? false;
+                    },
                   ),
                 ),
               ),

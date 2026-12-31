@@ -15,6 +15,8 @@ class SaSwitch extends StatefulWidget {
     required this.onChanged,
     this.label,
     this.semanticLabel,
+    this.enabled = true,
+    this.focusNode,
     this.reducedMotionOverride,
     super.key,
   });
@@ -23,6 +25,8 @@ class SaSwitch extends StatefulWidget {
   final ValueChanged<bool>? onChanged;
   final String? label;
   final String? semanticLabel;
+  final bool enabled;
+  final FocusNode? focusNode;
   final bool? reducedMotionOverride;
 
   @override
@@ -30,13 +34,30 @@ class SaSwitch extends StatefulWidget {
 }
 
 class _SaSwitchState extends State<SaSwitch> {
-  final FocusNode _focusNode = FocusNode();
+  FocusNode? _ownedFocusNode;
   bool _focused = false;
+
+  FocusNode get _focusNode =>
+      widget.focusNode ?? (_ownedFocusNode ??= FocusNode());
 
   @override
   void initState() {
     super.initState();
     _focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(SaSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownedFocusNode)?.removeListener(_onFocusChange);
+      if (widget.focusNode != null) {
+        _ownedFocusNode?.dispose();
+        _ownedFocusNode = null;
+      }
+      _focusNode.addListener(_onFocusChange);
+      _focused = _focusNode.hasFocus;
+    }
   }
 
   void _onFocusChange() {
@@ -46,16 +67,18 @@ class _SaSwitchState extends State<SaSwitch> {
   @override
   void dispose() {
     _focusNode.removeListener(_onFocusChange);
-    _focusNode.dispose();
+    _ownedFocusNode?.dispose();
     super.dispose();
   }
 
-  void _toggle() => widget.onChanged?.call(!widget.value);
+  void _toggle() {
+    if (widget.enabled) widget.onChanged?.call(!widget.value);
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = context.saTokens;
-    final enabled = widget.onChanged != null;
+    final enabled = widget.enabled && widget.onChanged != null;
     final geoDur = SaMotion.geometryDuration(
       context,
       SaMotion.navRow,

@@ -10,6 +10,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -3301,17 +3302,17 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(
         tester
-            .widgetList<FCheckbox>(find.byType(FCheckbox))
+            .widgetList<SaCheckbox>(find.byType(SaCheckbox))
             .map((checkbox) => checkbox.value),
         [true, false],
       );
       expect(find.byType(Checkbox), findsNothing);
 
       // Markdown renders the source, so a tap must not flip the box.
-      await tester.tap(find.byType(FCheckbox).first, warnIfMissed: false);
+      await tester.tap(find.byType(SaCheckbox).first, warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(
-        tester.widgetList<FCheckbox>(find.byType(FCheckbox)).first.value,
+        tester.widgetList<SaCheckbox>(find.byType(SaCheckbox)).first.value,
         isTrue,
       );
     });

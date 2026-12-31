@@ -15,6 +15,8 @@ import 'detect_servers_dialog.dart';
 import 'dev_servers_popover.dart';
 import 'server_logs_drawer.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Right Dock Preview tab (`预览`) with slim browser toolbar, loopback URL bar,
 /// viewport presets, Dev Servers popover, Auto-verify toggle + Verified badge,
 /// embedded webview viewport, and collapsible Server Logs drawer.
@@ -309,14 +311,15 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                             child: FittedBox(
                               fit: BoxFit.contain,
                               alignment: Alignment.centerLeft,
-                              child: FSwitch(
+                              child: SaSwitch(
                                 key: const Key(
                                   'preview.toolbar.autoVerifySwitch',
                                 ),
-                                semanticsLabel: previewAutoVerifyLabel,
+                                semanticLabel: previewAutoVerifyLabel,
                                 value: state.autoVerify,
                                 enabled: isAdmin && !state.busy,
-                                onChange: (value) => cubit.setAutoVerify(value),
+                                onChanged: (value) =>
+                                    cubit.setAutoVerify(value),
                               ),
                             ),
                           ),

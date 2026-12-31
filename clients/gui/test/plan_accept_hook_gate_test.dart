@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -444,7 +445,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final agentCheckbox = tester.widget<FCheckbox>(
+        final agentCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.accept.hook.agent-clean.checkbox')),
         );
         expect(agentCheckbox.enabled, isFalse);
@@ -625,7 +626,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final agentCheckbox = tester.widget<FCheckbox>(
+        final agentCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.accept.hook.agent-clean.checkbox')),
         );
         expect(agentCheckbox.enabled, isFalse);
@@ -812,7 +813,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final agentCheckbox = tester.widget<FCheckbox>(
+        final agentCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.accept.hook.agent-clean.checkbox')),
         );
         expect(agentCheckbox.enabled, isFalse);

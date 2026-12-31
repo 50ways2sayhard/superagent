@@ -232,7 +232,7 @@ void main() {
 
         await _openCancelDialogFromMenu(tester);
 
-        final stopCheckbox = tester.widget<FCheckbox>(
+        final stopCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.cancel.stopRunningTickets')),
         );
         expect(stopCheckbox.value, isTrue);
@@ -441,7 +441,7 @@ void main() {
         await _openCancelDialogFromMenu(tester);
 
         expect(find.textContaining('当前有 3 个未结束的工单'), findsOneWidget);
-        final stopCheckbox = tester.widget<FCheckbox>(
+        final stopCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.cancel.stopRunningTickets')),
         );
         expect(stopCheckbox.value, isTrue);
@@ -499,7 +499,7 @@ void main() {
 
         await _openCancelDialogFromMenu(tester);
 
-        final agentCheckbox = tester.widget<FCheckbox>(
+        final agentCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.cancel.hook.agent-teardown.checkbox')),
         );
         expect(agentCheckbox.enabled, isFalse);

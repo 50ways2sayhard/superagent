@@ -188,23 +188,25 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
                           ),
                           border: Border.all(color: tokens.borderSubtle),
                         ),
-                        child: FCheckbox(
+                        child: SaCheckbox(
                           key: const Key('plans.cancel.stopRunningTickets'),
                           value: _stopRunningTickets,
-                          label: Text(
+                          labelWidget: Text(
                             '同时停止这 ${widget.liveTicketCount} 个未结束的工单',
                             style: theme.typography.body.xs.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          description: Text(
+                          descriptionWidget: Text(
                             '取消勾选将仅标记计划为已取消，不停止这些未结束的工单。',
                             style: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
                             ),
                           ),
-                          onChange: (v) =>
-                              setState(() => _stopRunningTickets = v),
+                          onChanged: (raw) {
+                            final v = raw ?? false;
+                            setState(() => _stopRunningTickets = v);
+                          },
                         ),
                       ),
                     ],

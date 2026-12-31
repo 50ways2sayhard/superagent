@@ -697,26 +697,39 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
             maxLines: 3,
           ),
           const SizedBox(height: 10),
-          FCheckbox(
+          SaCheckbox(
             value: _stageAll,
-            onChange: (v) {
+            onChanged: (raw) {
+              final v = raw ?? false;
               setState(() => _stageAll = v);
               _syncDirty();
             },
-            label: Text('暂存全部安全变更（自动拦截敏感文件）', style: theme.typography.body.xs),
+            labelWidget: Text(
+              '暂存全部安全变更（自动拦截敏感文件）',
+              style: theme.typography.body.xs,
+            ),
           ),
           const SizedBox(height: 8),
-          FCheckbox(
+          SaCheckbox(
             key: const Key('shell.gitDiff.pushAfterCommitCheckbox'),
             value: _pushAfterCommit,
             enabled: !widget.isDetachedHead,
-            onChange: widget.isDetachedHead
+            onChanged:
+                (widget.isDetachedHead
+                        ? null
+                        : (v) {
+                            setState(() => _pushAfterCommit = v);
+                            _syncDirty();
+                          }) ==
+                    null
                 ? null
-                : (v) {
-                    setState(() => _pushAfterCommit = v);
-                    _syncDirty();
-                  },
-            label: Text(
+                : (v) => (widget.isDetachedHead
+                      ? null
+                      : (v) {
+                          setState(() => _pushAfterCommit = v);
+                          _syncDirty();
+                        })!(v ?? false),
+            labelWidget: Text(
               widget.isDetachedHead
                   ? '游离 HEAD 状态不支持推送，请先切换分支'
                   : '提交后推送分支 "${widget.branch}" 到 origin（禁止强制推送）',
@@ -899,13 +912,14 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
             hint: '留空使用仓库默认分支',
           ),
           const SizedBox(height: 10),
-          FCheckbox(
+          SaCheckbox(
             value: _isDraft,
-            onChange: (v) {
+            onChanged: (raw) {
+              final v = raw ?? false;
               setState(() => _isDraft = v);
               _syncDirty();
             },
-            label: Text('创建为草稿 PR', style: theme.typography.body.xs),
+            labelWidget: Text('创建为草稿 PR', style: theme.typography.body.xs),
           ),
           const SizedBox(height: 14),
           Wrap(
@@ -1043,10 +1057,16 @@ Future<MergePrInput?> showMergePrConfirmDialog(
                     ],
                   ),
                   const SizedBox(height: 10),
-                  FCheckbox(
+                  SaCheckbox(
                     value: deleteBranch,
-                    onChange: (v) => setDialogState(() => deleteBranch = v),
-                    label: Text('合并后删除源分支', style: theme.typography.body.xs),
+                    onChanged: (raw) {
+                      final v = raw ?? false;
+                      setDialogState(() => deleteBranch = v);
+                    },
+                    labelWidget: Text(
+                      '合并后删除源分支',
+                      style: theme.typography.body.xs,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Wrap(

@@ -16,30 +16,55 @@ class SaCheckbox extends StatefulWidget {
     required this.value,
     required this.onChanged,
     this.label,
+    this.labelWidget,
+    this.descriptionWidget,
     this.tristate = false,
+    this.enabled = true,
     this.semanticLabel,
+    this.focusNode,
     super.key,
   });
 
   final bool? value;
   final ValueChanged<bool?>? onChanged;
   final String? label;
+  final Widget? labelWidget;
+  final Widget? descriptionWidget;
   final bool tristate;
+  final bool enabled;
   final String? semanticLabel;
+  final FocusNode? focusNode;
 
   @override
   State<SaCheckbox> createState() => _SaCheckboxState();
 }
 
 class _SaCheckboxState extends State<SaCheckbox> {
-  final FocusNode _focusNode = FocusNode();
+  FocusNode? _ownedFocusNode;
   bool _hovered = false;
   bool _focused = false;
+
+  FocusNode get _focusNode =>
+      widget.focusNode ?? (_ownedFocusNode ??= FocusNode());
 
   @override
   void initState() {
     super.initState();
     _focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(SaCheckbox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownedFocusNode)?.removeListener(_onFocusChange);
+      if (widget.focusNode != null) {
+        _ownedFocusNode?.dispose();
+        _ownedFocusNode = null;
+      }
+      _focusNode.addListener(_onFocusChange);
+      _focused = _focusNode.hasFocus;
+    }
   }
 
   void _onFocusChange() {
@@ -49,13 +74,13 @@ class _SaCheckboxState extends State<SaCheckbox> {
   @override
   void dispose() {
     _focusNode.removeListener(_onFocusChange);
-    _focusNode.dispose();
+    _ownedFocusNode?.dispose();
     super.dispose();
   }
 
   void _toggle() {
     final cb = widget.onChanged;
-    if (cb == null) return;
+    if (!widget.enabled || cb == null) return;
     if (widget.tristate) {
       final next = switch (widget.value) {
         false => true,
@@ -71,7 +96,7 @@ class _SaCheckboxState extends State<SaCheckbox> {
   @override
   Widget build(BuildContext context) {
     final t = context.saTokens;
-    final enabled = widget.onChanged != null;
+    final enabled = widget.enabled && widget.onChanged != null;
     final checked = widget.value == true;
     final indeterminate = widget.value == null;
     final filled = checked || indeterminate;
@@ -82,6 +107,10 @@ class _SaCheckboxState extends State<SaCheckbox> {
         : (_hovered || _focused
               ? t.onSurface
               : (t.isDark ? const Color(0x4DFFFFFF) : t.outline));
+    final hasText =
+        widget.label != null ||
+        widget.labelWidget != null ||
+        widget.descriptionWidget != null;
 
     return Semantics(
       checked: widget.value,
@@ -112,33 +141,70 @@ class _SaCheckboxState extends State<SaCheckbox> {
               onTap: enabled ? _toggle : null,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: widget.descriptionWidget != null
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
                 children: <Widget>[
-                  AnimatedContainer(
-                    duration: SaMotion.navRow,
-                    curve: SaMotion.linear,
-                    width: 16,
-                    height: 16,
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-                      border: Border.all(color: borderColor),
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: widget.descriptionWidget != null ? 2 : 0,
                     ),
-                    alignment: Alignment.center,
-                    child: filled
-                        ? SaIcon(
-                            indeterminate ? SaIconKind.minus : SaIconKind.check,
-                            size: 12,
-                            color: t.onPrimary,
-                          )
-                        : null,
+                    child: AnimatedContainer(
+                      duration: SaMotion.navRow,
+                      curve: SaMotion.linear,
+                      width: 16,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                        border: Border.all(color: borderColor),
+                      ),
+                      alignment: Alignment.center,
+                      child: filled
+                          ? SaIcon(
+                              indeterminate
+                                  ? SaIconKind.minus
+                                  : SaIconKind.check,
+                              size: 12,
+                              color: t.onPrimary,
+                            )
+                          : null,
+                    ),
                   ),
-                  if (widget.label != null) ...<Widget>[
+                  if (hasText) ...<Widget>[
                     const SizedBox(width: SaTokens.spaceSm),
                     Flexible(
-                      child: Text(
-                        widget.label!,
-                        textHeightBehavior: SaTypography.textHeightBehavior,
-                        style: SaTypography.bodySm.copyWith(color: t.onSurface),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          if (widget.labelWidget != null)
+                            DefaultTextStyle.merge(
+                              style: SaTypography.bodySm.copyWith(
+                                color: t.onSurface,
+                              ),
+                              child: widget.labelWidget!,
+                            )
+                          else if (widget.label != null)
+                            Text(
+                              widget.label!,
+                              textHeightBehavior:
+                                  SaTypography.textHeightBehavior,
+                              style: SaTypography.bodySm.copyWith(
+                                color: t.onSurface,
+                              ),
+                            ),
+                          if (widget.descriptionWidget != null) ...<Widget>[
+                            const SizedBox(height: 2),
+                            DefaultTextStyle.merge(
+                              style: SaTypography.labelSm.copyWith(
+                                color: t.onSurfaceVariant,
+                                fontWeight: SaTypography.weightRegular,
+                              ),
+                              child: widget.descriptionWidget!,
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ],

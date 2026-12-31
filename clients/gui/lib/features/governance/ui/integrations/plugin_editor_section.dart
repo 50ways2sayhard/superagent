@@ -4,6 +4,8 @@ import 'package:forui/forui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Renders a single schema-driven plugin config/secret field.
 class PluginSchemaFieldInput extends StatelessWidget {
   final PluginConfigFieldView field;
@@ -38,12 +40,12 @@ class PluginSchemaFieldInput extends StatelessWidget {
     final labelText = field.requiredField ? '${field.label} *' : field.label;
 
     if (field.type == 'boolean') {
-      return FCheckbox(
+      return SaCheckbox(
         key: Key('shell.integrations.editor.schema.${field.key}'),
         value: boolValue,
-        onChange: onBoolChanged,
-        label: Text(labelText),
-        description: field.description != null
+        onChanged: (raw) => (onBoolChanged)(raw ?? false),
+        labelWidget: Text(labelText),
+        descriptionWidget: field.description != null
             ? Text(field.description!)
             : null,
       );
@@ -131,10 +133,10 @@ class PluginSchemaFieldInput extends StatelessWidget {
           ),
           if (configured) ...[
             const SizedBox(height: 4),
-            FCheckbox(
+            SaCheckbox(
               value: secretCleared,
-              onChange: onSecretClearChanged,
-              label: Text(
+              onChanged: (raw) => (onSecretClearChanged)(raw ?? false),
+              labelWidget: Text(
                 '清除已保存的 ${field.label}',
                 style: theme.typography.body.xs.copyWith(
                   color: tokens.textSecondary,
