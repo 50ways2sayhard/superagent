@@ -7,9 +7,14 @@ import type {
   Report,
   TodoProgressItem,
 } from '../../protocol/assignment.ts'
+import type { GitDiffTarget } from '../../protocol/git-diff.ts'
 import type { Db } from '../store/db.ts'
 import { tableExists } from './kv.ts'
-import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
+import {
+  forEachPositiveIntIdChunk,
+  forEachStringIdChunk,
+  parseExtractedDiffTargetRows,
+} from './sql.ts'
 
 export interface ReportSummaryRow {
   id: number
@@ -92,6 +97,42 @@ export function listNonProgressReportsForTicket(db: Db, ticketId: string): Repor
     )
     .all(ticketId) as unknown as RawReportRow[]
   return rows.map(mapReportRow)
+}
+
+export function listNonProgressReportDiffTargetsForPlan(db: Db, planId: number): GitDiffTarget[] {
+  const rows = db
+    .prepare(
+      `SELECT json_extract(r.data, '$.diffTargets') AS diff_targets
+         FROM ticket t
+         JOIN report r ON r.ticket_id = t.id
+        WHERE t.plan_id = ?
+          AND r.status != 'progress'
+          AND json_valid(r.data)
+          AND json_type(r.data, '$.diffTargets') = 'array'
+          AND json_array_length(r.data, '$.diffTargets') > 0
+        ORDER BY r.id ASC`,
+    )
+    .all(planId) as unknown as { diff_targets: string | null }[]
+  return parseExtractedDiffTargetRows(rows)
+}
+
+export function listNonProgressReportDiffTargetsForTicket(
+  db: Db,
+  ticketId: string,
+): GitDiffTarget[] {
+  const rows = db
+    .prepare(
+      `SELECT json_extract(data, '$.diffTargets') AS diff_targets
+         FROM report
+        WHERE ticket_id = ?
+          AND status != 'progress'
+          AND json_valid(data)
+          AND json_type(data, '$.diffTargets') = 'array'
+          AND json_array_length(data, '$.diffTargets') > 0
+        ORDER BY id ASC`,
+    )
+    .all(ticketId) as unknown as { diff_targets: string | null }[]
+  return parseExtractedDiffTargetRows(rows)
 }
 
 export function listTicketAssignmentOrder(
