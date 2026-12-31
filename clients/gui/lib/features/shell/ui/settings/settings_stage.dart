@@ -558,42 +558,36 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
               const SizedBox(height: 12),
               Semantics(
                 label: '等宽字体',
-                child: FSelect<String>.searchBuilder(
+                child: SaSelect<String>(
                   key: const Key('shell.settings.monoFontSelect'),
-                  hint: '选择系统等宽字体',
+                  semanticLabel: '等宽字体',
+                  placeholder: '选择系统等宽字体',
+                  searchable: true,
+                  searchHint: '搜索字体…',
+                  value: layout.monoFontFamily ?? '',
                   format: (v) => v.isEmpty ? '跟随系统默认' : v,
-                  filter: (query) => _fontOptions.where(
-                    (f) =>
-                        query.isEmpty ||
-                        f.toLowerCase().contains(query.toLowerCase()) ||
-                        (f.isEmpty && '跟随系统默认'.contains(query)),
-                  ),
-                  contentBuilder: (selectContext, query, values) => [
-                    for (final v in values)
-                      FSelectItem<String>(
-                        title: Text(
-                          v.isEmpty ? '跟随系统默认' : v,
-                          style: v.isEmpty
+                  options: [
+                    for (final f in _fontOptions)
+                      SaSelectOption<String>(
+                        value: f,
+                        label: f.isEmpty ? '跟随系统默认' : f,
+                        labelWidget: Text(
+                          f.isEmpty ? '跟随系统默认' : f,
+                          style: f.isEmpty
                               ? null
                               : TextStyle(
-                                  fontFamily: v,
+                                  fontFamily: f,
                                   fontFamilyFallback:
                                       systemCjkFontFamilyFallback,
                                 ),
                         ),
-                        value: v,
                       ),
                   ],
-                  control: FSelectControl.lifted(
-                    value: layout.monoFontFamily ?? '',
-                    onChange: (v) {
-                      if (v != null) {
-                        context.read<ShellLayoutCubit>().setMonoFontFamily(
-                          v.isEmpty ? null : v,
-                        );
-                      }
-                    },
-                  ),
+                  onChanged: (v) {
+                    context.read<ShellLayoutCubit>().setMonoFontFamily(
+                      v.isEmpty ? null : v,
+                    );
+                  },
                 ),
               ),
               const SizedBox(height: 12),
@@ -1485,26 +1479,30 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     width: 180,
                     child: Semantics(
                       label: '已结束工单自动归档周期',
-                      child: FSelect<int>(
+                      child: SaSelect<int>(
                         key: const Key('shell.settings.autoArchiveSelect'),
-                        hint: '选择归档周期',
-                        items: {
-                          ..._autoArchiveOptions,
-                          if (!_autoArchiveOptions.containsValue(
-                            _autoArchiveDays,
-                          ))
-                            '$_autoArchiveDays 天后归档': _autoArchiveDays,
+                        placeholder: '选择归档周期',
+                        options: [
+                          for (final entry in ({
+                            ..._autoArchiveOptions,
+                            if (!_autoArchiveOptions.containsValue(
+                              _autoArchiveDays,
+                            ))
+                              '$_autoArchiveDays 天后归档': _autoArchiveDays,
+                          }).entries)
+                            SaSelectOption<int>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: _autoArchiveDays,
+                        onChangedNullable: (v) {
+                          if (!_savingAutoArchive &&
+                              v != null &&
+                              v != _autoArchiveDays) {
+                            _saveAutoArchiveDays(v);
+                          }
                         },
-                        control: FSelectControl.lifted(
-                          value: _autoArchiveDays,
-                          onChange: (v) {
-                            if (!_savingAutoArchive &&
-                                v != null &&
-                                v != _autoArchiveDays) {
-                              _saveAutoArchiveDays(v);
-                            }
-                          },
-                        ),
                       ),
                     ),
                   )
@@ -1557,20 +1555,24 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     width: 180,
                     child: Semantics(
                       label: '对话配置变更确认模式',
-                      child: FSelect<String>(
+                      child: SaSelect<String>(
                         key: const Key('shell.settings.confirmModeSelect'),
-                        hint: '选择确认模式',
-                        items: _confirmModeOptions,
-                        control: FSelectControl.lifted(
-                          value: _controlConfirmMode,
-                          onChange: (v) {
-                            if (!_savingConfirmMode &&
-                                v != null &&
-                                v != _controlConfirmMode) {
-                              _saveConfirmMode(v);
-                            }
-                          },
-                        ),
+                        placeholder: '选择确认模式',
+                        options: [
+                          for (final entry in (_confirmModeOptions).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: _controlConfirmMode,
+                        onChangedNullable: (v) {
+                          if (!_savingConfirmMode &&
+                              v != null &&
+                              v != _controlConfirmMode) {
+                            _saveConfirmMode(v);
+                          }
+                        },
                       ),
                     ),
                   )

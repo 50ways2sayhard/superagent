@@ -747,19 +747,20 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                   ? Text('在对话中输入 @$liveName 即可关联')
                   : null,
             );
-            final ownerField = FSelect<String>(
+            final ownerField = SaSelect<String>(
               key: const Key('shell.projects.ownerRoleSelect'),
-              label: const Text('项目负责人（角色）'),
-              hint: '选择负责此项目的角色',
-              items: ownerItems,
-              control: FSelectControl.lifted(
-                value: ownerItems.containsValue(_ownerRole) ? _ownerRole : '',
-                onChange: (v) {
-                  if (v != null) {
-                    setState(() => _ownerRole = v);
-                  }
-                },
-              ),
+              labelWidget: const Text('项目负责人（角色）'),
+              placeholder: '选择负责此项目的角色',
+              options: [
+                for (final entry in (ownerItems).entries)
+                  SaSelectOption<String>(value: entry.value, label: entry.key),
+              ],
+              value: ownerItems.containsValue(_ownerRole) ? _ownerRole : '',
+              onChangedNullable: (v) {
+                if (v != null) {
+                  setState(() => _ownerRole = v);
+                }
+              },
             );
             if (constraints.maxWidth >= 540) {
               return Row(

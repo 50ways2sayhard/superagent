@@ -9,6 +9,8 @@ import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../state/governance_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Inline provider & API key activation form for hot-activating `PiMainSession`
 /// without terminal detours.
 ///
@@ -282,23 +284,27 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FSelect<String>(
+                  child: SaSelect<String>(
                     key: Key('${widget.keyPrefix}.customApiSelect'),
-                    label: const Text('协议类型'),
+                    labelWidget: const Text('协议类型'),
                     enabled: !isSaving,
-                    items: const {
-                      'OpenAI Completions': 'openai-completions',
-                      'OpenAI Responses': 'openai-responses',
-                      'Anthropic Messages': 'anthropic-messages',
+                    options: [
+                      for (final entry in (const {
+                        'OpenAI Completions': 'openai-completions',
+                        'OpenAI Responses': 'openai-responses',
+                        'Anthropic Messages': 'anthropic-messages',
+                      }).entries)
+                        SaSelectOption<String>(
+                          value: entry.value,
+                          label: entry.key,
+                        ),
+                    ],
+                    value: _customApi,
+                    onChangedNullable: (v) {
+                      if (!isSaving && v != null) {
+                        setState(() => _customApi = v);
+                      }
                     },
-                    control: FSelectControl.lifted(
-                      value: _customApi,
-                      onChange: (v) {
-                        if (!isSaving && v != null) {
-                          setState(() => _customApi = v);
-                        }
-                      },
-                    ),
                   ),
                 ),
               ],
@@ -348,22 +354,26 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
                   isSaving: isSaving,
                   requiredKey: true,
                 );
-                final modelField = FSelect<String>(
+                final modelField = SaSelect<String>(
                   key: Key('${widget.keyPrefix}.activateModelSelect'),
-                  label: const Text('默认模型'),
-                  hint: '选择模型',
+                  labelWidget: const Text('默认模型'),
+                  placeholder: '选择模型',
                   enabled: !isSaving,
-                  items: modelItems,
-                  control: FSelectControl.lifted(
-                    value: _selectedModel,
-                    onChange: (v) {
-                      if (isSaving || v == null) return;
-                      setState(() {
-                        _selectedModel = v;
-                        _formError = null;
-                      });
-                    },
-                  ),
+                  options: [
+                    for (final entry in (modelItems).entries)
+                      SaSelectOption<String>(
+                        value: entry.value,
+                        label: entry.key,
+                      ),
+                  ],
+                  value: _selectedModel,
+                  onChangedNullable: (v) {
+                    if (isSaving || v == null) return;
+                    setState(() {
+                      _selectedModel = v;
+                      _formError = null;
+                    });
+                  },
                 );
                 if (narrow) {
                   return Column(

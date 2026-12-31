@@ -198,40 +198,48 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                 Row(
                   children: [
                     Expanded(
-                      child: FSelect<String>(
+                      child: SaSelect<String>(
                         key: const Key('shell.board.create.projectSelect'),
-                        label: const Text('关联项目'),
-                        items: projectItems,
-                        control: FSelectControl.lifted(
-                          value: projectItems.containsValue(_selectedScope)
-                              ? _selectedScope
-                              : _noneSentinel,
-                          onChange: (v) {
-                            if (v != null) {
-                              setState(() => _selectedScope = v);
-                              _syncGuard();
-                            }
-                          },
-                        ),
+                        labelWidget: const Text('关联项目'),
+                        options: [
+                          for (final entry in (projectItems).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: projectItems.containsValue(_selectedScope)
+                            ? _selectedScope
+                            : _noneSentinel,
+                        onChangedNullable: (v) {
+                          if (v != null) {
+                            setState(() => _selectedScope = v);
+                            _syncGuard();
+                          }
+                        },
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: FSelect<String>(
+                      child: SaSelect<String>(
                         key: const Key('shell.board.create.roleSelect'),
-                        label: const Text('指定角色'),
-                        items: roleItems,
-                        control: FSelectControl.lifted(
-                          value: roleItems.containsValue(_selectedRole)
-                              ? _selectedRole
-                              : _noneSentinel,
-                          onChange: (v) {
-                            if (v != null) {
-                              setState(() => _selectedRole = v);
-                              _syncGuard();
-                            }
-                          },
-                        ),
+                        labelWidget: const Text('指定角色'),
+                        options: [
+                          for (final entry in (roleItems).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: roleItems.containsValue(_selectedRole)
+                            ? _selectedRole
+                            : _noneSentinel,
+                        onChangedNullable: (v) {
+                          if (v != null) {
+                            setState(() => _selectedRole = v);
+                            _syncGuard();
+                          }
+                        },
                       ),
                     ),
                   ],

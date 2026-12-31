@@ -25,6 +25,8 @@ import 'plugin_entry_model.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _DetailKvRow {
   final TextEditingController keyCtrl;
   final TextEditingController valueCtrl;
@@ -1184,21 +1186,25 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                       const SizedBox(height: 10),
                     ],
                     if (entry.supportsNotices) ...[
-                      FSelect<String>(
-                        label: const Text('默认消息投递目标'),
-                        items: const {
-                          '仅触发监听': 'watches_only',
-                          '主会话': 'main',
-                          '指定计划': 'plan',
+                      SaSelect<String>(
+                        labelWidget: const Text('默认消息投递目标'),
+                        options: [
+                          for (final entry in (const {
+                            '仅触发监听': 'watches_only',
+                            '主会话': 'main',
+                            '指定计划': 'plan',
+                          }).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: _defaultTargetKind,
+                        onChangedNullable: (v) {
+                          if (v != null) {
+                            setState(() => _defaultTargetKind = v);
+                          }
                         },
-                        control: FSelectControl.lifted(
-                          value: _defaultTargetKind,
-                          onChange: (v) {
-                            if (v != null) {
-                              setState(() => _defaultTargetKind = v);
-                            }
-                          },
-                        ),
                       ),
                       if (_defaultTargetKind == 'plan') ...[
                         const SizedBox(height: 10),

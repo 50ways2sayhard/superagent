@@ -1532,20 +1532,19 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
           maxLines: 4,
         ),
         const SizedBox(height: 10),
-        FSelect<String>(
+        SaSelect<String>(
           key: const Key('shell.decisions.scopeSelect'),
-          label: const Text('适用项目范围'),
-          items: scopeItems,
-          control: FSelectControl.lifted(
-            value: scopeItems.containsValue(_selectedScope)
-                ? _selectedScope
-                : '',
-            onChange: (v) {
-              if (v != null) {
-                setState(() => _selectedScope = v);
-              }
-            },
-          ),
+          labelWidget: const Text('适用项目范围'),
+          options: [
+            for (final entry in (scopeItems).entries)
+              SaSelectOption<String>(value: entry.value, label: entry.key),
+          ],
+          value: scopeItems.containsValue(_selectedScope) ? _selectedScope : '',
+          onChangedNullable: (v) {
+            if (v != null) {
+              setState(() => _selectedScope = v);
+            }
+          },
         ),
         const SizedBox(height: 12),
         if (effectiveError != null) ...[

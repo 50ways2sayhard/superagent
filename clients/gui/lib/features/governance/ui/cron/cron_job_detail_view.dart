@@ -494,23 +494,26 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '指定角色',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.roleSelect'),
-                            control: FSelectControl.lifted(
-                              value: _role ?? '',
-                              onChange: (v) {
-                                if (!isAdmin) return;
-                                setState(() {
-                                  _role = (v == null || v.isEmpty) ? null : v;
-                                });
-                              },
-                            ),
+                            semanticLabel: '指定角色',
+                            enabled: isAdmin,
+                            value: _role ?? '',
                             format: (v) => v.isEmpty ? '自动分配' : v,
-                            children: [
-                              FSelectItem(title: const Text('自动分配'), value: ''),
+                            options: [
+                              const SaSelectOption<String>(
+                                value: '',
+                                label: '自动分配',
+                              ),
                               for (final r in roleNames)
-                                FSelectItem(title: Text(r), value: r),
+                                SaSelectOption<String>(value: r, label: r),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() {
+                                _role = v.isEmpty ? null : v;
+                              });
+                            },
                           ),
                         ),
                       ],
@@ -530,28 +533,26 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '关联项目',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.projectSelect'),
-                            control: FSelectControl.lifted(
-                              value: _project ?? '',
-                              onChange: (v) {
-                                if (!isAdmin) return;
-                                setState(() {
-                                  _project = (v == null || v.isEmpty)
-                                      ? null
-                                      : v;
-                                });
-                              },
-                            ),
+                            semanticLabel: '关联项目',
+                            enabled: isAdmin,
+                            value: _project ?? '',
                             format: (v) => v.isEmpty ? '无特定项目' : v,
-                            children: [
-                              FSelectItem(
-                                title: const Text('无特定项目'),
+                            options: [
+                              const SaSelectOption<String>(
                                 value: '',
+                                label: '无特定项目',
                               ),
                               for (final p in projectNames)
-                                FSelectItem(title: Text(p), value: p),
+                                SaSelectOption<String>(value: p, label: p),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() {
+                                _project = v.isEmpty ? null : v;
+                              });
+                            },
                           ),
                         ),
                       ],
@@ -571,27 +572,27 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '工单模式',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.ticketModeSelect'),
-                            control: FSelectControl.lifted(
-                              value: _ticketMode,
-                              onChange: (v) {
-                                if (!isAdmin || v == null) return;
-                                setState(() => _ticketMode = v);
-                              },
-                            ),
+                            semanticLabel: '工单模式',
+                            enabled: isAdmin,
+                            value: _ticketMode,
                             format: (v) =>
                                 v == 'long_lived' ? '复用长期工单' : '每次新建工单',
-                            children: const [
-                              FSelectItem(
-                                title: Text('每次新建工单'),
+                            options: const [
+                              SaSelectOption<String>(
                                 value: 'per_run',
+                                label: '每次新建工单',
                               ),
-                              FSelectItem(
-                                title: Text('复用长期工单'),
+                              SaSelectOption<String>(
                                 value: 'long_lived',
+                                label: '复用长期工单',
                               ),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() => _ticketMode = v);
+                            },
                           ),
                         ),
                       ],
@@ -611,25 +612,34 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '投递目标',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.targetKindSelect'),
-                            control: FSelectControl.lifted(
-                              value: _targetKind,
-                              onChange: (v) {
-                                if (!isAdmin || v == null) return;
-                                setState(() => _targetKind = v);
-                              },
-                            ),
+                            semanticLabel: '投递目标',
+                            enabled: isAdmin,
+                            value: _targetKind,
                             format: (v) => switch (v) {
                               'main' => '主会话',
                               'plan' => '指定计划',
                               _ => '工单',
                             },
-                            children: const [
-                              FSelectItem(title: Text('工单'), value: 'ticket'),
-                              FSelectItem(title: Text('主会话'), value: 'main'),
-                              FSelectItem(title: Text('指定计划'), value: 'plan'),
+                            options: const [
+                              SaSelectOption<String>(
+                                value: 'ticket',
+                                label: '工单',
+                              ),
+                              SaSelectOption<String>(
+                                value: 'main',
+                                label: '主会话',
+                              ),
+                              SaSelectOption<String>(
+                                value: 'plan',
+                                label: '指定计划',
+                              ),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() => _targetKind = v);
+                            },
                           ),
                         ),
                       ],

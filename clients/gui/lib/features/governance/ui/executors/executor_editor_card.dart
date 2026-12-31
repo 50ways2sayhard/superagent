@@ -929,15 +929,19 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.executors.agentSelect'),
-                label: const Text('Agent 类型'),
-                hint: '选择本地编码 Agent',
-                items: agentItems,
-                control: FSelectControl.lifted(
-                  value: _agent,
-                  onChange: _onAgentChanged,
-                ),
+                labelWidget: const Text('Agent 类型'),
+                placeholder: '选择本地编码 Agent',
+                options: [
+                  for (final entry in (agentItems).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _agent,
+                onChangedNullable: _onAgentChanged,
               ),
             ),
           ],
@@ -956,52 +960,60 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.executors.modelSelect'),
-                label: const Text('指定模型（可选）'),
-                hint: '选择模型',
-                items: modelItems,
-                control: FSelectControl.lifted(
-                  value: _customModelMode ? _customModelSentinel : _model,
-                  onChange: (v) {
-                    if (v == null) return;
-                    setState(() {
-                      if (v == _customModelSentinel) {
-                        _customModelMode = true;
-                        if (_customModelController.text.isEmpty &&
-                            _model.isNotEmpty) {
-                          _customModelController.text = _model;
-                        }
-                      } else {
-                        _customModelMode = false;
-                        _model = v;
-                        _customModelController.text = v;
+                labelWidget: const Text('指定模型（可选）'),
+                placeholder: '选择模型',
+                options: [
+                  for (final entry in (modelItems).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _customModelMode ? _customModelSentinel : _model,
+                onChangedNullable: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    if (v == _customModelSentinel) {
+                      _customModelMode = true;
+                      if (_customModelController.text.isEmpty &&
+                          _model.isNotEmpty) {
+                        _customModelController.text = _model;
                       }
-                    });
-                  },
-                ),
+                    } else {
+                      _customModelMode = false;
+                      _model = v;
+                      _customModelController.text = v;
+                    }
+                  });
+                },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.executors.effortSelect'),
-                label: const Text('思考强度'),
-                hint: '选择思考强度',
-                items: thinkingLevelSelectItems(
-                  allowedLevels: allowedThinkingLevelsForAgent(_agent),
-                  currentValue: _effort == kDefaultThinkingSentinel
-                      ? null
-                      : _effort,
-                ),
-                control: FSelectControl.lifted(
-                  value: _effort,
-                  onChange: (v) {
-                    if (v != null) {
-                      setState(() => _effort = v);
-                    }
-                  },
-                ),
+                labelWidget: const Text('思考强度'),
+                placeholder: '选择思考强度',
+                options: [
+                  for (final entry in (thinkingLevelSelectItems(
+                    allowedLevels: allowedThinkingLevelsForAgent(_agent),
+                    currentValue: _effort == kDefaultThinkingSentinel
+                        ? null
+                        : _effort,
+                  )).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _effort,
+                onChangedNullable: (v) {
+                  if (v != null) {
+                    setState(() => _effort = v);
+                  }
+                },
               ),
             ),
           ],
@@ -1058,50 +1070,58 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.executors.permissionModeSelect'),
                       enabled: _agent == 'claude_code',
-                      label: const Text('权限模式（Permission Mode）'),
-                      hint: _agent == 'claude_code'
+                      labelWidget: const Text('权限模式（Permission Mode）'),
+                      placeholder: _agent == 'claude_code'
                           ? '选择 Claude Code 权限模式'
                           : '仅 Claude Code 适用',
-                      items: _permissionModeItems(),
-                      control: FSelectControl.lifted(
-                        value: _agent == 'claude_code' ? _permissionMode : null,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _permissionMode = v;
-                            if (!isDangerousPermissionMode(v)) {
-                              _isolatedSandboxConfirmed = false;
-                            }
-                          });
-                        },
-                      ),
+                      options: [
+                        for (final entry in (_permissionModeItems()).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _agent == 'claude_code' ? _permissionMode : null,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _permissionMode = v;
+                          if (!isDangerousPermissionMode(v)) {
+                            _isolatedSandboxConfirmed = false;
+                          }
+                        });
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.executors.sandboxPolicySelect'),
                       enabled: _agent == 'codex',
-                      label: const Text('沙箱策略（Sandbox Policy）'),
-                      hint: _agent == 'codex'
+                      labelWidget: const Text('沙箱策略（Sandbox Policy）'),
+                      placeholder: _agent == 'codex'
                           ? '选择 Codex 沙箱策略'
                           : '仅 Codex CLI 适用',
-                      items: _sandboxPolicyItems(),
-                      control: FSelectControl.lifted(
-                        value: _agent == 'codex' ? _sandboxPolicy : null,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _sandboxPolicy = v;
-                            if (!isDangerousSandboxPolicy(v)) {
-                              _isolatedSandboxConfirmed = false;
-                            }
-                          });
-                        },
-                      ),
+                      options: [
+                        for (final entry in (_sandboxPolicyItems()).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _agent == 'codex' ? _sandboxPolicy : null,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _sandboxPolicy = v;
+                          if (!isDangerousSandboxPolicy(v)) {
+                            _isolatedSandboxConfirmed = false;
+                          }
+                        });
+                      },
                     ),
                   ),
                 ],
@@ -1310,21 +1330,25 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.executors.providerKindSelect'),
-                      label: const Text('服务商类型'),
-                      hint: '选择服务商类型',
-                      items: providerKindItems,
-                      control: FSelectControl.lifted(
-                        value: _providerKind,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _providerCustomized = true;
-                            _providerKind = v;
-                          });
-                        },
-                      ),
+                      labelWidget: const Text('服务商类型'),
+                      placeholder: '选择服务商类型',
+                      options: [
+                        for (final entry in (providerKindItems).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _providerKind,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _providerCustomized = true;
+                          _providerKind = v;
+                        });
+                      },
                     ),
                   ),
                 ],

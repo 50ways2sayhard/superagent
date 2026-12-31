@@ -67,20 +67,21 @@ class PluginSchemaFieldInput extends StatelessWidget {
               items.containsValue(enumValue)
           ? enumValue
           : null;
-      return FSelect<String>(
+      return SaSelect<String>(
         key: Key('shell.integrations.editor.schema.${field.key}'),
-        label: Text(labelText),
-        description: field.description != null
+        labelWidget: Text(labelText),
+        descriptionWidget: field.description != null
             ? Text(field.description!)
             : null,
-        hint: field.placeholder ?? '请选择',
-        items: items,
-        control: FSelectControl.lifted(
-          value: selectedValue,
-          onChange: (v) {
-            if (v != null) onEnumChanged(v);
-          },
-        ),
+        placeholder: field.placeholder ?? '请选择',
+        options: [
+          for (final entry in (items).entries)
+            SaSelectOption<String>(value: entry.value, label: entry.key),
+        ],
+        value: selectedValue,
+        onChangedNullable: (v) {
+          if (v != null) onEnumChanged(v);
+        },
       );
     }
 

@@ -426,56 +426,63 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: FSelect<String>(
+                                      child: SaSelect<String>(
                                         key: const Key(
                                           'plans.editor.projectDropdown',
                                         ),
-                                        label: const Text('归属项目（可选）'),
-                                        hint: '无归属项目',
+                                        labelWidget: const Text('归属项目（可选）'),
+                                        placeholder: '无归属项目',
                                         clearable: true,
-                                        items: {
-                                          for (final p in widget.projects)
-                                            p.name: p.name,
-                                        },
-                                        control: FSelectControl.lifted(
-                                          value:
-                                              widget.projects.any(
-                                                (p) =>
-                                                    p.name == _selectedProject,
-                                              )
-                                              ? _selectedProject
-                                              : null,
-                                          onChange: (v) => setState(
-                                            () => _selectedProject = v,
-                                          ),
+                                        options: [
+                                          for (final entry in ({
+                                            for (final p in widget.projects)
+                                              p.name: p.name,
+                                          }).entries)
+                                            SaSelectOption<String>(
+                                              value: entry.value,
+                                              label: entry.key,
+                                            ),
+                                        ],
+                                        value:
+                                            widget.projects.any(
+                                              (p) => p.name == _selectedProject,
+                                            )
+                                            ? _selectedProject
+                                            : null,
+                                        onChangedNullable: (v) => setState(
+                                          () => _selectedProject = v,
                                         ),
                                       ),
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: FSelect<String>(
+                                      child: SaSelect<String>(
                                         key: const Key(
                                           'plans.editor.orchestratorRole',
                                         ),
-                                        label: const Text('编排角色（可选）'),
-                                        hint: '默认',
+                                        labelWidget: const Text('编排角色（可选）'),
+                                        placeholder: '默认',
                                         clearable: true,
-                                        items: {
-                                          for (final r in widget.roles)
-                                            r.name: r.name,
-                                        },
-                                        control: FSelectControl.lifted(
-                                          value:
-                                              widget.roles.any(
-                                                (r) =>
-                                                    r.name ==
-                                                    _selectedOrchestratorRole,
-                                              )
-                                              ? _selectedOrchestratorRole
-                                              : null,
-                                          onChange: (v) => setState(
-                                            () => _selectedOrchestratorRole = v,
-                                          ),
+                                        options: [
+                                          for (final entry in ({
+                                            for (final r in widget.roles)
+                                              r.name: r.name,
+                                          }).entries)
+                                            SaSelectOption<String>(
+                                              value: entry.value,
+                                              label: entry.key,
+                                            ),
+                                        ],
+                                        value:
+                                            widget.roles.any(
+                                              (r) =>
+                                                  r.name ==
+                                                  _selectedOrchestratorRole,
+                                            )
+                                            ? _selectedOrchestratorRole
+                                            : null,
+                                        onChangedNullable: (v) => setState(
+                                          () => _selectedOrchestratorRole = v,
                                         ),
                                       ),
                                     ),
@@ -632,18 +639,24 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
               const SizedBox(width: 8),
               SizedBox(
                 width: 140,
-                child: FSelect<String>(
+                child: SaSelect<String>(
                   key: Key('plans.editor.stepRoleDropdown.$index'),
-                  label: const Text('角色'),
-                  hint: '自动分配',
+                  labelWidget: const Text('角色'),
+                  placeholder: '自动分配',
                   clearable: true,
-                  items: {for (final r in widget.roles) r.name: r.name},
-                  control: FSelectControl.lifted(
-                    value: widget.roles.any((r) => r.name == step.role)
-                        ? step.role
-                        : null,
-                    onChange: (v) => setState(() => step.role = v),
-                  ),
+                  options: [
+                    for (final entry in ({
+                      for (final r in widget.roles) r.name: r.name,
+                    }).entries)
+                      SaSelectOption<String>(
+                        value: entry.value,
+                        label: entry.key,
+                      ),
+                  ],
+                  value: widget.roles.any((r) => r.name == step.role)
+                      ? step.role
+                      : null,
+                  onChangedNullable: (v) => setState(() => step.role = v),
                 ),
               ),
               const SizedBox(width: 4),

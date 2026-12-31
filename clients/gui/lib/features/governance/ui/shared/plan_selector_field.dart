@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -147,58 +148,50 @@ class PlanSelectorField extends StatelessWidget {
     final tokens = context.visualTokens;
     final theme = context.theme;
 
-    return FSelect<int>.searchBuilder(
+    return SaSelect<int>(
       enabled: enabled,
-      label: label,
-      description: description,
-      hint: hint,
-      control: FSelectControl.lifted(
-        value: value != null && value! > 0 ? value : null,
-        onChange: (next) {
-          if (!enabled) return;
-          onChanged(next);
-        },
-      ),
+      labelWidget: label,
+      descriptionWidget: description,
+      placeholder: hint,
+      searchable: true,
+      searchHint: searchHint,
+      emptyText: options.isEmpty ? '暂无可选计划' : '未找到匹配的计划',
+      value: value != null && value! > 0 ? value : null,
       format: (id) => _formatSelected(id, byId),
-      searchFieldProperties: FSelectSearchFieldProperties(hint: searchHint),
-      filter: (query) =>
-          options.where((o) => o.matchesQuery(query)).map((o) => o.id).toList(),
-      contentEmptyBuilder: (context, _) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-        child: Text(
-          options.isEmpty ? '暂无可选计划' : '未找到匹配的计划',
-          style: theme.typography.body.xs.copyWith(color: tokens.textTertiary),
-        ),
-      ),
-      contentBuilder: (context, _, values) {
-        return [
-          for (final id in values)
-            _buildItem(context, byId[id], id, theme, tokens),
-        ];
+      options: [
+        for (final option in options)
+          _buildOption(context, option, theme, tokens),
+      ],
+      searchFilter: (opt, query) =>
+          byId[opt.value]?.matchesQuery(query) ?? opt.matches(query),
+      onChangedNullable: (next) {
+        if (!enabled) return;
+        onChanged(next);
       },
     );
   }
 
-  FSelectItem<int> _buildItem(
+  SaSelectOption<int> _buildOption(
     BuildContext context,
-    _PlanOption? option,
-    int id,
+    _PlanOption option,
     FThemeData theme,
     AppVisualTokens tokens,
   ) {
-    final title = option?.title ?? '计划 #$id';
-    final plan = option?.plan;
+    final id = option.id;
+    final title = option.title;
+    final plan = option.plan;
     final badgeTone = plan != null
         ? planSummaryStatusTone(plan)
         : StatusTone.muted;
     final badgeLabel = plan != null
         ? plan.status.label
-        : (option?.isFallback == true ? '已归档/已删除' : '未知');
+        : (option.isFallback ? '已归档/已删除' : '未知');
 
-    return FSelectItem<int>(
+    return SaSelectOption<int>(
       key: Key('planSelector.item.$id'),
       value: id,
-      title: Row(
+      label: title,
+      labelWidget: Row(
         children: [
           Flexible(
             child: Text(

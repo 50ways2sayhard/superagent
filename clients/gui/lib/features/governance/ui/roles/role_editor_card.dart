@@ -579,44 +579,49 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         Row(
           children: [
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.roles.collabSelect'),
-                label: const Text('协作模式'),
-                hint: '选择协作方式',
-                items: _collabOptionLabels,
-                control: FSelectControl.lifted(
-                  value: _collaboration,
-                  onChange: (v) {
-                    if (v != null) {
-                      setState(() {
-                        _collaboration = v;
-                        if (!_leadFirstCustomized) {
-                          _leadFirstAnswer = v != 'solo';
-                        }
-                      });
-                    }
-                  },
-                ),
+                labelWidget: const Text('协作模式'),
+                placeholder: '选择协作方式',
+                options: [
+                  for (final entry in (_collabOptionLabels).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _collaboration,
+                onChangedNullable: (v) {
+                  if (v != null) {
+                    setState(() {
+                      _collaboration = v;
+                      if (!_leadFirstCustomized) {
+                        _leadFirstAnswer = v != 'solo';
+                      }
+                    });
+                  }
+                },
               ),
             ),
             if (_collaboration != 'solo') ...[
               const SizedBox(width: 8),
               Expanded(
-                child: FSelect<int>(
+                child: SaSelect<int>(
                   key: const Key('shell.roles.maxReworkSelect'),
-                  label: const Text('最大返工次数'),
-                  hint: '选择返工上限',
-                  items: _maxReworkOptions,
-                  control: FSelectControl.lifted(
-                    value: _maxReworkOptions.containsValue(_maxReworkChoice)
-                        ? _maxReworkChoice
-                        : -1,
-                    onChange: (v) {
-                      if (v != null) {
-                        setState(() => _maxReworkChoice = v);
-                      }
-                    },
-                  ),
+                  labelWidget: const Text('最大返工次数'),
+                  placeholder: '选择返工上限',
+                  options: [
+                    for (final entry in (_maxReworkOptions).entries)
+                      SaSelectOption<int>(value: entry.value, label: entry.key),
+                  ],
+                  value: _maxReworkOptions.containsValue(_maxReworkChoice)
+                      ? _maxReworkChoice
+                      : -1,
+                  onChangedNullable: (v) {
+                    if (v != null) {
+                      setState(() => _maxReworkChoice = v);
+                    }
+                  },
                 ),
               ),
             ],
@@ -728,24 +733,28 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
                 const SizedBox(width: 10),
                 SizedBox(
                   width: 170,
-                  child: FSelect<int>(
+                  child: SaSelect<int>(
                     key: const Key('shell.roles.maxLeadAnswersSelect'),
-                    label: const Text('最大自答次数'),
-                    hint: '选择上限',
-                    items: _maxLeadAnswersOptions,
-                    control: FSelectControl.lifted(
-                      value:
-                          _maxLeadAnswersOptions.containsValue(
-                            _maxLeadAnswersChoice,
-                          )
-                          ? _maxLeadAnswersChoice
-                          : -1,
-                      onChange: (v) {
-                        if (v != null) {
-                          setState(() => _maxLeadAnswersChoice = v);
-                        }
-                      },
-                    ),
+                    labelWidget: const Text('最大自答次数'),
+                    placeholder: '选择上限',
+                    options: [
+                      for (final entry in (_maxLeadAnswersOptions).entries)
+                        SaSelectOption<int>(
+                          value: entry.value,
+                          label: entry.key,
+                        ),
+                    ],
+                    value:
+                        _maxLeadAnswersOptions.containsValue(
+                          _maxLeadAnswersChoice,
+                        )
+                        ? _maxLeadAnswersChoice
+                        : -1,
+                    onChangedNullable: (v) {
+                      if (v != null) {
+                        setState(() => _maxLeadAnswersChoice = v);
+                      }
+                    },
                   ),
                 ),
               ],
@@ -803,45 +812,51 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
               Row(
                 children: [
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.roles.providerNameSelect'),
-                      label: const Text('模型服务商'),
-                      hint: '选择服务商',
-                      items: providerItems,
-                      control: FSelectControl.lifted(
-                        value: _providerName,
-                        onChange: _onProviderChanged,
-                      ),
+                      labelWidget: const Text('模型服务商'),
+                      placeholder: '选择服务商',
+                      options: [
+                        for (final entry in (providerItems).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _providerName,
+                      onChangedNullable: _onProviderChanged,
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.roles.modelIdSelect'),
-                      label: const Text('使用模型'),
-                      hint: '选择模型',
-                      items: modelItems,
-                      control: FSelectControl.lifted(
-                        value: _customModelMode
-                            ? _customModelSentinel
-                            : _modelId,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _advancedModelCustomized = true;
-                            if (v == _customModelSentinel) {
-                              _customModelMode = true;
-                              if (_customModelController.text.isEmpty) {
-                                _customModelController.text = _modelId;
-                              }
-                            } else {
-                              _customModelMode = false;
-                              _modelId = v;
-                              _customModelController.text = v;
+                      labelWidget: const Text('使用模型'),
+                      placeholder: '选择模型',
+                      options: [
+                        for (final entry in (modelItems).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _customModelMode ? _customModelSentinel : _modelId,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _advancedModelCustomized = true;
+                          if (v == _customModelSentinel) {
+                            _customModelMode = true;
+                            if (_customModelController.text.isEmpty) {
+                              _customModelController.text = _modelId;
                             }
-                          });
-                        },
-                      ),
+                          } else {
+                            _customModelMode = false;
+                            _modelId = v;
+                            _customModelController.text = v;
+                          }
+                        });
+                      },
                     ),
                   ),
                 ],
@@ -859,24 +874,28 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
                 ),
               ],
               const SizedBox(height: 8),
-              FSelect<String>(
+              SaSelect<String>(
                 key: const Key('shell.roles.thinkingSelect'),
-                label: const Text('思考强度'),
-                hint: '选择思考强度',
-                items: thinkingLevelSelectItems(
-                  allowedLevels: kAllThinkingLevels,
-                  currentValue: _thinkingLevel == kDefaultThinkingSentinel
-                      ? null
-                      : _thinkingLevel,
-                ),
-                control: FSelectControl.lifted(
-                  value: _thinkingLevel,
-                  onChange: (v) {
-                    if (v != null) {
-                      setState(() => _thinkingLevel = v);
-                    }
-                  },
-                ),
+                labelWidget: const Text('思考强度'),
+                placeholder: '选择思考强度',
+                options: [
+                  for (final entry in (thinkingLevelSelectItems(
+                    allowedLevels: kAllThinkingLevels,
+                    currentValue: _thinkingLevel == kDefaultThinkingSentinel
+                        ? null
+                        : _thinkingLevel,
+                  )).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _thinkingLevel,
+                onChangedNullable: (v) {
+                  if (v != null) {
+                    setState(() => _thinkingLevel = v);
+                  }
+                },
               ),
             ],
           ),

@@ -1,5 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
@@ -555,29 +556,27 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
         const SizedBox(height: 14),
 
         if (insights.standardKeys.isNotEmpty) ...[
-          FSelect<String>.rich(
+          SaSelect<String>(
             key: const Key('shell.memories.standardKeySelect'),
-            label: const Text('标准 Key（可选）'),
-            hint: '从常用 Key 中选择，或直接在下方自定义',
-            control: FSelectControl.lifted(
-              value: selectedStandardKey,
-              onChange: (v) {
-                if (v == null || v.isEmpty) return;
-                setState(() => _keyCtrl.text = v);
-              },
-            ),
+            labelWidget: const Text('标准 Key（可选）'),
+            placeholder: '从常用 Key 中选择，或直接在下方自定义',
+            value: selectedStandardKey,
             format: (v) => v.isEmpty
                 ? '自定义 Key'
                 : '${insights.standardKeys.firstWhere((sk) => sk.key == v).label}（$v）',
-            children: [
-              const FSelectItem(title: Text('自定义 Key'), value: ''),
+            options: [
+              const SaSelectOption<String>(value: '', label: '自定义 Key'),
               for (final sk in insights.standardKeys)
-                FSelectItem(
-                  title: Text('${sk.label}（${sk.key}）'),
-                  subtitle: Text(sk.description),
+                SaSelectOption<String>(
                   value: sk.key,
+                  label: '${sk.label}（${sk.key}）',
+                  subtitle: sk.description,
                 ),
             ],
+            onChanged: (v) {
+              if (v.isEmpty) return;
+              setState(() => _keyCtrl.text = v);
+            },
           ),
           const SizedBox(height: 10),
         ],

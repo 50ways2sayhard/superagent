@@ -355,44 +355,52 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
-                                child: FSelect<String>(
+                                child: SaSelect<String>(
                                   key: const Key(
                                     'shell.integrations.editor.transport',
                                   ),
-                                  label: const Text('连接方式'),
-                                  items: const {
-                                    '本地命令 (stdio)': 'stdio',
-                                    '远程服务 (HTTP)': 'http',
+                                  labelWidget: const Text('连接方式'),
+                                  options: [
+                                    for (final entry in (const {
+                                      '本地命令 (stdio)': 'stdio',
+                                      '远程服务 (HTTP)': 'http',
+                                    }).entries)
+                                      SaSelectOption<String>(
+                                        value: entry.value,
+                                        label: entry.key,
+                                      ),
+                                  ],
+                                  value: _form.transport,
+                                  onChangedNullable: (v) {
+                                    if (v != null) {
+                                      setState(() => _form.transport = v);
+                                    }
                                   },
-                                  control: FSelectControl.lifted(
-                                    value: _form.transport,
-                                    onChange: (v) {
-                                      if (v != null) {
-                                        setState(() => _form.transport = v);
-                                      }
-                                    },
-                                  ),
                                 ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
-                                child: FSelect<String>(
+                                child: SaSelect<String>(
                                   key: const Key(
                                     'shell.integrations.editor.accessMode',
                                   ),
-                                  label: const Text('工具权限'),
-                                  items: const {
-                                    '只读（推荐）': 'read_only',
-                                    '读写': 'read_write',
+                                  labelWidget: const Text('工具权限'),
+                                  options: [
+                                    for (final entry in (const {
+                                      '只读（推荐）': 'read_only',
+                                      '读写': 'read_write',
+                                    }).entries)
+                                      SaSelectOption<String>(
+                                        value: entry.value,
+                                        label: entry.key,
+                                      ),
+                                  ],
+                                  value: _form.accessMode,
+                                  onChangedNullable: (v) {
+                                    if (v != null) {
+                                      setState(() => _form.accessMode = v);
+                                    }
                                   },
-                                  control: FSelectControl.lifted(
-                                    value: _form.accessMode,
-                                    onChange: (v) {
-                                      if (v != null) {
-                                        setState(() => _form.accessMode = v);
-                                      }
-                                    },
-                                  ),
                                 ),
                               ),
                             ],

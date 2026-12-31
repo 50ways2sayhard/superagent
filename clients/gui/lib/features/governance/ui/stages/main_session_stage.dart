@@ -462,48 +462,56 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                       Row(
                         children: [
                           Expanded(
-                            child: FSelect<String>(
+                            child: SaSelect<String>(
                               key: const Key(
                                 'shell.mainSession.providerSelect',
                               ),
-                              label: const Text('模型服务商'),
-                              hint: '选择服务商',
-                              items: _providerItems(),
-                              control: FSelectControl.lifted(
-                                value: _provider,
-                                onChange: _onProviderChanged,
-                              ),
+                              labelWidget: const Text('模型服务商'),
+                              placeholder: '选择服务商',
+                              options: [
+                                for (final entry in (_providerItems()).entries)
+                                  SaSelectOption<String>(
+                                    value: entry.value,
+                                    label: entry.key,
+                                  ),
+                              ],
+                              value: _provider,
+                              onChangedNullable: _onProviderChanged,
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: FSelect<String>(
+                            child: SaSelect<String>(
                               key: const Key('shell.mainSession.modelSelect'),
-                              label: const Text('使用模型'),
-                              hint: '选择模型',
-                              items: _modelItems(),
-                              control: FSelectControl.lifted(
-                                value: _customModelMode
-                                    ? _customModelSentinel
-                                    : _modelId,
-                                onChange: (v) {
-                                  if (v == null) return;
-                                  setState(() {
-                                    _dirty = true;
-                                    _formError = null;
-                                    if (v == _customModelSentinel) {
-                                      _customModelMode = true;
-                                      if (_customModelController.text.isEmpty) {
-                                        _customModelController.text = _modelId;
-                                      }
-                                    } else {
-                                      _customModelMode = false;
-                                      _modelId = v;
-                                      _customModelController.text = v;
+                              labelWidget: const Text('使用模型'),
+                              placeholder: '选择模型',
+                              options: [
+                                for (final entry in (_modelItems()).entries)
+                                  SaSelectOption<String>(
+                                    value: entry.value,
+                                    label: entry.key,
+                                  ),
+                              ],
+                              value: _customModelMode
+                                  ? _customModelSentinel
+                                  : _modelId,
+                              onChangedNullable: (v) {
+                                if (v == null) return;
+                                setState(() {
+                                  _dirty = true;
+                                  _formError = null;
+                                  if (v == _customModelSentinel) {
+                                    _customModelMode = true;
+                                    if (_customModelController.text.isEmpty) {
+                                      _customModelController.text = _modelId;
                                     }
-                                  });
-                                },
-                              ),
+                                  } else {
+                                    _customModelMode = false;
+                                    _modelId = v;
+                                    _customModelController.text = v;
+                                  }
+                                });
+                              },
                             ),
                           ),
                         ],
@@ -524,28 +532,32 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                         ),
                       ],
                       const SizedBox(height: 10),
-                      FSelect<String>(
+                      SaSelect<String>(
                         key: const Key('shell.mainSession.thinkingSelect'),
-                        label: const Text('思考强度'),
-                        hint: '选择思考强度',
-                        items: thinkingLevelSelectItems(
-                          allowedLevels: kAllThinkingLevels,
-                          currentValue:
-                              _thinkingLevel == kDefaultThinkingSentinel
-                              ? null
-                              : _thinkingLevel,
-                        ),
-                        control: FSelectControl.lifted(
-                          value: _thinkingLevel,
-                          onChange: (v) {
-                            if (v == null) return;
-                            setState(() {
-                              _dirty = true;
-                              _formError = null;
-                              _thinkingLevel = v;
-                            });
-                          },
-                        ),
+                        labelWidget: const Text('思考强度'),
+                        placeholder: '选择思考强度',
+                        options: [
+                          for (final entry in (thinkingLevelSelectItems(
+                            allowedLevels: kAllThinkingLevels,
+                            currentValue:
+                                _thinkingLevel == kDefaultThinkingSentinel
+                                ? null
+                                : _thinkingLevel,
+                          )).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: _thinkingLevel,
+                        onChangedNullable: (v) {
+                          if (v == null) return;
+                          setState(() {
+                            _dirty = true;
+                            _formError = null;
+                            _thinkingLevel = v;
+                          });
+                        },
                       ),
                       if (_formError != null ||
                           (!_awaitingSave &&

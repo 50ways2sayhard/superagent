@@ -597,52 +597,58 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                 child: LayoutBuilder(
                   builder: (ctx, constraints) {
                     final isNarrow = constraints.maxWidth < 420;
-                    final scopeSelect = FSelect<String>(
+                    final scopeSelect = SaSelect<String>(
                       key: const Key('hooks.editor.scope'),
-                      label: const Text('作用域'),
+                      labelWidget: const Text('作用域'),
                       enabled: !isSaving,
-                      items: const {'项目级': 'project', '全局（全部项目）': 'global'},
-                      control: FSelectControl.lifted(
-                        value: _scope,
-                        onChange: (v) {
-                          if (v == null || v == _scope) return;
-                          setState(() {
-                            _scope = v;
-                            if (v == 'project' &&
-                                (_projectKey == null ||
-                                    _projectKey!.trim().isEmpty) &&
-                                widget.projects.isNotEmpty) {
-                              _projectKey =
-                                  widget.projects.first.id ??
-                                  widget.projects.first.name;
-                            }
-                            _clearTestResultIfStaleLocked();
-                          });
-                        },
-                      ),
+                      options: [
+                        for (final entry in (const {
+                          '项目级': 'project',
+                          '全局（全部项目）': 'global',
+                        }).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _scope,
+                      onChangedNullable: (v) {
+                        if (v == null || v == _scope) return;
+                        setState(() {
+                          _scope = v;
+                          if (v == 'project' &&
+                              (_projectKey == null ||
+                                  _projectKey!.trim().isEmpty) &&
+                              widget.projects.isNotEmpty) {
+                            _projectKey =
+                                widget.projects.first.id ??
+                                widget.projects.first.name;
+                          }
+                          _clearTestResultIfStaleLocked();
+                        });
+                      },
                     );
                     final projectField = projectOptions.isNotEmpty
-                        ? FSelect<String>.rich(
+                        ? SaSelect<String>(
                             key: const Key('hooks.editor.project'),
-                            label: const Text('绑定项目'),
+                            labelWidget: const Text('绑定项目'),
                             enabled: !isSaving,
+                            value: effectiveProjectKey,
                             format: (v) => projectLabels[v] ?? '@$v',
-                            control: FSelectControl.lifted(
-                              value: effectiveProjectKey,
-                              onChange: (v) {
-                                if (v == null || v == effectiveProjectKey) {
-                                  return;
-                                }
-                                setState(() {
-                                  _projectKey = v;
-                                  _clearTestResultIfStaleLocked();
-                                });
-                              },
-                            ),
-                            children: [
+                            options: [
                               for (final o in projectOptions)
-                                FSelectItem(title: Text(o.label), value: o.key),
+                                SaSelectOption<String>(
+                                  value: o.key,
+                                  label: o.label,
+                                ),
                             ],
+                            onChanged: (v) {
+                              if (v == effectiveProjectKey) return;
+                              setState(() {
+                                _projectKey = v;
+                                _clearTestResultIfStaleLocked();
+                              });
+                            },
                           )
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -986,24 +992,28 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                     ),
                                   ),
                                   const SizedBox(height: 12),
-                                  FSelect<String>(
+                                  SaSelect<String>(
                                     key: const Key('hooks.editor.visibility'),
-                                    label: const Text('执行回执可见性'),
+                                    labelWidget: const Text('执行回执可见性'),
                                     enabled: !isSaving,
-                                    items: const {
-                                      '回执摘要（默认）': 'summary',
-                                      '仅失败时告警': 'on_failure',
-                                      '静默（失败仍告警）': 'silent',
+                                    options: [
+                                      for (final entry in (const {
+                                        '回执摘要（默认）': 'summary',
+                                        '仅失败时告警': 'on_failure',
+                                        '静默（失败仍告警）': 'silent',
+                                      }).entries)
+                                        SaSelectOption<String>(
+                                          value: entry.value,
+                                          label: entry.key,
+                                        ),
+                                    ],
+                                    value: _visibility,
+                                    onChangedNullable: (v) {
+                                      if (v == null || v == _visibility) {
+                                        return;
+                                      }
+                                      setState(() => _visibility = v);
                                     },
-                                    control: FSelectControl.lifted(
-                                      value: _visibility,
-                                      onChange: (v) {
-                                        if (v == null || v == _visibility) {
-                                          return;
-                                        }
-                                        setState(() => _visibility = v);
-                                      },
-                                    ),
                                   ),
                                 ],
                               ),

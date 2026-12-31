@@ -15,6 +15,8 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Builds a compact single-line summary of an MCP server's command or endpoint URL.
 String formatMcpEndpoint(IntegrationView item) {
   final s = item.settings;
@@ -544,33 +546,47 @@ class _McpDetailViewState extends State<McpDetailView> {
                 hint: '例如：GitLab (gitlab.example.com)',
               ),
               const SizedBox(height: 12),
-              FSelect<String>(
+              SaSelect<String>(
                 key: const Key('shell.mcps.detail.transport'),
-                label: const Text('连接方式'),
-                items: const {'本地命令 (stdio)': 'stdio', '远程服务 (HTTP)': 'http'},
-                control: FSelectControl.lifted(
-                  value: _form.transport,
-                  onChange: (v) {
-                    if (v != null) setState(() => _form.transport = v);
-                  },
-                ),
+                labelWidget: const Text('连接方式'),
+                options: [
+                  for (final entry in (const {
+                    '本地命令 (stdio)': 'stdio',
+                    '远程服务 (HTTP)': 'http',
+                  }).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _form.transport,
+                onChangedNullable: (v) {
+                  if (v != null) setState(() => _form.transport = v);
+                },
               ),
               const SizedBox(height: 12),
-              FSelect<String>(
+              SaSelect<String>(
                 key: const Key('shell.mcps.detail.accessMode'),
-                label: const Text('工具权限'),
-                description: Text(
+                labelWidget: const Text('工具权限'),
+                descriptionWidget: Text(
                   _form.accessMode == 'read_only'
                       ? '只读模式会拦截写入类工具调用。'
                       : '读写模式允许已授权角色直接调用写入工具。',
                 ),
-                items: const {'只读（推荐）': 'read_only', '读写': 'read_write'},
-                control: FSelectControl.lifted(
-                  value: _form.accessMode,
-                  onChange: (v) {
-                    if (v != null) setState(() => _form.accessMode = v);
-                  },
-                ),
+                options: [
+                  for (final entry in (const {
+                    '只读（推荐）': 'read_only',
+                    '读写': 'read_write',
+                  }).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _form.accessMode,
+                onChangedNullable: (v) {
+                  if (v != null) setState(() => _form.accessMode = v);
+                },
               ),
               const SizedBox(height: 12),
               if (isStdio) ...[
