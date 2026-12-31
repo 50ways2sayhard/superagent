@@ -35,10 +35,10 @@ import {
   type TicketPlacement,
 } from '../repos/tickets.ts'
 import { findProjectByRef, projectWorkspaceOf } from '../shared/projects.ts'
-import { loadTriggerById } from '../repos/triggers.ts'
+import { insertDecisionRow, loadTriggerById } from '../repos/triggers.ts'
 import type { RoleCard, RoleSessions } from '../orchestration/roles.ts'
 import type { ProjectConfig, RoleConfig, Settings, Timing } from '../../config/defaults.ts'
-import type { Db } from '../store/db.ts'
+import { onTxCommit, type Db } from '../store/db.ts'
 import type { ReviewCycle } from '../store/ticket-flags.ts'
 import { phaseOf } from '../store/ticket-phase.ts'
 import { unlockDependentTickets } from './dependencies.ts'
@@ -66,6 +66,13 @@ export interface HubChangeEvent {
   memoryId?: number
   to?: string
   activity?: ActivityView
+}
+
+export type DecisionKind = 'accept' | 'attach' | 'ignore' | 'stop' | 'direct'
+
+export interface CommittedDecision {
+  decision: DecisionKind
+  note?: string
 }
 
 /**
@@ -138,6 +145,9 @@ export interface Ctx {
   log?: (entry: Record<string, unknown>) => void
   // In-process change notification hook (scheduled post-commit by Hub).
   notifyChange?: (ev: HubChangeEvent) => void
+  // In-process post-commit decision notification channel (wired by Hub).
+  notifyDecision?: (triggerId: string, decision: CommittedDecision) => void
+  subscribeDecision?: (triggerId: string, fn: (decision: CommittedDecision) => void) => () => void
   // Optional read-only debug MCP provider for roles with `debugTools: true` on direct human tickets.
   resolveDebugMcp?: () => DebugMcpConfig | undefined
   // Optional external integration manager (MCP + Webhook registry).
@@ -293,4 +303,16 @@ export function notePhase(c: Ctx, ticketId: string) {
 
 export function assignmentTicket(c: Ctx, assignmentId: string): string {
   return getAssignmentTicketId(c.db, assignmentId)
+}
+
+export function recordTriggerDecision(
+  c: Pick<Ctx, 'db' | 'notifyDecision'>,
+  input: Omit<Parameters<typeof insertDecisionRow>[1], 'decision'> & { decision: DecisionKind },
+): void {
+  insertDecisionRow(c.db, input)
+  const committed: CommittedDecision = {
+    decision: input.decision,
+    ...(input.note ? { note: input.note } : {}),
+  }
+  onTxCommit(c.db, () => c.notifyDecision?.(input.triggerId, committed))
 }

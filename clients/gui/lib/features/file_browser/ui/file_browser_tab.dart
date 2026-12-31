@@ -9,15 +9,12 @@ import 'package:forui/forui.dart';
 
 import '../../../core/models/fs_models.dart';
 import '../../../core/models/governance_models.dart';
-import '../../../core/platform/directory_picker.dart';
 import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/shortcut_platform.dart';
 import '../../../core/platform/system_fonts.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../state/file_browser_cubit.dart';
-import '../../governance/state/governance_bloc.dart';
 import '../../shell/state/right_dock_cubit.dart';
-import '../../shell/state/shell_layout_cubit.dart';
 import '../../../core/widgets/accessible_interactive_viewer.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
@@ -37,9 +34,11 @@ import '../../../core/theme/app_visual_tokens.dart';
 /// inside the Right Dock. Delegates all FS RPC calls through [FileBrowserCubit].
 class FileBrowserTab extends StatefulWidget {
   final RightPanelTab tab;
-  final ShellLayoutState layout;
-  final HubConnectionState conn;
-  final GovernanceState gov;
+  final String? monoFontFamily;
+  final double monoFontSize;
+  final bool isAdmin;
+  final bool isLoopbackHub;
+  final List<ProjectView> projects;
   final void Function(String path, {String? projectName})? onInsertFileMention;
   final void Function(
     String selectedText, {
@@ -55,9 +54,11 @@ class FileBrowserTab extends StatefulWidget {
   const FileBrowserTab({
     super.key,
     required this.tab,
-    required this.layout,
-    required this.conn,
-    required this.gov,
+    this.monoFontFamily,
+    this.monoFontSize = defaultMonoFontSize,
+    this.isAdmin = false,
+    this.isLoopbackHub = false,
+    this.projects = const [],
     this.onInsertFileMention,
     this.onQuoteFromFile,
     this.onOpenTerminalAtPath,
@@ -125,7 +126,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   late final FileBrowserCubit _cubit;
 
-  List<ProjectView> get _localProjects => widget.gov.projects
+  List<ProjectView> get _localProjects => widget.projects
       .where((p) => p.isLocal && (p.path?.trim().isNotEmpty ?? false))
       .toList();
 
@@ -262,7 +263,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     if (start == null || start < 1) return;
     final seq = ++_scrollRequestSeq;
     final targetIndex = start - 1;
-    final fallbackHeight = widget.layout.monoFontSize * 1.45;
+    final fallbackHeight = widget.monoFontSize * 1.45;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _runScrollToLineStep(
         targetIndex: targetIndex,
@@ -581,13 +582,12 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     return segs;
   }
 
-  bool get _isAdmin => widget.conn.user?.admin == true;
+  bool get _isAdmin => widget.isAdmin;
 
   /// External editor / OS file manager launch only makes sense on desktop when
   /// connected to a local loopback Hub whose paths match the local filesystem.
   bool get _canLaunchLocalExternalApps =>
-      widget.externalEditor.isSupported &&
-      NativeDirectoryPicker.isLoopbackHubUrl(widget.conn.hubUrl);
+      widget.externalEditor.isSupported && widget.isLoopbackHub;
 
   // ---------- build ----------
 
@@ -1917,8 +1917,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   Widget _buildEditorView(FThemeData theme, FileBrowserState state) {
     final tokens = context.visualTokens;
     final mono = buildMonoTextStyle(
-      fontFamilyOverride: widget.layout.monoFontFamily,
-      fontSize: widget.layout.monoFontSize,
+      fontFamilyOverride: widget.monoFontFamily,
+      fontSize: widget.monoFontSize,
       height: 1.5,
       color: theme.colors.foreground,
     );
@@ -2285,8 +2285,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             child: Text(
               value,
               style: buildMonoTextStyle(
-                fontFamilyOverride: widget.layout.monoFontFamily,
-                fontSize: widget.layout.monoFontSize - 1,
+                fontFamilyOverride: widget.monoFontFamily,
+                fontSize: widget.monoFontSize - 1,
                 color: theme.colors.foreground,
               ),
             ),
@@ -2298,8 +2298,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   Widget _buildCodeView(FThemeData theme, FsFilePreviewView preview) {
     final mono = buildMonoTextStyle(
-      fontFamilyOverride: widget.layout.monoFontFamily,
-      fontSize: widget.layout.monoFontSize,
+      fontFamilyOverride: widget.monoFontFamily,
+      fontSize: widget.monoFontSize,
       height: 1.45,
       color: theme.colors.foreground,
     );
@@ -2366,7 +2366,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                               ? theme.colors.primary
                               : context.visualTokens.textTertiary,
                           fontWeight: isHighlighted ? FontWeight.w600 : null,
-                          fontSize: widget.layout.monoFontSize - 1.5,
+                          fontSize: widget.monoFontSize - 1.5,
                         ),
                       ),
                     ),

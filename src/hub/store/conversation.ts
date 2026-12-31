@@ -12,7 +12,10 @@ import type { HubChangeEvent } from '../engine/context.ts'
 import { planStatusFromCode } from '../shared/plan-status.ts'
 import { findProjectByRef } from '../../config/projects.ts'
 import type { QuestionCardPayload } from '../orchestration/questions.ts'
-import { getProposalById, listProposalStatusSnapshotsByIds } from '../repos/control-proposals.ts'
+import {
+  listProposalActorsByIds,
+  listProposalStatusSnapshotsByIds,
+} from '../repos/control-proposals.ts'
 import {
   attachConversationTicketId,
   conversationRowInScope,
@@ -29,30 +32,30 @@ import {
 import { getState, getStatesByKeys } from '../repos/kv.ts'
 import {
   findPlanIdByPlanningTicket,
-  getPlanById,
   getPlanSlug,
   getPlanStepSummary,
   listPlanCardHydrationSnapshotsByIds,
+  listPlanInitiatorsByIds,
   listPlanSlugsByIds,
   listPlanStepSummariesByIds,
 } from '../repos/plans.ts'
-import { getQuestionInitiator, listQuestionsByIds } from '../repos/questions.ts'
+import { listQuestionInitiatorsByIds, listQuestionsByIds } from '../repos/questions.ts'
 import { listActiveSnoozeMap } from '../repos/snooze.ts'
 import {
   findTicketIdByInputAuthorText,
   getTicketCardSnapshot,
-  getTicketInitiator,
   getTicketMandateRaw,
   getTicketPlanId,
   listPlanExecutionTicketCountsByPlans,
   listTicketCardSnapshotsByIds,
   listTicketIdsByInputTriggers,
+  listTicketInitiatorsByIds,
   listTicketInputTriggerIds,
 } from '../repos/tickets.ts'
 import {
   findTicketIdByDecisionActorText,
-  getTriggerRecord,
   listLatestTicketIdsByTriggerDecisions,
+  listTriggerActorLoginsByIds,
 } from '../repos/triggers.ts'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { Db } from './db.ts'
@@ -983,21 +986,187 @@ function parseJsonField<T>(raw: string | null): T | undefined {
 const OWNER_SCAN_DEFAULT_BATCH = 200
 const OWNER_SCAN_COUNT_CAP = 10_000
 
-function createConversationOwnerChecker(
-  db: Db,
-  ownerLogin: string,
-): (row: ConversationOwnerScanRow) => boolean {
+interface ParsedOwnerScanCards {
+  taskCards: Array<{ ticketId?: string; planId?: number }> | undefined
+  proposalCards: Array<{ proposalId?: string }> | undefined
+  taskCard: { ticketId?: string; planId?: number } | undefined
+}
+
+interface ConversationOwnerChecker {
+  prefetchBatch: (batch: readonly ConversationOwnerScanRow[]) => void
+  isOwned: (row: ConversationOwnerScanRow) => boolean
+}
+
+function createConversationOwnerChecker(db: Db, ownerLogin: string): ConversationOwnerChecker {
   const ticketOwnerCache = new Map<string, string | undefined>()
   const planOwnerCache = new Map<number, string | undefined>()
   const triggerOwnerCache = new Map<string, string | undefined>()
   const proposalOwnerCache = new Map<string, string | undefined>()
   const questionOwnerCache = new Map<string, string | undefined>()
+  const parsedCardsCache = new WeakMap<ConversationOwnerScanRow, ParsedOwnerScanCards>()
+
+  const getParsedCards = (row: ConversationOwnerScanRow): ParsedOwnerScanCards => {
+    const cached = parsedCardsCache.get(row)
+    if (cached) return cached
+    const parsed: ParsedOwnerScanCards = {
+      taskCards: parseJsonField<Array<{ ticketId?: string; planId?: number }>>(row.taskCardsJson),
+      proposalCards: parseJsonField<Array<{ proposalId?: string }>>(row.proposalCardsJson),
+      taskCard: parseJsonField<{ ticketId?: string; planId?: number }>(row.taskCardJson),
+    }
+    parsedCardsCache.set(row, parsed)
+    return parsed
+  }
+
+  const prefetchBatch = (batch: readonly ConversationOwnerScanRow[]): void => {
+    const ticketIds = new Set<string>()
+    const planIds = new Set<number>()
+    const triggerIds = new Set<string>()
+    const proposalIds = new Set<string>()
+    const questionIds = new Set<string>()
+
+    const addTicket = (ticketId: string | null | undefined) => {
+      const id = typeof ticketId === 'string' ? ticketId.trim() : ''
+      if (id && !ticketOwnerCache.has(id)) ticketIds.add(id)
+    }
+    const addPlan = (planId: number | null | undefined) => {
+      if (
+        typeof planId === 'number' &&
+        Number.isInteger(planId) &&
+        planId > 0 &&
+        !planOwnerCache.has(planId)
+      ) {
+        planIds.add(planId)
+      }
+    }
+    const addTrigger = (triggerId: string | null | undefined) => {
+      const id = typeof triggerId === 'string' ? triggerId.trim() : ''
+      if (id && !triggerOwnerCache.has(id)) triggerIds.add(id)
+    }
+    const addProposal = (proposalId: string | null | undefined) => {
+      const id = typeof proposalId === 'string' ? proposalId.trim() : ''
+      if (id && !proposalOwnerCache.has(id)) proposalIds.add(id)
+    }
+    const addQuestion = (questionId: string | null | undefined) => {
+      const id = typeof questionId === 'string' ? questionId.trim() : ''
+      if (id && !questionOwnerCache.has(id)) questionIds.add(id)
+    }
+    const addTaskCard = (tc: { ticketId?: string; planId?: number } | undefined) => {
+      if (!tc) return
+      if (typeof tc.ticketId === 'string' && tc.ticketId.trim()) {
+        addTicket(tc.ticketId)
+      } else {
+        addPlan(tc.planId)
+      }
+    }
+
+    for (const row of batch) {
+      if (row.speaker === 'person') continue
+
+      const { taskCards, proposalCards, taskCard } = getParsedCards(row)
+      const scopedPlanId = typeof row.planId === 'number' ? row.planId : parsePlanTargetId(row.to)
+      const rawTo = row.to?.trim()
+      const targetTicketId = rawTo && rawTo !== 'main' && !rawTo.startsWith('plan:') ? rawTo : null
+
+      const hasTaskCards = Array.isArray(taskCards) && taskCards.length > 0
+      const hasProposalCards = Array.isArray(proposalCards) && proposalCards.length > 0
+
+      if (hasTaskCards || hasProposalCards) {
+        if (hasTaskCards) {
+          for (const tc of taskCards) addTaskCard(tc)
+        }
+        if (hasProposalCards) {
+          for (const pc of proposalCards) addProposal(pc?.proposalId)
+        }
+        if (row.ticketId) addTicket(row.ticketId)
+        if (scopedPlanId !== undefined) addPlan(scopedPlanId)
+        if (row.planCardId !== null) addPlan(row.planCardId)
+        if (row.planNoticeId !== null) addPlan(row.planNoticeId)
+        if (row.planChangeId !== null) addPlan(row.planChangeId)
+        if (taskCard) addTaskCard(taskCard)
+        if (row.proposalCardId) addProposal(row.proposalCardId)
+        if (row.questionCardId) addQuestion(row.questionCardId)
+        if (row.triggerId) addTrigger(row.triggerId)
+        if (targetTicketId) addTicket(targetTicketId)
+        if (row.originTicketId) addTicket(row.originTicketId)
+        if (row.originPlanId !== null) addPlan(row.originPlanId)
+        continue
+      }
+
+      if (row.ticketId) {
+        addTicket(row.ticketId)
+      } else if (scopedPlanId !== undefined) {
+        addPlan(scopedPlanId)
+      } else if (row.planCardId !== null) {
+        addPlan(row.planCardId)
+      } else if (row.planNoticeId !== null) {
+        addPlan(row.planNoticeId)
+      } else if (row.planChangeId !== null) {
+        addPlan(row.planChangeId)
+      } else if (taskCard) {
+        addTaskCard(taskCard)
+      } else if (row.proposalCardId) {
+        addProposal(row.proposalCardId)
+      } else if (row.questionCardId) {
+        addQuestion(row.questionCardId)
+      } else if (row.triggerId) {
+        addTrigger(row.triggerId)
+      } else if (targetTicketId) {
+        addTicket(targetTicketId)
+      } else if (row.originTicketId) {
+        addTicket(row.originTicketId)
+      } else if (row.originPlanId !== null) {
+        addPlan(row.originPlanId)
+      }
+    }
+
+    if (ticketIds.size > 0) {
+      const ids = [...ticketIds]
+      const found = listTicketInitiatorsByIds(db, ids)
+      for (const id of ids) {
+        const init = found.get(id)?.trim()
+        ticketOwnerCache.set(id, init || undefined)
+      }
+    }
+    if (planIds.size > 0) {
+      const ids = [...planIds]
+      const found = listPlanInitiatorsByIds(db, ids)
+      for (const id of ids) {
+        const init = found.get(id)?.trim()
+        planOwnerCache.set(id, init || undefined)
+      }
+    }
+    if (triggerIds.size > 0) {
+      const ids = [...triggerIds]
+      const found = listTriggerActorLoginsByIds(db, ids)
+      for (const id of ids) {
+        const raw = found.get(id)
+        const login = typeof raw === 'string' ? raw.trim() : ''
+        triggerOwnerCache.set(id, login || undefined)
+      }
+    }
+    if (proposalIds.size > 0) {
+      const ids = [...proposalIds]
+      const found = listProposalActorsByIds(db, ids)
+      for (const id of ids) {
+        const actor = found.get(id)?.trim()
+        proposalOwnerCache.set(id, actor || undefined)
+      }
+    }
+    if (questionIds.size > 0) {
+      const ids = [...questionIds]
+      const found = listQuestionInitiatorsByIds(db, ids)
+      for (const id of ids) {
+        const init = found.get(id)?.trim()
+        questionOwnerCache.set(id, init || undefined)
+      }
+    }
+  }
 
   const ticketOwned = (ticketId: string | null | undefined): boolean => {
     const id = ticketId?.trim()
     if (!id) return false
     if (!ticketOwnerCache.has(id)) {
-      const init = getTicketInitiator(db, id)?.trim()
+      const init = listTicketInitiatorsByIds(db, [id]).get(id)?.trim()
       ticketOwnerCache.set(id, init || undefined)
     }
     const initiator = ticketOwnerCache.get(id)
@@ -1007,7 +1176,7 @@ function createConversationOwnerChecker(
   const planOwned = (planId: number | null | undefined): boolean => {
     if (typeof planId !== 'number' || !Number.isInteger(planId) || planId <= 0) return false
     if (!planOwnerCache.has(planId)) {
-      const init = getPlanById(db, planId)?.initiator?.trim()
+      const init = listPlanInitiatorsByIds(db, [planId]).get(planId)?.trim()
       planOwnerCache.set(planId, init || undefined)
     }
     const initiator = planOwnerCache.get(planId)
@@ -1018,11 +1187,9 @@ function createConversationOwnerChecker(
     const id = triggerId?.trim()
     if (!id) return false
     if (!triggerOwnerCache.has(id)) {
-      const login = getTriggerRecord(db, id)?.trigger?.actor?.login
-      triggerOwnerCache.set(
-        id,
-        typeof login === 'string' && login.trim() ? login.trim() : undefined,
-      )
+      const raw = listTriggerActorLoginsByIds(db, [id]).get(id)
+      const login = typeof raw === 'string' ? raw.trim() : ''
+      triggerOwnerCache.set(id, login || undefined)
     }
     const login = triggerOwnerCache.get(id)
     return Boolean(login && login === ownerLogin)
@@ -1032,7 +1199,7 @@ function createConversationOwnerChecker(
     const id = proposalId?.trim()
     if (!id) return false
     if (!proposalOwnerCache.has(id)) {
-      const actor = getProposalById(db, id)?.actor?.trim()
+      const actor = listProposalActorsByIds(db, [id]).get(id)?.trim()
       proposalOwnerCache.set(id, actor || undefined)
     }
     const actor = proposalOwnerCache.get(id)
@@ -1043,7 +1210,7 @@ function createConversationOwnerChecker(
     const id = questionId?.trim()
     if (!id) return false
     if (!questionOwnerCache.has(id)) {
-      const init = getQuestionInitiator(db, id)?.trim()
+      const init = listQuestionInitiatorsByIds(db, [id]).get(id)?.trim()
       questionOwnerCache.set(id, init || undefined)
     }
     const initiator = questionOwnerCache.get(id)
@@ -1054,20 +1221,16 @@ function createConversationOwnerChecker(
   // which could belong to the caller while the ticket belongs to another user).
   const taskCardOwned = (tc: { ticketId?: string; planId?: number } | undefined): boolean => {
     if (!tc) return false
-    if (tc.ticketId?.trim()) return ticketOwned(tc.ticketId)
+    if (typeof tc.ticketId === 'string' && tc.ticketId.trim()) return ticketOwned(tc.ticketId)
     return planOwned(tc.planId)
   }
 
-  return (row: ConversationOwnerScanRow): boolean => {
+  const isOwned = (row: ConversationOwnerScanRow): boolean => {
     if (row.speaker === 'person') {
       return row.author?.trim() === ownerLogin
     }
 
-    const taskCards = parseJsonField<Array<{ ticketId?: string; planId?: number }>>(
-      row.taskCardsJson,
-    )
-    const proposalCards = parseJsonField<Array<{ proposalId?: string }>>(row.proposalCardsJson)
-    const taskCard = parseJsonField<{ ticketId?: string; planId?: number }>(row.taskCardJson)
+    const { taskCards, proposalCards, taskCard } = getParsedCards(row)
 
     const scopedPlanId = typeof row.planId === 'number' ? row.planId : parsePlanTargetId(row.to)
     const rawTo = row.to?.trim()
@@ -1149,6 +1312,8 @@ function createConversationOwnerChecker(
     // Fail closed for unowned/system entries.
     return false
   }
+
+  return { prefetchBatch, isOwned }
 }
 
 function readOwnedConversationPage(
@@ -1156,7 +1321,7 @@ function readOwnedConversationPage(
   opts: ConversationPageOptions & { ownerLogin: string },
   cap: number | undefined,
 ): ConversationPage {
-  const isOwned = createConversationOwnerChecker(db, opts.ownerLogin)
+  const ownerChecker = createConversationOwnerChecker(db, opts.ownerLogin)
   const batchSize =
     cap !== undefined
       ? Math.min(OWNER_SCAN_DEFAULT_BATCH, Math.max(64, cap * 2))
@@ -1185,8 +1350,9 @@ function readOwnedConversationPage(
         exhausted = true
         break
       }
+      ownerChecker.prefetchBatch(batch)
       for (const row of batch) {
-        if (isOwned(row)) {
+        if (ownerChecker.isOwned(row)) {
           if (matchedIds.length < cap) {
             matchedIds.push(row.id)
           } else {
@@ -1212,8 +1378,9 @@ function readOwnedConversationPage(
           limit: OWNER_SCAN_DEFAULT_BATCH,
         })
         if (batch.length === 0) break
+        ownerChecker.prefetchBatch(batch)
         for (const row of batch) {
-          if (isOwned(row)) remainingOlder++
+          if (ownerChecker.isOwned(row)) remainingOlder++
         }
         scanned += batch.length
         countCursor = batch[batch.length - 1].id
@@ -1247,12 +1414,16 @@ function readOwnedConversationPage(
       exhausted = true
       break
     }
+    const inRangeBatch = upperBound !== undefined ? batch.filter((r) => r.id < upperBound) : batch
+    if (inRangeBatch.length > 0) {
+      ownerChecker.prefetchBatch(inRangeBatch)
+    }
     for (const row of batch) {
       if (upperBound !== undefined && row.id >= upperBound) {
         exhausted = true
         break
       }
-      if (isOwned(row)) {
+      if (ownerChecker.isOwned(row)) {
         if (cap === undefined || matchedIds.length < cap) {
           matchedIds.push(row.id)
         } else {
@@ -1318,8 +1489,10 @@ export function conversationItemByIdForOwner(
   if (!login) return undefined
   const item = conversationItemById(db, id)
   if (!item) return undefined
-  const isOwned = createConversationOwnerChecker(db, login)
-  return isOwned(conversationItemToOwnerScanRow(item)) ? item : undefined
+  const ownerChecker = createConversationOwnerChecker(db, login)
+  const scanRow = conversationItemToOwnerScanRow(item)
+  ownerChecker.prefetchBatch([scanRow])
+  return ownerChecker.isOwned(scanRow) ? item : undefined
 }
 
 function conversationItemToOwnerScanRow(item: ConversationItem): ConversationOwnerScanRow {
@@ -1374,8 +1547,10 @@ export function resolveAuthorizedPlanReplyRef(
     return { ok: false, status: 400, error: 'invalid replyToId for this plan' }
   }
   if (!opts.by.admin) {
-    const isOwned = createConversationOwnerChecker(db, opts.by.login)
-    if (!isOwned(conversationItemToOwnerScanRow(target))) {
+    const ownerChecker = createConversationOwnerChecker(db, opts.by.login)
+    const scanRow = conversationItemToOwnerScanRow(target)
+    ownerChecker.prefetchBatch([scanRow])
+    if (!ownerChecker.isOwned(scanRow)) {
       return { ok: false, status: 400, error: 'invalid replyToId for this plan' }
     }
   }

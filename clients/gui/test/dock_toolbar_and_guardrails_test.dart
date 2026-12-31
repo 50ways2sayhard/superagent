@@ -20,9 +20,7 @@ import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
 import 'package:superagent_gui/features/git_diff/ui/inline_review_widgets.dart';
-import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
-import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/terminal/ui/terminal_tab.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
@@ -699,8 +697,7 @@ void main() {
                     projectName: 'superagent',
                     ordinal: 1,
                   ),
-                  layout: const ShellLayoutState(),
-                  gov: const GovernanceState(projects: [projView]),
+                  projects: const [projView],
                   externalEditor: fakeEditor,
                   onQuoteFromFile: (_, {required filePath, projectName}) {},
                 ),

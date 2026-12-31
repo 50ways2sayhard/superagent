@@ -6,7 +6,7 @@ import {
   listUnplacedLiveAssignments,
 } from '../repos/assignments.ts'
 import { listDeadEffects, listDeadOutbox } from '../repos/effects.ts'
-import { listStateByPrefix } from '../repos/kv.ts'
+import { getStatesByKeys } from '../repos/kv.ts'
 import {
   listArchivedTicketIds,
   listFirstTicketInputSummaries,
@@ -133,9 +133,14 @@ export function status(c: InspectCtx): StatusView {
     ...new Set(items.map((i) => i.ticketId).filter((id): id is string => Boolean(id))),
   ]
   if (itemTicketIds.length > 0) {
+    const titleStates = getStatesByKeys(
+      c.db,
+      itemTicketIds.map((id) => `ticket_title:${id}`),
+    )
     const titles = new Map<string, string>()
-    for (const row of listStateByPrefix(c.db, 'ticket_title:')) {
-      titles.set(row.key.slice('ticket_title:'.length), row.value)
+    for (const id of itemTicketIds) {
+      const value = titleStates.get(`ticket_title:${id}`)
+      if (value !== undefined) titles.set(id, value)
     }
 
     const missingTitleIds = itemTicketIds.filter((id) => !titles.has(id))

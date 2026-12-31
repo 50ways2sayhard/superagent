@@ -24,7 +24,6 @@ import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../file_browser/ui/code_syntax_highlighter.dart';
-import '../../governance/state/governance_bloc.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../shell/state/right_dock_cubit.dart';
 import '../../shell/state/shell_layout_cubit.dart';
@@ -55,8 +54,9 @@ typedef DiffLineHighlighter = List<TextSpan> Function(
 /// Built-in Git Diff & PR Review tab hosted inside the Right Dock `IndexedStack`.
 class GitDiffTab extends StatefulWidget {
   final RightPanelTab tab;
-  final ShellLayoutState layout;
-  final GovernanceState gov;
+  final String? monoFontFamily;
+  final double monoFontSize;
+  final List<ProjectView> projects;
   final void Function(
     String selectedText, {
     required String filePath,
@@ -74,8 +74,9 @@ class GitDiffTab extends StatefulWidget {
   const GitDiffTab({
     super.key,
     required this.tab,
-    required this.layout,
-    required this.gov,
+    this.monoFontFamily,
+    this.monoFontSize = defaultMonoFontSize,
+    this.projects = const [],
     this.onQuoteFromFile,
     this.onSendReviewBatch,
     this.onLaunchUrl,
@@ -358,7 +359,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
-  List<ProjectView> get _localProjects => widget.gov.projects
+  List<ProjectView> get _localProjects => widget.projects
       .where((p) => p.isLocal && (p.path?.trim().isNotEmpty ?? false))
       .toList();
 
@@ -926,8 +927,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
   TextStyle _monoStyle(BuildContext context, {double? fontSize, Color? color}) {
     final tokens = context.visualTokens;
     return buildMonoTextStyle(
-      fontFamilyOverride: widget.layout.monoFontFamily,
-      fontSize: fontSize ?? widget.layout.monoFontSize,
+      fontFamilyOverride: widget.monoFontFamily,
+      fontSize: fontSize ?? widget.monoFontSize,
       height: 1.45,
       color: color ?? tokens.textPrimary,
     ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);

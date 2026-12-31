@@ -132,6 +132,7 @@ import {
   enqueueReply,
   notePhase,
   ticketChannel,
+  type CommittedDecision,
   type Ctx,
   type HubChangeEvent,
 } from './engine/context.ts'
@@ -1403,6 +1404,35 @@ export function openHub(opts: HubOptions): Hub {
       changeListeners.delete(fn)
     }
   }
+  const decisionListeners = new Map<string, Set<(decision: CommittedDecision) => void>>()
+  const notifyDecision = (triggerId: string, decision: CommittedDecision) => {
+    if (!decisionListeners.get(triggerId)?.size) return
+    queueMicrotask(() => {
+      const current = decisionListeners.get(triggerId)
+      if (!current?.size) return
+      for (const fn of [...current]) {
+        try {
+          fn(decision)
+        } catch {
+          // Decision listeners must not break other waiters or committed mutations.
+        }
+      }
+    })
+  }
+  const subscribeDecision = (triggerId: string, fn: (decision: CommittedDecision) => void) => {
+    let set = decisionListeners.get(triggerId)
+    if (!set) {
+      set = new Set()
+      decisionListeners.set(triggerId, set)
+    }
+    set.add(fn)
+    return () => {
+      const current = decisionListeners.get(triggerId)
+      if (!current) return
+      current.delete(fn)
+      if (current.size === 0) decisionListeners.delete(triggerId)
+    }
+  }
   const baseRules: Rule[] = [...(opts.rules ?? [])]
   const cronOwner = opts.allowlist[0] ?? 'admin'
   const cronList: CronJob[] = (opts.cron ?? []).map((j) => {
@@ -1485,6 +1515,8 @@ export function openHub(opts: HubOptions): Hub {
     ...(opts.resolveDynamicArtifact ? { resolveDynamicArtifact: opts.resolveDynamicArtifact } : {}),
     log: opts.log,
     notifyChange,
+    notifyDecision,
+    subscribeDecision,
     hooks: {
       notePlanStatus,
       dismissPendingQuestionsForTicket,
@@ -4703,6 +4735,7 @@ export function openHub(opts: HubOptions): Hub {
       await c.planSessions?.close?.()
       await c.roleSessions?.close?.()
       await c.mainSession.close?.()
+      decisionListeners.clear()
       c.db.close()
     },
   }

@@ -856,8 +856,7 @@ Trailing note.
                     openSeq: 1,
                     ordinal: 1,
                   ),
-                  layout: const ShellLayoutState(),
-                  gov: const GovernanceState(projects: [proj]),
+                  projects: const [proj],
                   onSendReviewBatch:
                       (prompt, {kind = DiffPromptKind.reviewBatch}) {
                         dispatchedPrompts.add((prompt, kind));

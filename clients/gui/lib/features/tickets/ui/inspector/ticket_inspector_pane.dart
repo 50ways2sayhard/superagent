@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -17,7 +18,6 @@ import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
 import '../../../governance/state/governance_bloc.dart';
-import '../../../main_session/state/main_session_bloc.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../state/ticket_board_cubit.dart';
 import '../../state/ticket_detail_bloc.dart';
@@ -29,10 +29,11 @@ import 'artifact_detail_dialog.dart';
 /// inside the single [RightDockPane]; context snapshots live in the Dock's
 /// on-demand `当前上下文` tab to avoid duplicate context views.
 class TicketInspectorPane extends StatefulWidget {
-  final ShellLayoutState layout;
+  final InspectorTab inspectorTab;
+  final String? monoFontFamily;
+  final double monoFontSize;
   final GovernanceState gov;
   final TicketDetailState detail;
-  final MainSessionState session;
   final bool isAdmin;
   final bool isActiveDockTab;
   final bool showCloseButton;
@@ -40,10 +41,11 @@ class TicketInspectorPane extends StatefulWidget {
 
   const TicketInspectorPane({
     super.key,
-    required this.layout,
+    this.inspectorTab = InspectorTab.tasks,
+    this.monoFontFamily,
+    this.monoFontSize = defaultMonoFontSize,
     required this.gov,
     required this.detail,
-    required this.session,
     this.isAdmin = false,
     this.isActiveDockTab = true,
     this.showCloseButton = true,
@@ -60,8 +62,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
 
   void _syncExecutionVisibility() {
     final nextVisible =
-        widget.isActiveDockTab &&
-        widget.layout.inspectorTab == InspectorTab.execution;
+        widget.isActiveDockTab && widget.inspectorTab == InspectorTab.execution;
     if (nextVisible == _reportedExecutionVisible) return;
     _reportedExecutionVisible = nextVisible;
     _detailBloc?.add(TicketExecutionVisibilityChanged(nextVisible));
@@ -84,7 +85,10 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
   void dispose() {
     if (_reportedExecutionVisible) {
       _reportedExecutionVisible = false;
-      _detailBloc?.add(const TicketExecutionVisibilityChanged(false));
+      final detailBloc = _detailBloc;
+      if (detailBloc != null && !detailBloc.isClosed) {
+        detailBloc.add(const TicketExecutionVisibilityChanged(false));
+      }
     }
     super.dispose();
   }
@@ -100,10 +104,8 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
 
   @override
   Widget build(BuildContext context) {
-    final layout = widget.layout;
     final gov = widget.gov;
     final detail = widget.detail;
-    final session = widget.session;
     final theme = context.theme;
     final tokens = context.visualTokens;
     final selected = detail.ticket;
@@ -220,9 +222,9 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
       InspectorTab.execution,
       InspectorTab.artifacts,
     ];
-    final effectiveTab = layout.inspectorTab == InspectorTab.context
+    final effectiveTab = widget.inspectorTab == InspectorTab.context
         ? InspectorTab.tasks
-        : layout.inspectorTab;
+        : widget.inspectorTab;
     final showExecutionLiveDot = selected.phase.isWorking;
     final metaStyle = theme.typography.body.xs.copyWith(
       fontSize: 11.5,
@@ -515,7 +517,6 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
               InspectorTab.tasks => RightPanelTaskDetail(
                 ticket: selected,
                 detail: detail,
-                session: session,
                 gov: gov,
                 onOpenExecutionTab: () => context
                     .read<ShellLayoutCubit>()
@@ -526,8 +527,8 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                 detail: detail,
                 gov: gov,
                 isVisible: widget.isActiveDockTab,
-                monoFontFamily: layout.monoFontFamily,
-                monoFontSize: layout.monoFontSize,
+                monoFontFamily: widget.monoFontFamily,
+                monoFontSize: widget.monoFontSize,
               ),
               InspectorTab.artifacts => _buildTaskArtifactsTab(
                 context,
@@ -537,7 +538,6 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
               InspectorTab.context => RightPanelTaskDetail(
                 ticket: selected,
                 detail: detail,
-                session: session,
                 gov: gov,
                 onOpenExecutionTab: () => context
                     .read<ShellLayoutCubit>()

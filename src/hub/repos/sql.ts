@@ -1,4 +1,24 @@
+import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
+
 export const DEFAULT_IN_CHUNK_SIZE = 400
+
+export function parseExtractedDiffTargetRows(
+  rows: readonly { diff_targets: string | null }[],
+): GitDiffTarget[] {
+  const out: GitDiffTarget[] = []
+  for (const row of rows) {
+    if (!row.diff_targets) continue
+    try {
+      const parsed = JSON.parse(row.diff_targets) as unknown
+      for (const t of cleanGitDiffTargets(parsed)) {
+        out.push(t)
+      }
+    } catch {
+      // Skip malformed diffTargets JSON.
+    }
+  }
+  return out
+}
 
 export function forEachIdChunk<T>(
   ids: readonly T[],
