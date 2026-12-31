@@ -2678,8 +2678,13 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                           borderRadius: BorderRadius.circular(
                             AppVisualTokens.radius2xl,
                           ),
-                          border: Border.all(color: borderColor),
                           boxShadow: tokens.floatingShadow,
+                        ),
+                        foregroundDecoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radius2xl,
+                          ),
+                          border: Border.all(color: borderColor),
                         ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(
@@ -3038,14 +3043,13 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      child: SaAnimatedSurface(
+        baseColor: tokens.elevated,
+        color: _hovered ? tokens.active : tokens.hover,
+        borderWidth: 0,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         height: 28,
         padding: const EdgeInsets.only(left: 9, right: 2),
-        decoration: BoxDecoration(
-          color: _hovered ? tokens.active : tokens.hover,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -3195,90 +3199,94 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
       ),
     );
 
-    return AnimatedContainer(
-      key: const Key('shell.composerReplyBar'),
-      duration: const Duration(milliseconds: 130),
-      curve: Curves.easeOut,
-      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        color: activeHover
-            ? context.visualTokens.hover
-            : context.visualTokens.subtleTint,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppVisualTokens.radiusLg),
-        ),
         border: Border(
           bottom: BorderSide(color: context.visualTokens.hairline),
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: clickable
-                ? AppTooltip(message: '点击定位原消息', child: quoteLabel)
-                : quoteLabel,
-          ),
-          if (target.isPlanTarget) ...[
-            const SizedBox(width: 8),
-            Container(
-              key: const Key('shell.composerReplyPlanBadge'),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: context.visualTokens.subtleTint,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                border: Border.all(color: context.visualTokens.hairline),
-              ),
-              child: Text(
-                target.planSlug != null && target.planSlug!.isNotEmpty
-                    ? '处理计划 · @plan:${target.planSlug}'
-                    : '处理计划',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
+      child: SaAnimatedSurface(
+        key: const Key('shell.composerReplyBar'),
+        baseColor: context.visualTokens.elevated,
+        color: activeHover
+            ? context.visualTokens.hover
+            : context.visualTokens.subtleTint,
+        borderWidth: 0,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: clickable
+                  ? AppTooltip(message: '点击定位原消息', child: quoteLabel)
+                  : quoteLabel,
             ),
-          ] else if (target.ticketId != null) ...[
-            const SizedBox(width: 8),
-            AppTooltip(
-              message: target.isFork ? '点击切换为在原工单继续' : composerForkReplyTooltip,
-              child: SaButton.custom(
-                key: const Key('shell.composerReplyModeToggle'),
-                variant: target.isFork
-                    ? SaButtonVariant.secondary
-                    : SaButtonVariant.outline,
-                size: SaButtonSize.xs,
-                mainAxisSize: MainAxisSize.min,
-                leading: Icon(
-                  target.isFork
-                      ? LucideIcons.gitFork
-                      : (widget.targetTicketInactive
-                            ? LucideIcons.rotateCcw
-                            : LucideIcons.cornerDownRight),
-                  size: 12,
+            if (target.isPlanTarget) ...[
+              const SizedBox(width: 8),
+              Container(
+                key: const Key('shell.composerReplyPlanBadge'),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: context.visualTokens.subtleTint,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                  border: Border.all(color: context.visualTokens.hairline),
                 ),
-                onPressed: widget.onToggleReplyMode,
                 child: Text(
-                  target.isFork
-                      ? composerForkReplyLabel
-                      : widget.targetTicketInactive
-                      ? '重开并继续'
-                      : '同工单继续',
+                  target.planSlug != null && target.planSlug!.isNotEmpty
+                      ? '处理计划 · @plan:${target.planSlug}'
+                      : '处理计划',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
                 ),
               ),
+            ] else if (target.ticketId != null) ...[
+              const SizedBox(width: 8),
+              AppTooltip(
+                message: target.isFork
+                    ? '点击切换为在原工单继续'
+                    : composerForkReplyTooltip,
+                child: SaButton.custom(
+                  key: const Key('shell.composerReplyModeToggle'),
+                  variant: target.isFork
+                      ? SaButtonVariant.secondary
+                      : SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  leading: Icon(
+                    target.isFork
+                        ? LucideIcons.gitFork
+                        : (widget.targetTicketInactive
+                              ? LucideIcons.rotateCcw
+                              : LucideIcons.cornerDownRight),
+                    size: 12,
+                  ),
+                  onPressed: widget.onToggleReplyMode,
+                  child: Text(
+                    target.isFork
+                        ? composerForkReplyLabel
+                        : widget.targetTicketInactive
+                        ? '重开并继续'
+                        : '同工单继续',
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 4),
+            AppIconButton(
+              key: const Key('shell.composerReplyCancel'),
+              semanticLabel: '取消引用回复',
+              tooltip: '取消引用回复 (Esc)',
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
+              onPress: widget.onClearReplyTarget,
+              child: const Icon(LucideIcons.x, size: 13),
             ),
           ],
-          const SizedBox(width: 4),
-          AppIconButton(
-            key: const Key('shell.composerReplyCancel'),
-            semanticLabel: '取消引用回复',
-            tooltip: '取消引用回复 (Esc)',
-            variant: SaButtonVariant.ghost,
-            size: SaButtonSize.xs,
-            onPress: widget.onClearReplyTarget,
-            child: const Icon(LucideIcons.x, size: 13),
-          ),
-        ],
+        ),
       ),
     );
   }

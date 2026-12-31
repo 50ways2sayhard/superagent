@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../theme/sa_motion.dart';
 import '../theme/sa_tokens.dart';
 import '../theme/sa_typography.dart';
+import 'sa_animated_surface.dart';
 
 /// Hairline-divided grouped list container matching
 /// `docs/components/salisttile_salistgroup.md`.
@@ -93,9 +94,7 @@ class _SaListTileState extends State<SaListTile> {
     final interactive = widget.onTap != null && !widget.disabled;
     final bg = widget.selected
         ? t.overlaySelectedBg
-        : (_hovered && interactive
-              ? t.overlayHoverBg
-              : t.overlayHoverBg.withValues(alpha: 0));
+        : (_hovered && interactive ? t.overlayHoverBg : null);
 
     return Semantics(
       selected: widget.selected,
@@ -112,10 +111,12 @@ class _SaListTileState extends State<SaListTile> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: interactive ? widget.onTap : null,
-            child: AnimatedContainer(
+            child: SaAnimatedSurface(
+              baseColor: t.surface,
+              color: bg,
+              borderWidth: 0,
               duration: SaMotion.navRow,
               curve: SaMotion.linear,
-              color: bg,
               padding: const EdgeInsets.symmetric(
                 horizontal: SaTokens.spaceMd,
                 vertical: SaTokens.spaceSm + 2,
