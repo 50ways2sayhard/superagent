@@ -563,56 +563,39 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                     : () => _openMemoryEditor(m),
                                 child: const Text('编辑'),
                               ),
-                              FPopoverMenu(
-                                menuAnchor: Alignment.topRight,
-                                childAnchor: Alignment.bottomRight,
-                                spacing: const FPortalSpacing(4),
-                                divider: FItemDivider.none,
-                                menuBuilder: (menuContext, controller, _) => [
-                                  FItemGroup(
-                                    divider: FItemDivider.none,
-                                    children: [
-                                      if (m.status != 'promoted' &&
-                                          (m.scopeKind == 'plan' ||
-                                              m.isShort ||
-                                              !m.isConfirmed))
-                                        FItem(
-                                          key: Key(
-                                            'shell.memories.openPromote.${m.id}',
-                                          ),
-                                          prefix: const Icon(
-                                            FLucideIcons.brain,
-                                            size: 14,
-                                          ),
-                                          title: const Text('提炼为长期'),
-                                          onPress: insights.isSaving
-                                              ? null
-                                              : () {
-                                                  controller.hide();
-                                                  _openPromoteDialog(m);
-                                                },
-                                        ),
-                                      FItem(
-                                        key: Key(
-                                          'shell.memories.delete.${m.id}',
-                                        ),
-                                        variant: FItemVariant.destructive,
-                                        prefix: const Icon(
-                                          FLucideIcons.trash2,
-                                          size: 14,
-                                        ),
-                                        title: const Text('删除'),
-                                        onPress: insights.isSaving
-                                            ? null
-                                            : () {
-                                                controller.hide();
-                                                _confirmDeleteMemory(m);
-                                              },
+                              SaMenu(
+                                alignEnd: true,
+                                popupGap: 4,
+                                entriesBuilder: (_) => <SaMenuEntry>[
+                                  if (m.status != 'promoted' &&
+                                      (m.scopeKind == 'plan' ||
+                                          m.isShort ||
+                                          !m.isConfirmed))
+                                    SaMenuItem(
+                                      key: Key(
+                                        'shell.memories.openPromote.${m.id}',
                                       ),
-                                    ],
+                                      icon: const Icon(
+                                        FLucideIcons.brain,
+                                        size: 14,
+                                      ),
+                                      label: '提炼为长期',
+                                      enabled: !insights.isSaving,
+                                      onSelected: () => _openPromoteDialog(m),
+                                    ),
+                                  SaMenuItem(
+                                    key: Key('shell.memories.delete.${m.id}'),
+                                    destructive: true,
+                                    enabled: !insights.isSaving,
+                                    icon: const Icon(
+                                      FLucideIcons.trash2,
+                                      size: 14,
+                                    ),
+                                    label: '删除',
+                                    onSelected: () => _confirmDeleteMemory(m),
                                   ),
                                 ],
-                                builder: (context, controller, _) =>
+                                triggerBuilder: (context, _, toggle) =>
                                     AppIconButton(
                                       key: Key(
                                         'shell.memories.moreMenu.${m.id}',
@@ -622,7 +605,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                       size: FButtonSizeVariant.xs,
                                       onPress: insights.isSaving
                                           ? null
-                                          : controller.toggle,
+                                          : toggle,
                                       child: const Icon(
                                         FLucideIcons.ellipsis,
                                         size: 15,
@@ -847,36 +830,26 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                     : () => _openLegacyDecisionEditor(entry),
                                 child: const Text('编辑'),
                               ),
-                              FPopoverMenu(
-                                menuAnchor: Alignment.topRight,
-                                childAnchor: Alignment.bottomRight,
-                                spacing: const FPortalSpacing(4),
-                                divider: FItemDivider.none,
-                                menuBuilder: (menuContext, controller, _) => [
-                                  FItemGroup(
-                                    divider: FItemDivider.none,
-                                    children: [
-                                      FItem(
-                                        key: Key(
-                                          'shell.decisions.delete.${entry.id}',
-                                        ),
-                                        variant: FItemVariant.destructive,
-                                        prefix: const Icon(
-                                          FLucideIcons.trash2,
-                                          size: 14,
-                                        ),
-                                        title: const Text('删除'),
-                                        onPress: insights.isSaving
-                                            ? null
-                                            : () {
-                                                controller.hide();
-                                                _confirmDeleteLegacy(entry);
-                                              },
-                                      ),
-                                    ],
+                              SaMenu(
+                                alignEnd: true,
+                                popupGap: 4,
+                                entriesBuilder: (_) => <SaMenuEntry>[
+                                  SaMenuItem(
+                                    key: Key(
+                                      'shell.decisions.delete.${entry.id}',
+                                    ),
+                                    destructive: true,
+                                    enabled: !insights.isSaving,
+                                    icon: const Icon(
+                                      FLucideIcons.trash2,
+                                      size: 14,
+                                    ),
+                                    label: '删除',
+                                    onSelected: () =>
+                                        _confirmDeleteLegacy(entry),
                                   ),
                                 ],
-                                builder: (context, controller, _) =>
+                                triggerBuilder: (context, _, toggle) =>
                                     AppIconButton(
                                       key: Key(
                                         'shell.decisions.moreMenu.${entry.id}',
@@ -886,7 +859,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                       size: FButtonSizeVariant.xs,
                                       onPress: insights.isSaving
                                           ? null
-                                          : controller.toggle,
+                                          : toggle,
                                       child: const Icon(
                                         FLucideIcons.ellipsis,
                                         size: 15,

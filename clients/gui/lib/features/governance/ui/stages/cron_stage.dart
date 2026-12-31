@@ -481,33 +481,23 @@ class _CronStageState extends State<CronStage> {
                 : null,
             overflowMenu:
                 isAdmin && _activeTab == CronStageTab.jobs && hasAnyEnabled
-                ? FPopoverMenu(
-                    menuAnchor: Alignment.topRight,
-                    childAnchor: Alignment.bottomRight,
-                    spacing: const FPortalSpacing(4),
-                    divider: FItemDivider.none,
-                    menuBuilder: (menuContext, controller, _) => [
-                      FItemGroup(
-                        divider: FItemDivider.none,
-                        children: [
-                          FItem(
-                            key: const Key('shell.cron.menu.disableAll'),
-                            prefix: const Icon(FLucideIcons.power, size: 14),
-                            title: const Text('全部停用'),
-                            onPress: () {
-                              controller.hide();
-                              _handleDisableAll(context, jobs);
-                            },
-                          ),
-                        ],
+                ? SaMenu(
+                    alignEnd: true,
+                    popupGap: 4,
+                    entriesBuilder: (_) => <SaMenuEntry>[
+                      SaMenuItem(
+                        key: const Key('shell.cron.menu.disableAll'),
+                        icon: const Icon(FLucideIcons.power, size: 14),
+                        label: '全部停用',
+                        onSelected: () => _handleDisableAll(context, jobs),
                       ),
                     ],
-                    builder: (ctx, controller, _) => AppIconButton(
+                    triggerBuilder: (ctx, _, toggle) => AppIconButton(
                       key: const Key('shell.cron.moreMenu'),
                       semanticLabel: '更多操作',
                       variant: FButtonVariant.ghost,
                       size: FButtonSizeVariant.xs,
-                      onPress: controller.toggle,
+                      onPress: toggle,
                       child: const Icon(FLucideIcons.ellipsis, size: 16),
                     ),
                   )

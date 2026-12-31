@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/fs_models.dart';
 import '../../../core/models/governance_models.dart';
@@ -697,61 +698,41 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         ],
       ),
     );
-    return FPopoverMenu(
+    return SaMenu(
       key: const Key('shell.fileBrowser.rootSelector'),
-      // Desktop popovers open downward: the menu's top edge anchors to the
-      // trigger's bottom edge (forui's default geometry), not the reverse.
-      menuAnchor: Alignment.topLeft,
-      childAnchor: Alignment.bottomLeft,
-      spacing: const FPortalSpacing(4),
-      // A static `child` never opens the menu: forui's contract is that the
-      // child itself toggles the popover (FPopoverMenu docs), so the trigger
-      // must be built with the controller and wire `controller.toggle`.
-      builder: (context, controller, _) => CompactInteractiveChip(
-        onTap: controller.toggle,
+      alignEnd: false,
+      popupGap: 4,
+      triggerBuilder: (context, _, toggle) => CompactInteractiveChip(
+        onTap: toggle,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         semanticLabel: '切换根目录：$label',
         child: trigger,
       ),
-      menuBuilder: (menuContext, controller, _) {
-        return [
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final p in _localProjects)
-                FItem(
-                  key: Key('shell.fileBrowser.root.${p.name}'),
-                  prefix: Icon(
-                    activeRoot == p.path!.trim()
-                        ? FLucideIcons.check
-                        : FLucideIcons.folder,
-                    size: 13,
-                  ),
-                  title: Text(p.name),
-                  onPress: () {
-                    controller.hide();
-                    _navigateTo(p.path!.trim(), fromRootSelector: true);
-                  },
-                ),
-              if (_isAdmin)
-                FItem(
-                  key: const Key('shell.fileBrowser.root.home'),
-                  prefix: Icon(
-                    state.browsingHome
-                        ? FLucideIcons.check
-                        : FLucideIcons.house,
-                    size: 13,
-                  ),
-                  title: const Text('~ 主目录'),
-                  onPress: () {
-                    controller.hide();
-                    _navigateTo('~', fromRootSelector: true);
-                  },
-                ),
-            ],
+      entriesBuilder: (menuContext) => <SaMenuEntry>[
+        for (final p in _localProjects)
+          SaMenuItem(
+            key: Key('shell.fileBrowser.root.${p.name}'),
+            icon: Icon(
+              activeRoot == p.path!.trim()
+                  ? FLucideIcons.check
+                  : FLucideIcons.folder,
+              size: 13,
+            ),
+            label: p.name,
+            onSelected: () =>
+                _navigateTo(p.path!.trim(), fromRootSelector: true),
           ),
-        ];
-      },
+        if (_isAdmin)
+          SaMenuItem(
+            key: const Key('shell.fileBrowser.root.home'),
+            icon: Icon(
+              state.browsingHome ? FLucideIcons.check : FLucideIcons.house,
+              size: 13,
+            ),
+            label: '~ 主目录',
+            onSelected: () => _navigateTo('~', fromRootSelector: true),
+          ),
+      ],
     );
   }
 
@@ -946,50 +927,35 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     return rows;
   }
 
-  List<FItemGroupMixin> _buildFileActionMenuGroups(
-    FsEntryView entry,
-    VoidCallback hideMenu,
-  ) {
-    return [
-      FItemGroup(
-        divider: FItemDivider.none,
-        children: [
-          FItem(
-            key: Key('shell.fileBrowser.contextMenu.mention.${entry.name}'),
-            enabled: widget.onInsertFileMention != null,
-            prefix: const Icon(FLucideIcons.atSign, size: 14),
-            title: const Text('引用到会话'),
-            onPress: widget.onInsertFileMention == null
-                ? null
-                : () {
-                    hideMenu();
-                    widget.onInsertFileMention!.call(
-                      entry.path,
-                      projectName: _projectForPath(entry.path)?.name,
-                    );
-                  },
-          ),
-          FItem(
-            key: Key('shell.fileBrowser.contextMenu.copyPath.${entry.name}'),
-            prefix: const Icon(FLucideIcons.copy, size: 14),
-            title: const Text('复制路径'),
-            onPress: () {
-              hideMenu();
-              Clipboard.setData(ClipboardData(text: entry.path));
-              ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
-            },
-          ),
-          FItem(
-            key: Key('shell.fileBrowser.contextMenu.copyName.${entry.name}'),
-            prefix: const Icon(FLucideIcons.clipboardCopy, size: 14),
-            title: const Text('复制文件名'),
-            onPress: () {
-              hideMenu();
-              Clipboard.setData(ClipboardData(text: entry.name));
-              ActionToastScope.maybeOf(context)?.showInfo('已复制文件名');
-            },
-          ),
-        ],
+  List<SaMenuEntry> _buildFileActionMenuEntries(FsEntryView entry) {
+    return <SaMenuEntry>[
+      SaMenuItem(
+        key: Key('shell.fileBrowser.contextMenu.mention.${entry.name}'),
+        enabled: widget.onInsertFileMention != null,
+        icon: const Icon(FLucideIcons.atSign, size: 14),
+        label: '引用到会话',
+        onSelected: () => widget.onInsertFileMention?.call(
+          entry.path,
+          projectName: _projectForPath(entry.path)?.name,
+        ),
+      ),
+      SaMenuItem(
+        key: Key('shell.fileBrowser.contextMenu.copyPath.${entry.name}'),
+        icon: const Icon(FLucideIcons.copy, size: 14),
+        label: '复制路径',
+        onSelected: () {
+          Clipboard.setData(ClipboardData(text: entry.path));
+          ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
+        },
+      ),
+      SaMenuItem(
+        key: Key('shell.fileBrowser.contextMenu.copyName.${entry.name}'),
+        icon: const Icon(FLucideIcons.clipboardCopy, size: 14),
+        label: '复制文件名',
+        onSelected: () {
+          Clipboard.setData(ClipboardData(text: entry.name));
+          ActionToastScope.maybeOf(context)?.showInfo('已复制文件名');
+        },
       ),
     ];
   }
@@ -1013,8 +979,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         right: 4,
       ),
       onOpen: () => _openPreview(entry.path),
-      menuGroupsBuilder: (hideMenu) =>
-          _buildFileActionMenuGroups(entry, hideMenu),
+      menuEntriesBuilder: () => _buildFileActionMenuEntries(entry),
     );
   }
 
@@ -1131,8 +1096,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               right: 4,
             ),
             onOpen: () => _openPreview(entry.path),
-            menuGroupsBuilder: (hideMenu) =>
-                _buildFileActionMenuGroups(entry, hideMenu),
+            menuEntriesBuilder: () => _buildFileActionMenuEntries(entry),
           ),
       if (listing.entries.isEmpty)
         Padding(
@@ -1411,61 +1375,46 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     String selectedFilePath,
     FsFilePreviewView? preview,
   ) {
-    return FPopoverMenu(
+    return SaMenu(
       key: const Key('shell.fileBrowser.moreActions'),
-      menuAnchor: Alignment.topRight,
-      childAnchor: Alignment.bottomRight,
-      spacing: const FPortalSpacing(4),
-      builder: (context, controller, _) => _iconButton(
+      alignEnd: true,
+      popupGap: 4,
+      triggerBuilder: (context, _, toggle) => _iconButton(
         semanticLabel: '更多文件操作',
         icon: FLucideIcons.ellipsis,
-        onTap: controller.toggle,
+        onTap: toggle,
       ),
-      menuBuilder: (menuContext, controller, _) {
-        return [
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              if (preview != null && preview.isText)
-                FItem(
-                  key: const Key('shell.fileBrowser.wrapToggle'),
-                  prefix: Icon(
-                    _wrap ? FLucideIcons.wrapText : FLucideIcons.alignLeft,
-                    size: 13,
-                  ),
-                  title: Text(_wrap ? '取消自动换行' : '自动换行'),
-                  onPress: () {
-                    controller.hide();
-                    setState(() => _wrap = !_wrap);
-                  },
-                ),
-              FItem(
-                key: const Key('shell.fileBrowser.copyPath'),
-                prefix: const Icon(FLucideIcons.copy, size: 13),
-                title: const Text('复制路径'),
-                onPress: () {
-                  controller.hide();
-                  Clipboard.setData(ClipboardData(text: selectedFilePath));
-                  ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
-                },
-              ),
-              if (preview != null &&
-                  preview.content != null &&
-                  !preview.isImage)
-                FItem(
-                  key: const Key('shell.fileBrowser.copyContent'),
-                  prefix: const Icon(FLucideIcons.clipboardCopy, size: 13),
-                  title: const Text('复制内容'),
-                  onPress: () {
-                    controller.hide();
-                    Clipboard.setData(ClipboardData(text: preview.content!));
-                    ActionToastScope.maybeOf(context)?.showInfo('已复制内容');
-                  },
-                ),
-            ],
+      entriesBuilder: (menuContext) => <SaMenuEntry>[
+        if (preview != null && preview.isText)
+          SaMenuItem(
+            key: const Key('shell.fileBrowser.wrapToggle'),
+            icon: Icon(
+              _wrap ? FLucideIcons.wrapText : FLucideIcons.alignLeft,
+              size: 13,
+            ),
+            label: _wrap ? '取消自动换行' : '自动换行',
+            onSelected: () => setState(() => _wrap = !_wrap),
           ),
-        ];
-      },
+        SaMenuItem(
+          key: const Key('shell.fileBrowser.copyPath'),
+          icon: const Icon(FLucideIcons.copy, size: 13),
+          label: '复制路径',
+          onSelected: () {
+            Clipboard.setData(ClipboardData(text: selectedFilePath));
+            ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
+          },
+        ),
+        if (preview != null && preview.content != null && !preview.isImage)
+          SaMenuItem(
+            key: const Key('shell.fileBrowser.copyContent'),
+            icon: const Icon(FLucideIcons.clipboardCopy, size: 13),
+            label: '复制内容',
+            onSelected: () {
+              Clipboard.setData(ClipboardData(text: preview.content!));
+              ActionToastScope.maybeOf(context)?.showInfo('已复制内容');
+            },
+          ),
+      ],
     );
   }
 
@@ -1929,7 +1878,7 @@ class _FileBrowserFileRow extends StatefulWidget {
   final double iconGap;
   final EdgeInsets rowPadding;
   final VoidCallback onOpen;
-  final List<FItemGroupMixin> Function(VoidCallback hideMenu) menuGroupsBuilder;
+  final List<SaMenuEntry> Function() menuEntriesBuilder;
 
   const _FileBrowserFileRow({
     required this.entry,
@@ -1938,22 +1887,15 @@ class _FileBrowserFileRow extends StatefulWidget {
     required this.iconGap,
     required this.rowPadding,
     required this.onOpen,
-    required this.menuGroupsBuilder,
+    required this.menuEntriesBuilder,
   });
 
   @override
   State<_FileBrowserFileRow> createState() => _FileBrowserFileRowState();
 }
 
-class _FileBrowserFileRowState extends State<_FileBrowserFileRow>
-    with SingleTickerProviderStateMixin {
-  late final FPopoverController _popoverController;
-
-  @override
-  void initState() {
-    super.initState();
-    _popoverController = FPopoverController(vsync: this);
-  }
+class _FileBrowserFileRowState extends State<_FileBrowserFileRow> {
+  final SaPopoverController _popoverController = SaPopoverController();
 
   @override
   void dispose() {
@@ -1968,9 +1910,9 @@ class _FileBrowserFileRowState extends State<_FileBrowserFileRow>
     final entry = widget.entry;
 
     return WebContextMenuScope(
-      child: FContextMenu(
-        menuBuilder: (menuContext, controller, _) =>
-            widget.menuGroupsBuilder(controller.hide),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTap: _popoverController.toggle,
         child: CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
             const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
@@ -2024,20 +1966,16 @@ class _FileBrowserFileRowState extends State<_FileBrowserFileRow>
                   ),
                 ),
               ),
-              FPopoverMenu(
-                control: FPopoverControl.managed(
-                  controller: _popoverController,
-                ),
-                menuAnchor: Alignment.topRight,
-                childAnchor: Alignment.bottomRight,
-                spacing: const FPortalSpacing(4),
-                menuBuilder: (menuContext, controller, _) =>
-                    widget.menuGroupsBuilder(controller.hide),
-                builder: (context, controller, _) => AppIconButton.compact(
+              SaMenu(
+                controller: _popoverController,
+                alignEnd: true,
+                popupGap: 4,
+                entriesBuilder: (_) => widget.menuEntriesBuilder(),
+                triggerBuilder: (context, _, toggle) => AppIconButton.compact(
                   key: Key('shell.fileBrowser.fileActions.${entry.name}'),
                   semanticLabel: '文件操作 ${entry.name}',
                   tooltip: '更多操作 (Shift+F10)',
-                  onPress: controller.toggle,
+                  onPress: toggle,
                   padding: const EdgeInsets.all(4),
                   child: Icon(
                     FLucideIcons.ellipsis,

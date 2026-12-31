@@ -729,7 +729,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   final GlobalKey _composerFieldContainerKey = GlobalKey(
     debugLabel: 'shell.composerFieldContainer',
   );
-  late final FPopoverController _attachPopoverController;
+  final SaPopoverController _attachPopoverController = SaPopoverController();
   final ScrollController _mentionScrollController = ScrollController();
   final Map<String, GlobalKey> _mentionItemKeys = {};
   ProjectMentionQuery? _activeMention;
@@ -915,7 +915,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   @override
   void initState() {
     super.initState();
-    _attachPopoverController = FPopoverController(vsync: this);
     _maybeRestoreFailedDraft();
     _syncTextControllerListener();
     widget.controller.addListener(_onControllerChanged);
@@ -2448,51 +2447,35 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _composerFocus.requestFocus();
   }
 
-  List<FItemGroupMixin> _attachMenuItems(FPopoverController controller) {
+  List<SaMenuEntry> _attachMenuItems() {
     final canAttachLocalFile = NativeDirectoryPicker.shouldPreferNative(
       hubUrl: widget.conn.hubUrl,
     );
-    return [
-      FItemGroup(
-        children: [
-          FItem(
-            key: const Key('shell.composer.attachImage'),
-            prefix: const Icon(FLucideIcons.image, size: 15),
-            title: const Text('插入图片'),
-            onPress: () {
-              unawaited(controller.hide());
-              _handleAttachMenuSelected('image');
-            },
-          ),
-          if (canAttachLocalFile)
-            FItem(
-              key: const Key('shell.composer.attachLocalFile'),
-              prefix: const Icon(FLucideIcons.paperclip, size: 15),
-              title: const Text('添加本地文件'),
-              onPress: () {
-                unawaited(controller.hide());
-                _handleAttachMenuSelected('file');
-              },
-            ),
-          FItem(
-            key: const Key('shell.composer.attachWorkspaceFile'),
-            prefix: const Icon(FLucideIcons.fileText, size: 15),
-            title: const Text('搜索工作区文件 (@file:)'),
-            onPress: () {
-              unawaited(controller.hide());
-              _handleAttachMenuSelected('workspace_file');
-            },
-          ),
-          FItem(
-            key: const Key('shell.composer.mentionAction'),
-            prefix: const Icon(FLucideIcons.atSign, size: 15),
-            title: const Text('提及项目或角色 (@)'),
-            onPress: () {
-              unawaited(controller.hide());
-              _handleAttachMenuSelected('mention');
-            },
-          ),
-        ],
+    return <SaMenuEntry>[
+      SaMenuItem(
+        key: const Key('shell.composer.attachImage'),
+        icon: const Icon(FLucideIcons.image, size: 15),
+        label: '插入图片',
+        onSelected: () => _handleAttachMenuSelected('image'),
+      ),
+      if (canAttachLocalFile)
+        SaMenuItem(
+          key: const Key('shell.composer.attachLocalFile'),
+          icon: const Icon(FLucideIcons.paperclip, size: 15),
+          label: '添加本地文件',
+          onSelected: () => _handleAttachMenuSelected('file'),
+        ),
+      SaMenuItem(
+        key: const Key('shell.composer.attachWorkspaceFile'),
+        icon: const Icon(FLucideIcons.fileText, size: 15),
+        label: '搜索工作区文件 (@file:)',
+        onSelected: () => _handleAttachMenuSelected('workspace_file'),
+      ),
+      SaMenuItem(
+        key: const Key('shell.composer.mentionAction'),
+        icon: const Icon(FLucideIcons.atSign, size: 15),
+        label: '提及项目或角色 (@)',
+        onSelected: () => _handleAttachMenuSelected('mention'),
       ),
     ];
   }
@@ -2661,18 +2644,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   ),
                   onSelect: _selectComposerMention,
                 ),
-              FPopoverMenu(
-                control: FPopoverControl.managed(
-                  controller: _attachPopoverController,
-                ),
-                menuAnchor: Alignment.bottomLeft,
-                childAnchor: Alignment.topLeft,
-                spacing: const FPortalSpacing(8),
-                divider: FItemDivider.none,
-                hideRegion: FPopoverHideRegion.excludeChild,
-                menuBuilder: (context, controller, _) =>
-                    _attachMenuItems(controller),
-                child: Column(
+              SaMenu(
+                controller: _attachPopoverController,
+                alignEnd: false,
+                popupGap: 8,
+                entriesBuilder: (_) => _attachMenuItems(),
+                triggerBuilder: (_, _, _) => Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -2784,10 +2761,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                         onPointerDown: sending
                                             ? null
                                             : (_) {
-                                                unawaited(
-                                                  _attachPopoverController
-                                                      .hide(),
-                                                );
+                                                _attachPopoverController.hide();
                                                 _composerFocus.requestFocus();
                                               },
                                         child: Semantics(
@@ -2890,10 +2864,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                       padding: EdgeInsets.zero,
                                                       onPress: sending
                                                           ? null
-                                                          : () => unawaited(
-                                                              _attachPopoverController
-                                                                  .toggle(),
-                                                            ),
+                                                          : _attachPopoverController
+                                                                .toggle,
                                                       child: Icon(
                                                         FLucideIcons.plus,
                                                         size: 18,

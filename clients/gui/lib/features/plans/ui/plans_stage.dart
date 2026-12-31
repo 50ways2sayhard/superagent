@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/search/structured_search_query.dart';
@@ -130,48 +131,30 @@ class _PlansStageState extends State<PlansStage> {
     );
     final hasActiveFilter = plansState.searchQuery.trim().isNotEmpty;
 
-    Widget buildCreateMenu() => FPopoverMenu(
-      menuAnchor: Alignment.bottomRight,
-      childAnchor: Alignment.topRight,
-      spacing: const FPortalSpacing(6),
-      menuBuilder: (menuContext, controller, _) => [
-        FItemGroup(
-          divider: FItemDivider.none,
-          children: [
-            FItem(
-              key: const Key('plans.createButton'),
-              prefix: const Icon(FLucideIcons.plus, size: 15),
-              title: const Text('新建计划'),
-              onPress: () {
-                controller.hide();
-                _openCreateDialog(context);
-              },
-            ),
-            FItem(
-              key: const Key('plans.draftWithSlashButton'),
-              prefix: const Icon(FLucideIcons.slash, size: 15),
-              title: const Text('用 /plan 起草'),
-              suffix: Text(
-                '/plan',
-                style: buildMonoTextStyle(
-                  fontSize: 11,
-                  color: context.visualTokens.textTertiary,
-                ),
-              ),
-              onPress: () {
-                controller.hide();
-                widget.onDraftPlanInMainSession();
-              },
-            ),
-          ],
+    Widget buildCreateMenu() => SaMenu(
+      alignEnd: true,
+      popupGap: 6,
+      entriesBuilder: (menuContext) => <SaMenuEntry>[
+        SaMenuItem(
+          key: const Key('plans.createButton'),
+          icon: const Icon(FLucideIcons.plus, size: 15),
+          label: '新建计划',
+          onSelected: () => _openCreateDialog(context),
+        ),
+        SaMenuItem(
+          key: const Key('plans.draftWithSlashButton'),
+          icon: const Icon(FLucideIcons.slash, size: 15),
+          label: '用 /plan 起草',
+          shortcut: '/plan',
+          onSelected: widget.onDraftPlanInMainSession,
         ),
       ],
-      builder: (context, controller, _) => AppIconButton(
+      triggerBuilder: (context, _, toggle) => AppIconButton(
         key: const Key('plans.moreMenu'),
         semanticLabel: '新建计划',
         variant: FButtonVariant.outline,
         size: FButtonSizeVariant.xs,
-        onPress: controller.toggle,
+        onPress: toggle,
         child: const Icon(FLucideIcons.plus, size: 15),
       ),
     );

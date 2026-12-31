@@ -629,27 +629,18 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         ),
         const SizedBox(height: 10),
         if (workerItems.isNotEmpty)
-          FMultiSelect<String>(
+          SaMultiSelect<String>(
             key: const Key('shell.roles.workersSelect'),
-            label: Text(
+            labelWidget: Text(
               _collaboration == 'solo' ? '可选执行器（留空则由角色直接完成）' : '可用执行器',
             ),
-            hint: Text(
+            hintWidget: Text(
               _collaboration == 'solo' ? '可选：不选则由角色亲自完成' : '点击选择可用执行器',
             ),
             items: workerItems,
-            control: FMultiValueControl.lifted(
-              value: _selectedWorkers,
-              onChange: _onWorkersChanged,
-            ),
-            contentEmptyBuilder: (_, style) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
-              child: Text(
-                '暂无可用执行器',
-                style: style.emptyTextStyle,
-                textAlign: TextAlign.center,
-              ),
-            ),
+            selectedValues: _selectedWorkers,
+            emptyText: '暂无可用执行器',
+            onChanged: _onWorkersChanged,
           )
         else
           FTextField(

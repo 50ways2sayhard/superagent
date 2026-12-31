@@ -1,7 +1,8 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
@@ -67,42 +68,38 @@ class CenterStageHeader extends StatelessWidget {
     this.onOpenQuickSearch,
   });
 
-  List<FItem> _buildSessionToggleItems(
+  List<SaMenuEntry> _buildSessionToggleItems(
     BuildContext actionContext,
     AppVisualTokens tokens, {
-    required VoidCallback onHide,
     required bool includeFilter,
     required bool includeQuiet,
   }) {
     final layoutCubit = actionContext.read<ShellLayoutCubit>();
     return [
       if (includeFilter)
-        FItem(
+        SaMenuItem(
           key: const Key('shell.overflow.filterNeedsAttention'),
           selected: layout.mainSessionNeedsAttentionOnly,
-          prefix: Icon(
+          icon: Icon(
             FLucideIcons.listFilter,
             size: 15,
             color: layout.mainSessionNeedsAttentionOnly
                 ? tokens.textPrimary
                 : tokens.textSecondary,
           ),
-          title: const Text('仅看待我处理'),
-          suffix: layout.mainSessionNeedsAttentionOnly
+          label: '仅看待我处理',
+          trailing: layout.mainSessionNeedsAttentionOnly
               ? Icon(FLucideIcons.check, size: 14, color: tokens.textPrimary)
               : const SizedBox(width: 14),
-          onPress: () {
-            onHide();
-            layoutCubit.setMainSessionNeedsAttentionOnly(
-              !layout.mainSessionNeedsAttentionOnly,
-            );
-          },
+          onSelected: () => layoutCubit.setMainSessionNeedsAttentionOnly(
+            !layout.mainSessionNeedsAttentionOnly,
+          ),
         ),
       if (includeQuiet)
-        FItem(
+        SaMenuItem(
           key: const Key('shell.overflow.quietMode'),
           selected: layout.mainSessionQuietMode,
-          prefix: Icon(
+          icon: Icon(
             layout.mainSessionQuietMode
                 ? FLucideIcons.eyeOff
                 : FLucideIcons.eye,
@@ -111,14 +108,11 @@ class CenterStageHeader extends StatelessWidget {
                 ? tokens.textPrimary
                 : tokens.textSecondary,
           ),
-          title: const Text('安静模式'),
-          suffix: layout.mainSessionQuietMode
+          label: '安静模式',
+          trailing: layout.mainSessionQuietMode
               ? Icon(FLucideIcons.check, size: 14, color: tokens.textPrimary)
               : const SizedBox(width: 14),
-          onPress: () {
-            onHide();
-            layoutCubit.toggleMainSessionQuietMode();
-          },
+          onSelected: () => layoutCubit.toggleMainSessionQuietMode(),
         ),
     ];
   }
@@ -601,24 +595,19 @@ class CenterStageHeader extends StatelessWidget {
                                     if (showContextualOverflow) ...[
                                       if (middleWidth >= 34)
                                         const SizedBox(width: 6),
-                                      FPopoverMenu(
-                                        menuAnchor: Alignment.topRight,
-                                        childAnchor: Alignment.bottomRight,
-                                        spacing: const FPortalSpacing(6),
-                                        menuBuilder: (context, controller, _) => [
-                                          FItemGroup(
-                                            children: _buildSessionToggleItems(
+                                      SaMenu(
+                                        alignEnd: true,
+                                        popupGap: 6,
+                                        entriesBuilder: (_) =>
+                                            _buildSessionToggleItems(
                                               actionContext,
                                               tokens,
-                                              onHide: controller.hide,
                                               includeFilter:
                                                   showHiddenFilterInOverflow,
                                               includeQuiet:
                                                   showHiddenQuietInOverflow,
                                             ),
-                                          ),
-                                        ],
-                                        builder: (context, controller, _) =>
+                                        triggerBuilder: (context, _, toggle) =>
                                             _OverflowTriggerButton(
                                               buttonKey: const Key(
                                                 'shell.header.sessionOverflowMenu',
@@ -636,7 +625,7 @@ class CenterStageHeader extends StatelessWidget {
                                                   hasActiveHiddenToggle,
                                               attentionActive:
                                                   hasActiveHiddenFilter,
-                                              onTap: controller.toggle,
+                                              onTap: toggle,
                                             ),
                                       ),
                                     ],
@@ -716,11 +705,10 @@ class CenterStageHeader extends StatelessWidget {
                             .toggleRightInspector(sizeClass: sizeClass),
                       ),
                     if (sizeClass == WindowSizeClass.compact)
-                      FPopoverMenu(
-                        menuAnchor: Alignment.bottomRight,
-                        childAnchor: Alignment.topRight,
-                        spacing: const FPortalSpacing(6),
-                        menuBuilder: (context, controller, _) {
+                      SaMenu(
+                        alignEnd: true,
+                        popupGap: 6,
+                        entriesBuilder: (_) {
                           Future<void> handleAction(String action) async {
                             final layoutCubit = actionContext
                                 .read<ShellLayoutCubit>();
@@ -772,68 +760,58 @@ class CenterStageHeader extends StatelessWidget {
                             }
                           }
 
-                          FItem item(
+                          SaMenuItem item(
                             String action,
                             String label, {
                             Key? key,
                             IconData? icon,
                             bool destructive = false,
-                          }) => FItem(
+                          }) => SaMenuItem(
                             key: key,
-                            variant: destructive
-                                ? FItemVariant.destructive
-                                : FItemVariant.primary,
-                            prefix: icon == null ? null : Icon(icon, size: 15),
-                            title: Text(label),
-                            onPress: () {
-                              controller.hide();
-                              handleAction(action);
-                            },
+                            destructive: destructive,
+                            icon: icon == null ? null : Icon(icon, size: 15),
+                            label: label,
+                            onSelected: () => handleAction(action),
                           );
 
-                          return [
-                            if (layout.section == NavSection.workbench)
-                              FItemGroup(
-                                children: _buildSessionToggleItems(
-                                  actionContext,
-                                  tokens,
-                                  onHide: controller.hide,
-                                  includeFilter: true,
-                                  includeQuiet: true,
-                                ),
+                          return <SaMenuEntry>[
+                            if (layout.section == NavSection.workbench) ...[
+                              ..._buildSessionToggleItems(
+                                actionContext,
+                                tokens,
+                                includeFilter: true,
+                                includeQuiet: true,
                               ),
-                            FItemGroup(
-                              children: [
-                                item(
-                                  'inspect',
-                                  '工具面板',
-                                  icon: FLucideIcons.panelRight,
-                                ),
-                                if (conn.user?.admin == true)
-                                  item(
-                                    conn.isPaused ? 'resume' : 'pause',
-                                    conn.isPaused ? '恢复运行 Hub' : '暂停 Hub',
-                                    icon: conn.isPaused
-                                        ? FLucideIcons.play
-                                        : FLucideIcons.pause,
-                                    destructive: !conn.isPaused,
-                                  ),
-                                item(
-                                  'theme',
-                                  '切换深浅色主题',
-                                  icon: FLucideIcons.sunMoon,
-                                ),
-                                item(
-                                  'disconnect',
-                                  '断开连接',
-                                  icon: FLucideIcons.logOut,
-                                  destructive: true,
-                                ),
-                              ],
+                              const SaMenuDivider(),
+                            ],
+                            item(
+                              'inspect',
+                              '工具面板',
+                              icon: FLucideIcons.panelRight,
+                            ),
+                            if (conn.user?.admin == true)
+                              item(
+                                conn.isPaused ? 'resume' : 'pause',
+                                conn.isPaused ? '恢复运行 Hub' : '暂停 Hub',
+                                icon: conn.isPaused
+                                    ? FLucideIcons.play
+                                    : FLucideIcons.pause,
+                                destructive: !conn.isPaused,
+                              ),
+                            item(
+                              'theme',
+                              '切换深浅色主题',
+                              icon: FLucideIcons.sunMoon,
+                            ),
+                            item(
+                              'disconnect',
+                              '断开连接',
+                              icon: FLucideIcons.logOut,
+                              destructive: true,
                             ),
                           ];
                         },
-                        builder: (context, controller, _) =>
+                        triggerBuilder: (context, _, toggle) =>
                             _OverflowTriggerButton(
                               buttonKey: const Key('shell.compactOverflowMenu'),
                               tooltip: '更多操作',
@@ -846,7 +824,7 @@ class CenterStageHeader extends StatelessWidget {
                               hitSize: 44,
                               showActiveDot: compactHasActiveToggle,
                               attentionActive: compactHasActiveFilter,
-                              onTap: controller.toggle,
+                              onTap: toggle,
                             ),
                       ),
                   ],

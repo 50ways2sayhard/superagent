@@ -64,39 +64,27 @@ class GovernanceDetailTopBar extends StatelessWidget {
         ),
         const Spacer(),
         if (showMoreMenu && menuActions.isNotEmpty)
-          FPopoverMenu(
-            menuAnchor: Alignment.topRight,
-            childAnchor: Alignment.bottomRight,
-            spacing: const FPortalSpacing(4),
-            divider: FItemDivider.none,
-            menuBuilder: (_, controller, _) => [
-              FItemGroup(
-                divider: FItemDivider.none,
-                children: [
-                  for (final action in menuActions)
-                    FItem(
-                      key: action.key,
-                      variant: action.destructive
-                          ? FItemVariant.destructive
-                          : FItemVariant.primary,
-                      prefix: action.prefix ?? Icon(action.icon, size: 14),
-                      title: action.title ?? Text(action.label!),
-                      onPress: action.onPress == null
-                          ? null
-                          : () {
-                              controller.hide();
-                              action.onPress!();
-                            },
-                    ),
-                ],
-              ),
+          SaMenu(
+            alignEnd: true,
+            popupGap: 4,
+            entriesBuilder: (_) => <SaMenuEntry>[
+              for (final action in menuActions)
+                SaMenuItem(
+                  key: action.key,
+                  label: action.label ?? '',
+                  labelWidget: action.title,
+                  destructive: action.destructive,
+                  enabled: action.onPress != null,
+                  icon: action.prefix ?? Icon(action.icon, size: 14),
+                  onSelected: () => action.onPress?.call(),
+                ),
             ],
-            builder: (_, controller, _) => AppIconButton(
+            triggerBuilder: (_, _, toggle) => AppIconButton(
               key: moreMenuKey,
               semanticLabel: '更多操作',
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
-              onPress: controller.toggle,
+              onPress: toggle,
               child: const Icon(FLucideIcons.ellipsis, size: 16),
             ),
           ),

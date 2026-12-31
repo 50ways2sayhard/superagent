@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
@@ -803,89 +804,63 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     final workSelected = layout.section == NavSection.work && !inPlansDetail;
 
     if (isFolded && activePlans.isNotEmpty) {
-      return FPopoverMenu(
-        menuAnchor: AlignmentDirectional.topStart,
-        childAnchor: AlignmentDirectional.topEnd,
-        spacing: const FPortalSpacing(8),
-        maxHeight: 360,
-        menuBuilder: (menuContext, controller, _) => [
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              FItem(
-                key: const Key('shell.nav.work.flyout.board'),
-                prefix: const Icon(FLucideIcons.kanban, size: 15),
-                title: const Text('打开工作看板'),
-                onPress: () {
-                  controller.hide();
-                  _navigateGuarded(
-                    context,
-                    alreadyActive: layout.section == NavSection.work,
-                    navigate: () {
-                      context.read<PlansBloc>().add(const PlanCleared());
-                      context.read<ShellLayoutCubit>().openWork(mode: 'kanban');
-                    },
-                    onSelectItem: onSelectItem,
-                  );
-                },
-              ),
-              FItem(
-                key: const Key('shell.nav.plans.flyout.all'),
-                prefix: const Icon(FLucideIcons.listChecks, size: 15),
-                title: const Text('查看全部计划'),
-                onPress: () {
-                  controller.hide();
-                  _navigateGuarded(
-                    context,
-                    alreadyActive: layout.section == NavSection.work,
-                    navigate: () {
-                      context.read<PlansBloc>().add(const PlanCleared());
-                      context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                    },
-                    onSelectItem: onSelectItem,
-                  );
-                },
-              ),
-            ],
+      return SaMenu(
+        alignEnd: false,
+        popupGap: 8,
+        entriesBuilder: (_) => <SaMenuEntry>[
+          SaMenuItem(
+            key: const Key('shell.nav.work.flyout.board'),
+            icon: const Icon(FLucideIcons.kanban, size: 15),
+            label: '打开工作看板',
+            onSelected: () => _navigateGuarded(
+              context,
+              alreadyActive: layout.section == NavSection.work,
+              navigate: () {
+                context.read<PlansBloc>().add(const PlanCleared());
+                context.read<ShellLayoutCubit>().openWork(mode: 'kanban');
+              },
+              onSelectItem: onSelectItem,
+            ),
           ),
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final plan in activePlans.take(8))
-                FItem(
-                  key: Key('shell.sidebar.plan.${plan.slug}'),
-                  selected: inPlansDetail && plans.selectedPlanId == plan.id,
-                  prefix: StatusIcon(
-                    tone: planSummaryStatusTone(plan),
-                    live: plan.sessionActive,
-                    size: 14,
-                    slotSize: 16,
-                    iconOverride: planSummaryStatusIcon(plan),
-                  ),
-                  title: Text(
-                    plan.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onPress: () {
-                    controller.hide();
-                    _navigateGuarded(
-                      context,
-                      alreadyActive: layout.section == NavSection.work,
-                      navigate: () {
-                        context.read<PlansBloc>().add(PlanSelected(plan.id));
-                        context.read<ShellLayoutCubit>().openWork(
-                          mode: 'plans',
-                        );
-                      },
-                      onSelectItem: onSelectItem,
-                    );
-                  },
-                ),
-            ],
+          SaMenuItem(
+            key: const Key('shell.nav.plans.flyout.all'),
+            icon: const Icon(FLucideIcons.listChecks, size: 15),
+            label: '查看全部计划',
+            onSelected: () => _navigateGuarded(
+              context,
+              alreadyActive: layout.section == NavSection.work,
+              navigate: () {
+                context.read<PlansBloc>().add(const PlanCleared());
+                context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+              },
+              onSelectItem: onSelectItem,
+            ),
           ),
+          const SaMenuDivider(),
+          for (final plan in activePlans.take(8))
+            SaMenuItem(
+              key: Key('shell.sidebar.plan.${plan.slug}'),
+              selected: inPlansDetail && plans.selectedPlanId == plan.id,
+              icon: StatusIcon(
+                tone: planSummaryStatusTone(plan),
+                live: plan.sessionActive,
+                size: 14,
+                slotSize: 16,
+                iconOverride: planSummaryStatusIcon(plan),
+              ),
+              label: plan.title,
+              onSelected: () => _navigateGuarded(
+                context,
+                alreadyActive: layout.section == NavSection.work,
+                navigate: () {
+                  context.read<PlansBloc>().add(PlanSelected(plan.id));
+                  context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+                },
+                onSelectItem: onSelectItem,
+              ),
+            ),
         ],
-        builder: (ctx, controller, _) => _SidebarNavEntryTile(
+        triggerBuilder: (ctx, _, toggle) => _SidebarNavEntryTile(
           tileKey: const Key('shell.nav.work'),
           icon: FLucideIcons.kanban,
           label: '工作',
@@ -900,7 +875,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
           labelOpacity: labelOpacity,
           railOpacity: railOpacity,
           isFolded: true,
-          onTap: controller.toggle,
+          onTap: toggle,
         ),
       );
     }

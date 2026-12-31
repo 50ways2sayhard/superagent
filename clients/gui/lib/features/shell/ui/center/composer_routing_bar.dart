@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -191,51 +192,39 @@ class ComposerRoutingBar extends StatelessWidget {
 
     return KeyedSubtree(
       key: const Key('shell.composer.routingBar'),
-      child: FPopoverMenu(
-        menuAnchor: Alignment.bottomLeft,
-        childAnchor: Alignment.topLeft,
-        spacing: const FPortalSpacing(8),
-        divider: FItemDivider.none,
-        menuBuilder: (menuContext, controller, _) => [
-          FItemGroup(
-            children: [
-              FItem(
-                key: const Key('shell.composer.routeAuto'),
-                prefix: Icon(
-                  FLucideIcons.sparkles,
-                  size: 14,
-                  color: tokens.textSecondary,
-                ),
-                title: const Text('自动分配'),
-                onPress: () {
-                  controller.hide();
-                  onSelectRole(null);
-                },
-              ),
-              for (final role in roles)
-                FItem(
-                  key: Key('shell.composer.routeRole.${role.name}'),
-                  prefix: RoleAvatar(
-                    roleName: role.name,
-                    avatar: role.avatar,
-                    size: 16,
-                  ),
-                  title: Text(role.name),
-                  onPress: () {
-                    controller.hide();
-                    onSelectRole(
-                      selectedExplicit == role.name ? null : role.name,
-                    );
-                  },
-                ),
-            ],
+      child: SaMenu(
+        alignEnd: false,
+        popupGap: 8,
+        entriesBuilder: (_) => <SaMenuEntry>[
+          SaMenuItem(
+            key: const Key('shell.composer.routeAuto'),
+            icon: Icon(
+              FLucideIcons.sparkles,
+              size: 14,
+              color: tokens.textSecondary,
+            ),
+            label: '自动分配',
+            onSelected: () => onSelectRole(null),
           ),
+          for (final role in roles)
+            SaMenuItem(
+              key: Key('shell.composer.routeRole.${role.name}'),
+              icon: RoleAvatar(
+                roleName: role.name,
+                avatar: role.avatar,
+                size: 16,
+              ),
+              label: role.name,
+              onSelected: () => onSelectRole(
+                selectedExplicit == role.name ? null : role.name,
+              ),
+            ),
         ],
-        builder: (context, controller, _) => _RouteTriggerPill(
+        triggerBuilder: (context, _, toggle) => _RouteTriggerPill(
           key: const Key('shell.composer.routeTrigger'),
           explicitRole: selectedExplicit,
           roles: roles,
-          onTap: () => controller.toggle(),
+          onTap: toggle,
         ),
       ),
     );

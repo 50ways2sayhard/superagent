@@ -859,132 +859,91 @@ class _AddTabButton extends StatelessWidget {
     final isAdmin = context.select(
       (ConnectionBloc b) => b.state.user?.admin == true,
     );
-    return FPopoverMenu(
-      menuAnchor: Alignment.topRight,
-      childAnchor: Alignment.bottomRight,
-      spacing: const FPortalSpacing(6),
-      menuBuilder: (menuContext, controller, _) {
+    return SaMenu(
+      alignEnd: true,
+      popupGap: 6,
+      entriesBuilder: (_) {
         final actionContext = context;
         final activePlanId = _activePlanDetailId(actionContext);
         final hasPlanTab = dock.tabById(RightPanelTab.planIdConst) != null;
-        return [
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              if (activePlanId != null && !hasPlanTab)
-                FItem(
-                  key: const Key('shell.rightDock.add.plan'),
-                  prefix: const Icon(FLucideIcons.listTodo, size: 15),
-                  title: const Text('计划产出与任务'),
-                  onPress: () {
-                    controller.hide();
-                    actionContext.read<RightDockCubit>().openPlanTab(
-                      planId: activePlanId,
-                    );
-                  },
-                ),
-              FItem(
-                key: const Key('shell.rightDock.add.files'),
-                enabled: dock.canAddFilesTab,
-                prefix: const Icon(FLucideIcons.folderTree, size: 15),
-                title: const Text('文件浏览器'),
-                subtitle: dock.canAddFilesTab ? null : const Text('已达标签上限 (8)'),
-                onPress: dock.canAddFilesTab
-                    ? () {
-                        controller.hide();
-                        _openDockFiles(actionContext);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.diff'),
-                enabled: dock.canAddDiffTab,
-                prefix: const Icon(FLucideIcons.fileDiff, size: 15),
-                title: const Text('Git Diff'),
-                subtitle: dock.canAddDiffTab ? null : const Text('已达标签上限 (8)'),
-                onPress: dock.canAddDiffTab
-                    ? () {
-                        controller.hide();
-                        _openDockDiff(actionContext);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.preview'),
-                enabled: dock.canAddPreviewTab,
-                prefix: const Icon(FLucideIcons.globe, size: 15),
-                title: const Text('预览'),
-                subtitle: dock.canAddPreviewTab
-                    ? null
-                    : const Text('已达标签上限 (8)'),
-                onPress: dock.canAddPreviewTab
-                    ? () {
-                        controller.hide();
-                        final resolved = resolveDefaultDockContext(
-                          selectedTicket: actionContext
-                              .read<TicketDetailBloc>()
-                              .state
-                              .ticket,
-                          selectedProjectScope: actionContext
-                              .read<TicketBoardCubit>()
-                              .state
-                              .selectedProjectScope,
-                          projects: actionContext
-                              .read<GovernanceBloc>()
-                              .state
-                              .projects,
-                        );
-                        actionContext.read<RightDockCubit>().openPreviewTab(
-                          rootPath: resolved.path,
-                          projectName: resolved.projectName,
-                        );
-                      }
-                    : null,
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.context'),
-                prefix: const Icon(FLucideIcons.layers, size: 15),
-                title: const Text('当前上下文'),
-                onPress: () {
-                  controller.hide();
-                  actionContext.read<RightDockCubit>().openContextTab();
-                },
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.terminal'),
-                enabled:
-                    kTerminalNativeSupported &&
-                    isAdmin &&
-                    dock.canAddTerminalTab,
-                prefix: const Icon(FLucideIcons.terminal, size: 15),
-                title: const Text('终端'),
-                subtitle: !kTerminalNativeSupported
-                    ? const Text('当前 Web 端暂不支持')
-                    : !isAdmin
-                    ? const Text('仅管理员可用')
-                    : (!dock.canAddTerminalTab
-                          ? const Text('已达终端上限 (4)')
-                          : null),
-                onPress:
-                    kTerminalNativeSupported &&
-                        isAdmin &&
-                        dock.canAddTerminalTab
-                    ? () {
-                        controller.hide();
-                        _openDockTerminal(actionContext);
-                      }
-                    : null,
-              ),
-            ],
+        return <SaMenuEntry>[
+          if (activePlanId != null && !hasPlanTab)
+            SaMenuItem(
+              key: const Key('shell.rightDock.add.plan'),
+              icon: const Icon(FLucideIcons.listTodo, size: 15),
+              label: '计划产出与任务',
+              onSelected: () => actionContext
+                  .read<RightDockCubit>()
+                  .openPlanTab(planId: activePlanId),
+            ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.files'),
+            enabled: dock.canAddFilesTab,
+            icon: const Icon(FLucideIcons.folderTree, size: 15),
+            label: '文件浏览器',
+            subtitle: dock.canAddFilesTab ? null : '已达标签上限 (8)',
+            onSelected: () => _openDockFiles(actionContext),
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.diff'),
+            enabled: dock.canAddDiffTab,
+            icon: const Icon(FLucideIcons.fileDiff, size: 15),
+            label: 'Git Diff',
+            subtitle: dock.canAddDiffTab ? null : '已达标签上限 (8)',
+            onSelected: () => _openDockDiff(actionContext),
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.preview'),
+            enabled: dock.canAddPreviewTab,
+            icon: const Icon(FLucideIcons.globe, size: 15),
+            label: '预览',
+            subtitle: dock.canAddPreviewTab ? null : '已达标签上限 (8)',
+            onSelected: () {
+              final resolved = resolveDefaultDockContext(
+                selectedTicket: actionContext
+                    .read<TicketDetailBloc>()
+                    .state
+                    .ticket,
+                selectedProjectScope: actionContext
+                    .read<TicketBoardCubit>()
+                    .state
+                    .selectedProjectScope,
+                projects: actionContext.read<GovernanceBloc>().state.projects,
+              );
+              actionContext.read<RightDockCubit>().openPreviewTab(
+                rootPath: resolved.path,
+                projectName: resolved.projectName,
+              );
+            },
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.context'),
+            icon: const Icon(FLucideIcons.layers, size: 15),
+            label: '当前上下文',
+            onSelected: () =>
+                actionContext.read<RightDockCubit>().openContextTab(),
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.terminal'),
+            enabled:
+                kTerminalNativeSupported && isAdmin && dock.canAddTerminalTab,
+            icon: const Icon(FLucideIcons.terminal, size: 15),
+            label: '终端',
+            subtitle: !kTerminalNativeSupported
+                ? '当前 Web 端暂不支持'
+                : !isAdmin
+                ? '仅管理员可用'
+                : (!dock.canAddTerminalTab ? '已达终端上限 (4)' : null),
+            onSelected: () => _openDockTerminal(actionContext),
           ),
         ];
       },
-      builder: (context, controller, _) => AppIconButton(
+      triggerBuilder: (context, _, toggle) => AppIconButton(
         key: const Key('shell.rightDock.addTabButton'),
         semanticLabel: '添加标签页',
         variant: FButtonVariant.ghost,
         size: FButtonSizeVariant.xs,
-        onPress: controller.toggle,
+        onPress: toggle,
         child: const Icon(FLucideIcons.plus, size: 15),
       ),
     );

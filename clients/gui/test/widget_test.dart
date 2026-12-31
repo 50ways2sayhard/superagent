@@ -10271,23 +10271,39 @@ void main() {
       await pumpShell(tester, fake: fake);
       await tester.tap(find.byKey(const Key('shell.rightDock.addTabButton')));
       await tester.pumpAndSettle();
-      final terminalItem = tester.widget<FItem>(
-        find.byKey(const Key('shell.rightDock.add.terminal')),
+      final terminalFinder = find.byKey(
+        const Key('shell.rightDock.add.terminal'),
       );
-      expect(terminalItem.enabled, isFalse);
-      expect(terminalItem.onPress, isNull);
+      final terminalItem = tester.widget<GestureDetector>(terminalFinder);
+      expect(terminalItem.onTap, isNull);
+      final terminalSem = tester.widget<Semantics>(
+        find
+            .ancestor(
+              of: terminalFinder,
+              matching: find.byWidgetPredicate(
+                (w) => w is Semantics && w.properties.button == true,
+              ),
+            )
+            .first,
+      );
+      expect(terminalSem.properties.enabled, isFalse);
       expect(
-        find.descendant(
-          of: find.byKey(const Key('shell.rightDock.add.terminal')),
-          matching: find.text('仅管理员可用'),
-        ),
+        find.descendant(of: terminalFinder, matching: find.text('仅管理员可用')),
         findsOneWidget,
       );
       // Files tab still available for non-admin.
-      final filesItem = tester.widget<FItem>(
-        find.byKey(const Key('shell.rightDock.add.files')),
+      final filesFinder = find.byKey(const Key('shell.rightDock.add.files'));
+      final filesSem = tester.widget<Semantics>(
+        find
+            .ancestor(
+              of: filesFinder,
+              matching: find.byWidgetPredicate(
+                (w) => w is Semantics && w.properties.button == true,
+              ),
+            )
+            .first,
       );
-      expect(filesItem.enabled, isTrue);
+      expect(filesSem.properties.enabled, isTrue);
     });
 
     testWidgets(

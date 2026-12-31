@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/platform/macos_window_chrome.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -1846,6 +1847,7 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
   bool _focused = false;
   bool _dragging = false;
   bool _dragUpdated = false;
+  final SaPopoverController _menuController = SaPopoverController();
 
   void _finishDrag() {
     final shouldCommit = _dragging && _dragUpdated;
@@ -1866,6 +1868,7 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
 
   @override
   void dispose() {
+    _menuController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -1905,54 +1908,36 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
       decreasedValue: '${decreasedWidth.round()}px',
       onIncrease: () => widget.onStepWidth(step),
       onDecrease: () => widget.onStepWidth(-step),
-      child: FPopoverMenu(
-        menuAnchor: widget.menuAnchor,
-        childAnchor: widget.childAnchor,
-        spacing: const FPortalSpacing(6),
-        menuBuilder: (menuContext, controller, _) => [
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              FItem(
-                key: Key('${widget.menuKeyPrefix}.narrower'),
-                enabled: canNarrow,
-                prefix: const Icon(FLucideIcons.minus, size: 14),
-                title: Text('收窄 (-${step.round()}px)'),
-                onPress: canNarrow
-                    ? () {
-                        controller.hide();
-                        widget.onStepWidth(-step);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: Key('${widget.menuKeyPrefix}.wider'),
-                enabled: canWiden,
-                prefix: const Icon(FLucideIcons.plus, size: 14),
-                title: Text('加宽 (+${step.round()}px)'),
-                onPress: canWiden
-                    ? () {
-                        controller.hide();
-                        widget.onStepWidth(step);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: Key('${widget.menuKeyPrefix}.reset'),
-                enabled: canReset,
-                prefix: const Icon(FLucideIcons.rotateCcw, size: 14),
-                title: Text('恢复默认 (${widget.defaultWidth.round()}px)'),
-                onPress: canReset
-                    ? () {
-                        controller.hide();
-                        widget.onResetWidth();
-                      }
-                    : null,
-              ),
-            ],
+      child: SaMenu(
+        controller: _menuController,
+        alignEnd:
+            widget.menuAnchor == Alignment.topRight ||
+            widget.menuAnchor == Alignment.bottomRight,
+        popupGap: 6,
+        entriesBuilder: (_) => <SaMenuEntry>[
+          SaMenuItem(
+            key: Key('${widget.menuKeyPrefix}.narrower'),
+            enabled: canNarrow,
+            icon: const Icon(FLucideIcons.minus, size: 14),
+            label: '收窄 (-${step.round()}px)',
+            onSelected: () => widget.onStepWidth(-step),
+          ),
+          SaMenuItem(
+            key: Key('${widget.menuKeyPrefix}.wider'),
+            enabled: canWiden,
+            icon: const Icon(FLucideIcons.plus, size: 14),
+            label: '加宽 (+${step.round()}px)',
+            onSelected: () => widget.onStepWidth(step),
+          ),
+          SaMenuItem(
+            key: Key('${widget.menuKeyPrefix}.reset'),
+            enabled: canReset,
+            icon: const Icon(FLucideIcons.rotateCcw, size: 14),
+            label: '恢复默认 (${widget.defaultWidth.round()}px)',
+            onSelected: widget.onResetWidth,
           ),
         ],
-        builder: (context, controller, _) => FocusableActionDetector(
+        triggerBuilder: (context, _, toggle) => FocusableActionDetector(
           focusNode: _focusNode,
           mouseCursor: SystemMouseCursors.resizeColumn,
           onShowHoverHighlight: (v) {
@@ -1982,22 +1967,22 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
             ),
             ActivateIntent: CallbackAction<ActivateIntent>(
               onInvoke: (_) {
-                controller.toggle();
+                toggle();
                 return null;
               },
             ),
             ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
               onInvoke: (_) {
-                controller.toggle();
+                toggle();
                 return null;
               },
             ),
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: controller.toggle,
+            onTap: toggle,
             onHorizontalDragStart: (_) {
-              controller.hide();
+              _menuController.hide();
               _dragUpdated = false;
               setState(() => _dragging = true);
             },

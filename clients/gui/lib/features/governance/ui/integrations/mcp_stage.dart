@@ -275,52 +275,38 @@ class _McpStageState extends State<McpStage> {
                   )
                 : null,
             overflowMenu: isAdmin
-                ? FPopoverMenu(
-                    menuAnchor: Alignment.topRight,
-                    childAnchor: Alignment.bottomRight,
-                    spacing: const FPortalSpacing(4),
-                    divider: FItemDivider.none,
-                    menuBuilder: (menuContext, controller, _) => [
-                      FItemGroup(
-                        divider: FItemDivider.none,
-                        children: [
-                          FItem(
-                            key: const Key('shell.mcps.menu.sync'),
-                            prefix: const Icon(
-                              FLucideIcons.refreshCw,
-                              size: 14,
-                            ),
-                            title: const Text('同步全部'),
-                            onPress: () {
-                              controller.hide();
-                              _feedback.trackPendingAction(
-                                'integration.sync',
-                                '已同步 MCP 工具',
-                              );
-                              context.read<GovernanceBloc>().add(
-                                const GovernanceIntegrationsSynced(),
-                              );
-                            },
-                          ),
-                          if (hasAnyEnabled)
-                            FItem(
-                              key: const Key('shell.mcps.menu.disableAll'),
-                              prefix: const Icon(FLucideIcons.power, size: 14),
-                              title: const Text('全部停用'),
-                              onPress: () {
-                                controller.hide();
-                                _handleDisableAll(context, mcps);
-                              },
-                            ),
-                        ],
+                ? SaMenu(
+                    alignEnd: true,
+                    popupGap: 4,
+                    entriesBuilder: (_) => <SaMenuEntry>[
+                      SaMenuItem(
+                        key: const Key('shell.mcps.menu.sync'),
+                        icon: const Icon(FLucideIcons.refreshCw, size: 14),
+                        label: '同步全部',
+                        onSelected: () {
+                          _feedback.trackPendingAction(
+                            'integration.sync',
+                            '已同步 MCP 工具',
+                          );
+                          context.read<GovernanceBloc>().add(
+                            const GovernanceIntegrationsSynced(),
+                          );
+                        },
                       ),
+                      if (hasAnyEnabled)
+                        SaMenuItem(
+                          key: const Key('shell.mcps.menu.disableAll'),
+                          icon: const Icon(FLucideIcons.power, size: 14),
+                          label: '全部停用',
+                          onSelected: () => _handleDisableAll(context, mcps),
+                        ),
                     ],
-                    builder: (ctx, controller, _) => AppIconButton(
+                    triggerBuilder: (ctx, _, toggle) => AppIconButton(
                       key: const Key('shell.mcps.moreMenu'),
                       semanticLabel: '更多操作',
                       variant: FButtonVariant.ghost,
                       size: FButtonSizeVariant.xs,
-                      onPress: controller.toggle,
+                      onPress: toggle,
                       child: const Icon(FLucideIcons.ellipsis, size: 16),
                     ),
                   )
