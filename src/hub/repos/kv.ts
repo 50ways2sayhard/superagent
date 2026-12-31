@@ -74,8 +74,17 @@ export function escapeLikePrefix(prefix: string): string {
   return `${prefix.replace(/[\\%_]/g, '\\$&')}%`
 }
 
+/**
+ * Computes the exclusive UTF-8 lexicographic upper bound for a key prefix.
+ * Normalizes any lone UTF-16 surrogates to U+FFFD to match SQLite's UTF-8 text
+ * encoding. Returns `undefined` for an empty prefix or one consisting solely of
+ * U+10FFFF code points.
+ */
 export function prefixUpperBound(prefix: string): string | undefined {
-  const chars = Array.from(prefix)
+  const chars = Array.from(prefix, (ch) => {
+    const cp = ch.codePointAt(0)!
+    return cp >= 0xd800 && cp <= 0xdfff ? '\uFFFD' : ch
+  })
   for (let i = chars.length - 1; i >= 0; i--) {
     const cp = chars[i]!.codePointAt(0)!
     if (cp >= 0x10ffff) continue

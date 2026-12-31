@@ -78,6 +78,14 @@ test('prefixUpperBound computes exact exclusive UTF-8 upper bounds and skips UTF
   assert.equal(prefixUpperBound('ab\u{10FFFF}\u{10FFFF}'), 'ac')
   assert.equal(prefixUpperBound('\u{D7FF}\u{10FFFF}'), '\u{E000}')
 
+  // Lone UTF-16 surrogates are normalized to U+FFFD (matching SQLite UTF-8 encoding)
+  const loneHigh = String.fromCharCode(0xd800)
+  const loneLow = String.fromCharCode(0xdc00)
+  assert.equal(prefixUpperBound(loneHigh), '\uFFFE')
+  assert.equal(prefixUpperBound(loneLow), '\uFFFE')
+  assert.equal(prefixUpperBound(`key:${loneHigh}`), 'key:\uFFFE')
+  assert.equal(prefixUpperBound(`${loneHigh}\u{10FFFF}`), '\uFFFE')
+
   // All code points at max 0x10FFFF have no upper bound
   assert.equal(prefixUpperBound('\u{10FFFF}'), undefined)
   assert.equal(prefixUpperBound('\u{10FFFF}\u{10FFFF}'), undefined)
@@ -107,6 +115,7 @@ test('listStateByPrefix matches exact binary prefixes for ASCII, SQL wildcards, 
       ['uni:🚁:1', 'emoji-next'],
       ['sur:\u{D7FF}a', 'sur1'],
       ['sur:\u{E000}a', 'sur-next'],
+      [`lone:${String.fromCharCode(0xd800)}x`, 'lone1'],
       ['max:\u{10FFFF}a', 'max1'],
       ['max;\u{0000}', 'max-next'],
       ['\u{10FFFF}\u{10FFFF}a', 'allmax1'],
@@ -137,6 +146,10 @@ test('listStateByPrefix matches exact binary prefixes for ASCII, SQL wildcards, 
     assert.deepEqual(listStateByPrefix(db, 'uni:🚀'), [{ key: 'uni:🚀:1', value: 'emoji1' }])
     assert.deepEqual(listStateByPrefix(db, 'sur:\u{D7FF}'), [
       { key: 'sur:\u{D7FF}a', value: 'sur1' },
+    ])
+    // Lone surrogate normalizes to U+FFFD, matching SQLite's UTF-8 encoding
+    assert.deepEqual(listStateByPrefix(db, `lone:${String.fromCharCode(0xd800)}`), [
+      { key: 'lone:\uFFFDx', value: 'lone1' },
     ])
     assert.deepEqual(listStateByPrefix(db, 'max:\u{10FFFF}'), [
       { key: 'max:\u{10FFFF}a', value: 'max1' },
@@ -192,6 +205,49 @@ test('listStateByPrefixes deduplicates, collapses overlapping prefixes, and hand
     assert.equal(captured.queries.length, 1)
     const unionBranches = captured.queries[0]!.sql.split(' UNION ALL ')
     assert.equal(unionBranches.length, 4)
+  } finally {
+    db.close()
+  }
+})
+
+test('listStateByPrefixes chunks >200 disjoint prefixes into multiple indexed UNION ALL queries', () => {
+  const db = openStore(':memory:')
+  try {
+    const totalPrefixes = 250
+    const prefixes: string[] = []
+    db.exec('BEGIN')
+    for (let i = 0; i < totalPrefixes; i++) {
+      const prefix = `p${String(i).padStart(3, '0')}:`
+      prefixes.push(prefix)
+      setState(db, `${prefix}val`, `v-${i}`)
+    }
+    setState(db, 'other:unmatched', 'ignore')
+    db.exec('COMMIT')
+
+    const captured = captureQueriesWithPlans(db, () => listStateByPrefixes(db, prefixes))
+
+    assert.equal(captured.result.size, totalPrefixes)
+    for (let i = 0; i < totalPrefixes; i++) {
+      assert.equal(captured.result.get(`p${String(i).padStart(3, '0')}:val`), `v-${i}`)
+    }
+    assert.equal(captured.result.has('other:unmatched'), false)
+
+    // 250 prefixes split across two chunks of 200 and 50 UNION ALL branches
+    assert.equal(captured.queries.length, 2)
+    assert.equal(captured.queries[0]!.sql.split(' UNION ALL ').length, 200)
+    assert.equal(captured.queries[1]!.sql.split(' UNION ALL ').length, 50)
+
+    for (const [idx, expectedBranches] of [200, 50].entries()) {
+      const q = captured.queries[idx]!
+      const searchLines = q.plan.filter((line) =>
+        line.includes('SEARCH hub_state USING INDEX sqlite_autoindex_hub_state_1'),
+      )
+      assert.equal(searchLines.length, expectedBranches)
+      assert.equal(
+        q.plan.some((line) => line.includes('SCAN hub_state')),
+        false,
+      )
+    }
   } finally {
     db.close()
   }
