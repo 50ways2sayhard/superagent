@@ -35,7 +35,7 @@ import 'workspace_todo_checklist.dart';
 class RightPanelTaskDetail extends StatefulWidget {
   final TicketSummary ticket;
   final TicketDetailState detail;
-  final MainSessionState session;
+  final MainSessionState? session;
   final GovernanceState gov;
   final VoidCallback? onOpenExecutionTab;
 
@@ -49,7 +49,7 @@ class RightPanelTaskDetail extends StatefulWidget {
     super.key,
     required this.ticket,
     required this.detail,
-    required this.session,
+    this.session,
     required this.gov,
     this.onOpenExecutionTab,
     this.onProjectItemsComputed,
@@ -97,7 +97,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     _composerController = WorkbenchComposerController();
     _slotId = 'shell.scroll.panel.${widget.ticket.id}';
     _composerController.switchSession('panel:${widget.ticket.id}');
-    _lastItemCount = _conclusiveItems().length;
+    _lastItemCount = _conclusiveItems(_readConversationItems()).length;
     _lastActivityCount = widget.detail.activity.length;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -122,7 +122,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     if (oldWidget.ticket.id != widget.ticket.id) {
       _slotId = 'shell.scroll.panel.${widget.ticket.id}';
       _composerController.switchSession('panel:${widget.ticket.id}');
-      _lastItemCount = _conclusiveItems().length;
+      _lastItemCount = _conclusiveItems(_readConversationItems()).length;
       _lastActivityCount = widget.detail.activity.length;
       _pendingFollowAfterSend = false;
       _expandedTurns.clear();
@@ -139,7 +139,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       return;
     }
 
-    final nextItems = _conclusiveItems();
+    final nextItems = _conclusiveItems(_readConversationItems());
     final nextCount = nextItems.length;
     final nextActivityCount = widget.detail.activity.length;
     if (oldWidget.detail.isLoading &&
@@ -155,6 +155,15 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
         );
       });
     }
+    _syncContentGrowth(nextCount, nextActivityCount);
+  }
+
+  List<ConversationItemView> _readConversationItems() =>
+      widget.session?.conversationItems ??
+      context.read<MainSessionBloc?>()?.state.conversationItems ??
+      const <ConversationItemView>[];
+
+  void _syncContentGrowth(int nextCount, int nextActivityCount) {
     if (nextCount != _lastItemCount ||
         nextActivityCount != _lastActivityCount) {
       final forceFollow = _pendingFollowAfterSend;
@@ -208,11 +217,12 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     }
   }
 
-  List<ConversationItemView> _conclusiveItems() {
+  List<ConversationItemView> _conclusiveItems(
+    List<ConversationItemView> conversationItems,
+  ) {
     final ticket = widget.ticket;
     final inputs = widget.detail.inputs;
     final messages = widget.detail.messages;
-    final conversationItems = widget.session.conversationItems;
     final cached = _cachedItems;
     if (cached != null &&
         _cachedItemsTicketId == ticket.id &&
@@ -378,7 +388,29 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final theme = context.theme;
     final t = widget.ticket;
     final detail = widget.detail;
-    final items = _conclusiveItems();
+    final mainSessionBloc = widget.session == null
+        ? context.read<MainSessionBloc?>()
+        : null;
+    final session =
+        widget.session ??
+        () {
+          final sessionSlice = context.select(
+            (MainSessionBloc? b) => (
+              conversationItems:
+                  b?.state.conversationItems ?? const <ConversationItemView>[],
+              sending: b?.state.sending ?? false,
+              failedDraftText: b?.state.failedDraftText,
+              failedDraftNonce: b?.state.failedDraftNonce ?? 0,
+            ),
+          );
+          return MainSessionState(
+            conversationItems: sessionSlice.conversationItems,
+            sending: sessionSlice.sending,
+            failedDraftText: sessionSlice.failedDraftText,
+            failedDraftNonce: sessionSlice.failedDraftNonce,
+          );
+        }();
+    final items = _conclusiveItems(session.conversationItems);
     final connSlice = context.select(
       (ConnectionBloc c) =>
           (phase: c.state.phase, user: c.state.user, hubUrl: c.state.hubUrl),
@@ -405,7 +437,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       widget.onOpenExecutionTab?.call();
     }
 
-    return Column(
+    final content = Column(
       key: const Key('shell.rightPanel.taskDetail'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -780,7 +812,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             gov: widget.gov,
             board: board,
             detail: detail,
-            session: widget.session,
+            session: session,
             // Compact panel / dialog: fill available width.
             maxWidth: double.infinity,
             destinationBadge: t.id,
@@ -827,6 +859,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
           ),
         ),
       ],
+    );
+    if (mainSessionBloc == null) return content;
+    return BlocListener<MainSessionBloc, MainSessionState>(
+      bloc: mainSessionBloc,
+      listenWhen: (prev, curr) =>
+          !identical(prev.conversationItems, curr.conversationItems),
+      listener: (context, state) {
+        final nextItems = _conclusiveItems(state.conversationItems);
+        _syncContentGrowth(nextItems.length, widget.detail.activity.length);
+      },
+      child: content,
     );
   }
 
