@@ -5478,8 +5478,7 @@ void main() {
       );
 
       await tester.tap(openFileBtn);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('shell.artifactDialog')), findsNothing);
       final dock = tester

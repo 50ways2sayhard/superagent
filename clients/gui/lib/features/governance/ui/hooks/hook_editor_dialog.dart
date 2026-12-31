@@ -579,8 +579,8 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                   AppIconButton(
                     key: const Key('hooks.editor.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
                     child: const Icon(FLucideIcons.x, size: 15),
                   ),
@@ -1086,31 +1086,31 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                   ),
                   Row(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('hooks.editor.test'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: (isTesting || isSaving) ? null : _runTest,
-                        prefix: const Icon(FLucideIcons.play, size: 13),
+                        onPressed: (isTesting || isSaving) ? null : _runTest,
+                        leading: const Icon(FLucideIcons.play, size: 13),
                         child: Text(isTesting ? '测试中…' : '测试$hookTabLabel'),
                       ),
                       const Spacer(),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('hooks.editor.cancel'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving ? null : widget.onCancel,
+                        onPressed: isSaving ? null : widget.onCancel,
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('hooks.editor.save'),
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving ? null : _submit,
+                        onPressed: isSaving ? null : _submit,
                         child: Text(isSaving ? '保存中…' : (isEdit ? '保存' : '创建')),
                       ),
                     ],

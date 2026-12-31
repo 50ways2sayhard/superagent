@@ -18,6 +18,8 @@ import 'task_diagnostics_tab.dart';
 import 'ticket_session_progress.dart';
 import 'worker_stream_tab.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 enum _ExecutionViewMode { live, raw, diagnostics }
 
 enum _ExecutionStepFilter { all, key, errors }
@@ -817,12 +819,12 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                       Positioned(
                         right: 12,
                         bottom: 12,
-                        child: FButton(
+                        child: SaButton.custom(
                           key: const Key('shell.execution.followBottom'),
-                          variant: FButtonVariant.secondary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.secondary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () {
+                          onPressed: () {
                             setState(() => _autoFollow = true);
                             _jumpToBottomNow();
                             _scheduleScrollToBottom();

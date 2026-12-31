@@ -16,6 +16,7 @@ import 'package:superagent_gui/core/widgets/structured_search_bar.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/conversation/ui/child_report_receipt_tile.dart';
 import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 Widget _wrapForui(Widget child) {
   return MaterialApp(
@@ -96,7 +97,7 @@ void main() {
           _wrapForui(
             AppTooltip(
               message: '查看工作区设置',
-              child: FButton(onPress: () {}, child: const Text('设置')),
+              child: SaButton.custom(onPressed: () {}, child: const Text('设置')),
             ),
           ),
         );

@@ -450,8 +450,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             AppIconButton(
               key: const Key('shell.projects.closeEditorButton'),
               semanticLabel: '关闭编辑器',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: widget.gov.isSaving ? null : _handleCancel,
               child: const Icon(FLucideIcons.x, size: 15),
             ),
@@ -475,37 +475,37 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             spacing: 4,
             runSpacing: 4,
             children: [
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.kind.local'),
                 variant: _sourceMode == _ProjectSourceMode.local
-                    ? FButtonVariant.primary
-                    : FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.folder, size: 14),
-                onPress: () => _selectSourceMode(_ProjectSourceMode.local),
+                leading: const Icon(FLucideIcons.folder, size: 14),
+                onPressed: () => _selectSourceMode(_ProjectSourceMode.local),
                 child: const Text('本地目录'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.kind.github'),
                 variant: _sourceMode == _ProjectSourceMode.github
-                    ? FButtonVariant.primary
-                    : FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.folderGit2, size: 14),
-                onPress: () => _selectSourceMode(_ProjectSourceMode.github),
+                leading: const Icon(FLucideIcons.folderGit2, size: 14),
+                onPressed: () => _selectSourceMode(_ProjectSourceMode.github),
                 child: const Text('GitHub 仓库'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.kind.git'),
                 variant: _sourceMode == _ProjectSourceMode.git
-                    ? FButtonVariant.primary
-                    : FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.gitBranch, size: 14),
-                onPress: () => _selectSourceMode(_ProjectSourceMode.git),
+                leading: const Icon(FLucideIcons.gitBranch, size: 14),
+                onPressed: () => _selectSourceMode(_ProjectSourceMode.git),
                 child: const Text('远程 Git 仓库'),
               ),
             ],
@@ -575,13 +575,13 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                 ),
               ),
               const SizedBox(width: 8),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.pickDirButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.md,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.md,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.folderOpen, size: 15),
-                onPress: _pickingDir ? null : _pickDirectory,
+                leading: const Icon(FLucideIcons.folderOpen, size: 15),
+                onPressed: _pickingDir ? null : _pickDirectory,
                 child: Text(_pickingDir ? '选择中…' : '选择目录'),
               ),
             ],
@@ -605,30 +605,30 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.projects.isolation.worktree'),
                   variant: _isolation == 'worktree'
-                      ? FButtonVariant.primary
-                      : FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                      ? SaButtonVariant.primary
+                      : SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: const Icon(FLucideIcons.gitBranch, size: 14),
-                  onPress: () => setState(() {
+                  leading: const Icon(FLucideIcons.gitBranch, size: 14),
+                  onPressed: () => setState(() {
                     _isolation = 'worktree';
                     _formError = null;
                   }),
                   child: const Text('Worktree 隔离'),
                 ),
                 const SizedBox(width: 4),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.projects.isolation.direct'),
                   variant: _isolation == 'direct'
-                      ? FButtonVariant.primary
-                      : FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                      ? SaButtonVariant.primary
+                      : SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: const Icon(FLucideIcons.folder, size: 14),
-                  onPress: () => setState(() {
+                  leading: const Icon(FLucideIcons.folder, size: 14),
+                  onPressed: () => setState(() {
                     _isolation = 'direct';
                     _formError = null;
                   }),
@@ -790,27 +790,27 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         const SizedBox(height: 12),
         Row(
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.projects.saveButton'),
-              size: FButtonSizeVariant.sm,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              prefix: widget.gov.isSaving
+              leading: widget.gov.isSaving
                   ? const SizedBox(
                       width: 12,
                       height: 12,
                       child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : const Icon(FLucideIcons.check, size: 14),
-              onPress: widget.gov.isSaving ? null : _save,
+              onPressed: widget.gov.isSaving ? null : _save,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存项目'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.projects.cancelButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.gov.isSaving ? null : _handleCancel,
+              onPressed: widget.gov.isSaving ? null : _handleCancel,
               child: const Text('取消'),
             ),
           ],

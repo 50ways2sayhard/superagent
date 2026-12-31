@@ -15,6 +15,8 @@ import '../../../main_session/state/main_session_bloc.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/ui_action_coordinator.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class ControlProposalCard extends StatefulWidget {
   final ControlProposalCardMeta card;
 
@@ -214,22 +216,22 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
 
     final pendingActions = card.isPending
         ? <Widget>[
-            FButton(
+            SaButton.custom(
               key: Key('shell.controlProposal.cancel.${card.proposalId}'),
-              size: FButtonSizeVariant.xs,
-              variant: FButtonVariant.outline,
+              size: SaButtonSize.xs,
+              variant: SaButtonVariant.outline,
               mainAxisSize: MainAxisSize.min,
-              onPress: _submitting ? null : _cancel,
+              onPressed: _submitting ? null : _cancel,
               child: const Text('取消'),
             ),
-            FButton(
+            SaButton.custom(
               key: Key('shell.controlProposal.confirm.${card.proposalId}'),
-              size: FButtonSizeVariant.xs,
+              size: SaButtonSize.xs,
               variant: card.isDestructive
-                  ? FButtonVariant.destructive
-                  : FButtonVariant.primary,
+                  ? SaButtonVariant.destructive
+                  : SaButtonVariant.primary,
               mainAxisSize: MainAxisSize.min,
-              onPress: _submitting ? null : _confirm,
+              onPressed: _submitting ? null : _confirm,
               child: Text(_submitting ? '应用中…' : '确认应用'),
             ),
           ]

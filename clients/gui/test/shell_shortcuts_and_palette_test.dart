@@ -577,14 +577,14 @@ void main() {
           const Key('shell.closeRightInspectorButton'),
         );
         expect(closeInspectorFinder, findsOneWidget);
-        final closeFocus = tester.widget<Focus>(
-          find
-              .descendant(
+        final closeFocus = tester
+            .widgetList<Focus>(
+              find.descendant(
                 of: closeInspectorFinder,
                 matching: find.byType(Focus),
-              )
-              .first,
-        );
+              ),
+            )
+            .firstWhere((f) => f.canRequestFocus && f.focusNode != null);
         closeFocus.focusNode!.requestFocus();
         await tester.pumpAndSettle();
         expect(

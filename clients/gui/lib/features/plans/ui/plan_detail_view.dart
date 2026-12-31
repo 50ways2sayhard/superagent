@@ -976,22 +976,22 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                     runSpacing: 6,
                     children: [
                       if (isPendingAcceptance)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('plans.detail.summaryAccept'),
-                          variant: FButtonVariant.primary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.primary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: mutating
+                          onPressed: mutating
                               ? null
                               : () => confirmAndAcceptPlan(context, plan),
                           child: const Text('验收通过'),
                         ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('plans.detail.copySummary'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () {
+                        onPressed: () {
                           Clipboard.setData(
                             ClipboardData(text: summaryMarkdown),
                           );
@@ -1001,12 +1001,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                         child: const Text('复制总结'),
                       ),
                       if (plan.status == PlanStatus.completed)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('plans.detail.summaryArchive'),
-                          variant: FButtonVariant.secondary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.secondary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: mutating
+                          onPressed: mutating
                               ? null
                               : () => context.read<PlansBloc>().add(
                                   PlanArchived(plan.id),
@@ -1152,8 +1152,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                             AppIconButton(
                               key: Key('plans.detail.dismissPromotion.${m.id}'),
                               semanticLabel: '忽略这条提炼建议',
-                              variant: FButtonVariant.ghost,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.ghost,
+                              size: SaButtonSize.xs,
                               onPress: () => context.read<InsightsBloc>().add(
                                 InsightsMemoryPromotionDismissed(m.id),
                               ),
@@ -1164,11 +1164,11 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            FButton(
+                            SaButton.custom(
                               key: Key('plans.detail.promoteMemory.${m.id}'),
-                              size: FButtonSizeVariant.xs,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => context.read<InsightsBloc>().add(
+                              onPressed: () => context.read<InsightsBloc>().add(
                                 InsightsMemoryPromoted(id: m.id),
                               ),
                               child: const Text('提炼'),
@@ -1525,8 +1525,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           AppIconButton(
                             key: const Key('plans.detail.stepDetail.prev'),
                             semanticLabel: '上一步骤',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: selectedIdx > 0
                                 ? () => setState(
                                     () => _selectedStepKey =
@@ -1550,8 +1550,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           AppIconButton(
                             key: const Key('plans.detail.stepDetail.next'),
                             semanticLabel: '下一步骤',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress:
                                 selectedIdx >= 0 &&
                                     selectedIdx < orderedSteps.length - 1
@@ -1570,8 +1570,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                         AppIconButton(
                           key: const Key('plans.detail.stepDetail.close'),
                           semanticLabel: '关闭步骤详情',
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           onPress: () =>
                               setState(() => _selectedStepKey = null),
                           child: const Icon(FLucideIcons.x, size: 14),
@@ -1660,14 +1660,14 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                               if (boundTicket != null) ...[
                                 if (boundTicket.isBacklog) ...[
                                   const SizedBox(width: 8),
-                                  FButton(
+                                  SaButton.custom(
                                     key: Key(
                                       'plans.detail.stepDetail.startTicket.${boundTicket.id}',
                                     ),
-                                    variant: FButtonVariant.primary,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.primary,
+                                    size: SaButtonSize.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () => _startSingleBacklogTicket(
+                                    onPressed: () => _startSingleBacklogTicket(
                                       context,
                                       boundTicket,
                                     ),
@@ -1675,14 +1675,14 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   ),
                                 ],
                                 const SizedBox(width: 8),
-                                FButton(
+                                SaButton.custom(
                                   key: Key(
                                     'plans.detail.stepDetail.openTicket.${boundTicket.id}',
                                   ),
-                                  variant: FButtonVariant.secondary,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.secondary,
+                                  size: SaButtonSize.xs,
                                   mainAxisSize: MainAxisSize.min,
-                                  onPress: () => openTicketInRightPanel(
+                                  onPressed: () => openTicketInRightPanel(
                                     context,
                                     boundTicket.id,
                                   ),

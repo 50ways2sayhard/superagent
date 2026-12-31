@@ -417,8 +417,8 @@ class GitPrActionBar extends StatelessWidget {
                 ),
                 AppIconButton(
                   semanticLabel: '关闭提示',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: onDismissFeedback,
                   child: Icon(
                     FLucideIcons.x,
@@ -740,18 +740,18 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              FButton(
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+              SaButton.custom(
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: widget.guard.requestClose,
+                onPressed: widget.guard.requestClose,
                 child: const Text('取消'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.gitDiff.confirmCommitButton'),
-                size: FButtonSizeVariant.xs,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: canSubmit
+                onPressed: canSubmit
                     ? () => Navigator.of(context).pop((
                         message: _controller.text.trim(),
                         stageAll: _stageAll,
@@ -919,18 +919,18 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              FButton(
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+              SaButton.custom(
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: widget.guard.requestClose,
+                onPressed: widget.guard.requestClose,
                 child: const Text('取消'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.gitDiff.confirmCreatePrButton'),
-                size: FButtonSizeVariant.xs,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: canSubmit
+                onPressed: canSubmit
                     ? () => Navigator.of(context).pop((
                         title: _titleController.text.trim(),
                         body: _bodyController.text.trim(),
@@ -1037,13 +1037,13 @@ Future<MergePrInput?> showMergePrConfirmDialog(
                     runSpacing: 6,
                     children: [
                       for (final m in const ['squash', 'merge', 'rebase'])
-                        FButton(
+                        SaButton.custom(
                           variant: method == m
-                              ? FButtonVariant.primary
-                              : FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                              ? SaButtonVariant.primary
+                              : SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => setDialogState(() => method = m),
+                          onPressed: () => setDialogState(() => method = m),
                           child: Text(prMergeMethodLabel(m)),
                         ),
                     ],
@@ -1066,18 +1066,18 @@ Future<MergePrInput?> showMergePrConfirmDialog(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx).pop(),
+                        onPressed: () => Navigator.of(dialogCtx).pop(),
                         child: const Text('取消'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.gitDiff.confirmMergePrButton'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx)
+                        onPressed: () => Navigator.of(dialogCtx)
                             .pop((method: method, deleteBranch: deleteBranch)),
                         child: const Text('确认合并'),
                       ),

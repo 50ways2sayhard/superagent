@@ -638,8 +638,8 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                       AppIconButton(
                         key: Key('shell.questionCard.prev.${card.questionId}'),
                         semanticLabel: '上一题',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: (_submitting || _index <= 0)
                             ? null
                             : () => setState(() {
@@ -663,8 +663,8 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                       AppIconButton(
                         key: Key('shell.questionCard.next.${card.questionId}'),
                         semanticLabel: '下一题',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: (_submitting || _index >= questions.length - 1)
                             ? null
                             : () => setState(() {
@@ -681,8 +681,8 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                 AppIconButton(
                   key: Key('shell.questionCard.dismiss.${card.questionId}'),
                   semanticLabel: '关闭这个提问',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: _submitting ? null : _dismiss,
                   child: Icon(
                     FLucideIcons.x,
@@ -1159,8 +1159,8 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                 AppIconButton(
                   key: Key('shell.questionCard.send.${card.questionId}'),
                   semanticLabel: '发送回答',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress:
                       (_submitting ||
                           (controller.text.trim().isEmpty &&
@@ -1178,11 +1178,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           Row(
             children: [
               if (questions.length > 1) ...[
-                FButton(
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                SaButton.custom(
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: (_submitting || safeIdx <= 0)
+                  onPressed: (_submitting || safeIdx <= 0)
                       ? null
                       : () => setState(() {
                           _error = null;
@@ -1192,11 +1192,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                 ),
                 const SizedBox(width: 6),
                 if (safeIdx < questions.length - 1)
-                  FButton(
-                    variant: FButtonVariant.secondary,
-                    size: FButtonSizeVariant.xs,
+                  SaButton.custom(
+                    variant: SaButtonVariant.secondary,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _submitting
+                    onPressed: _submitting
                         ? null
                         : () => setState(() {
                             _error = null;
@@ -1246,12 +1246,12 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                     ),
                   ),
                 ),
-              FButton(
+              SaButton.custom(
                 key: Key('shell.questionCard.submit.${card.questionId}'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: (_submitting || !allAnswered)
+                onPressed: (_submitting || !allAnswered)
                     ? null
                     : _submitAllDrafts,
                 child: Text(_submitting ? '提交中…' : '提交回答'),

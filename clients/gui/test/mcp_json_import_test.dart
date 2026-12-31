@@ -14,6 +14,8 @@ import 'package:superagent_gui/features/governance/ui/integrations/mcp_stage.dar
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 const _sampleImportJson = '''
 {
   "mcpServers": {
@@ -257,10 +259,10 @@ void main() {
       find.byKey(const Key('shell.mcps.importJson.parseError')),
       findsOneWidget,
     );
-    final submitButton = tester.widget<FButton>(
+    final submitButton = tester.widget<SaButton>(
       find.byKey(const Key('shell.mcps.importJson.submit')),
     );
-    expect(submitButton.onPress, isNull);
+    expect(submitButton.onPressed, isNull);
   });
 
   testWidgets(
@@ -407,10 +409,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
 
-      FButton submitBtn() => tester.widget<FButton>(
+      SaButton submitBtn() => tester.widget<SaButton>(
         find.byKey(const Key('shell.mcps.importJson.submit')),
       );
-      expect(submitBtn().onPress, isNotNull);
+      expect(submitBtn().onPressed, isNotNull);
 
       // Edit JSON to a different valid payload; within the 220ms debounce window,
       // commit button MUST be disabled so unpreviewed JSON cannot be submitted.
@@ -419,7 +421,7 @@ void main() {
         '{"servers":{"beta":{"command":"npx","args":["-y","beta"]}}}',
       );
       await tester.pump(const Duration(milliseconds: 50));
-      expect(submitBtn().onPress, isNull);
+      expect(submitBtn().onPressed, isNull);
       expect(
         ctx.fake.calls.where(
           (c) => c.startsWith('integrations/import-json:commit'),
@@ -430,7 +432,7 @@ void main() {
       // Once debounce fires and new preview completes, commit button re-enables.
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pumpAndSettle();
-      expect(submitBtn().onPress, isNotNull);
+      expect(submitBtn().onPressed, isNotNull);
       expect(
         find.byKey(const Key('shell.mcps.importJson.row.beta')),
         findsOneWidget,
@@ -527,14 +529,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      FButton submitBtn() => tester.widget<FButton>(
+      SaButton submitBtn() => tester.widget<SaButton>(
         find.byKey(const Key('shell.mcps.importJson.submit')),
       );
       expect(
         find.byKey(const Key('shell.mcps.importJson.row.alpha')),
         findsOneWidget,
       );
-      expect(submitBtn().onPress, isNotNull);
+      expect(submitBtn().onPressed, isNotNull);
 
       // After preview completes, focus/cursor/selection updates without text
       // changes must not trigger another preview RPC or disable submit.
@@ -554,7 +556,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(previewCalls, 1);
-      expect(submitBtn().onPress, isNotNull);
+      expect(submitBtn().onPressed, isNotNull);
       expect(
         find.byKey(const Key('shell.mcps.importJson.row.alpha')),
         findsOneWidget,

@@ -107,23 +107,23 @@ class StageHeader extends StatelessWidget {
                   children: [
                     ?statusIndicator,
                     if (secondaryAction != null)
-                      FButton(
+                      SaButton.custom(
                         key: secondaryAction!.key,
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: Icon(secondaryAction!.icon, size: 14),
-                        onPress: secondaryAction!.onPress,
+                        leading: Icon(secondaryAction!.icon, size: 14),
+                        onPressed: secondaryAction!.onPress,
                         child: Text(secondaryAction!.label),
                       ),
                     if (primaryAction != null)
-                      FButton(
+                      SaButton.custom(
                         key: primaryAction!.key,
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: Icon(primaryAction!.icon, size: 14),
-                        onPress: primaryAction!.onPress,
+                        leading: Icon(primaryAction!.icon, size: 14),
+                        onPressed: primaryAction!.onPress,
                         child: Text(primaryAction!.label),
                       ),
                     ?overflowMenu,
@@ -190,8 +190,8 @@ class InlineBusyButton extends StatelessWidget {
   final String idleLabel;
   final String busyLabel;
   final VoidCallback? onPress;
-  final FButtonVariant variant;
-  final FButtonSizeVariant size;
+  final SaButtonVariant variant;
+  final SaButtonSize size;
   final MainAxisSize mainAxisSize;
 
   const InlineBusyButton({
@@ -201,20 +201,20 @@ class InlineBusyButton extends StatelessWidget {
     required this.idleLabel,
     required this.busyLabel,
     required this.onPress,
-    this.variant = FButtonVariant.outline,
-    this.size = FButtonSizeVariant.xs,
+    this.variant = SaButtonVariant.outline,
+    this.size = SaButtonSize.xs,
     this.mainAxisSize = MainAxisSize.min,
   });
 
   @override
   Widget build(BuildContext context) {
-    return FButton(
+    return SaButton.custom(
       key: buttonKey,
       variant: variant,
       size: size,
       mainAxisSize: mainAxisSize,
-      prefix: isBusy ? const ButtonLoadingSpinner(dimension: 12) : null,
-      onPress: isBusy ? null : onPress,
+      leading: isBusy ? const ButtonLoadingSpinner(dimension: 12) : null,
+      onPressed: isBusy ? null : onPress,
       child: Text(isBusy ? busyLabel : idleLabel),
     );
   }
@@ -391,12 +391,12 @@ class StageWarningBanner extends StatelessWidget {
           ),
           if (onRetry != null) ...[
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: retryKey,
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: onRetry,
+              onPressed: onRetry,
               child: Text(retryLabel),
             ),
           ],

@@ -1607,10 +1607,10 @@ void main() {
         expect(find.byType(ErrorCallout), findsOneWidget);
         expect(find.text('/tmp/build-artifacts'), findsOneWidget);
         expect(find.text('临时构建目录'), findsOneWidget);
-        final tempBtn = tester.widget<FButton>(
+        final tempBtn = tester.widget<SaButton>(
           find.byKey(const Key('plans.targets.addKind.temp')),
         );
-        expect(tempBtn.variant, FButtonVariant.secondary);
+        expect(tempBtn.variant, SaButtonVariant.secondary);
         expect(
           fake.calls.where((c) => c.startsWith('plans/targets/save:')),
           isEmpty,
@@ -1639,10 +1639,10 @@ void main() {
         expect(find.byKey(const Key('plans.targets.addError')), findsOneWidget);
         expect(find.text('build-tmp'), findsOneWidget);
         expect(find.text('临时构建目录'), findsOneWidget);
-        final tempBtnAfter = tester.widget<FButton>(
+        final tempBtnAfter = tester.widget<SaButton>(
           find.byKey(const Key('plans.targets.addKind.temp')),
         );
-        expect(tempBtnAfter.variant, FButtonVariant.secondary);
+        expect(tempBtnAfter.variant, SaButtonVariant.secondary);
 
         // Restore path -> clears error -> confirm closes dialog and dispatches.
         await tester.enterText(

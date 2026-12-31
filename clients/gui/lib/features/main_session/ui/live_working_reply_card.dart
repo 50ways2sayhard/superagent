@@ -14,6 +14,8 @@ import '../../conversation/ui/telegram_widgets.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/live_status_region.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Live reply card shown in the main session beneath an unanswered `person`
 /// bubble on a working ticket (e.g., Turn 2+ follow-ups or sessions whose local
 /// `routerHistory` was cleared), mirroring `RouterHistoryCard`'s reply side.
@@ -118,8 +120,8 @@ class LiveWorkingReplyCard extends StatelessWidget {
                 AppIconButton(
                   key: Key('shell.conversation.workingStop.${personItem.id}'),
                   semanticLabel: '停止执行',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: () => context.read<TicketDetailBloc>().add(
                     TicketStopRequested(ticketId: ticket.id),
                   ),
@@ -132,8 +134,8 @@ class LiveWorkingReplyCard extends StatelessWidget {
               AppIconButton(
                 key: Key('shell.conversation.workingClose.${personItem.id}'),
                 semanticLabel: '结束工单',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 onPress: () => closeTicketWithGuard(
                   context,
                   ticket: ticket,
@@ -144,8 +146,8 @@ class LiveWorkingReplyCard extends StatelessWidget {
               AppIconButton(
                 key: Key('shell.conversation.workingOpen.${personItem.id}'),
                 semanticLabel: '查看工单详情',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 onPress: () => openTicketInRightPanel(context, ticket.id),
                 child: const Icon(FLucideIcons.squareArrowOutUpRight, size: 13),
               ),

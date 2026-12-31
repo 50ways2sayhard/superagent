@@ -225,8 +225,8 @@ void main() {
         final buttonFinder = find.byKey(
           const Key('connect.localConnectButton'),
         );
-        final button = tester.widget<FButton>(buttonFinder);
-        expect(button.onPress, isNull);
+        final button = tester.widget<SaButton>(buttonFinder);
+        expect(button.onPressed, isNull);
         expect(find.text('正在检测本机服务…'), findsOneWidget);
         await tester.tap(buttonFinder);
         await tester.pump(const Duration(milliseconds: 200));
@@ -787,9 +787,9 @@ void main() {
               child: Scaffold(
                 body: Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('test.openHookEditor'),
-                      onPress: () => showHookEditorDialog(
+                      onPressed: () => showHookEditorDialog(
                         ctx,
                         existing: hook,
                         projects: const [],
@@ -900,15 +900,15 @@ void main() {
                 body: Builder(
                   builder: (ctx) => Column(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.openAuth'),
-                        onPress: () =>
+                        onPressed: () =>
                             showPluginAuthDialog(ctx, integration: integration),
                         child: const Text('Auth'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.openLogs'),
-                        onPress: () =>
+                        onPressed: () =>
                             showPluginLogsDialog(ctx, pluginId: 'demo-plugin'),
                         child: const Text('Logs'),
                       ),

@@ -270,8 +270,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   AppIconButton(
                     key: Key('shell.$_keyPrefix.close'),
                     semanticLabel: '关闭弹窗',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
                     child: const Icon(FLucideIcons.x, size: 15),
                   ),
@@ -292,12 +292,12 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.$_keyPrefix.goButton'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.sm,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _loading
+                    onPressed: _loading
                         ? null
                         : () => _load(_pathInputController.text),
                     child: const Text('前往'),
@@ -310,8 +310,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   AppIconButton(
                     key: Key('shell.$_keyPrefix.upButton'),
                     semanticLabel: '上一级',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: (_loading || listing?.parent == null)
                         ? null
                         : () => _load(listing!.parent),
@@ -321,8 +321,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   AppIconButton(
                     key: Key('shell.$_keyPrefix.homeButton'),
                     semanticLabel: '主目录 (~)',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: _loading ? null : () => _load(listing?.home),
                     child: const Icon(FLucideIcons.house, size: 14),
                   ),
@@ -402,18 +402,18 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.$_keyPrefix.toggleHidden'),
                     variant: _showHidden
-                        ? FButtonVariant.secondary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.secondary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    prefix: Icon(
+                    leading: Icon(
                       _showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
                       size: 13,
                     ),
-                    onPress: _loading
+                    onPressed: _loading
                         ? null
                         : () {
                             _showHidden = !_showHidden;
@@ -487,19 +487,19 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.$_keyPrefix.cancelButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(context).pop(),
+                        onPressed: () => Navigator.of(context).pop(),
                         child: const Text('取消'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.$_keyPrefix.confirmButton'),
-                        size: FButtonSizeVariant.sm,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: (!_loading && listing != null)
+                        onPressed: (!_loading && listing != null)
                             ? () => Navigator.of(context).pop(listing.path)
                             : null,
                         child: const Text('选择当前目录'),
@@ -542,11 +542,11 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 10),
-              FButton(
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+              SaButton.custom(
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => _load(null),
+                onPressed: () => _load(null),
                 child: const Text('返回主目录'),
               ),
             ],
@@ -608,12 +608,12 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   ),
                 ],
                 const SizedBox(width: 8),
-                FButton(
+                SaButton.custom(
                   key: Key('shell.$_keyPrefix.select.${entry.name}'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(entry.path),
+                  onPressed: () => Navigator.of(context).pop(entry.path),
                   child: const Text('选择'),
                 ),
               ],

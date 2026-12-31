@@ -3239,14 +3239,14 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
             const SizedBox(width: 8),
             AppTooltip(
               message: target.isFork ? '点击切换为在原工单继续' : composerForkReplyTooltip,
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('shell.composerReplyModeToggle'),
                 variant: target.isFork
-                    ? FButtonVariant.secondary
-                    : FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.secondary
+                    : SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: Icon(
+                leading: Icon(
                   target.isFork
                       ? FLucideIcons.gitFork
                       : (widget.targetTicketInactive
@@ -3254,7 +3254,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                             : FLucideIcons.cornerDownRight),
                   size: 12,
                 ),
-                onPress: widget.onToggleReplyMode,
+                onPressed: widget.onToggleReplyMode,
                 child: Text(
                   target.isFork
                       ? composerForkReplyLabel
@@ -3270,8 +3270,8 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
             key: const Key('shell.composerReplyCancel'),
             semanticLabel: '取消引用回复',
             tooltip: '取消引用回复 (Esc)',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.xs,
             onPress: widget.onClearReplyTarget,
             child: const Icon(FLucideIcons.x, size: 13),
           ),
@@ -3331,8 +3331,8 @@ class _ComposerImageStaging extends StatelessWidget {
                   AppIconButton(
                     key: const Key('shell.composerPasteErrorDismiss'),
                     semanticLabel: '关闭附件错误提示',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: onDismissError,
                     child: const Icon(FLucideIcons.x, size: 11),
                   ),
@@ -3539,8 +3539,8 @@ class _ComposerSlashNotice extends StatelessWidget {
             AppIconButton(
               key: const Key('shell.composer.slashNoticeDismiss'),
               semanticLabel: '关闭命令提示',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onDismiss,
               child: Icon(FLucideIcons.x, size: 12, color: fg),
             ),

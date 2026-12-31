@@ -285,8 +285,8 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   AppIconButton(
                     key: const Key('shell.integrations.editor.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
                     child: const Icon(FLucideIcons.x, size: 15),
                   ),
@@ -524,12 +524,12 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   ],
                   Row(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.integrations.editor.test'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: (isTesting || isSaving)
+                        onPressed: (isTesting || isSaving)
                             ? null
                             : () {
                                 final draft = _buildDraft();
@@ -545,25 +545,25 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                                   ),
                                 );
                               },
-                        prefix: const Icon(FLucideIcons.plug, size: 13),
+                        leading: const Icon(FLucideIcons.plug, size: 13),
                         child: Text(isTesting ? '测试中…' : '测试连接'),
                       ),
                       const Spacer(),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.integrations.editor.cancel'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving ? null : widget.onCancel,
+                        onPressed: isSaving ? null : widget.onCancel,
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.integrations.editor.save'),
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving
+                        onPressed: isSaving
                             ? null
                             : () {
                                 final draft = _buildDraft();

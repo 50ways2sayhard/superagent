@@ -124,17 +124,17 @@ class PlanHooksPanel extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
+                    SaButton.custom(
+                      variant: SaButtonVariant.outline,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: guard.requestClose,
+                      onPressed: guard.requestClose,
                       child: const Text('取消'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('plans.hooks.addConfirm'),
-                      variant: FButtonVariant.primary,
+                      variant: SaButtonVariant.primary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         final id = idCtrl.text.trim();
                         final cmd = cmdCtrl.text.trim();
                         if (id.isEmpty && cmd.isEmpty) {
@@ -259,14 +259,14 @@ class PlanHooksPanel extends StatelessWidget {
                       ('temp', '临时目录'),
                       ('output', '输出目录'),
                     ])
-                      FButton(
+                      SaButton.custom(
                         key: Key('plans.targets.addKind.${opt.$1}'),
                         variant: kind == opt.$1
-                            ? FButtonVariant.secondary
-                            : FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                            ? SaButtonVariant.secondary
+                            : SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () {
+                        onPressed: () {
                           setState(() => kind = opt.$1);
                           guard.notifyChanged();
                         },
@@ -294,17 +294,17 @@ class PlanHooksPanel extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
+                    SaButton.custom(
+                      variant: SaButtonVariant.outline,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: guard.requestClose,
+                      onPressed: guard.requestClose,
                       child: const Text('取消'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('plans.targets.addConfirm'),
-                      variant: FButtonVariant.primary,
+                      variant: SaButtonVariant.primary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         final targetKey = keyCtrl.text.trim();
                         final targetPath = pathCtrl.text.trim();
                         if (targetKey.isEmpty && targetPath.isEmpty) {
@@ -421,10 +421,10 @@ class PlanHooksPanel extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx).pop(),
+                        onPressed: () => Navigator.of(dialogCtx).pop(),
                         child: const Text('关闭'),
                       ),
                     ],
@@ -515,25 +515,25 @@ class PlanHooksPanel extends StatelessWidget {
             const SizedBox(width: 6),
           ],
           if (onOpenHooksSettings != null) ...[
-            FButton(
+            SaButton.custom(
               key: const Key('plans.hooks.openSettings'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.settings, size: 12),
-              onPress: onOpenHooksSettings,
+              leading: const Icon(FLucideIcons.settings, size: 12),
+              onPressed: onOpenHooksSettings,
               child: const Text('全局设置'),
             ),
             const SizedBox(width: 4),
           ],
           if (hooksSupported)
-            FButton(
+            SaButton.custom(
               key: const Key('plans.hooks.addButton'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.plus, size: 12),
-              onPress: isMutating ? null : () => _addCustomHook(context),
+              leading: const Icon(FLucideIcons.plus, size: 12),
+              onPressed: isMutating ? null : () => _addCustomHook(context),
               child: const Text('新增'),
             ),
         ],
@@ -651,13 +651,13 @@ class PlanHooksPanel extends StatelessWidget {
             ),
           ),
           if (hooksSupported)
-            FButton(
+            SaButton.custom(
               key: const Key('plans.targets.addButton'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.plus, size: 12),
-              onPress: isMutating ? null : () => _addTarget(context),
+              leading: const Icon(FLucideIcons.plus, size: 12),
+              onPressed: isMutating ? null : () => _addTarget(context),
               child: const Text('登记'),
             ),
         ],

@@ -29,6 +29,8 @@ import 'package:superagent_gui/features/tickets/ui/shared/ticket_actions.dart';
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _ControlledOutcomeTransport extends FakeTransport {
   Future<void> Function(String ticketId, {String? reason})? onCloseTicket;
   Future<void> Function(String ticketId, {String? reason})? onArchiveTicket;
@@ -404,18 +406,18 @@ void main() {
                 child: Builder(
                   builder: (context) => Column(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.closeTicket'),
-                        onPress: () => closeTicketWithGuard(
+                        onPressed: () => closeTicketWithGuard(
                           context,
                           ticket: idleTicket,
                           ticketId: idleTicket.id,
                         ),
                         child: const Text('Close'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.archiveTicket'),
-                        onPress: () => archiveTicketWithUndo(
+                        onPressed: () => archiveTicketWithUndo(
                           context,
                           ticketId: idleTicket.id,
                         ),
@@ -529,9 +531,9 @@ void main() {
                 child: Builder(
                   builder: (context) => Column(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.closePending'),
-                        onPress: () => closeTicketWithGuard(
+                        onPressed: () => closeTicketWithGuard(
                           context,
                           ticket: pendingApproval,
                           ticketId: pendingApproval.id,
@@ -539,9 +541,9 @@ void main() {
                         ),
                         child: const Text('Close Pending'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.archivePending'),
-                        onPress: () => archiveTicketWithUndo(
+                        onPressed: () => archiveTicketWithUndo(
                           context,
                           ticket: pendingApproval,
                           ticketId: pendingApproval.id,
@@ -549,9 +551,9 @@ void main() {
                         ),
                         child: const Text('Archive Pending'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.closeNormal'),
-                        onPress: () => closeTicketWithGuard(
+                        onPressed: () => closeTicketWithGuard(
                           context,
                           ticket: normalReview,
                           ticketId: normalReview.id,
@@ -559,9 +561,9 @@ void main() {
                         ),
                         child: const Text('Close Normal'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.archiveNormal'),
-                        onPress: () => archiveTicketWithUndo(
+                        onPressed: () => archiveTicketWithUndo(
                           context,
                           ticket: normalReview,
                           ticketId: normalReview.id,
@@ -583,10 +585,10 @@ void main() {
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         expect(find.text('确定直接结束待审批工单？'), findsOneWidget);
         expect(find.textContaining('直接结束不会审批或执行该提案'), findsOneWidget);
-        final closeConfirmBtn = tester.widget<FButton>(
+        final closeConfirmBtn = tester.widget<SaButton>(
           find.byKey(const Key('shell.confirmDialog.confirm')),
         );
-        expect(closeConfirmBtn.variant, FButtonVariant.destructive);
+        expect(closeConfirmBtn.variant, SaButtonVariant.destructive);
 
         // Cancelling does not dispatch close.
         await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
@@ -606,10 +608,10 @@ void main() {
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         expect(find.text('确定直接归档待审批工单？'), findsOneWidget);
         expect(find.textContaining('归档不会审批或执行该提案'), findsOneWidget);
-        final archiveConfirmBtn = tester.widget<FButton>(
+        final archiveConfirmBtn = tester.widget<SaButton>(
           find.byKey(const Key('shell.confirmDialog.confirm')),
         );
-        expect(archiveConfirmBtn.variant, FButtonVariant.destructive);
+        expect(archiveConfirmBtn.variant, SaButtonVariant.destructive);
 
         // Cancelling does not dispatch archive.
         await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));

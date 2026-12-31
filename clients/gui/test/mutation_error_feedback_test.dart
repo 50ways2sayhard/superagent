@@ -219,10 +219,10 @@ void main() {
         final container = tester.widget<Container>(toastFinder);
         final decoration = container.decoration! as BoxDecoration;
         expect(decoration.color, AppVisualTokens.light.dangerSurface);
-        expect(
-          decoration.border,
-          Border.all(color: AppVisualTokens.light.alertBorder),
-        );
+        final border =
+            decoration.border ??
+            (container.foregroundDecoration as BoxDecoration?)?.border;
+        expect(border, Border.all(color: AppVisualTokens.light.alertBorder));
 
         // LiveStatusRegion uses LiveStatusKind.alert and excludes buttons.
         final liveFinder = find.descendant(

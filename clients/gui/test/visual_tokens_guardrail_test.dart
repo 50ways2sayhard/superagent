@@ -692,9 +692,9 @@ final c = Colors.red;
                 body: Builder(
                   builder: (ctx) => Column(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('open.custom'),
-                        onPress: () async {
+                        onPressed: () async {
                           customResult = await showConfirmActionDialog(
                             ctx,
                             title: '删除测试项',
@@ -706,9 +706,9 @@ final c = Colors.red;
                         },
                         child: const Text('Open Custom'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('open.default'),
-                        onPress: () async {
+                        onPressed: () async {
                           defaultResult = await showConfirmActionDialog(
                             ctx,
                             title: '默认确认',

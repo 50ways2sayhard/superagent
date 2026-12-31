@@ -588,9 +588,9 @@ void main() {
                   child: Scaffold(
                     body: Builder(
                       builder: (ctx) => Center(
-                        child: FButton(
+                        child: SaButton.custom(
                           key: const Key('test.openCancel'),
-                          onPress: () => confirmAndCancelPlan(ctx, plan),
+                          onPressed: () => confirmAndCancelPlan(ctx, plan),
                           child: const Text('Open'),
                         ),
                       ),

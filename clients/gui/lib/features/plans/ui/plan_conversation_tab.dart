@@ -989,12 +989,12 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                       ),
                     ),
                     if (widget.onApproveReapproval != null)
-                      FButton(
+                      SaButton.custom(
                         key: const Key('plans.detail.reapprovalBanner.approve'),
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: widget.sending
+                        onPressed: widget.sending
                             ? null
                             : widget.onApproveReapproval,
                         child: const Text('批准变更并继续'),

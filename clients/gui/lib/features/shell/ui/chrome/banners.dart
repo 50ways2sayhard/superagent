@@ -352,12 +352,12 @@ class ShellBannerHost extends StatelessWidget {
             ),
           );
         },
-        triggerBuilder: (context, _, toggle) => FButton(
+        triggerBuilder: (context, _, toggle) => SaButton.custom(
           key: const Key('shell.bannerOverflowTrigger'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: toggle,
+          onPressed: toggle,
           child: Text(overflowLabel),
         ),
       );
@@ -402,8 +402,8 @@ class ErrorNotificationBanner extends StatelessWidget {
         AppIconButton(
           key: const Key('shell.errorBanner.dismiss'),
           semanticLabel: '关闭错误提示',
-          variant: FButtonVariant.ghost,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.ghost,
+          size: SaButtonSize.xs,
           onPress: () {
             onActionTriggered?.call();
             context.read<ConnectionBloc>().add(const ConnectionErrorCleared());
@@ -448,12 +448,12 @@ class HubUnreachableBanner extends StatelessWidget {
       overflowTrigger: overflowTrigger,
       actions: [
         if (conn.localHubSupported && conn.isLocalMode)
-          FButton(
+          SaButton.custom(
             key: const Key('shell.hubRestartLocalButton'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: conn.checkingHealth
+            onPressed: conn.checkingHealth
                 ? null
                 : () async {
                     final bloc = context.read<ConnectionBloc>();
@@ -475,19 +475,19 @@ class HubUnreachableBanner extends StatelessWidget {
                   },
             child: const Text('重启本机服务'),
           ),
-        FButton(
+        SaButton.custom(
           key: const Key('shell.hubRetryButton'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          prefix: conn.checkingHealth
+          leading: conn.checkingHealth
               ? const SizedBox(
                   width: 12,
                   height: 12,
                   child: SaSpinner(size: SaSpinnerSize.sm),
                 )
               : null,
-          onPress: conn.checkingHealth
+          onPressed: conn.checkingHealth
               ? null
               : () {
                   onActionTriggered?.call();
@@ -534,12 +534,12 @@ class RealtimeDegradedBanner extends StatelessWidget {
       padding: padding,
       overflowTrigger: overflowTrigger,
       actions: [
-        FButton(
+        SaButton.custom(
           key: const Key('shell.realtimeRefreshButton'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: () {
+          onPressed: () {
             onActionTriggered?.call();
             context.read<ConnectionBloc>().add(const ConnectionRefreshed());
           },
@@ -638,12 +638,12 @@ class MainSessionDegradedBanner extends StatelessWidget {
       padding: padding,
       overflowTrigger: overflowTrigger,
       actions: [
-        FButton(
+        SaButton.custom(
           key: const Key('shell.mainSessionDegradedBanner.configure'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: () async {
+          onPressed: () async {
             final navContext = navigationContext ?? context;
             final cubit = navContext.read<ShellLayoutCubit>();
             onActionTriggered?.call();
@@ -710,19 +710,19 @@ class WorkspaceReadinessBanner extends StatelessWidget {
       message: message,
       actions: [
         if (isAdmin)
-          FButton(
+          SaButton.custom(
             key: const Key('shell.workspaceReadinessBanner.action'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: onOpenSetup,
+            onPressed: onOpenSetup,
             child: Text(actionLabel),
           ),
         AppIconButton(
           key: const Key('shell.workspaceReadinessBanner.dismiss'),
           semanticLabel: '关闭初始化提示',
-          variant: FButtonVariant.ghost,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.ghost,
+          size: SaButtonSize.xs,
           onPress: onDismiss,
           child: Icon(FLucideIcons.x, size: 14, color: tokens.statusInfo),
         ),

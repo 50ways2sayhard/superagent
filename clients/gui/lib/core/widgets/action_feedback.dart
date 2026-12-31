@@ -350,16 +350,16 @@ class _ActionToastHostState extends State<ActionToastHost> {
           ),
           if (toast.actionLabel != null && toast.onAction != null) ...[
             const SizedBox(width: 10),
-            FButton(
+            SaButton.custom(
               key: isError
                   ? const Key('shell.actionToast.retry')
                   : const Key('shell.actionToast.undo'),
               variant: isError
-                  ? FButtonVariant.outline
-                  : FButtonVariant.secondary,
-              size: FButtonSizeVariant.xs,
+                  ? SaButtonVariant.outline
+                  : SaButtonVariant.secondary,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () {
+              onPressed: () {
                 final callback = toast.onAction;
                 _dismiss();
                 callback?.call();
@@ -371,8 +371,8 @@ class _ActionToastHostState extends State<ActionToastHost> {
           AppIconButton(
             key: const Key('shell.actionToast.dismiss'),
             semanticLabel: '关闭提示',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.xs,
             onPress: _dismiss,
             child: Icon(
               FLucideIcons.x,
@@ -442,12 +442,12 @@ class InlineErrorBanner extends StatelessWidget {
           ),
           if (onRetry != null) ...[
             const SizedBox(width: 10),
-            FButton(
+            SaButton.custom(
               key: retryKey,
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: retryDisabled ? null : onRetry,
+              onPressed: retryDisabled ? null : onRetry,
               child: Text(retryLabel),
             ),
           ],
@@ -456,8 +456,8 @@ class InlineErrorBanner extends StatelessWidget {
             AppIconButton(
               key: dismissKey,
               semanticLabel: '关闭错误提示',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onDismiss,
               child: Icon(FLucideIcons.x, size: 14, color: tokens.dangerText),
             ),

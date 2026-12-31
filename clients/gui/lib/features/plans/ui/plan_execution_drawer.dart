@@ -13,6 +13,8 @@ import '../../shell/ui/ui_action_coordinator.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
 import '../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Resolves synthetic pinned `plan_doc` and `summary` artifact bodies locally
 /// from [plan.bodyMarkdown] and [plan.completionSummary] when `plans/detail`
 /// was fetched with `includeArtifactBodies: false`, avoiding extra RPCs.
@@ -149,8 +151,8 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                     AppIconButton(
                       key: const Key('plans.detail.executionDrawer.close'),
                       semanticLabel: '关闭计划产出与任务抽屉',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: widget.onClose,
                       child: const Icon(FLucideIcons.x, size: 14),
                     ),
@@ -165,12 +167,12 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
               children: [
                 // Core Artifacts section
                 if (plan.diffTargets.isNotEmpty) ...[
-                  FButton(
+                  SaButton.custom(
                     key: const Key('plans.detail.openAllDiffs'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    prefix: const Icon(FLucideIcons.fileDiff, size: 13),
-                    onPress: () {
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
+                    leading: const Icon(FLucideIcons.fileDiff, size: 13),
+                    onPressed: () {
                       final width = MediaQuery.sizeOf(context).width;
                       UiActionCoordinator.dispatch(
                         context,
@@ -419,11 +421,11 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                                       ),
                                     if (t.isBacklog) ...[
                                       const SizedBox(width: 6),
-                                      FButton(
-                                        variant: FButtonVariant.primary,
-                                        size: FButtonSizeVariant.xs,
+                                      SaButton.custom(
+                                        variant: SaButtonVariant.primary,
+                                        size: SaButtonSize.xs,
                                         mainAxisSize: MainAxisSize.min,
-                                        onPress: () =>
+                                        onPressed: () =>
                                             widget.onStartBacklogTicket(t),
                                         child: const Text('启动'),
                                       ),

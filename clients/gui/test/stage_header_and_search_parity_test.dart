@@ -24,6 +24,8 @@ import 'package:superagent_gui/features/insights/ui/decisions_stage.dart';
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _wrapForui(Widget child) {
   return MaterialApp(
     theme: ThemeData.light().copyWith(
@@ -55,9 +57,9 @@ Future<ConnectionStorage> _createStorage() async {
 void _expectPrimarySmallPlusButton(WidgetTester tester, Key key) {
   final finder = find.byKey(key);
   expect(finder, findsOneWidget);
-  final button = tester.widget<FButton>(finder);
-  expect(button.variant, FButtonVariant.primary);
-  expect(button.size, FButtonSizeVariant.sm);
+  final button = tester.widget<SaButton>(finder);
+  expect(button.variant, SaButtonVariant.primary);
+  expect(button.size, SaButtonSize.sm);
   expect(
     find.descendant(of: finder, matching: find.byIcon(FLucideIcons.plus)),
     findsOneWidget,
@@ -800,7 +802,7 @@ void main() {
 
         // Standalone scope toggle buttons are removed; StructuredSearchBar is present.
         expect(find.byType(StructuredSearchBar), findsOneWidget);
-        expect(find.widgetWithText(FButton, '全部'), findsNothing);
+        expect(find.widgetWithText(SaButton, '全部'), findsNothing);
 
         // Quick filters include scope:project and scope:global.
         await tester.tap(find.byKey(const Key('shell.hooks.filterToggle')));

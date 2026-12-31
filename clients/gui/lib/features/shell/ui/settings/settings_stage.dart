@@ -604,8 +604,8 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                   AppIconButton(
                     key: const Key('shell.settings.monoFontSizeDecrease'),
                     semanticLabel: '减小等宽字体字号',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: layout.monoFontSize > minMonoFontSize
                         ? () => context
                               .read<ShellLayoutCubit>()
@@ -625,8 +625,8 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                   AppIconButton(
                     key: const Key('shell.settings.monoFontSizeIncrease'),
                     semanticLabel: '增大等宽字体字号',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: layout.monoFontSize < maxMonoFontSize
                         ? () => context
                               .read<ShellLayoutCubit>()
@@ -635,12 +635,12 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                     child: const Icon(FLucideIcons.plus, size: 13),
                   ),
                   const SizedBox(width: 8),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.settings.monoFontResetButton'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () =>
+                    onPressed: () =>
                         context.read<ShellLayoutCubit>().resetMonoFont(),
                     child: const Text('重置'),
                   ),
@@ -933,12 +933,12 @@ class _NotificationsSettingsStageState
                   ),
                 ],
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.settings.notificationPermissionAction'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: isSupported ? _handlePermissionAction : null,
+                onPressed: isSupported ? _handlePermissionAction : null,
                 child: Text(actionLabel),
               ),
             ],
@@ -1059,11 +1059,11 @@ class _NotificationsSettingsStageState
                 ),
               ),
               const SizedBox(width: 16),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.settings.sendTestNotificationButton'),
-                size: FButtonSizeVariant.sm,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: isSupported && !_sendingTest
+                onPressed: isSupported && !_sendingTest
                     ? _handleSendTestNotification
                     : null,
                 child: const Text('发送测试通知'),
@@ -1180,13 +1180,13 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (isAdmin && !conn.isPaused)
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.pauseToggleButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: const Icon(FLucideIcons.pause, size: 14),
-                  onPress: () async {
+                  leading: const Icon(FLucideIcons.pause, size: 14),
+                  onPressed: () async {
                     final bloc = context.read<ConnectionBloc>();
                     final confirmed = await showConfirmActionDialog(
                       context,
@@ -1207,24 +1207,24 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                     color: theme.colors.mutedForeground,
                   ),
                 ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.switchHubButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.arrowLeftRight, size: 14),
-                onPress: () => context.read<ConnectionBloc>().add(
+                leading: const Icon(FLucideIcons.arrowLeftRight, size: 14),
+                onPressed: () => context.read<ConnectionBloc>().add(
                   const ConnectionSwitchRequested(),
                 ),
                 child: const Text('切换服务'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.disconnectButton'),
-                variant: FButtonVariant.destructive,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.destructive,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.logOut, size: 14),
-                onPress: () async {
+                leading: const Icon(FLucideIcons.logOut, size: 14),
+                onPressed: () async {
                   final bloc = context.read<ConnectionBloc>();
                   final confirmed = await showConfirmActionDialog(
                     context,
@@ -1654,12 +1654,12 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                 ),
               ),
               if (logFile != null && logFile.isNotEmpty)
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.localHub.openLogButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () =>
+                  onPressed: () =>
                       context.read<ConnectionBloc>().revealLocalPath(logFile),
                   child: const Text('查看日志'),
                 ),
@@ -1675,13 +1675,13 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.localHub.restartButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-                onPress: () async {
+                leading: const Icon(FLucideIcons.refreshCw, size: 14),
+                onPressed: () async {
                   final bloc = context.read<ConnectionBloc>();
                   if (!running) {
                     bloc.add(const LocalHubRestartRequested());
@@ -1700,13 +1700,13 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                 },
                 child: Text(running ? '重启本机服务' : '启动本机服务'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.localHub.stopButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.square, size: 14),
-                onPress: (!running || isExternal)
+                leading: const Icon(FLucideIcons.square, size: 14),
+                onPressed: (!running || isExternal)
                     ? null
                     : () async {
                         final bloc = context.read<ConnectionBloc>();
@@ -1782,12 +1782,12 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
             children: [
               Align(
                 alignment: Alignment.centerLeft,
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('shell.localHub.advancedToggle'),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () =>
+                  onPressed: () =>
                       setState(() => _showAdvancedLocal = !_showAdvancedLocal),
                   child: Text(_showAdvancedLocal ? '收起高级路径设置' : '高级路径设置'),
                 ),
@@ -1808,12 +1808,12 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.localHub.saveCustomExeButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () {
+                        onPressed: () {
                           context.read<ConnectionBloc>().add(
                             LocalHubPreferencesUpdated(
                               prefs.copyWith(

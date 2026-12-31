@@ -87,15 +87,11 @@ class RightDockPane extends StatelessWidget {
             child: MacOsWindowDragArea(
               child: Row(
                 children: [
+                  const SizedBox(width: 14),
                   Expanded(
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        12,
-                        0,
-                        4,
-                        0,
-                      ),
+                      padding: const EdgeInsetsDirectional.fromSTEB(0, 0, 4, 0),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -125,8 +121,8 @@ class RightDockPane extends StatelessWidget {
                       builder: (context, rightInspectorWide) => AppIconButton(
                         key: const Key('shell.rightDock.wideToggleButton'),
                         semanticLabel: rightInspectorWide ? '还原面板宽度' : '加宽面板',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: () => context
                             .read<ShellLayoutCubit>()
                             .toggleRightInspectorWide(),
@@ -141,8 +137,8 @@ class RightDockPane extends StatelessWidget {
                   AppIconButton(
                     key: const Key('shell.closeRightInspectorButton'),
                     semanticLabel: '收起右侧面板',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => context
                         .read<ShellLayoutCubit>()
                         .toggleRightInspector(sizeClass: sizeClass),
@@ -482,8 +478,8 @@ class _TabCloseButton extends StatelessWidget {
       child: AppIconButton(
         key: Key('shell.rightDock.close.$tabId'),
         semanticLabel: '关闭标签页',
-        variant: FButtonVariant.ghost,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.ghost,
+        size: SaButtonSize.xs,
         onPress: () => context.read<RightDockCubit>().closeTab(tabId),
         child: Icon(
           FLucideIcons.x,
@@ -941,8 +937,8 @@ class _AddTabButton extends StatelessWidget {
       triggerBuilder: (context, _, toggle) => AppIconButton(
         key: const Key('shell.rightDock.addTabButton'),
         semanticLabel: '添加标签页',
-        variant: FButtonVariant.ghost,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.ghost,
+        size: SaButtonSize.xs,
         onPress: toggle,
         child: const Icon(FLucideIcons.plus, size: 15),
       ),
@@ -1004,18 +1000,18 @@ class _RenameTerminalDialogState extends State<_RenameTerminalDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                FButton(
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                SaButton.custom(
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(),
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text('取消'),
                 ),
                 const SizedBox(width: 8),
-                FButton(
-                  size: FButtonSizeVariant.xs,
+                SaButton.custom(
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(_controller.text),
+                  onPressed: () => Navigator.of(context).pop(_controller.text),
                   child: const Text('保存'),
                 ),
               ],

@@ -1107,8 +1107,8 @@ void main() {
         await tester.pumpWidget(
           _wrapTestApp(
             Builder(
-              builder: (context) => FButton(
-                onPress: () {
+              builder: (context) => SaButton.custom(
+                onPressed: () {
                   showDirectoryPickerDialog(
                     context: context,
                     initialPath: '/Users/alice/workspace/superagent',
@@ -2310,9 +2310,9 @@ index 1111111..2222222 100644
         await tester.pumpWidget(
           _wrapTestApp(
             Builder(
-              builder: (context) => FButton(
+              builder: (context) => SaButton.custom(
                 key: const Key('test.openConfirm'),
-                onPress: () => showConfirmActionDialog(
+                onPressed: () => showConfirmActionDialog(
                   context,
                   title: '删除项目？',
                   description: '删除后将移除配置。',

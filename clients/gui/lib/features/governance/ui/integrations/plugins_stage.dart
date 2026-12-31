@@ -241,19 +241,19 @@ class _PluginsStageState extends State<PluginsStage> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(ctx).pop(false),
+                        onPressed: () => Navigator.of(ctx).pop(false),
                         child: const Text('取消'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.plugins.setup.confirm.${plugin.id}'),
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(ctx).pop(true),
+                        onPressed: () => Navigator.of(ctx).pop(true),
                         child: const Text('开始修复'),
                       ),
                     ],
@@ -681,8 +681,8 @@ class _PluginsStageState extends State<PluginsStage> {
                     triggerBuilder: (ctx, _, toggle) => AppIconButton(
                       key: const Key('shell.plugins.moreMenu'),
                       semanticLabel: '更多操作',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: toggle,
                       child: const Icon(FLucideIcons.ellipsis, size: 16),
                     ),

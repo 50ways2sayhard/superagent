@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'focusable_interactive_control.dart';
 
 /// Surface, selection, hover, and divider colors tuned for completion popups
 /// rendered on top of [SaTokens.overlayBg].
@@ -24,14 +25,17 @@ class CompletionPopupColors {
   });
 
   factory CompletionPopupColors.of(BuildContext context) {
-    final t = context.saTokens;
+    final tokens = context.visualTokens;
+    final isDark = tokens.elevated.computeLuminance() < 0.2;
     return CompletionPopupColors(
-      surface: t.overlayBg,
-      selectedFill: t.overlaySelectedBg,
-      selectedBorder: t.overlaySelectedBorder,
-      hoverFill: t.overlayHoverBg,
-      divider: t.outlineVariant,
-      border: t.overlayBorder,
+      surface: tokens.elevated,
+      selectedFill: isDark
+          ? Color.alphaBlend(SaTokens.dark.overlaySelectedBg, tokens.active)
+          : tokens.active,
+      selectedBorder: tokens.borderFocus,
+      hoverFill: tokens.hover,
+      divider: tokens.hairline,
+      border: tokens.borderSubtle,
     );
   }
 }
@@ -176,31 +180,34 @@ class _CompletionPopupRowState extends State<CompletionPopupRow> {
   @override
   Widget build(BuildContext context) {
     final colors = CompletionPopupColors.of(context);
-    final fill = widget.selected
-        ? colors.selectedFill
-        : (_hovered ? colors.hoverFill : const Color(0x00000000));
     final borderColor = widget.selected
         ? colors.selectedBorder
         : const Color(0x00000000);
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        key: widget.itemKey,
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            color: fill,
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            border: Border.all(color: borderColor, width: 1),
+    return FocusableInteractiveControl(
+      key: widget.itemKey,
+      onTap: widget.onTap,
+      borderRadius: BorderRadius.circular(widget.borderRadius),
+      excludeSemantics: false,
+      builder: (context, hovered, _) {
+        final effectiveHovered = hovered || _hovered;
+        final bg = widget.selected
+            ? colors.selectedFill
+            : (effectiveHovered ? colors.hoverFill : const Color(0x00000000));
+        return MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: Container(
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(widget.borderRadius),
+              border: Border.all(color: borderColor, width: 1),
+            ),
+            child: widget.child,
           ),
-          child: widget.child,
-        ),
-      ),
+        );
+      },
     );
   }
 }

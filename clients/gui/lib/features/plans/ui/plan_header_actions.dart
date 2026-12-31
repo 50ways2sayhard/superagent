@@ -137,12 +137,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
           if (isPendingReapproval && !plan.hasUnexpandedSteps)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.approveReapproval'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => context.read<PlansBloc>().add(
                         PlanExecuted(plan.id, mode: 'auto'),
@@ -155,12 +155,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
               plan.status != PlanStatus.archived)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.approveExecute'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => context.read<PlansBloc>().add(
                         PlanExecuted(plan.id, mode: 'auto'),
@@ -175,12 +175,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
           else if (plan.status == PlanStatus.pendingAcceptance)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.acceptButton'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => confirmAndAcceptPlan(context, plan),
                 child: const Text('验收通过'),
@@ -191,12 +191,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
               plan.status != PlanStatus.archived)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.startBacklog'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => context.read<PlansBloc>().add(
                         PlanBacklogStarted(plan.id),
@@ -291,8 +291,8 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
             triggerBuilder: (context, _, toggle) => AppIconButton(
               key: const Key('plans.detail.moreMenu'),
               semanticLabel: '更多操作',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: toggle,
               child: const Icon(FLucideIcons.ellipsis, size: 15),
             ),

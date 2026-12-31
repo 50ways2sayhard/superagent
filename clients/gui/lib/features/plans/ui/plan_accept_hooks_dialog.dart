@@ -249,18 +249,18 @@ Future<void> confirmAndAcceptPlan(
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx).pop(false),
+                        onPressed: () => Navigator.of(dialogCtx).pop(false),
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('plans.accept.confirm'),
-                        variant: FButtonVariant.primary,
+                        variant: SaButtonVariant.primary,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx).pop(true),
+                        onPressed: () => Navigator.of(dialogCtx).pop(true),
                         child: const Text('确认验收'),
                       ),
                     ],

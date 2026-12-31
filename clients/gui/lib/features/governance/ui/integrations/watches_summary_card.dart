@@ -8,6 +8,8 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/watch_cancel_controls.dart';
 import '../../state/governance_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Shared summary card showing active external watches and scheduled wakeups.
 class WatchesSummaryCard extends StatelessWidget {
   final List<ExternalWatchView> watches;
@@ -93,8 +95,8 @@ class WatchesSummaryCard extends StatelessWidget {
                 if (w.canCancel)
                   WatchCancelButton(
                     buttonKey: Key('shell.integrations.watch.cancel.${w.id}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     canCancel: w.canCancel,
                     isCancelling: effectiveCancellingKeys.contains(w.cancelKey),
                     kind: 'watch',
@@ -128,8 +130,8 @@ class WatchesSummaryCard extends StatelessWidget {
                 if (wu.canCancel)
                   WatchCancelButton(
                     buttonKey: Key('shell.integrations.wakeup.cancel.${wu.id}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     canCancel: wu.canCancel,
                     isCancelling: effectiveCancellingKeys.contains(
                       wu.cancelKey,

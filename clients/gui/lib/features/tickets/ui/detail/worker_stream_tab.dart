@@ -362,8 +362,8 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     AppIconButton(
                       key: const Key('shell.execution.stream.pauseToggle'),
                       semanticLabel: _paused ? '恢复实时追踪' : '暂停实时追踪',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: () {
                         setState(() => _paused = !_paused);
                         _syncTailTimer(activeId);
@@ -377,17 +377,17 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     key: const Key('shell.execution.stream.rawToggle'),
                     semanticLabel: _rawJson ? '切换为格式化事件' : '切换为原始 JSON',
                     variant: _rawJson
-                        ? FButtonVariant.secondary
-                        : FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.secondary
+                        : SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => setState(() => _rawJson = !_rawJson),
                     child: const Icon(FLucideIcons.braces, size: 13),
                   ),
                   AppIconButton(
                     key: const Key('shell.execution.stream.refresh'),
                     semanticLabel: '刷新原始输出',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: streamState?.loading == true
                         ? null
                         : () => context.read<TicketDetailBloc>().add(
@@ -398,8 +398,8 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                   AppIconButton(
                     key: const Key('shell.execution.stream.copy'),
                     semanticLabel: '复制当前输出',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () {
                       final text = _filter == 'stderr'
                           ? (streamState?.stderr ?? '')
@@ -677,12 +677,12 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                       Positioned(
                         right: 12,
                         bottom: 12,
-                        child: FButton(
+                        child: SaButton.custom(
                           key: const Key('shell.execution.stream.followBottom'),
-                          variant: FButtonVariant.secondary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.secondary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () {
+                          onPressed: () {
                             setState(() => _autoFollow = true);
                             if (_scrollController.hasClients) {
                               _scrollController.jumpTo(

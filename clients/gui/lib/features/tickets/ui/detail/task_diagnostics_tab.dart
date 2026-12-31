@@ -414,12 +414,12 @@ class _TaskDiagnosticsTabState extends State<TaskDiagnosticsTab> {
     final analysis = runDetail?.analysis;
 
     if (runDetail == null) {
-      return FButton(
+      return SaButton.custom(
         key: Key('shell.execution.loadRunAnalysis.$aid'),
-        variant: FButtonVariant.outline,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.outline,
+        size: SaButtonSize.xs,
         mainAxisSize: MainAxisSize.min,
-        onPress: loading
+        onPressed: loading
             ? null
             : () => context.read<TicketDetailBloc>().add(
                 TicketRunDetailRequested(aid),

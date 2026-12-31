@@ -239,19 +239,19 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                FButton(
+                SaButton.custom(
                   key: const Key('plans.cancel.dismiss'),
-                  variant: FButtonVariant.outline,
+                  variant: SaButtonVariant.outline,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(),
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text('暂不取消'),
                 ),
                 const SizedBox(width: 8),
-                FButton(
+                SaButton.custom(
                   key: const Key('plans.cancel.confirm'),
-                  variant: FButtonVariant.destructive,
+                  variant: SaButtonVariant.destructive,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: _confirm,
+                  onPressed: _confirm,
                   child: const Text('确认取消'),
                 ),
               ],

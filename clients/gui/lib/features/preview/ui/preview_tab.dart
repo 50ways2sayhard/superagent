@@ -511,11 +511,11 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                     ),
                     if (isAdmin) ...[
                       const SizedBox(width: 10),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('preview.emptyConfig.detectButton'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: state.busy ? null : _handleDetectServers,
+                        onPressed: state.busy ? null : _handleDetectServers,
                         child: const Text('检测开发服务'),
                       ),
                     ],

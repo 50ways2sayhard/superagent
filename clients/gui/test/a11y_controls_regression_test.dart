@@ -25,6 +25,8 @@ import 'package:superagent_gui/features/tickets/ui/detail/ticket_execution_view.
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _wrapApp(Widget child) {
   return MaterialApp(
     theme: ThemeData(
@@ -251,10 +253,12 @@ void main() {
         await gesture.moveTo(tester.getCenter(controlFinder));
         await tester.pumpAndSettle();
         final hoveredBox = tester.widget<AnimatedContainer>(
-          find.descendant(
-            of: controlFinder,
-            matching: find.byType(AnimatedContainer),
-          ),
+          find
+              .descendant(
+                of: controlFinder,
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
         );
         expect(
           (hoveredBox.decoration as BoxDecoration?)?.color,
@@ -437,9 +441,9 @@ void main() {
                   child: Scaffold(
                     body: Builder(
                       builder: (ctx) => Center(
-                        child: FButton(
+                        child: SaButton.custom(
                           key: const Key('test.openHookEditor'),
-                          onPress: () =>
+                          onPressed: () =>
                               showHookEditorDialog(ctx, projects: const []),
                           child: const Text('Open'),
                         ),

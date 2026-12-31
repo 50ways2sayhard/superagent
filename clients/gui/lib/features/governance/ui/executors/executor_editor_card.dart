@@ -1408,13 +1408,13 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        FButton(
+                        SaButton.custom(
                           key: const Key('shell.executors.addEnvButton'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.plus, size: 13),
-                          onPress: _addEnvRow,
+                          leading: const Icon(FLucideIcons.plus, size: 13),
+                          onPressed: _addEnvRow,
                           child: const Text('添加变量'),
                         ),
                       ],
@@ -1521,27 +1521,27 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         const SizedBox(height: 10),
         Row(
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.executors.saveButton'),
-              size: FButtonSizeVariant.xs,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: widget.gov.isSaving
+              leading: widget.gov.isSaving
                   ? const SizedBox(
                       width: 12,
                       height: 12,
                       child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : null,
-              onPress: _canSave ? _save : null,
+              onPressed: _canSave ? _save : null,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存并应用'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.executors.cancelButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.gov.isSaving ? null : _handleCancel,
+              onPressed: widget.gov.isSaving ? null : _handleCancel,
               child: const Text('取消'),
             ),
           ],

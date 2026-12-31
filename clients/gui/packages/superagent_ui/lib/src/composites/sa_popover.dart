@@ -219,21 +219,33 @@ class _SaPopoverState extends State<SaPopover>
       mediaH - _anchorBottom - widget.popupGap - 12,
     );
     final spaceAbove = math.max(0.0, _anchorTop - widget.popupGap - 12);
-    final openAbove = spaceBelow < 220 && spaceAbove > spaceBelow;
+    final fullHeightAnchor = spaceBelow < 140 && spaceAbove < 140;
+    final openAbove =
+        !fullHeightAnchor && spaceBelow < 220 && spaceAbove > spaceBelow;
 
-    final targetAnchor = openAbove
+    final targetAnchor = fullHeightAnchor
+        ? (widget.alignEnd ? Alignment.centerLeft : Alignment.centerRight)
+        : openAbove
         ? (widget.alignEnd ? Alignment.topRight : Alignment.topLeft)
         : (widget.alignEnd ? Alignment.bottomRight : Alignment.bottomLeft);
-    final followerAnchor = openAbove
+    final followerAnchor = fullHeightAnchor
+        ? (widget.alignEnd ? Alignment.centerRight : Alignment.centerLeft)
+        : openAbove
         ? (widget.alignEnd ? Alignment.bottomRight : Alignment.bottomLeft)
         : (widget.alignEnd ? Alignment.topRight : Alignment.topLeft);
+    final followerOffset = fullHeightAnchor
+        ? Offset(widget.alignEnd ? -widget.popupGap : widget.popupGap, 0)
+        : Offset(0, openAbove ? -widget.popupGap : widget.popupGap);
+    final maxPopupHeight = fullHeightAnchor
+        ? math.max(120.0, mediaH - 24.0)
+        : math.max(120.0, openAbove ? spaceAbove : spaceBelow);
 
     return CompositedTransformFollower(
       link: _link,
       showWhenUnlinked: false,
       targetAnchor: targetAnchor,
       followerAnchor: followerAnchor,
-      offset: Offset(0, openAbove ? -widget.popupGap : widget.popupGap),
+      offset: followerOffset,
       child: TapRegion(
         groupId: _tapGroup,
         child: Align(
@@ -277,10 +289,7 @@ class _SaPopoverState extends State<SaPopover>
                       ? math.min(widget.minWidth, widget.maxWidth!)
                       : widget.minWidth,
                   maxWidth: widget.maxWidth ?? double.infinity,
-                  maxHeight: math.max(
-                    120.0,
-                    openAbove ? spaceAbove : spaceBelow,
-                  ),
+                  maxHeight: maxPopupHeight,
                 ),
                 child: widget.bare
                     ? SingleChildScrollView(

@@ -11,6 +11,8 @@ import '../../../plans/ui/plan_accept_hooks_dialog.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../state/plan_card_projection.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Resolved inputs passed to [InlinePlanCardShell] builders after subscribing
 /// to [PlansBloc] and projecting the live plan state.
 class PlanCardShellData {
@@ -206,12 +208,14 @@ Widget buildPlanCardAcceptButton(
   required int planId,
   required bool mutating,
 }) {
-  return FButton(
+  return SaButton.custom(
     key: buttonKey,
-    variant: FButtonVariant.primary,
-    size: FButtonSizeVariant.xs,
+    variant: SaButtonVariant.primary,
+    size: SaButtonSize.xs,
     mainAxisSize: MainAxisSize.min,
-    onPress: mutating ? null : () => confirmAndAcceptPlanById(context, planId),
+    onPressed: mutating
+        ? null
+        : () => confirmAndAcceptPlanById(context, planId),
     child: const Text('验收通过'),
   );
 }
@@ -225,12 +229,12 @@ Widget buildPlanCardApproveAutoButton({
   required bool mutating,
   required String label,
 }) {
-  return FButton(
+  return SaButton.custom(
     key: buttonKey,
-    variant: FButtonVariant.primary,
-    size: FButtonSizeVariant.xs,
+    variant: SaButtonVariant.primary,
+    size: SaButtonSize.xs,
     mainAxisSize: MainAxisSize.min,
-    onPress: mutating
+    onPressed: mutating
         ? null
         : () => plansBloc.add(PlanExecuted(planId, mode: 'auto')),
     child: Text(label),
@@ -246,12 +250,12 @@ Widget buildPlanCardOpenButton({
   required int planId,
   required String label,
 }) {
-  return FButton(
+  return SaButton.custom(
     key: buttonKey,
-    variant: FButtonVariant.secondary,
-    size: FButtonSizeVariant.xs,
+    variant: SaButtonVariant.secondary,
+    size: SaButtonSize.xs,
     mainAxisSize: MainAxisSize.min,
-    onPress: () {
+    onPressed: () {
       plansBloc.add(PlanSelected(planId));
       layoutCubit.openWork(mode: 'plans');
     },

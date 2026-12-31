@@ -27,6 +27,8 @@ import 'package:superagent_gui/features/tickets/ui/detail/worker_stream_tab.dart
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _ControlledTransport extends FakeTransport {
   Future<PlanDetailView> Function(Object planRef)? onPlanDetail;
   Future<HubStatus> Function()? onStatus;
@@ -1129,9 +1131,9 @@ void main() {
         await tester.pumpWidget(
           _wrapThemed(
             child: Builder(
-              builder: (context) => FButton(
+              builder: (context) => SaButton.custom(
                 key: const Key('open.dirPicker'),
-                onPress: () => showDirectoryPickerDialog(
+                onPressed: () => showDirectoryPickerDialog(
                   context: context,
                   listDirectories: ({path, showHidden = false}) async {
                     throw TimeoutException('fs/dirs timed out');

@@ -230,17 +230,17 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          FButton(
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
-                            onPress: () =>
+                          SaButton.custom(
+                            variant: SaButtonVariant.outline,
+                            size: SaButtonSize.xs,
+                            onPressed: () =>
                                 Navigator.of(dialogContext).pop(false),
                             child: const Text('取消'),
                           ),
                           const SizedBox(width: 8),
-                          FButton(
-                            size: FButtonSizeVariant.xs,
-                            onPress: () =>
+                          SaButton.custom(
+                            size: SaButtonSize.xs,
+                            onPressed: () =>
                                 Navigator.of(dialogContext).pop(true),
                             child: const Text('粘贴'),
                           ),

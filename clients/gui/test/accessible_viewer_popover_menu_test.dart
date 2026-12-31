@@ -257,9 +257,9 @@ void main() {
         await tester.pumpWidget(
           _wrapTestApp(
             Builder(
-              builder: (context) => FButton(
+              builder: (context) => SaButton.custom(
                 key: const Key('open.dialog'),
-                onPress: () {
+                onPressed: () {
                   showSaDialog<void>(
                     context: context,
                     builder: (ctx) => SaDialog.custom(

@@ -14,6 +14,8 @@ import 'package:superagent_gui/features/governance/ui/integrations/plugins_stage
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Future<
   ({
     ConnectionBloc connBloc,
@@ -271,10 +273,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('不兼容：plugin requires Hub ">=9.0.0"'), findsOneWidget);
-    final confirmBtn = tester.widget<FButton>(
+    final confirmBtn = tester.widget<SaButton>(
       find.byKey(const Key('shell.plugins.install.confirmButton')),
     );
-    expect(confirmBtn.onPress, isNull);
+    expect(confirmBtn.onPressed, isNull);
   });
 
   testWidgets(

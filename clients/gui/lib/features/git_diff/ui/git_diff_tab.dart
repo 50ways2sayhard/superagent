@@ -900,8 +900,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
           AppIconButton(
             key: const Key('shell.gitDiff.swapRefsButton'),
             semanticLabel: '交换源分支和目标分支',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.xs,
             onPress: () {
               _resetFileEditStateIfNeeded();
               unawaited(_cubit.swapCompareRefs());
@@ -1848,8 +1848,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   AppIconButton(
                     key: Key('shell.gitDiff.removeRepo.${entry.id}'),
                     semanticLabel: '移出仓库 ${entry.target.displayName}',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () {
                       _resetFileEditStateIfNeeded();
                       unawaited(_cubit.removeTarget(entry.id));
@@ -1910,8 +1910,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           ),
                           AppIconButton(
                             semanticLabel: '重试加载 ${entry.target.displayName}',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: () => unawaited(
                               _cubit.loadStatus(targetId: entry.id),
                             ),
@@ -2136,8 +2136,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   AppIconButton(
                     key: const Key('shell.gitDiff.revertFileButton'),
                     semanticLabel: '撤回文件修改',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: state.mutationBusy
                         ? null
                         : () => unawaited(_handleRevertFile(file.path)),
@@ -2208,8 +2208,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   AppIconButton(
                     key: const Key('shell.gitDiff.fileOpenInIdeButton'),
                     semanticLabel: '在 IDE 中打开文件',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => _openInIde(fullPath),
                     child: const Icon(FLucideIcons.externalLink, size: 14),
                   ),
@@ -3990,11 +3990,11 @@ class _DiffEmptyState extends StatelessWidget {
             ),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 12),
-              FButton(
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+              SaButton.custom(
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: onAction,
+                onPressed: onAction,
                 child: Text(actionLabel!),
               ),
             ],

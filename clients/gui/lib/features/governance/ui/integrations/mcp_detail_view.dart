@@ -416,12 +416,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                 ),
                 if (widget.isAdmin) ...[
                   const SizedBox(height: 8),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.mcps.detail.reconnect'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: widget.isBusy ? null : widget.onRefreshTools,
+                    onPressed: widget.isBusy ? null : widget.onRefreshTools,
                     child: const Text('重新连接'),
                   ),
                 ],
@@ -499,12 +499,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                     const SizedBox(height: 4),
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: FButton(
+                      child: SaButton.custom(
                         key: const Key('shell.mcps.detail.toolsToggle'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () =>
+                        onPressed: () =>
                             setState(() => _toolsExpanded = !_toolsExpanded),
                         child: Text(
                           _toolsExpanded
@@ -653,12 +653,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                 const SizedBox(height: 14),
                 GovernanceDetailActionBar(
                   trailing: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.mcps.detail.testButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: widget.isBusy || isTesting
+                      onPressed: widget.isBusy || isTesting
                           ? null
                           : () {
                               setState(() => _testedHere = true);
@@ -666,12 +666,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                             },
                       child: Text(isTesting ? '测试中…' : '测试连接'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.integrations.editor.save'),
-                      variant: FButtonVariant.primary,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.primary,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: widget.isBusy ? null : _handleSave,
+                      onPressed: widget.isBusy ? null : _handleSave,
                       child: Text(widget.isBusy ? '保存中…' : '保存设置'),
                     ),
                   ],

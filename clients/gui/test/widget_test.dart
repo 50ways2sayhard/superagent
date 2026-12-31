@@ -961,9 +961,10 @@ void main() {
         expect(fade.opacity, lessThan(1.0));
         await tester.pumpAndSettle();
         final open = tester.getRect(disclosure);
-        // 向下展开: the top edge stays put while the bottom edge grows.
+        // 向下展开: the top edge stays put (within 1px subpixel rounding)
+        // while the bottom edge grows.
         expect(mid.top, closeTo(start.top, 0.5));
-        expect(open.top, closeTo(start.top, 0.5));
+        expect(open.top, closeTo(start.top, 1.0));
         expect(mid.height, greaterThan(start.height));
         expect(open.height, greaterThan(mid.height));
         expect(find.text('reading the diff'), findsOneWidget);

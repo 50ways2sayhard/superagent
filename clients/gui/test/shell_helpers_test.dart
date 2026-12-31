@@ -5853,18 +5853,18 @@ third_line
         find.textContaining('待审批：请在主会话确认卡片中审批变更提案（确认后工单将自动结束）'),
         findsOneWidget,
       );
-      final openProposalBtn = tester.widget<FButton>(
+      final openProposalBtn = tester.widget<SaButton>(
         find.byKey(const Key('shell.attentionOpenProposalButton')),
       );
-      final closeBtn = tester.widget<FButton>(
+      final closeBtn = tester.widget<SaButton>(
         find.byKey(const Key('shell.attentionApproveButton')),
       );
-      final archiveBtn = tester.widget<FButton>(
+      final archiveBtn = tester.widget<SaButton>(
         find.byKey(const Key('shell.attentionArchiveButton')),
       );
-      expect(openProposalBtn.variant, FButtonVariant.primary);
-      expect(closeBtn.variant, FButtonVariant.outline);
-      expect(archiveBtn.variant, FButtonVariant.outline);
+      expect(openProposalBtn.variant, SaButtonVariant.primary);
+      expect(closeBtn.variant, SaButtonVariant.outline);
+      expect(archiveBtn.variant, SaButtonVariant.outline);
       expect(find.text('前往主会话审批'), findsOneWidget);
       expect(find.text('直接结束'), findsOneWidget);
       expect(find.text('归档'), findsOneWidget);
@@ -6046,10 +6046,10 @@ third_line
           find.byKey(const Key('shell.attentionOpenProposalButton')),
           findsNothing,
         );
-        final approveBtn = tester.widget<FButton>(
+        final approveBtn = tester.widget<SaButton>(
           find.byKey(const Key('shell.attentionApproveButton')),
         );
-        expect(approveBtn.variant, FButtonVariant.primary);
+        expect(approveBtn.variant, SaButtonVariant.primary);
         expect(find.text('验收通过并结束'), findsOneWidget);
         expect(find.text('归档'), findsOneWidget);
       },

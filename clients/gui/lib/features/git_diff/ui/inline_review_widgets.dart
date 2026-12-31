@@ -260,21 +260,21 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            FButton(
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                            SaButton.custom(
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: _cancelEdit,
+                              onPressed: _cancelEdit,
                               child: const Text('取消'),
                             ),
                             const SizedBox(width: 6),
-                            FButton(
+                            SaButton.custom(
                               key: Key(
                                 'shell.gitDiff.commentSaveEdit.${widget.draft.id}',
                               ),
-                              size: FButtonSizeVariant.xs,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: _controller.text.trim().isNotEmpty
+                              onPressed: _controller.text.trim().isNotEmpty
                                   ? _commitEdit
                                   : null,
                               child: const Text('保存'),
@@ -423,20 +423,20 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.gitDiff.commentCancelButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: widget.onCancel,
+                        onPressed: widget.onCancel,
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 6),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.gitDiff.commentAddButton'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: _controller.text.trim().isNotEmpty
+                        onPressed: _controller.text.trim().isNotEmpty
                             ? _submit
                             : null,
                         child: const Text('添加批注'),

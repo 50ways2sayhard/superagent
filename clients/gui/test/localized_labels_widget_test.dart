@@ -527,8 +527,8 @@ void main() {
       await tester.pumpWidget(
         _wrap(
           Builder(
-            builder: (ctx) => FButton(
-              onPress: () async {
+            builder: (ctx) => SaButton.custom(
+              onPressed: () async {
                 result = await showMergePrConfirmDialog(ctx, pr: pr);
               },
               child: const Text('打开合并弹窗'),

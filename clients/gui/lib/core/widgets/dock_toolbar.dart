@@ -28,7 +28,7 @@ class DockToolbarAction {
   /// [FButton] with icon + [label]. Below `compactBreakpoint`, switches to a
   /// compact icon-only [AppIconButton.compact] retaining tooltip and semantics.
   final bool showLabelInRegular;
-  final FButtonVariant regularVariant;
+  final SaButtonVariant regularVariant;
 
   const DockToolbarAction({
     this.key,
@@ -42,7 +42,7 @@ class DockToolbarAction {
     this.loading = false,
     this.focusNode,
     this.showLabelInRegular = false,
-    this.regularVariant = FButtonVariant.outline,
+    this.regularVariant = SaButtonVariant.outline,
   });
 
   String get effectiveSemanticLabel => semanticLabel ?? label;
@@ -196,14 +196,14 @@ class DockToolbar extends StatelessWidget {
       return AppTooltip(
         message: action.effectiveTooltip,
         excludeFromSemantics: tooltipMatchesLabel,
-        child: FButton(
+        child: SaButton.custom(
           key: action.key,
           focusNode: action.focusNode,
           variant: action.regularVariant,
-          size: FButtonSizeVariant.xs,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          prefix: iconChild,
-          onPress: action.isEnabled ? action.onPress : null,
+          leading: iconChild,
+          onPressed: action.isEnabled ? action.onPress : null,
           child: Text(action.label),
         ),
       );

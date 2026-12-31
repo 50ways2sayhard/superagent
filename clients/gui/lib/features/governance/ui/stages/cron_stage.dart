@@ -495,8 +495,8 @@ class _CronStageState extends State<CronStage> {
                     triggerBuilder: (ctx, _, toggle) => AppIconButton(
                       key: const Key('shell.cron.moreMenu'),
                       semanticLabel: '更多操作',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: toggle,
                       child: const Icon(FLucideIcons.ellipsis, size: 16),
                     ),
@@ -679,12 +679,12 @@ class _CronStageState extends State<CronStage> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          FButton(
+                          SaButton.custom(
                             key: const Key('shell.cron.clearFilters'),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.outline,
+                            size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: () => setState(() => _searchQuery = ''),
+                            onPressed: () => setState(() => _searchQuery = ''),
                             child: const Text('清除筛选'),
                           ),
                         ],
@@ -916,8 +916,8 @@ class _CronJobRow extends StatelessWidget {
                 AppIconButton(
                   key: Key('shell.cron.runNow.${job.job}'),
                   semanticLabel: isRunning ? '正在执行定时任务' : '立即执行定时任务',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: (isBusy || isRunning) ? null : onRunNow,
                   child: isRunning
                       ? const SizedBox(

@@ -279,8 +279,8 @@ class _GovernanceEditorDialogShellState
                           AppIconButton(
                             key: widget.closeButtonKey,
                             semanticLabel: '关闭编辑器',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: isBusy ? null : _close,
                             child: const Icon(FLucideIcons.x, size: 15),
                           ),

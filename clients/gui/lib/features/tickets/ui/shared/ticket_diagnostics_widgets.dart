@@ -309,17 +309,17 @@ class TicketQualityFeedbackBar extends StatelessWidget {
               () {
                 final submitted = submittedLabels.contains(label);
                 final displayLabel = feedbackLabelText(label);
-                return FButton(
+                return SaButton.custom(
                   key: Key('$buttonKeyPrefix.$label'),
                   variant: submitted
-                      ? FButtonVariant.primary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                      ? SaButtonVariant.primary
+                      : SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: submitted
+                  leading: submitted
                       ? const Icon(FLucideIcons.check, size: 12)
                       : null,
-                  onPress: () {
+                  onPressed: () {
                     context.read<TicketDetailBloc>().add(
                       TicketFeedbackSubmitted(ref: ticketId, label: label),
                     );

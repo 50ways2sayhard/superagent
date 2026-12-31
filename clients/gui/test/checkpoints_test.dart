@@ -18,6 +18,8 @@ import 'package:superagent_gui/features/tickets/ui/detail/right_panel_task_detai
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 void main() {
   group('Ticket checkpoint DTOs', () {
     test('parses TicketCheckpointsSnapshot and TicketRewindResult', () {
@@ -163,9 +165,9 @@ void main() {
             value: detail,
             child: Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('test.openRewind'),
-                  onPress: () =>
+                  onPressed: () =>
                       showCheckpointRewindDialog(ctx, ticket: ticket),
                   child: const Text('回退'),
                 ),
@@ -383,9 +385,9 @@ void main() {
                 value: env.detail,
                 child: Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('test.openRewindPreselected'),
-                      onPress: () => showCheckpointRewindDialog(
+                      onPressed: () => showCheckpointRewindDialog(
                         ctx,
                         ticket: ticket,
                         initialCheckpointId: 'cp_earlier',
@@ -539,9 +541,9 @@ void main() {
                 value: env.detail,
                 child: Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('test.openCompactRewind'),
-                      onPress: () =>
+                      onPressed: () =>
                           showCheckpointRewindDialog(ctx, ticket: ticket),
                       child: const Text('回退'),
                     ),

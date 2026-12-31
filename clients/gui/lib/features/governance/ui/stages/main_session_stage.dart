@@ -369,14 +369,14 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                       if (widget.conn.localHubSupported &&
                           widget.conn.isLocalMode) ...[
                         const SizedBox(height: 10),
-                        FButton(
+                        SaButton.custom(
                           key: const Key(
                             'shell.mainSession.restartLocalButton',
                           ),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () async {
+                          onPressed: () async {
                             final bloc = context.read<ConnectionBloc>();
                             if (widget.conn.localInspection?.running == false) {
                               bloc.add(const LocalHubRestartRequested());
@@ -569,18 +569,20 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.mainSession.saveButton'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: gov.isSaving
+                        leading: gov.isSaving
                             ? const SizedBox(
                                 width: 12,
                                 height: 12,
                                 child: SaSpinner(size: SaSpinnerSize.sm),
                               )
                             : null,
-                        onPress: (gov.isSaving || !_hasChanges) ? null : _save,
+                        onPressed: (gov.isSaving || !_hasChanges)
+                            ? null
+                            : _save,
                         child: Text(gov.isSaving ? '保存中…' : '保存并应用'),
                       ),
                     ],

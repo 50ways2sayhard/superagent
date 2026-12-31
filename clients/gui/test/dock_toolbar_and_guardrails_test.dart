@@ -448,9 +448,9 @@ void main() {
                 builder: (context) => Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('test.confirmTrigger'),
-                      onPress: () => unawaited(
+                      onPressed: () => unawaited(
                         DockActionConfirm.confirmAndRun(
                           context,
                           title: '确认高危操作？',
@@ -463,9 +463,9 @@ void main() {
                       ),
                       child: const Text('触发'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('test.directTrigger'),
-                      onPress: () => unawaited(
+                      onPressed: () => unawaited(
                         DockActionConfirm.confirmAndRun(
                           context,
                           title: '无需确认',

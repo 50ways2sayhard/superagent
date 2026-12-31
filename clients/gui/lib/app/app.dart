@@ -519,12 +519,12 @@ class _AutoConnectingView extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        FButton(
+                        SaButton.custom(
                           key: const Key('connect.cancelAutoReconnect'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => context.read<ConnectionBloc>().add(
+                          onPressed: () => context.read<ConnectionBloc>().add(
                             const ConnectionDisconnected(),
                           ),
                           child: const Text('手动切换连接'),
@@ -661,8 +661,8 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 AppIconButton(
                                   key: const Key('connect.cancelSwitchButton'),
                                   semanticLabel: '取消切换',
-                                  variant: FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.ghost,
+                                  size: SaButtonSize.xs,
                                   onPress: () => context
                                       .read<ConnectionBloc>()
                                       .add(const ConnectionSwitchCancelled()),
@@ -680,20 +680,21 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                               ),
                             ),
                             const SizedBox(height: 20),
-                            FButton(
+                            SaButton.custom(
                               key: const Key('connect.localInitButton'),
-                              onPress: () => context.read<ConnectionBloc>().add(
-                                const LocalHubInitializeAndStartRequested(),
-                              ),
+                              onPressed: () =>
+                                  context.read<ConnectionBloc>().add(
+                                    const LocalHubInitializeAndStartRequested(),
+                                  ),
                               child: const Text('初始化并启动本机服务'),
                             ),
                             const SizedBox(height: 10),
-                            FButton(
+                            SaButton.custom(
                               key: const Key('connect.switchToRemoteButton'),
-                              variant: FButtonVariant.outline,
-                              onPress: () => context.read<ConnectionBloc>().add(
-                                const LocalHubAutoStartCancelled(),
-                              ),
+                              variant: SaButtonVariant.outline,
+                              onPressed: () => context
+                                  .read<ConnectionBloc>()
+                                  .add(const LocalHubAutoStartCancelled()),
                               child: const Text('连接其他服务'),
                             ),
                           ] else if (isFailed) ...[
@@ -762,10 +763,10 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
-                                FButton(
+                                SaButton.custom(
                                   key: const Key('connect.localRetryButton'),
                                   mainAxisSize: MainAxisSize.min,
-                                  onPress: () =>
+                                  onPressed: () =>
                                       context.read<ConnectionBloc>().add(
                                         LocalHubConnectRequested(
                                           portOverride: _parsedOverridePort(),
@@ -775,24 +776,24 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 ),
                                 if (conn.localLogFile != null &&
                                     conn.localLogFile!.isNotEmpty)
-                                  FButton(
+                                  SaButton.custom(
                                     key: const Key(
                                       'connect.localOpenLogButton',
                                     ),
-                                    variant: FButtonVariant.outline,
+                                    variant: SaButtonVariant.outline,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () => context
+                                    onPressed: () => context
                                         .read<ConnectionBloc>()
                                         .revealLocalPath(conn.localLogFile!),
                                     child: const Text('查看日志'),
                                   ),
-                                FButton(
+                                SaButton.custom(
                                   key: const Key(
                                     'connect.switchToRemoteButton',
                                   ),
-                                  variant: FButtonVariant.outline,
+                                  variant: SaButtonVariant.outline,
                                   mainAxisSize: MainAxisSize.min,
-                                  onPress: () => context
+                                  onPressed: () => context
                                       .read<ConnectionBloc>()
                                       .add(const LocalHubAutoStartCancelled()),
                                   child: const Text('连接其他服务'),
@@ -809,12 +810,12 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                             const SizedBox(height: 16),
                             Align(
                               alignment: Alignment.centerLeft,
-                              child: FButton(
+                              child: SaButton.custom(
                                 key: const Key('connect.cancelAutoReconnect'),
-                                variant: FButtonVariant.outline,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.outline,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => context
+                                onPressed: () => context
                                     .read<ConnectionBloc>()
                                     .add(const LocalHubAutoStartCancelled()),
                                 child: const Text('连接其他服务'),

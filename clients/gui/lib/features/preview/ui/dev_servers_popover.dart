@@ -308,17 +308,17 @@ class DevServersPopover extends StatelessWidget {
             Container(height: 1, color: tokens.hairline),
             Padding(
               padding: const EdgeInsets.all(8),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('preview.devServers.detect'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                onPress: (!isAdmin || busy)
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
+                onPressed: (!isAdmin || busy)
                     ? null
                     : () {
                         close();
                         onDetectServers();
                       },
-                prefix: const Icon(FLucideIcons.sparkles, size: 13),
+                leading: const Icon(FLucideIcons.sparkles, size: 13),
                 child: const Text('检测开发服务'),
               ),
             ),

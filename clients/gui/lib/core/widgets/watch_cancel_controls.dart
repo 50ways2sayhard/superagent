@@ -49,8 +49,8 @@ class WatchCancelButton extends StatelessWidget {
   final String itemName;
   final String ownerLabel;
   final VoidCallback? onConfirmed;
-  final FButtonVariant variant;
-  final FButtonSizeVariant size;
+  final SaButtonVariant variant;
+  final SaButtonSize size;
 
   const WatchCancelButton({
     super.key,
@@ -61,8 +61,8 @@ class WatchCancelButton extends StatelessWidget {
     required this.itemName,
     required this.ownerLabel,
     required this.onConfirmed,
-    this.variant = FButtonVariant.outline,
-    this.size = FButtonSizeVariant.xs,
+    this.variant = SaButtonVariant.outline,
+    this.size = SaButtonSize.xs,
   });
 
   Future<void> _handlePress(BuildContext context) async {
@@ -83,12 +83,12 @@ class WatchCancelButton extends StatelessWidget {
     if (!canCancel || onConfirmed == null) {
       return const SizedBox.shrink();
     }
-    return FButton(
+    return SaButton.custom(
       key: buttonKey,
       variant: variant,
       size: size,
       mainAxisSize: MainAxisSize.min,
-      onPress: isCancelling ? null : () => _handlePress(context),
+      onPressed: isCancelling ? null : () => _handlePress(context),
       child: isCancelling
           ? const Row(
               mainAxisSize: MainAxisSize.min,

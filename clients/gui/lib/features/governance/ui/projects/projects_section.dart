@@ -202,13 +202,13 @@ class _ProjectsSectionState extends State<ProjectsSection> {
                   ),
                   if (isAdmin) ...[
                     const SizedBox(height: 12),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.projects.emptyCreateButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.sm,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.plus, size: 14),
-                      onPress: _openEditor,
+                      leading: const Icon(FLucideIcons.plus, size: 14),
+                      onPressed: _openEditor,
                       child: const Text('新建项目'),
                     ),
                   ],
@@ -223,12 +223,12 @@ class _ProjectsSectionState extends State<ProjectsSection> {
             title: '没有匹配的项目',
             description: '当前筛选条件下未找到匹配的项目，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            action: SaButton.custom(
               key: const Key('shell.projects.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )

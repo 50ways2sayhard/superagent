@@ -22,6 +22,8 @@ import 'package:superagent_gui/features/terminal/state/terminal_session_registry
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _wrapWithTheme(Widget child) {
   return MaterialApp(
     home: FTheme(
@@ -437,8 +439,8 @@ void main() {
           await tester.pumpWidget(
             _wrapWithTheme(
               Builder(
-                builder: (ctx) => FButton(
-                  onPress: () => showConfirmActionDialog(
+                builder: (ctx) => SaButton.custom(
+                  onPressed: () => showConfirmActionDialog(
                     ctx,
                     title: '确认删除项目？',
                     description: '此操作不可撤销。',
@@ -520,8 +522,8 @@ void main() {
               ],
               child: _wrapWithTheme(
                 Builder(
-                  builder: (ctx) => FButton(
-                    onPress: () => showGovernanceEditorDialog(
+                  builder: (ctx) => SaButton.custom(
+                    onPressed: () => showGovernanceEditorDialog(
                       ctx,
                       title: '新建角色',
                       dialogKey: const Key('test.gov.roleEditor'),
@@ -560,8 +562,8 @@ void main() {
           await tester.pumpWidget(
             _wrapWithTheme(
               Builder(
-                builder: (ctx) => FButton(
-                  onPress: () => showKeyboardShortcutsDialog(ctx),
+                builder: (ctx) => SaButton.custom(
+                  onPressed: () => showKeyboardShortcutsDialog(ctx),
                   child: const Text('快捷键'),
                 ),
               ),

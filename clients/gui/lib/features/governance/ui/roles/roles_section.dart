@@ -15,6 +15,8 @@ import '../shared/governance_editor_dialog.dart';
 import 'role_card.dart';
 import 'role_editor_card.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Manages viewing, creating, editing, and deleting `roles.yaml` entries for admins.
 class RolesSection extends StatefulWidget {
   final HubConnectionState conn;
@@ -218,12 +220,12 @@ class _RolesSectionState extends State<RolesSection> {
             title: '没有匹配的团队角色',
             description: '当前筛选条件下未找到匹配的角色，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            action: SaButton.custom(
               key: const Key('shell.roles.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )

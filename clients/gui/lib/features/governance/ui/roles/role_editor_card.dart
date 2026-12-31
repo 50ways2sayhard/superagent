@@ -537,12 +537,12 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
               const SizedBox(width: 6),
               Padding(
                 padding: const EdgeInsets.only(bottom: 2),
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('shell.roles.avatarClear'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() {
+                  onPressed: () => setState(() {
                     _avatarController.clear();
                   }),
                   child: const Text('清除'),
@@ -557,14 +557,14 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           runSpacing: 6,
           children: [
             for (final emoji in kRoleAvatarPresets)
-              FButton(
+              SaButton.custom(
                 key: Key('shell.roles.avatarPreset.$emoji'),
                 variant: _avatarController.text.trim() == emoji
-                    ? FButtonVariant.primary
-                    : FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => setState(() {
+                onPressed: () => setState(() {
                   _avatarController.text = emoji;
                 }),
                 child: Text(emoji),
@@ -893,27 +893,27 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         const SizedBox(height: 10),
         Row(
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.roles.saveButton'),
-              size: FButtonSizeVariant.xs,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: widget.gov.isSaving
+              leading: widget.gov.isSaving
                   ? const SizedBox(
                       width: 12,
                       height: 12,
                       child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : null,
-              onPress: widget.gov.isSaving ? null : _save,
+              onPressed: widget.gov.isSaving ? null : _save,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存并应用'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.roles.cancelButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.gov.isSaving ? null : _handleCancel,
+              onPressed: widget.gov.isSaving ? null : _handleCancel,
               child: const Text('取消'),
             ),
           ],

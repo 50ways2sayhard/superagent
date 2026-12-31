@@ -292,27 +292,27 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.board.create.mode.immediate'),
                       variant: _startMode == 'immediate'
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         setState(() => _startMode = 'immediate');
                         _syncGuard();
                       },
                       child: const Text('就绪即开始'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.board.create.mode.backlog'),
                       variant: _startMode == 'backlog'
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         setState(() => _startMode = 'backlog');
                         _syncGuard();
                       },
@@ -348,20 +348,20 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.board.create.cancelButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: _submitting ? null : widget.guard.requestClose,
+                onPressed: _submitting ? null : widget.guard.requestClose,
                 child: const Text('取消'),
               ),
               const SizedBox(width: 10),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.board.create.submitButton'),
-                size: FButtonSizeVariant.sm,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: _submitting ? null : _handleSubmit,
+                onPressed: _submitting ? null : _handleSubmit,
                 child: Text(_submitting ? '创建中…' : '创建任务'),
               ),
             ],

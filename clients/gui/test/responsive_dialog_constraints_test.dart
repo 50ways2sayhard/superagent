@@ -163,9 +163,9 @@ Future<void> _pumpDialogHost(
           child: Scaffold(
             body: Builder(
               builder: (context) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('test.openDialog'),
-                  onPress: onOpen(context),
+                  onPressed: onOpen(context),
                   child: const Text('Open'),
                 ),
               ),
@@ -501,7 +501,10 @@ void main() {
                   children: [
                     const Text('Governance Form'),
                     const SizedBox(height: 12),
-                    FButton(onPress: onCancel, child: const Text('取消')),
+                    SaButton.custom(
+                      onPressed: onCancel,
+                      child: const Text('取消'),
+                    ),
                   ],
                 ),
               ),
@@ -1682,9 +1685,9 @@ void main() {
                 child: Scaffold(
                   body: Builder(
                     builder: (ctx) => Center(
-                      child: FButton(
+                      child: SaButton.custom(
                         key: const Key('test.openRewind'),
-                        onPress: () => showCheckpointRewindDialog(
+                        onPressed: () => showCheckpointRewindDialog(
                           ctx,
                           ticket: sampleTicket,
                         ),

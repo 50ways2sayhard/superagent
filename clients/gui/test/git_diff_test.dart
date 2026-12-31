@@ -1164,9 +1164,9 @@ index 3333333..4444444 100644
               data: theme,
               child: Scaffold(
                 body: Builder(
-                  builder: (ctx) => FButton(
+                  builder: (ctx) => SaButton.custom(
                     key: const Key('open-artifact-dialog'),
-                    onPress: () => showArtifactDetailDialog(
+                    onPressed: () => showArtifactDetailDialog(
                       ctx,
                       deliverable,
                       onLaunchUrl: (uri) async {

@@ -1924,12 +1924,12 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                         ],
                         if (ticket.isBacklog) ...[
                           const SizedBox(width: 8),
-                          FButton(
+                          SaButton.custom(
                             key: Key('shell.board.start.${ticket.id}'),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.outline,
+                            size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: onStartBacklog,
+                            onPressed: onStartBacklog,
                             child: const Text('立即开始'),
                           ),
                         ] else if (elapsed != null) ...[
@@ -2104,20 +2104,20 @@ class _BulkTriageActionBar extends StatelessWidget {
                   label: '暂缓',
                   onSnooze: onSnooze,
                 ),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.board.bulk.close'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: busy ? null : onClose,
+                  onPressed: busy ? null : onClose,
                   child: const Text('关闭'),
                 ),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.board.bulk.archive'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: busy ? null : onArchive,
+                  onPressed: busy ? null : onArchive,
                   child: const Text('归档'),
                 ),
                 if (busy)
@@ -2128,12 +2128,12 @@ class _BulkTriageActionBar extends StatelessWidget {
                   ),
               ],
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.board.bulk.clear'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: busy ? null : onClear,
+              onPressed: busy ? null : onClear,
               child: const Text('取消选择'),
             ),
           ],
@@ -2625,7 +2625,7 @@ class _BoardListViewState extends State<_BoardListView> {
                               key: Key('shell.board.start.${t.id}'),
                               label: '立即开始',
                               icon: FLucideIcons.play,
-                              variant: FButtonVariant.outline,
+                              variant: SaButtonVariant.outline,
                               onPress: () => widget.onStartBacklog(t),
                             ),
                           ],

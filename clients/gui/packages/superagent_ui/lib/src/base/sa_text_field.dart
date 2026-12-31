@@ -87,6 +87,7 @@ class SaTextField extends StatefulWidget {
 class _SaTextFieldState extends State<SaTextField> {
   TextEditingController? _ownedController;
   FocusNode? _ownedFocusNode;
+  Offset? _tapDownPos;
   bool _focused = false;
   bool _hovered = false;
   bool _obscured = true;
@@ -176,40 +177,49 @@ class _SaTextFieldState extends State<SaTextField> {
             : SystemMouseCursors.basic,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.enabled
-              ? () {
-                  _focusNode.requestFocus();
-                  widget.onTap?.call();
-                }
-              : null,
-          child: AnimatedContainer(
-            duration: SaMotion.navRow,
-            curve: SaMotion.linear,
-            padding:
-                widget.contentPadding ??
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: widget.bare
-                ? null
-                : BoxDecoration(
-                    color: t.surface,
-                    borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-                    border: Border.all(color: borderColor, width: 1.0),
-                  ),
-            child: Row(
-              crossAxisAlignment: isMultiline
-                  ? CrossAxisAlignment.start
-                  : CrossAxisAlignment.center,
-              children: <Widget>[
-                if (widget.leading != null) ...<Widget>[
-                  IconTheme(
-                    data: IconThemeData(color: t.outline, size: 17),
-                    child: widget.leading!,
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
+        child: AnimatedContainer(
+          duration: SaMotion.navRow,
+          curve: SaMotion.linear,
+          padding:
+              widget.contentPadding ??
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: widget.bare
+              ? null
+              : BoxDecoration(
+                  color: t.surface,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                  border: Border.all(color: borderColor, width: 1.0),
+                ),
+          child: Row(
+            crossAxisAlignment: isMultiline
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.center,
+            children: <Widget>[
+              if (widget.leading != null) ...<Widget>[
+                IconTheme(
+                  data: IconThemeData(color: t.outline, size: 17),
+                  child: widget.leading!,
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: widget.enabled
+                      ? (e) => _tapDownPos = e.position
+                      : null,
+                  onPointerUp: widget.enabled
+                      ? (e) {
+                          final down = _tapDownPos;
+                          _tapDownPos = null;
+                          if (down != null &&
+                              (e.position - down).distance <= 18.0) {
+                            _focusNode.requestFocus();
+                            widget.onTap?.call();
+                          }
+                        }
+                      : null,
+                  onPointerCancel: (_) => _tapDownPos = null,
                   child: Stack(
                     alignment: isMultiline
                         ? Alignment.topLeft
@@ -257,46 +267,46 @@ class _SaTextFieldState extends State<SaTextField> {
                     ],
                   ),
                 ),
-                if (widget.clearable && !isEmpty && widget.enabled) ...<Widget>[
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      _controller.clear();
-                      widget.onChanged?.call('');
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(2),
-                      child: SaIcon(
-                        SaIconKind.close,
-                        size: 14,
+              ),
+              if (widget.clearable && !isEmpty && widget.enabled) ...<Widget>[
+                const SizedBox(width: 6),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    _controller.clear();
+                    widget.onChanged?.call('');
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: SaIcon(
+                      SaIconKind.close,
+                      size: 14,
+                      color: t.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+              if (widget.showPasswordToggle) ...<Widget>[
+                const SizedBox(width: 6),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _obscured = !_obscured),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Text(
+                      _obscured ? '显示' : '隐藏',
+                      style: SaTypography.labelSm.copyWith(
                         color: t.onSurfaceVariant,
                       ),
                     ),
                   ),
-                ],
-                if (widget.showPasswordToggle) ...<Widget>[
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _obscured = !_obscured),
-                    child: Padding(
-                      padding: const EdgeInsets.all(2),
-                      child: Text(
-                        _obscured ? '显示' : '隐藏',
-                        style: SaTypography.labelSm.copyWith(
-                          color: t.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-                if (widget.trailing != null) ...<Widget>[
-                  const SizedBox(width: 8),
-                  widget.trailing!,
-                ],
+                ),
               ],
-            ),
+              if (widget.trailing != null) ...<Widget>[
+                const SizedBox(width: 8),
+                widget.trailing!,
+              ],
+            ],
           ),
         ),
       ),

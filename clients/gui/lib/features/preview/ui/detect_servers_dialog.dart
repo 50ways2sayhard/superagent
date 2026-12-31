@@ -164,21 +164,21 @@ Future<bool> showDetectServersConfirmDialog(
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        FButton(
+                        SaButton.custom(
                           key: const Key('preview.detectDialog.cancel'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => Navigator.of(ctx).pop(false),
+                          onPressed: () => Navigator.of(ctx).pop(false),
                           child: const Text('取消'),
                         ),
                         if (servers.isNotEmpty) ...[
                           const SizedBox(width: 8),
-                          FButton(
+                          SaButton.custom(
                             key: const Key('preview.detectDialog.confirm'),
-                            size: FButtonSizeVariant.xs,
+                            size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: () => Navigator.of(ctx).pop(true),
+                            onPressed: () => Navigator.of(ctx).pop(true),
                             child: const Text('确认写入配置'),
                           ),
                         ],
@@ -277,20 +277,20 @@ Future<bool> showConfirmStartServerDialog(
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        FButton(
+                        SaButton.custom(
                           key: const Key('preview.startConfirmDialog.cancel'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => Navigator.of(ctx).pop(false),
+                          onPressed: () => Navigator.of(ctx).pop(false),
                           child: const Text('取消'),
                         ),
                         const SizedBox(width: 8),
-                        FButton(
+                        SaButton.custom(
                           key: const Key('preview.startConfirmDialog.confirm'),
-                          size: FButtonSizeVariant.xs,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => Navigator.of(ctx).pop(true),
+                          onPressed: () => Navigator.of(ctx).pop(true),
                           child: const Text('确认启动'),
                         ),
                       ],

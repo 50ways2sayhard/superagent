@@ -19,6 +19,8 @@ import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/ui/shared/ticket_actions.dart';
 import '../../state/card_summary_formatter.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Compact live-hydrated task entry & summary card rendered in the main
 /// session inbox via [ConversationBubble].
 class InlineTaskCard extends StatelessWidget {
@@ -284,22 +286,22 @@ class InlineTaskCard extends StatelessWidget {
                     if (card.planId != null &&
                         context.read<PlansBloc?>() != null &&
                         context.read<ShellLayoutCubit?>() != null)
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.taskCard.openPlan.${card.planId}'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => _openPlan(context),
+                        onPressed: () => _openPlan(context),
                         child: const Text('查看计划'),
                       ),
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.taskCard.open.${card.ticketId}'),
                       variant: effectiveNeedsPerson
-                          ? FButtonVariant.primary
-                          : FButtonVariant.secondary,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.secondary,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => _openTicket(context),
+                      onPressed: () => _openTicket(context),
                       child: Text(openLabel),
                     ),
                   ]

@@ -26,6 +26,8 @@ import 'live_working_reply_card.dart';
 import 'router_history_card.dart';
 import 'router_timeline_builder.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Default Router Stage: talk directly to the SuperAgent Router, which dispatches and tracks tickets automatically.
 class RouterConversationView extends StatefulWidget {
   const RouterConversationView({
@@ -541,12 +543,12 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.routerAttentionEmpty.showAll'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => context
+                  onPressed: () => context
                       .read<ShellLayoutCubit?>()
                       ?.setMainSessionNeedsAttentionOnly(false),
                   child: const Text('查看全部对话'),
@@ -1278,14 +1280,14 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                       trailing: modelReady
                           ? _ReadinessStatusBadge(label: '已完成', ready: true)
                           : isAdmin
-                          ? FButton(
+                          ? SaButton.custom(
                               key: const Key(
                                 'shell.readiness.step.model.toggle',
                               ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => setState(
+                              onPressed: () => setState(
                                 () => _modelStepExpanded = !_modelStepExpanded,
                               ),
                               child: Text(_modelStepExpanded ? '收起' : '配置模型'),
@@ -1333,14 +1335,14 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                       trailing: projectsReady
                           ? _ReadinessStatusBadge(label: '已完成', ready: true)
                           : isAdmin
-                          ? FButton(
+                          ? SaButton.custom(
                               key: const Key(
                                 'shell.readiness.step.projects.action',
                               ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => context
+                              onPressed: () => context
                                   .read<ShellLayoutCubit>()
                                   .openSettings(NavSection.projects),
                               child: const Text('新建项目'),
@@ -1366,14 +1368,14 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                       trailing: executorsReady
                           ? _ReadinessStatusBadge(label: '已完成', ready: true)
                           : isAdmin
-                          ? FButton(
+                          ? SaButton.custom(
                               key: const Key(
                                 'shell.readiness.step.executors.action',
                               ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => context
+                              onPressed: () => context
                                   .read<ShellLayoutCubit>()
                                   .openSettings(NavSection.executors),
                               child: Text(

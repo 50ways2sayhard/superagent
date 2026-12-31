@@ -179,8 +179,8 @@ class _ConnectViewState extends State<ConnectView> {
                                         'connect.cancelSwitchButton',
                                       ),
                                       semanticLabel: '取消切换',
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
+                                      variant: SaButtonVariant.ghost,
+                                      size: SaButtonSize.xs,
                                       onPress: () =>
                                           context.read<ConnectionBloc>().add(
                                             const ConnectionSwitchCancelled(),
@@ -389,10 +389,10 @@ class _ConnectViewState extends State<ConnectView> {
           ),
         ],
         const SizedBox(height: 18),
-        FButton(
+        SaButton.custom(
           key: const Key('connect.localConnectButton'),
-          prefix: connecting ? const ButtonLoadingSpinner() : null,
-          onPress: (connecting || inspecting)
+          leading: connecting ? const ButtonLoadingSpinner() : null,
+          onPressed: (connecting || inspecting)
               ? null
               : () {
                   final bloc = context.read<ConnectionBloc>();
@@ -471,12 +471,12 @@ class _ConnectViewState extends State<ConnectView> {
                       ],
                     ),
                   ),
-                  FButton(
+                  SaButton.custom(
                     key: Key('connect.profile.use.${profile.id}'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: connecting
+                    onPressed: connecting
                         ? null
                         : () => _connectSavedProfile(profile),
                     child: const Text('连接'),
@@ -485,8 +485,8 @@ class _ConnectViewState extends State<ConnectView> {
                   AppIconButton(
                     key: Key('connect.profile.delete.${profile.id}'),
                     semanticLabel: '删除已保存连接',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: connecting
                         ? null
                         : () => _confirmRemoveProfile(profile),
@@ -552,10 +552,10 @@ class _ConnectViewState extends State<ConnectView> {
           ),
         ],
         const SizedBox(height: 20),
-        FButton(
+        SaButton.custom(
           key: const Key('connect.submitButton'),
-          prefix: connecting ? const ButtonLoadingSpinner() : null,
-          onPress: connecting ? null : _submitRemote,
+          leading: connecting ? const ButtonLoadingSpinner() : null,
+          onPressed: connecting ? null : _submitRemote,
           child: Text(connecting ? '正在验证身份…' : '连接进入工作台'),
         ),
       ],

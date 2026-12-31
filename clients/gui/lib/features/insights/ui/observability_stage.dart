@@ -524,12 +524,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                         ],
                       ),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.observability.jumpTicket.${t.ticketId}'),
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => _openTicket(context, t.ticketId),
+                      onPressed: () => _openTicket(context, t.ticketId),
                       child: const Text('查看工单 →'),
                     ),
                   ],
@@ -541,12 +541,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           const SizedBox(height: 4),
           Align(
             alignment: Alignment.centerLeft,
-            child: FButton(
+            child: SaButton.custom(
               key: const Key('shell.observability.toggleAllTickets'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() {
+              onPressed: () => setState(() {
                 _showAllTickets = !_showAllTickets;
               }),
               child: Text(
@@ -660,24 +660,24 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.debugRefresh'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isDebugLoading
+              onPressed: insights.isDebugLoading
                   ? null
                   : () => context.read<InsightsBloc>().add(
                       const InsightsDebugRefreshed(),
                     ),
               child: Text(insights.isDebugLoading ? '刷新中...' : '刷新排查数据'),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.exportBundleMd'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isExportingBundle
+              onPressed: insights.isExportingBundle
                   ? null
                   : () => context.read<InsightsBloc>().add(
                       const InsightsDebugBundleExported(format: 'markdown'),
@@ -686,12 +686,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                 insights.isExportingBundle ? '导出中...' : '复制脱敏诊断包 (Markdown)',
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.exportBundleJson'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isExportingBundle
+              onPressed: insights.isExportingBundle
                   ? null
                   : () => context.read<InsightsBloc>().add(
                       const InsightsDebugBundleExported(format: 'json'),
@@ -743,7 +743,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           key: Key('shell.health.jump.${item.ticketId}'),
           label: '查看工单 →',
           icon: FLucideIcons.arrowUpRight,
-          variant: FButtonVariant.ghost,
+          variant: SaButtonVariant.ghost,
           onPress: () => _openTicket(context, item.ticketId!),
         ),
       if (isAdmin && item.kind == 'hub_paused')
@@ -752,7 +752,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           label: conn.isTogglingPause ? '恢复中…' : '恢复运行',
           icon: FLucideIcons.play,
           isBusy: conn.isTogglingPause,
-          variant: FButtonVariant.outline,
+          variant: SaButtonVariant.outline,
           onPress: conn.isTogglingPause
               ? null
               : () => context.read<ConnectionBloc>().add(
@@ -764,7 +764,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           key: Key('shell.health.retry.${item.id}'),
           label: '重试',
           icon: FLucideIcons.rotateCcw,
-          variant: FButtonVariant.outline,
+          variant: SaButtonVariant.outline,
           onPress: insights.isSaving
               ? null
               : () => context.read<InsightsBloc>().add(
@@ -778,7 +778,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           key: Key('shell.health.dismiss.${item.id}'),
           label: '忽略',
           icon: FLucideIcons.eyeOff,
-          variant: FButtonVariant.ghost,
+          variant: SaButtonVariant.ghost,
           onPress: insights.isSaving
               ? null
               : () => _scheduleHealthDismiss(context, item),
@@ -866,12 +866,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               ),
             ),
           ),
-          FButton(
+          SaButton.custom(
             key: const Key('shell.observability.diagnosticsRefresh'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: insights.isDebugLoading
+            onPressed: insights.isDebugLoading
                 ? null
                 : () => context.read<InsightsBloc>().add(
                     const InsightsDebugRefreshed(includeDoctor: false),
@@ -1058,12 +1058,12 @@ class _DoctorCard extends StatelessWidget {
                         minWidth: AppVisualTokens.minTargetSize,
                         minHeight: AppVisualTokens.minTargetSize,
                       ),
-                      child: FButton(
+                      child: SaButton.custom(
                         key: const Key('shell.observability.doctorRefresh'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: onRefresh,
+                        onPressed: onRefresh,
                         child: const Text('重新检查'),
                       ),
                     ),
@@ -1513,14 +1513,14 @@ class _QueuesCard extends StatelessWidget {
               runSpacing: 6,
               children: [
                 for (final (label, value) in _queueFilterOptions)
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.observability.queueFilter.$value'),
                     variant: selectedQueue == value
-                        ? FButtonVariant.primary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.primary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: isLoading ? null : () => onSelectQueue(value),
+                    onPressed: isLoading ? null : () => onSelectQueue(value),
                     child: Text(label),
                   ),
               ],
@@ -1531,14 +1531,14 @@ class _QueuesCard extends StatelessWidget {
               runSpacing: 6,
               children: [
                 for (final (label, value) in _queueStateFilterOptions)
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.observability.queueStateFilter.$value'),
                     variant: selectedState == value
-                        ? FButtonVariant.primary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.primary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: isLoading ? null : () => onSelectState(value),
+                    onPressed: isLoading ? null : () => onSelectState(value),
                     child: Text(label),
                   ),
               ],
@@ -1645,11 +1645,11 @@ class _QueuesCard extends StatelessWidget {
                           ),
                         ),
                         if (item.ticketId != null && item.ticketId!.isNotEmpty)
-                          FButton(
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                          SaButton.custom(
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: () => onOpenTicket(item.ticketId!),
+                            onPressed: () => onOpenTicket(item.ticketId!),
                             child: const Text('查看工单 →'),
                           ),
                       ],
@@ -1657,12 +1657,12 @@ class _QueuesCard extends StatelessWidget {
                   ),
                 if (hasMore) ...[
                   const SizedBox(height: 4),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.observability.queuesLoadMore'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: isLoading ? null : onLoadMore,
+                    onPressed: isLoading ? null : onLoadMore,
                     child: Text(
                       isLoading
                           ? '加载中...'
@@ -1787,16 +1787,16 @@ class _JournalSectionState extends State<_JournalSection> {
           runSpacing: 6,
           children: [
             for (final (label, prefix) in _journalFilterOptions)
-              FButton(
+              SaButton.custom(
                 key: Key(
                   'shell.observability.journalFilter.${prefix.isEmpty ? 'all' : prefix}',
                 ),
                 variant: widget.selectedPrefix == prefix
-                    ? FButtonVariant.primary
-                    : FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: widget.isLoading
+                onPressed: widget.isLoading
                     ? null
                     : () => widget.onSelectPrefix(prefix),
                 child: Text(label),
@@ -1824,21 +1824,21 @@ class _JournalSectionState extends State<_JournalSection> {
                 ),
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.journalTicketApply'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.isLoading ? null : _applyTicketFilter,
+              onPressed: widget.isLoading ? null : _applyTicketFilter,
               child: const Text('筛选工单'),
             ),
             if (hasActiveTicketText)
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.observability.journalTicketClear'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: widget.isLoading ? null : _clearTicketFilter,
+                onPressed: widget.isLoading ? null : _clearTicketFilter,
                 child: const Text('清除'),
               ),
           ],
@@ -1910,12 +1910,12 @@ class _JournalSectionState extends State<_JournalSection> {
             ),
           if (hasMore) ...[
             const SizedBox(height: 4),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.journalLoadMore'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.isLoading ? null : widget.onLoadMore,
+              onPressed: widget.isLoading ? null : widget.onLoadMore,
               child: Text(
                 widget.isLoading
                     ? '加载中...'
@@ -1972,14 +1972,14 @@ class _JournalSectionState extends State<_JournalSection> {
                   ),
                 ),
                 if (e.data.isNotEmpty)
-                  FButton(
+                  SaButton.custom(
                     key: Key(
                       'shell.observability.journalEntry.toggle.${e.seq}',
                     ),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => setState(() {
+                    onPressed: () => setState(() {
                       if (isExpanded) {
                         _expandedSeqs.remove(e.seq);
                       } else {
@@ -1991,11 +1991,11 @@ class _JournalSectionState extends State<_JournalSection> {
                     ),
                   ),
                 if (e.ticketId != null && e.ticketId!.isNotEmpty)
-                  FButton(
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                  SaButton.custom(
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => widget.onOpenTicket(e.ticketId!),
+                    onPressed: () => widget.onOpenTicket(e.ticketId!),
                     child: const Text('查看工单 →'),
                   ),
               ],

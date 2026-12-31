@@ -705,14 +705,14 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                     (_CronScheduleMode.interval, '固定间隔'),
                     (_CronScheduleMode.expression, '自定义 Cron'),
                   ])
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.cron.mode.${entry.$1.name}'),
                       variant: _mode == entry.$1
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: isAdmin
+                      onPressed: isAdmin
                           ? () => setState(() => _mode = entry.$1)
                           : null,
                       child: Text(entry.$2),
@@ -726,14 +726,14 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                   runSpacing: 6,
                   children: [
                     for (var d = 0; d < 7; d++)
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.cron.weekday.$d'),
                         variant: _weekdays.contains(d)
-                            ? FButtonVariant.primary
-                            : FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                            ? SaButtonVariant.primary
+                            : SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isAdmin
+                        onPressed: isAdmin
                             ? () => setState(() {
                                 if (!_weekdays.remove(d)) _weekdays.add(d);
                               })
@@ -856,12 +856,12 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
           const SizedBox(height: 16),
           GovernanceDetailActionBar(
             leading: !widget.isCreating && existingJob != null
-                ? FButton(
+                ? SaButton.custom(
                     key: const Key('shell.cron.deleteButton'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.sm,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: widget.isBusy
+                    onPressed: widget.isBusy
                         ? null
                         : () => widget.onDelete(existingJob.job),
                     child: Text(
@@ -872,45 +872,45 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                 : null,
             trailing: [
               if (widget.isCreating || existingJob == null) ...[
-                FButton(
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
+                SaButton.custom(
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : _handleBack,
+                  onPressed: widget.isBusy ? null : _handleBack,
                   child: const Text('取消'),
                 ),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.cron.saveButton'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : _submitSave,
+                  onPressed: widget.isBusy ? null : _submitSave,
                   child: Text(widget.isBusy ? '创建中…' : '创建任务'),
                 ),
               ] else ...[
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.cron.editorRunNow'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: widget.isRunning
+                  leading: widget.isRunning
                       ? const SizedBox(
                           width: 12,
                           height: 12,
                           child: SaSpinner(size: SaSpinnerSize.sm),
                         )
                       : const Icon(FLucideIcons.play, size: 12),
-                  onPress: (widget.isBusy || widget.isRunning)
+                  onPressed: (widget.isBusy || widget.isRunning)
                       ? null
                       : () => widget.onRunNow(existingJob.job),
                   child: Text(widget.isRunning ? '执行中…' : '立即执行'),
                 ),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.cron.saveButton'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : _submitSave,
+                  onPressed: widget.isBusy ? null : _submitSave,
                   child: Text(widget.isBusy ? '保存中…' : '保存任务'),
                 ),
               ],

@@ -94,30 +94,30 @@ class ProjectCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FButton(
+                SaButton.custom(
                   key: Key('shell.projects.chat.${project.name}'),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: onStartChat,
+                  onPressed: onStartChat,
                   child: const Text('去对话'),
                 ),
                 if (isAdmin) ...[
                   const SizedBox(width: 4),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.projects.edit.${project.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onEdit,
+                    onPressed: onEdit,
                     child: const Text('编辑'),
                   ),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.projects.delete.${project.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onDelete,
+                    onPressed: onDelete,
                     child: Text(
                       '删除',
                       style: TextStyle(color: theme.colors.destructive),
@@ -204,12 +204,12 @@ class ProjectCard extends StatelessWidget {
                   ),
                   if (isAdmin && onManageHooks != null) ...[
                     const SizedBox(width: 8),
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.projects.addHook.${project.name}'),
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: onManageHooks,
+                      onPressed: onManageHooks,
                       child: const Text('+ 添加 Hook'),
                     ),
                   ],

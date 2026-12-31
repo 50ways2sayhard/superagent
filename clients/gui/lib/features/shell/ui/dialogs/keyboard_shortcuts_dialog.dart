@@ -166,8 +166,8 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
                   AppIconButton(
                     key: const Key('shell.shortcutsDialog.close'),
                     semanticLabel: '关闭快捷键速查',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).maybePop(),
                     child: const Icon(FLucideIcons.x, size: 14),
                   ),

@@ -542,8 +542,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   AppIconButton(
                                     key: const Key('shell.quickSearch.clear'),
                                     semanticLabel: '清空搜索',
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.ghost,
+                                    size: SaButtonSize.xs,
                                     onPress: () {
                                       _controller.clear();
                                       _setArchiveSearchActive(false);
@@ -565,8 +565,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                 AppIconButton(
                                   key: const Key('shell.quickSearch.close'),
                                   semanticLabel: '关闭快速搜索',
-                                  variant: FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.ghost,
+                                  size: SaButtonSize.xs,
                                   onPress: widget.onDismiss,
                                   child: const Icon(
                                     FLucideIcons.xCircle,
@@ -640,14 +640,14 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                               ),
                                             ),
                                             const SizedBox(width: 8),
-                                            FButton(
+                                            SaButton.custom(
                                               key: const Key(
                                                 'shell.quickSearch.deliverableSearchRetry',
                                               ),
-                                              variant: FButtonVariant.outline,
-                                              size: FButtonSizeVariant.xs,
+                                              variant: SaButtonVariant.outline,
+                                              size: SaButtonSize.xs,
                                               mainAxisSize: MainAxisSize.min,
-                                              onPress: () =>
+                                              onPressed: () =>
                                                   _syncRemoteDeliverableSearch(
                                                     _query,
                                                     immediate: true,

@@ -177,12 +177,12 @@ class AsyncErrorCard extends StatelessWidget {
               minWidth: AppVisualTokens.minTargetSize,
               minHeight: AppVisualTokens.minTargetSize,
             ),
-            child: FButton(
+            child: SaButton.custom(
               key: retryButtonKey,
-              variant: FButtonVariant.primary,
-              size: FButtonSizeVariant.sm,
+              variant: SaButtonVariant.primary,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: onRetry,
+              onPressed: onRetry,
               child: Text(retryLabel),
             ),
           )
@@ -195,12 +195,12 @@ class AsyncErrorCard extends StatelessWidget {
               minWidth: AppVisualTokens.minTargetSize,
               minHeight: AppVisualTokens.minTargetSize,
             ),
-            child: FButton(
+            child: SaButton.custom(
               key: secondaryButtonKey,
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: onSecondaryAction,
+              onPressed: onSecondaryAction,
               child: Text(secondaryActionLabel!),
             ),
           )
@@ -351,13 +351,13 @@ class DetailBackHeader extends StatelessWidget {
                 minWidth: AppVisualTokens.minTargetSize,
                 minHeight: AppVisualTokens.minTargetSize,
               ),
-              child: FButton(
+              child: SaButton.custom(
                 key: backButtonKey,
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.arrowLeft, size: 14),
-                onPress: onBack,
+                leading: const Icon(FLucideIcons.arrowLeft, size: 14),
+                onPressed: onBack,
                 child: Text(backLabel),
               ),
             ),

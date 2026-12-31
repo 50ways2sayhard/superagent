@@ -25,6 +25,8 @@ import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _GuardedDialogTestTransport extends FakeTransport {
   Completer<MemoryEntryView>? nextSaveMemory;
   Completer<AskResult>? nextInstruct;
@@ -138,9 +140,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.guarded'),
-                  onPress: () async {
+                  onPressed: () async {
                     lastResult = await showGuardedAuthoringDialog<String>(
                       ctx,
                       dialogKey: const Key('test.guardedDialog'),
@@ -160,10 +162,10 @@ void main() {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
-                                FButton(
+                                SaButton.custom(
                                   key: const Key('test.cancel'),
-                                  variant: FButtonVariant.outline,
-                                  onPress: guard.requestClose,
+                                  variant: SaButtonVariant.outline,
+                                  onPressed: guard.requestClose,
                                   child: const Text('取消'),
                                 ),
                               ],
@@ -282,9 +284,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.govConfirm'),
-                  onPress: () async {
+                  onPressed: () async {
                     result = await confirmDiscardGovernanceChanges(ctx);
                   },
                   child: const Text('触发'),
@@ -341,9 +343,9 @@ void main() {
             child: _wrapForui(
               Builder(
                 builder: (ctx) => Center(
-                  child: FButton(
+                  child: SaButton.custom(
                     key: const Key('open.memoryEditor'),
-                    onPress: () => showMemoryEditorDialog(
+                    onPressed: () => showMemoryEditorDialog(
                       ctx,
                       projects: const [],
                       roles: const [],
@@ -508,9 +510,9 @@ void main() {
             child: _wrapForui(
               Builder(
                 builder: (ctx) => Center(
-                  child: FButton(
+                  child: SaButton.custom(
                     key: const Key('open.createTask'),
-                    onPress: () => showBoardCreateTaskDialog(
+                    onPressed: () => showBoardCreateTaskDialog(
                       ctx,
                       gov: const GovernanceState(),
                       existingTickets: const [],
@@ -631,9 +633,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.commit'),
-                  onPress: () async {
+                  onPressed: () async {
                     completed = false;
                     result = await showCommitAndPushDialog(
                       ctx,
@@ -717,9 +719,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.createPr'),
-                  onPress: () async {
+                  onPressed: () async {
                     completed = false;
                     result = await showCreatePrDialog(
                       ctx,

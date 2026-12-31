@@ -53,13 +53,13 @@ class GovernanceDetailTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        FButton(
+        SaButton.custom(
           key: backButtonKey,
-          variant: FButtonVariant.ghost,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.ghost,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: onBack,
-          prefix: const Icon(FLucideIcons.chevronLeft, size: 14),
+          onPressed: onBack,
+          leading: const Icon(FLucideIcons.chevronLeft, size: 14),
           child: Text(backLabel),
         ),
         const Spacer(),
@@ -82,8 +82,8 @@ class GovernanceDetailTopBar extends StatelessWidget {
             triggerBuilder: (_, _, toggle) => AppIconButton(
               key: moreMenuKey,
               semanticLabel: '更多操作',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: toggle,
               child: const Icon(FLucideIcons.ellipsis, size: 16),
             ),

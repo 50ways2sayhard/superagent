@@ -291,16 +291,16 @@ class CenterStageHeader extends StatelessWidget {
                         padding: const EdgeInsetsDirectional.only(end: 10),
                         child: AppTooltip(
                           message: '返回对话工作台 (⌘1)',
-                          child: FButton(
+                          child: SaButton.custom(
                             key: const Key('shell.nav.workbench'),
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
-                            prefix: const Icon(
+                            leading: const Icon(
                               FLucideIcons.arrowLeft,
                               size: 14,
                             ),
-                            onPress: () async {
+                            onPressed: () async {
                               final proceed =
                                   await confirmDiscardBeforeGovernanceNavigation(
                                     context,
@@ -347,8 +347,8 @@ class CenterStageHeader extends StatelessWidget {
                                   AppIconButton(
                                     key: const Key('plans.detail.backButton'),
                                     semanticLabel: '返回计划列表',
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.ghost,
+                                    size: SaButtonSize.xs,
                                     onPress: () => context
                                         .read<PlansBloc>()
                                         .add(const PlanCleared()),

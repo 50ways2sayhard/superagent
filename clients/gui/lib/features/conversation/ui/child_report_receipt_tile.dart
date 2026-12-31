@@ -14,6 +14,8 @@ import '../../../core/widgets/status_indicators.dart';
 import '../../../core/models/composer_reply_target.dart';
 import '../state/card_summary_formatter.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Strips a redundant leading [stepTag] echo from a child-report summary when
 /// [stepTag] is already rendered directly in the receipt's metadata prefix.
 String cleanChildReportReceiptSummary(String raw, {String? stepTag}) {
@@ -314,8 +316,8 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                               AppIconButton(
                                 key: widget.replyButtonKey,
                                 semanticLabel: '回复',
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 onPress: widget.onReply,
                                 child: const Icon(
                                   FLucideIcons.messageCircleReply,
@@ -325,11 +327,11 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                             ],
                             if (widget.onOpenTicket != null) ...[
                               const SizedBox(width: 6),
-                              FButton(
-                                variant: FButtonVariant.outline,
-                                size: FButtonSizeVariant.xs,
+                              SaButton.custom(
+                                variant: SaButtonVariant.outline,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: widget.onOpenTicket,
+                                onPressed: widget.onOpenTicket,
                                 child: const Text('查看完整工单'),
                               ),
                             ],

@@ -7,6 +7,8 @@ import '../../../core/platform/system_fonts.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Groups [tickets] into topological layers based on their `dependsOn` edges
 /// within the provided list. Layer 0 contains tickets with no in-list
 /// prerequisites; Layer k contains tickets whose prerequisites are in layers < k.
@@ -367,12 +369,12 @@ class _DependencyLayerColumn extends StatelessWidget {
                                 ),
                                 if (t.isBacklog) ...[
                                   const SizedBox(width: 8),
-                                  FButton(
+                                  SaButton.custom(
                                     key: Key('shell.board.start.${t.id}'),
-                                    variant: FButtonVariant.outline,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.outline,
+                                    size: SaButtonSize.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () => onStartBacklog(t),
+                                    onPressed: () => onStartBacklog(t),
                                     child: const Text('立即开始'),
                                   ),
                                 ],

@@ -277,12 +277,12 @@ class ComposerMentionPopup extends StatelessWidget {
             ),
             if (onRetryFileSearch != null) ...[
               const SizedBox(width: 8),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.composer.mentionErrorRetry'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: onRetryFileSearch,
+                onPressed: onRetryFileSearch,
                 child: const Text('重试'),
               ),
             ],

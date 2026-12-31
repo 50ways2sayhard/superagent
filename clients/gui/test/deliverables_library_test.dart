@@ -21,6 +21,8 @@ import 'package:superagent_gui/features/tickets/ui/inspector/artifact_search_bar
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 void main() {
   group('DeliverableView source metadata', () {
     test('fromJson parses project, plan, and sourceSession fields', () {
@@ -513,9 +515,10 @@ void main() {
             data: systemCjkLightDesktopTheme,
             child: Builder(
               builder: (context) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('test.openArtifactDialog'),
-                  onPress: () => showArtifactDetailDialog(context, deliverable),
+                  onPressed: () =>
+                      showArtifactDetailDialog(context, deliverable),
                   child: const Text('Open'),
                 ),
               ),
@@ -1022,10 +1025,10 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.loadingBody')),
         findsOneWidget,
       );
-      final copyButtonLoading = tester.widget<FButton>(
+      final copyButtonLoading = tester.widget<SaButton>(
         find.byKey(const Key('shell.artifactDialog.copy')),
       );
-      expect(copyButtonLoading.onPress, isNull);
+      expect(copyButtonLoading.onPressed, isNull);
       expect(recordedCalls.length, 2);
       expect(recordedCalls.last.reportId, 501);
       expect(recordedCalls.last.includeBody, isTrue);
@@ -1039,10 +1042,10 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.loadingBody')),
         findsNothing,
       );
-      final copyButtonLoaded = tester.widget<FButton>(
+      final copyButtonLoaded = tester.widget<SaButton>(
         find.byKey(const Key('shell.artifactDialog.copy')),
       );
-      expect(copyButtonLoaded.onPress, isNotNull);
+      expect(copyButtonLoaded.onPressed, isNotNull);
       expect(
         find.textContaining('Full lazy markdown content from Hub.'),
         findsOneWidget,

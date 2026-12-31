@@ -649,11 +649,11 @@ class _CheckpointRewindDialogBodyState
               ),
             ),
             const SizedBox(height: 8),
-            FButton(
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+            SaButton.custom(
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () {
+              onPressed: () {
                 setState(() => _pendingFrameDiffId = null);
                 context.read<TicketDetailBloc>().add(
                   TicketCheckpointDiffRequested(
@@ -1089,21 +1089,21 @@ class _CheckpointRewindDialogBodyState
       spacing: 8,
       runSpacing: 8,
       children: [
-        FButton(
+        SaButton.custom(
           key: const Key('shell.rewindDialog.close'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.sm,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.sm,
           mainAxisSize: MainAxisSize.min,
-          onPress: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).pop(),
           child: const Text('关闭'),
         ),
         if (selected != null && detail.checkpointsIsGitWorkspace)
-          FButton(
+          SaButton.custom(
             key: Key('shell.rewindDialog.restore.${selected.id}'),
-            variant: FButtonVariant.primary,
-            size: FButtonSizeVariant.sm,
+            variant: SaButtonVariant.primary,
+            size: SaButtonSize.sm,
             mainAxisSize: MainAxisSize.min,
-            onPress: isWorking || detail.rewinding
+            onPressed: isWorking || detail.rewinding
                 ? null
                 : () => _confirmAndRewind(
                     context,

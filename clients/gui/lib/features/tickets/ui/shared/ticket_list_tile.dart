@@ -19,6 +19,8 @@ import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
 import '../../../conversation/ui/activity_widgets.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Semantic Eta-inspired visual tokens for a ticket's current status.
 typedef TicketStatusVisual = ({
   Color dotColor,
@@ -550,8 +552,8 @@ class TicketListTile extends StatelessWidget {
                           AppIconButton(
                             key: Key('shell.ticketTile.archive.${ticket.id}'),
                             semanticLabel: '归档',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: onArchive,
                             child: Icon(
                               FLucideIcons.archive,
@@ -619,8 +621,8 @@ class TicketListTile extends StatelessWidget {
                         ? AppIconButton(
                             key: Key('shell.ticketTile.archive.${ticket.id}'),
                             semanticLabel: '归档',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: onArchive,
                             child: Icon(
                               FLucideIcons.archive,

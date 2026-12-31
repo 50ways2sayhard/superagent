@@ -456,13 +456,13 @@ class RouterHistoryCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.routerCard.retry.${matchedTicket.id}'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.rotateCw, size: 12),
-                      onPress: () => context.read<TicketDetailBloc>().add(
+                      leading: const Icon(FLucideIcons.rotateCw, size: 12),
+                      onPressed: () => context.read<TicketDetailBloc>().add(
                         TicketRetryRequested(ticketId: matchedTicket.id),
                       ),
                       child: const Text('重试'),

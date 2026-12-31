@@ -396,7 +396,7 @@ class CompactActionItem {
   final bool showIconInline;
   final bool isBusy;
   final VoidCallback? onPress;
-  final FButtonVariant variant;
+  final SaButtonVariant variant;
   final bool destructive;
 
   const CompactActionItem({
@@ -406,7 +406,7 @@ class CompactActionItem {
     this.showIconInline = false,
     this.isBusy = false,
     required this.onPress,
-    this.variant = FButtonVariant.ghost,
+    this.variant = SaButtonVariant.ghost,
     this.destructive = false,
   });
 
@@ -453,17 +453,17 @@ class CompactActionCluster extends StatelessWidget {
 
   Widget _buildInlineButton(BuildContext context, CompactActionItem item) {
     final theme = context.theme;
-    return FButton(
+    return SaButton.custom(
       key: item.key,
       variant: item.variant,
-      size: FButtonSizeVariant.xs,
+      size: SaButtonSize.xs,
       mainAxisSize: MainAxisSize.min,
-      prefix: item.isBusy
+      leading: item.isBusy
           ? const ButtonLoadingSpinner(dimension: 12)
           : (item.showIconInline && item.icon != null
                 ? Icon(item.icon, size: 12)
                 : null),
-      onPress: item.enabled ? item.onPress : null,
+      onPressed: item.enabled ? item.onPress : null,
       child: Text(
         item.label,
         style: item.destructive && item.enabled
@@ -515,8 +515,8 @@ class CompactActionCluster extends StatelessWidget {
       triggerBuilder: (ctx, _, toggle) => AppIconButton(
         key: overflowButtonKey,
         semanticLabel: overflowSemanticLabel,
-        variant: FButtonVariant.ghost,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.ghost,
+        size: SaButtonSize.xs,
         onPress: toggle,
         child: const Icon(FLucideIcons.ellipsis, size: 16),
       ),

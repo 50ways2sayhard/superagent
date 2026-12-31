@@ -160,12 +160,12 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
             ),
           ),
           const SizedBox(width: 8),
-          FButton(
+          SaButton.custom(
             key: const Key('shell.rightPanel.artifactsLoadMore'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: widget.detail.loadingGlobalDeliverables
+            onPressed: widget.detail.loadingGlobalDeliverables
                 ? null
                 : () => context.read<TicketDetailBloc?>()?.add(
                     GlobalDeliverablesRequested(
@@ -327,8 +327,8 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                   AppIconButton(
                     key: const Key('shell.rightPanel.artifactsRefresh'),
                     semanticLabel: '刷新交付物库',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: widget.detail.loadingGlobalDeliverables
                         ? null
                         : () {
@@ -511,14 +511,14 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                             if (libraryArtifacts.isNotEmpty ||
                                 parsedQuery.hasActiveFilters) ...[
                               const SizedBox(height: 8),
-                              FButton(
+                              SaButton.custom(
                                 key: const Key(
                                   'shell.rightPanel.artifactsClearFilters',
                                 ),
-                                variant: FButtonVariant.outline,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.outline,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => updateQuery(''),
+                                onPressed: () => updateQuery(''),
                                 child: const Text('清除筛选'),
                               ),
                             ],

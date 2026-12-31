@@ -102,20 +102,20 @@ class RoleCard extends StatelessWidget {
                 ),
                 if (isAdmin) ...[
                   const SizedBox(width: 4),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.roles.edit.${role.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onEdit,
+                    onPressed: onEdit,
                     child: const Text('编辑'),
                   ),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.roles.delete.${role.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onDelete,
+                    onPressed: onDelete,
                     child: Text(
                       '删除',
                       style: TextStyle(color: theme.colors.destructive),

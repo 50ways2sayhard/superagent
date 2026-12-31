@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -1757,11 +1758,11 @@ class _FileBrowserInlineError extends StatelessWidget {
     final theme = context.theme;
     final showRetry = error.retryable && onRetry != null;
     final retryButton = showRetry
-        ? FButton(
+        ? SaButton.custom(
             key: retryButtonKey,
-            size: FButtonSizeVariant.xs,
-            variant: FButtonVariant.outline,
-            onPress: onRetry,
+            size: SaButtonSize.xs,
+            variant: SaButtonVariant.outline,
+            onPressed: onRetry,
             child: const Text('重试'),
           )
         : null;
@@ -1892,6 +1893,7 @@ class _FileBrowserFileRow extends StatefulWidget {
 
 class _FileBrowserFileRowState extends State<_FileBrowserFileRow> {
   final SaPopoverController _popoverController = SaPopoverController();
+  bool _secondaryDown = false;
 
   @override
   void dispose() {
@@ -1906,9 +1908,18 @@ class _FileBrowserFileRowState extends State<_FileBrowserFileRow> {
     final entry = widget.entry;
 
     return WebContextMenuScope(
-      child: GestureDetector(
+      child: Listener(
         behavior: HitTestBehavior.translucent,
-        onSecondaryTap: _popoverController.toggle,
+        onPointerDown: (event) {
+          _secondaryDown = event.buttons == kSecondaryMouseButton;
+        },
+        onPointerUp: (_) {
+          if (_secondaryDown) {
+            _secondaryDown = false;
+            _popoverController.toggle();
+          }
+        },
+        onPointerCancel: (_) => _secondaryDown = false,
         child: CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
             const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>

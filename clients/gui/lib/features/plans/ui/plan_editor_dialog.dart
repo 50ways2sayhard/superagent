@@ -522,14 +522,14 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                                             ),
                                       ),
                                     ),
-                                    FButton(
+                                    SaButton.custom(
                                       key: const Key(
                                         'plans.editor.addStepButton',
                                       ),
-                                      variant: FButtonVariant.outline,
-                                      size: FButtonSizeVariant.xs,
+                                      variant: SaButtonVariant.outline,
+                                      size: SaButtonSize.xs,
                                       mainAxisSize: MainAxisSize.min,
-                                      onPress: _addStep,
+                                      onPressed: _addStep,
                                       child: const Text('+ 添加步骤'),
                                     ),
                                   ],
@@ -546,11 +546,11 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          FButton(
+                          SaButton.custom(
                             key: const Key('plans.editor.cancelButton'),
-                            variant: FButtonVariant.outline,
+                            variant: SaButtonVariant.outline,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: isSaving
+                            onPressed: isSaving
                                 ? null
                                 : () {
                                     ctx.read<PlansBloc>().add(
@@ -561,11 +561,11 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                             child: const Text('取消'),
                           ),
                           const SizedBox(width: 8),
-                          FButton(
+                          SaButton.custom(
                             key: const Key('plans.editor.saveButton'),
-                            variant: FButtonVariant.primary,
+                            variant: SaButtonVariant.primary,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: isSaving ? null : _submit,
+                            onPressed: isSaving ? null : _submit,
                             child: Text(
                               isSaving
                                   ? (isEdit ? '保存中…' : '创建中…')
@@ -660,8 +660,8 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
               else
                 AppIconButton(
                   semanticLabel: '删除步骤',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: () => _removeStep(index),
                   child: const Icon(FLucideIcons.trash2, size: 15),
                 ),

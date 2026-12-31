@@ -368,8 +368,8 @@ class _GuardedDialogShellState<T> extends State<GuardedDialogShell<T>> {
                 widget.closeButtonKey ??
                 const Key('shell.guardedDialog.closeButton'),
             semanticLabel: '关闭',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.xs,
             onPress: isBusy ? null : _handleCloseRequested,
             child: const Icon(FLucideIcons.x, size: 15),
           ),

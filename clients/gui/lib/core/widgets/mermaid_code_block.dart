@@ -1084,8 +1084,8 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                             AppIconButton(
                               key: const Key('markdown.mermaid.toggleSource'),
                               semanticLabel: _showSource ? '查看图表' : '查看源码',
-                              variant: FButtonVariant.ghost,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.ghost,
+                              size: SaButtonSize.xs,
                               onPress: () =>
                                   setState(() => _showSource = !_showSource),
                               child: Icon(
@@ -1101,8 +1101,8 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                               AppIconButton(
                                 key: const Key('markdown.mermaid.expand'),
                                 semanticLabel: '放大查看',
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 onPress: () => unawaited(
                                   _openFullscreen(context, scene, diagramBg),
                                 ),
@@ -1118,8 +1118,8 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                           AppIconButton(
                             key: const Key('markdown.mermaid.copy'),
                             semanticLabel: _copied ? '已复制' : '复制代码',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: _copySource,
                             child: Icon(
                               _copied ? FLucideIcons.check : FLucideIcons.copy,
@@ -1263,8 +1263,8 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                   AppIconButton(
                     key: const Key('markdown.mermaid.fullscreen.toggleSource'),
                     semanticLabel: _showSource ? '查看图表' : '查看源码',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => setState(() => _showSource = !_showSource),
                     child: Icon(
                       _showSource ? FLucideIcons.image : FLucideIcons.fileCode,
@@ -1276,8 +1276,8 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                   AppIconButton(
                     key: const Key('markdown.mermaid.fullscreen.copy'),
                     semanticLabel: _copied ? '已复制' : '复制代码',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: _copySource,
                     child: Icon(
                       _copied ? FLucideIcons.check : FLucideIcons.copy,
@@ -1291,8 +1291,8 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                   AppIconButton(
                     key: const Key('markdown.mermaid.fullscreen.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
                     child: Icon(
                       FLucideIcons.x,

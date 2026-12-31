@@ -20,6 +20,8 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/ticket_detail_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Reusable context snapshot viewer showing Token utilization, Prompt Cache
 /// hit rate, Stable/Adaptive prompt zones, and admin main-session compaction.
 ///
@@ -543,8 +545,8 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                                     '${widget.keyPrefix}.contextCopy.$zoneId.${sec.id}',
                                   ),
                                   semanticLabel: '复制此段内容',
-                                  variant: FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.ghost,
+                                  size: SaButtonSize.xs,
                                   onPress: () {
                                     Clipboard.setData(
                                       ClipboardData(text: sec.text),

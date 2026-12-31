@@ -134,10 +134,10 @@ class _HooksStageState extends State<HooksStage> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
+                    SaButton.custom(
+                      variant: SaButtonVariant.outline,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(),
+                      onPressed: () => Navigator.of(dialogCtx).pop(),
                       child: const Text('关闭'),
                     ),
                   ],
@@ -280,21 +280,21 @@ class _HooksStageState extends State<HooksStage> {
                   AppIconButton(
                     key: const Key('shell.hooks.refreshRuns'),
                     semanticLabel: '刷新运行记录',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => context.read<GovernanceBloc>().add(
                       const GovernanceHookRunsRequested(),
                     ),
                     child: const Icon(FLucideIcons.refreshCw, size: 14),
                   )
                 else
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.hooks.refreshRuns'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.refreshCw, size: 13),
-                    onPress: () => context.read<GovernanceBloc>().add(
+                    leading: const Icon(FLucideIcons.refreshCw, size: 13),
+                    onPressed: () => context.read<GovernanceBloc>().add(
                       const GovernanceHookRunsRequested(),
                     ),
                     child: const Text('刷新运行记录'),
@@ -345,12 +345,12 @@ class _HooksStageState extends State<HooksStage> {
                   title: '没有匹配的$hookTabLabel配置',
                   description: '当前筛选条件下未找到匹配的$hookTabLabel规则，可清除筛选条件后重试。',
                   liveStatus: true,
-                  action: FButton(
+                  action: SaButton.custom(
                     key: const Key('shell.hooks.clearFilters'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => setState(() => _searchQuery = ''),
+                    onPressed: () => setState(() => _searchQuery = ''),
                     child: const Text('清除筛选'),
                   ),
                 )
@@ -537,12 +537,12 @@ class _HooksStageState extends State<HooksStage> {
             title: '没有匹配的执行记录',
             description: '当前筛选条件下未找到匹配的$hookTabLabel执行记录，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            action: SaButton.custom(
               key: const Key('shell.hooks.runs.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )

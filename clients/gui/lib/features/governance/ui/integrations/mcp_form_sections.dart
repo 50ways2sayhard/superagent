@@ -72,13 +72,13 @@ class McpKvEditorSection extends StatelessWidget {
                 ),
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: Key('$keyPrefix.addKv'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: onAdd,
-              prefix: const Icon(FLucideIcons.plus, size: 11),
+              onPressed: onAdd,
+              leading: const Icon(FLucideIcons.plus, size: 11),
               child: const Text('添加'),
             ),
           ],
@@ -127,8 +127,8 @@ class McpKvEditorSection extends StatelessWidget {
                   AppIconButton(
                     key: Key('$keyPrefix.kvRemove.$i'),
                     semanticLabel: '删除键值行',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => onRemove(i),
                     child: Icon(
                       FLucideIcons.trash2,

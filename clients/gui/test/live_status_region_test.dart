@@ -51,6 +51,8 @@ import 'support/fake_repositories.dart';
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _wrapWithTheme(Widget child) {
   final fTheme = systemCjkLightDesktopTheme;
   return MaterialApp(
@@ -1220,11 +1222,11 @@ void main() {
                     title: '没有匹配的记忆记录',
                     description: '可清除筛选条件后重试。',
                     liveStatus: true,
-                    action: FButton(
+                    action: SaButton.custom(
                       key: const Key('shell.memories.clearFilters'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      onPress: () {},
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
+                      onPressed: () {},
                       child: const Text('清除筛选'),
                     ),
                   ),
@@ -1884,9 +1886,9 @@ void main() {
               child: _wrapWithTheme(
                 Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('test.openRewindLive'),
-                      onPress: () =>
+                      onPressed: () =>
                           showCheckpointRewindDialog(ctx, ticket: ticket),
                       child: const Text('打开回退'),
                     ),

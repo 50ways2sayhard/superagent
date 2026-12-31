@@ -8,6 +8,8 @@ import 'action_feedback.dart';
 import 'error_callout.dart';
 import 'live_status_region.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Shared destructive-action confirmation helper for Right Dock controls.
 ///
 /// Built on [showConfirmActionDialog] with busy-state gating and post-dialog
@@ -132,12 +134,12 @@ class DockStatusBanner extends StatelessWidget {
     final iconColor = isError ? tokens.dangerText : tokens.textSecondary;
 
     final actionWidget = (actionLabel != null && onAction != null)
-        ? FButton(
+        ? SaButton.custom(
             key: actionKey,
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: actionBusy ? null : onAction,
+            onPressed: actionBusy ? null : onAction,
             child: Text(actionLabel!),
           )
         : null;

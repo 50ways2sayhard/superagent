@@ -363,8 +363,8 @@ class ArtifactListRow extends StatelessWidget {
                           tooltip: d.diffTargets.length > 1
                               ? '打开 ${d.diffTargets.length} 个仓库 Diff'
                               : '打开 ${d.diffTargets.first.displayName} Diff',
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           onPress: () => openArtifactPrInDiffPanel(
                             context,
                             d,
@@ -382,8 +382,8 @@ class ArtifactListRow extends StatelessWidget {
                           semanticLabel: '打开关联文件',
                           tooltip:
                               '在右侧面板打开 ${artifactFileBasename(files.first)}',
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           onPress: () => onOpenFilePath!(files.first),
                           child: const Icon(FLucideIcons.folderOpen, size: 13),
                         ),
@@ -402,8 +402,8 @@ class ArtifactListRow extends StatelessWidget {
                     'shell.inspector.deliverable.${d.reportId}.jumpToSource',
                   ),
                   semanticLabel: d.hasSourceTicket ? '跳转到原任务会话' : '跳转到所属计划',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: onJumpToSource,
                   child: const Icon(FLucideIcons.arrowUpRight, size: 13),
                 ),
@@ -702,8 +702,8 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                   const SizedBox(width: 8),
                   AppIconButton(
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
                     child: const Icon(FLucideIcons.x, size: 15),
                   ),
@@ -763,16 +763,16 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                         runSpacing: 8,
                         children: [
                           if (d.hasDiffTargets && d.pr == null)
-                            FButton(
+                            SaButton.custom(
                               key: const Key('shell.artifactDialog.openDiff'),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              prefix: const Icon(
+                              leading: const Icon(
                                 FLucideIcons.fileDiff,
                                 size: 12,
                               ),
-                              onPress: () {
+                              onPressed: () {
                                 Navigator.of(context).pop();
                                 if (widget.onOpenPrPanel != null) {
                                   widget.onOpenPrPanel!();
@@ -791,20 +791,20 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                               ),
                             ),
                           if (d.pr != null) ...[
-                            FButton(
+                            SaButton.custom(
                               key: const Key('shell.artifactDialog.openPr'),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              prefix: const Icon(
+                              leading: const Icon(
                                 FLucideIcons.gitPullRequest,
                                 size: 12,
                               ),
-                              suffix: const Icon(
+                              trailing: const Icon(
                                 FLucideIcons.externalLink,
                                 size: 11,
                               ),
-                              onPress: () => widget._openPrUrl(d.pr!),
+                              onPressed: () => widget._openPrUrl(d.pr!),
                               child: Flexible(
                                 child: Text(
                                   d.pr!,
@@ -813,18 +813,18 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                                 ),
                               ),
                             ),
-                            FButton(
+                            SaButton.custom(
                               key: const Key(
                                 'shell.artifactDialog.openPrPanel',
                               ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              prefix: const Icon(
+                              leading: const Icon(
                                 FLucideIcons.gitCompareArrows,
                                 size: 12,
                               ),
-                              onPress: () {
+                              onPressed: () {
                                 Navigator.of(context).pop();
                                 if (widget.onOpenPrPanel != null) {
                                   widget.onOpenPrPanel!();
@@ -837,8 +837,8 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                             AppIconButton(
                               key: const Key('shell.artifactDialog.copyPr'),
                               semanticLabel: '复制 PR 链接',
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               onPress: () {
                                 Clipboard.setData(ClipboardData(text: d.pr!));
                                 widget.toast?.showInfo('已复制 PR 链接');
@@ -847,16 +847,16 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                             ),
                           ],
                           for (var i = 0; i < files.length; i++)
-                            FButton(
+                            SaButton.custom(
                               key: Key('shell.artifactDialog.openFile.$i'),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              prefix: const Icon(
+                              leading: const Icon(
                                 FLucideIcons.folderOpen,
                                 size: 12,
                               ),
-                              onPress: () {
+                              onPressed: () {
                                 final path = files[i];
                                 if (widget.onOpenFilePath != null) {
                                   Navigator.of(context).pop();
@@ -869,15 +869,15 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                               child: Text(artifactFileBasename(files[i])),
                             ),
                           for (final link in d.links)
-                            FButton(
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                            SaButton.custom(
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              prefix: const Icon(
+                              leading: const Icon(
                                 FLucideIcons.externalLink,
                                 size: 12,
                               ),
-                              onPress: () {
+                              onPressed: () {
                                 Clipboard.setData(ClipboardData(text: link));
                                 widget.toast?.showInfo('已复制链接');
                               },
@@ -909,13 +909,13 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                 runSpacing: 8,
                 children: [
                   if (widget.onJumpToSource != null)
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.artifactDialog.jumpToSource'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.sm,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.arrowUpRight, size: 13),
-                      onPress: () {
+                      leading: const Icon(FLucideIcons.arrowUpRight, size: 13),
+                      onPressed: () {
                         Navigator.of(context).pop();
                         widget.onJumpToSource!();
                       },
@@ -924,26 +924,26 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                   if (widget.onJumpToPlan != null &&
                       d.hasSourceTicket &&
                       d.hasSourcePlan)
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.artifactDialog.jumpToPlan'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.sm,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.layers, size: 13),
-                      onPress: () {
+                      leading: const Icon(FLucideIcons.layers, size: 13),
+                      onPressed: () {
                         Navigator.of(context).pop();
                         widget.onJumpToPlan!();
                       },
                       child: const Text('查看所属计划'),
                     ),
                   if (copyable.isNotEmpty)
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.artifactDialog.copy'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.sm,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.copy, size: 13),
-                      onPress: isLoadingBody
+                      leading: const Icon(FLucideIcons.copy, size: 13),
+                      onPressed: isLoadingBody
                           ? null
                           : () {
                               Clipboard.setData(ClipboardData(text: copyable));
@@ -951,11 +951,11 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                             },
                       child: const Text('复制内容'),
                     ),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.artifactDialog.close'),
-                    size: FButtonSizeVariant.sm,
+                    size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(),
+                    onPressed: () => Navigator.of(context).pop(),
                     child: const Text('关闭'),
                   ),
                 ],

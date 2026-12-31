@@ -388,14 +388,14 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.end,
                                 children: [
-                                  FButton(
+                                  SaButton.custom(
                                     key: Key(
                                       'shell.memories.dismissPromotion.${m.id}',
                                     ),
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.ghost,
+                                    size: SaButtonSize.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: insights.isSaving
+                                    onPressed: insights.isSaving
                                         ? null
                                         : () => context.read<InsightsBloc>().add(
                                             InsightsMemoryPromotionDismissed(
@@ -405,11 +405,11 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                     child: const Text('忽略'),
                                   ),
                                   const SizedBox(width: 6),
-                                  FButton(
+                                  SaButton.custom(
                                     key: Key('shell.memories.promote.${m.id}'),
-                                    size: FButtonSizeVariant.xs,
+                                    size: SaButtonSize.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: insights.isSaving
+                                    onPressed: insights.isSaving
                                         ? null
                                         : () =>
                                               context.read<InsightsBloc>().add(
@@ -505,12 +505,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                     title: '没有匹配的记忆记录',
                     description: '当前筛选条件下未找到匹配的记忆或定论，可清除筛选条件后重试。',
                     liveStatus: true,
-                    action: FButton(
+                    action: SaButton.custom(
                       key: const Key('shell.memories.clearFilters'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => _onSearchQueryChanged(''),
+                      onPressed: () => _onSearchQueryChanged(''),
                       child: const Text('清除筛选'),
                     ),
                   )
@@ -521,12 +521,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                     adminDescription:
                         '可将跨任务规范、验证设备偏好或工作流约定记录于此；计划执行中的阶段性共识也会在结项时供你提炼留存。',
                     readOnlyDescription: '暂未记录记忆或定论；请联系管理员添加跨任务规范或提炼阶段性共识。',
-                    adminAction: FButton(
+                    adminAction: SaButton.custom(
                       key: const Key('shell.memories.emptyCreateButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: insights.isSaving ? null : _openMemoryEditor,
+                      onPressed: insights.isSaving ? null : _openMemoryEditor,
                       child: const Text('+ 新建记忆'),
                     ),
                   )
@@ -554,12 +554,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               ),
                             ),
                             if (isAdmin) ...[
-                              FButton(
+                              SaButton.custom(
                                 key: Key('shell.memories.edit.${m.id}'),
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: insights.isSaving
+                                onPressed: insights.isSaving
                                     ? null
                                     : () => _openMemoryEditor(m),
                                 child: const Text('编辑'),
@@ -602,8 +602,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                         'shell.memories.moreMenu.${m.id}',
                                       ),
                                       semanticLabel: '更多操作',
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
+                                      variant: SaButtonVariant.ghost,
+                                      size: SaButtonSize.xs,
                                       onPress: insights.isSaving
                                           ? null
                                           : toggle,
@@ -659,14 +659,14 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                               ),
                                             ),
                                             const SizedBox(width: 8),
-                                            FButton(
+                                            SaButton.custom(
                                               key: Key(
                                                 'shell.memories.retryDetail.${m.id}',
                                               ),
-                                              variant: FButtonVariant.outline,
-                                              size: FButtonSizeVariant.xs,
+                                              variant: SaButtonVariant.outline,
+                                              size: SaButtonSize.xs,
                                               mainAxisSize: MainAxisSize.min,
-                                              onPress: () => context
+                                              onPressed: () => context
                                                   .read<InsightsBloc>()
                                                   .add(
                                                     InsightsMemoryDetailRequested(
@@ -808,12 +808,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                             ),
                             if (entry.ticketId != null &&
                                 entry.ticketId!.trim().isNotEmpty) ...[
-                              FButton(
+                              SaButton.custom(
                                 key: Key('shell.decisions.ticket.${entry.id}'),
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => openTicketInRightPanel(
+                                onPressed: () => openTicketInRightPanel(
                                   context,
                                   entry.ticketId!,
                                 ),
@@ -822,12 +822,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               const SizedBox(width: 4),
                             ],
                             if (isAdmin) ...[
-                              FButton(
+                              SaButton.custom(
                                 key: Key('shell.decisions.edit.${entry.id}'),
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: insights.isSaving
+                                onPressed: insights.isSaving
                                     ? null
                                     : () => _openLegacyDecisionEditor(entry),
                                 child: const Text('编辑'),
@@ -857,8 +857,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                         'shell.decisions.moreMenu.${entry.id}',
                                       ),
                                       semanticLabel: '更多操作',
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
+                                      variant: SaButtonVariant.ghost,
+                                      size: SaButtonSize.xs,
                                       onPress: insights.isSaving
                                           ? null
                                           : toggle,
@@ -1136,13 +1136,13 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
                   (kind: 'role', label: '角色'),
                   (kind: 'worker', label: executorLabel),
                 ])
-                  FButton(
+                  SaButton.custom(
                     variant: _targetKind == opt.kind
-                        ? FButtonVariant.secondary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.secondary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => setState(() {
+                    onPressed: () => setState(() {
                       _targetKind = opt.kind;
                       if (opt.kind == 'global') _scopeIdCtrl.clear();
                     }),
@@ -1164,13 +1164,13 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
                   runSpacing: 4,
                   children: [
                     for (final id in quickIds)
-                      FButton(
+                      SaButton.custom(
                         variant: _scopeIdCtrl.text.trim() == id
-                            ? FButtonVariant.secondary
-                            : FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                            ? SaButtonVariant.secondary
+                            : SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => setState(() => _scopeIdCtrl.text = id),
+                        onPressed: () => setState(() => _scopeIdCtrl.text = id),
                         child: Text(id),
                       ),
                   ],
@@ -1211,19 +1211,19 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                FButton(
+                SaButton.custom(
                   key: Key('shell.memories.promoteCancel.${widget.memory.id}'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.insights.isSaving ? null : widget.onCancel,
+                  onPressed: widget.insights.isSaving ? null : widget.onCancel,
                   child: const Text('取消'),
                 ),
-                FButton(
+                SaButton.custom(
                   key: Key('shell.memories.promoteConfirm.${widget.memory.id}'),
-                  size: FButtonSizeVariant.sm,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.insights.isSaving
+                  onPressed: widget.insights.isSaving
                       ? null
                       : () => widget.onSubmit(
                           InsightsMemoryPromoted(
@@ -1542,27 +1542,27 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.decisions.addDecidedButton'),
-              size: FButtonSizeVariant.xs,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isSaving ? null : () => _submit('decided'),
+              onPressed: insights.isSaving ? null : () => _submit('decided'),
               child: Text(insights.isSaving ? '保存中…' : '保存为「已定论」'),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.decisions.addWontDoButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isSaving ? null : () => _submit('wont_do'),
+              onPressed: insights.isSaving ? null : () => _submit('wont_do'),
               child: const Text('保存为「明确不做」'),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.decisions.cancelEditButton'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isSaving ? null : widget.onCancel,
+              onPressed: insights.isSaving ? null : widget.onCancel,
               child: const Text('取消编辑'),
             ),
           ],

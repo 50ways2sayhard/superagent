@@ -19,6 +19,8 @@ import '../../../tickets/ui/shared/ticket_actions.dart';
 import '../../state/governance_search_query.dart';
 import '../shared/plan_selector_field.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Option A secondary tab inside `CronStage` displaying all runtime pending
 /// one-shot wakeups (`ScheduledWakeupView`) and active external watches
 /// (`ExternalWatchView`) with search, ETA, owner jump links, and cancel actions.
@@ -188,8 +190,8 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
             AppIconButton(
               key: const Key('shell.cron.watches.refresh'),
               semanticLabel: '刷新监听与复查',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: widget.onRefresh,
               child: const Icon(FLucideIcons.refreshCw, size: 15),
             ),
@@ -224,12 +226,12 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.cron.watches.clearFilters'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() => _searchQuery = ''),
+                  onPressed: () => setState(() => _searchQuery = ''),
                   child: const Text('清除筛选'),
                 ),
               ],

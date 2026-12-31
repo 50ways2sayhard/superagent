@@ -426,14 +426,14 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
 
         _labeledRow('作用范围', [
           for (final opt in _scopeOptions)
-            FButton(
+            SaButton.custom(
               key: Key('shell.memories.scopeKind.${opt.kind}'),
               variant: _scopeKind == opt.kind
-                  ? FButtonVariant.secondary
-                  : FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+                  ? SaButtonVariant.secondary
+                  : SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () {
+              onPressed: () {
                 setState(() {
                   _scopeKind = opt.kind;
                   if (opt.kind == 'plan') {
@@ -468,13 +468,14 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
                     runSpacing: 4,
                     children: [
                       for (final t in quickTargets)
-                        FButton(
+                        SaButton.custom(
                           variant: _scopeIdCtrl.text.trim() == t
-                              ? FButtonVariant.secondary
-                              : FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                              ? SaButtonVariant.secondary
+                              : SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => setState(() => _scopeIdCtrl.text = t),
+                          onPressed: () =>
+                              setState(() => _scopeIdCtrl.text = t),
                           child: Text(t),
                         ),
                     ],
@@ -486,14 +487,14 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
         ],
         const SizedBox(height: 10),
         _labeledRow('时长', [
-          FButton(
+          SaButton.custom(
             key: const Key('shell.memories.horizon.long'),
             variant: _horizon == 'long'
-                ? FButtonVariant.secondary
-                : FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+                ? SaButtonVariant.secondary
+                : SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: _scopeKind == 'plan'
+            onPressed: _scopeKind == 'plan'
                 ? null
                 : () {
                     setState(() => _horizon = 'long');
@@ -501,14 +502,14 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
                   },
             child: const Text('长期'),
           ),
-          FButton(
+          SaButton.custom(
             key: const Key('shell.memories.horizon.short'),
             variant: _horizon == 'short'
-                ? FButtonVariant.secondary
-                : FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+                ? SaButtonVariant.secondary
+                : SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: () {
+            onPressed: () {
               setState(() => _horizon = 'short');
               _notifyDirty();
             },
@@ -528,14 +529,14 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
         const SizedBox(height: 10),
         _labeledRow('可信级别', [
           for (final opt in _trustOptions)
-            FButton(
+            SaButton.custom(
               key: Key('shell.memories.trust.${opt.trust}'),
               variant: _trust == opt.trust
-                  ? FButtonVariant.secondary
-                  : FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+                  ? SaButtonVariant.secondary
+                  : SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () {
+              onPressed: () {
                 setState(() => _trust = opt.trust);
                 _notifyDirty();
               },
@@ -634,12 +635,12 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
                 ),
               ),
               const SizedBox(width: 8),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.memories.retryDetailButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => context.read<InsightsBloc>().add(
+                onPressed: () => context.read<InsightsBloc>().add(
                   InsightsMemoryDetailRequested(widget.memory!.id),
                 ),
                 child: const Text('重试加载'),
@@ -687,20 +688,20 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.memories.cancelButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.isBusy ? null : widget.onCancel,
+              onPressed: widget.isBusy ? null : widget.onCancel,
               child: const Text('取消'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.memories.saveButton'),
-              size: FButtonSizeVariant.sm,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: (widget.isBusy || detailBlocked) ? null : _submit,
+              onPressed: (widget.isBusy || detailBlocked) ? null : _submit,
               child: Text(
                 widget.isBusy
                     ? '保存中…'

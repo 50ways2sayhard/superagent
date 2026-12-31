@@ -16,6 +16,8 @@ import '../../../core/widgets/status_indicators.dart';
 import '../adapter/terminal_adapter.dart';
 import '../state/terminal_session_registry.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// M3 terminal tab: toolbar (status/cwd/clear/restart) above the ghostty
 /// emulator view, wired through [TerminalTabSession].
 class TerminalTab extends StatefulWidget {
@@ -323,11 +325,11 @@ class _TerminalTabState extends State<TerminalTab> {
                 ),
               ),
               const SizedBox(height: 10),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.terminal.retryButton'),
-                size: FButtonSizeVariant.xs,
-                variant: FButtonVariant.outline,
-                onPress:
+                size: SaButtonSize.xs,
+                variant: SaButtonVariant.outline,
+                onPressed:
                     (session.isRestarting ||
                         session.status == TerminalSessionStatus.connecting)
                     ? null

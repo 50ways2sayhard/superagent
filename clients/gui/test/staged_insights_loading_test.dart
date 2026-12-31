@@ -463,18 +463,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         // While hydrating, Save button is disabled so body cannot be overwritten with empty text
-        final saveBtnLoading = tester.widget<FButton>(
+        final saveBtnLoading = tester.widget<SaButton>(
           find.byKey(const Key('shell.memories.saveButton')),
         );
-        expect(saveBtnLoading.onPress, isNull);
+        expect(saveBtnLoading.onPressed, isNull);
 
         // Complete hydration -> Save button becomes enabled and content field is populated
         detailCompleter.complete();
         await tester.pumpAndSettle();
-        final saveBtnReady = tester.widget<FButton>(
+        final saveBtnReady = tester.widget<SaButton>(
           find.byKey(const Key('shell.memories.saveButton')),
         );
-        expect(saveBtnReady.onPress, isNotNull);
+        expect(saveBtnReady.onPressed, isNotNull);
         expect(
           find.text('Secret UDID=00008140-XYZ detailed verification steps'),
           findsAtLeastNWidgets(1),
@@ -558,9 +558,9 @@ void main() {
               home: Scaffold(
                 body: Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('open.slimMemoryEditor'),
-                      onPress: () => showMemoryEditorDialog(
+                      onPressed: () => showMemoryEditorDialog(
                         ctx,
                         memory: slimMemory,
                         projects: const [],
@@ -590,10 +590,10 @@ void main() {
         );
         expect(
           tester
-              .widget<FButton>(
+              .widget<SaButton>(
                 find.byKey(const Key('shell.memories.saveButton')),
               )
-              .onPress,
+              .onPressed,
           isNull,
         );
         expect(
@@ -629,10 +629,10 @@ void main() {
         );
         expect(
           tester
-              .widget<FButton>(
+              .widget<SaButton>(
                 find.byKey(const Key('shell.memories.saveButton')),
               )
-              .onPress,
+              .onPressed,
           isNotNull,
         );
         expect(

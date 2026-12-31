@@ -25,6 +25,8 @@ import '../detail/right_panel_task_detail.dart';
 import '../detail/ticket_execution_view.dart';
 import 'artifact_detail_dialog.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Unified 3-tab ticket detail inspector (`对话` / `执行过程` / `产物`) hosted
 /// inside the single [RightDockPane]; context snapshots live in the Dock's
 /// on-demand `当前上下文` tab to avoid duplicate context views.
@@ -149,12 +151,12 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 12),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.ticketUnavailable.backToOverview'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => _close(context),
+                    onPressed: () => _close(context),
                     child: const Text('关闭详情'),
                   ),
                 ],
@@ -195,8 +197,8 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                     AppIconButton(
                       key: const Key('shell.ticketInspector.closeButton'),
                       semanticLabel: '关闭工单详情',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: () => _close(context),
                       child: const Icon(FLucideIcons.x, size: 15),
                     ),
@@ -466,8 +468,8 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                       AppIconButton(
                         key: const Key('shell.ticketInspector.closeButton'),
                         semanticLabel: '关闭工单详情',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: () => _close(context),
                         child: const Icon(FLucideIcons.x, size: 15),
                       ),

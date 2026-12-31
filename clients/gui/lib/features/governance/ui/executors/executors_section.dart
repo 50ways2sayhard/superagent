@@ -192,13 +192,13 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                           ),
                         ),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.executors.probeButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: const Icon(FLucideIcons.refreshCw, size: 11),
-                        onPress: gov.probingRuntimes
+                        leading: const Icon(FLucideIcons.refreshCw, size: 11),
+                        onPressed: gov.probingRuntimes
                             ? null
                             : () => context.read<GovernanceBloc>().add(
                                 const GovernanceRuntimesProbeRequested(),
@@ -329,14 +329,14 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                                             isAdmin &&
                                             !alreadyConfigured) ...[
                                           const SizedBox(width: 8),
-                                          FButton(
+                                          SaButton.custom(
                                             key: Key(
                                               'shell.executors.quickCreate.${p.agent}',
                                             ),
-                                            variant: FButtonVariant.outline,
-                                            size: FButtonSizeVariant.xs,
+                                            variant: SaButtonVariant.outline,
+                                            size: SaButtonSize.xs,
                                             mainAxisSize: MainAxisSize.min,
-                                            onPress: gov.isSaving
+                                            onPressed: gov.isSaving
                                                 ? null
                                                 : () => context
                                                       .read<GovernanceBloc>()
@@ -488,12 +488,12 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
             title: '没有匹配的本机执行器',
             description: '当前筛选条件下未找到匹配的执行器，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            action: SaButton.custom(
               key: const Key('shell.executors.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )

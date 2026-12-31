@@ -5,6 +5,7 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/governance/ui/shared/governance_detail_lifecycle.dart';
 import 'package:superagent_gui/features/governance/ui/shared/governance_unsaved_guard.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 Widget _wrapForui(Widget child) {
   return MaterialApp(
@@ -62,9 +63,9 @@ class _DirtyGuardTestHarnessState extends State<_DirtyGuardTestHarness> {
 
   @override
   Widget build(BuildContext context) {
-    return FButton(
+    return SaButton.custom(
       key: const Key('test.backButton'),
-      onPress: () => _guard.handleBack(context, onBack: widget.onBack),
+      onPressed: () => _guard.handleBack(context, onBack: widget.onBack),
       child: const Text('Back'),
     );
   }

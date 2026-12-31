@@ -244,24 +244,24 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
           spacing: 8,
           runSpacing: 6,
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.plugins.install.mode.managed'),
               variant: _mode == 'managed'
-                  ? FButtonVariant.primary
-                  : FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+                  ? SaButtonVariant.primary
+                  : SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _mode = 'managed'),
+              onPressed: () => setState(() => _mode = 'managed'),
               child: const Text('标准安装'),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.plugins.install.mode.link'),
               variant: _mode == 'link'
-                  ? FButtonVariant.primary
-                  : FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+                  ? SaButtonVariant.primary
+                  : SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _mode = 'link'),
+              onPressed: () => setState(() => _mode = 'link'),
               child: const Text('本地开发链接'),
             ),
           ],
@@ -275,21 +275,21 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            FButton(
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+            SaButton.custom(
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: _busy ? null : () => Navigator.of(context).pop(),
+              onPressed: _busy ? null : () => Navigator.of(context).pop(),
               child: const Text('取消'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.plugins.install.previewButton'),
-              variant: FButtonVariant.primary,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.primary,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: _busy ? null : _previewInstall,
-              prefix: const Icon(FLucideIcons.eye, size: 12),
+              onPressed: _busy ? null : _previewInstall,
+              leading: const Icon(FLucideIcons.eye, size: 12),
               child: Text(_busy ? '预览中…' : '预览插件清单'),
             ),
           ],
@@ -475,11 +475,11 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            FButton(
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+            SaButton.custom(
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: _busy
+              onPressed: _busy
                   ? null
                   : () => setState(() {
                       _stage = _InstallStage.source;
@@ -488,20 +488,20 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
               child: const Text('返回修改'),
             ),
             const SizedBox(width: 8),
-            FButton(
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+            SaButton.custom(
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: _busy ? null : () => Navigator.of(context).pop(),
+              onPressed: _busy ? null : () => Navigator.of(context).pop(),
               child: const Text('取消'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.plugins.install.confirmButton'),
-              variant: FButtonVariant.primary,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.primary,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: _busy || compatError != null ? null : _confirmInstall,
+              onPressed: _busy || compatError != null ? null : _confirmInstall,
               child: Text(_busy ? '安装中…' : '确认安装'),
             ),
           ],
@@ -594,24 +594,24 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             if (hasLogs && result.plugin.id.isNotEmpty) ...[
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.plugins.install.viewLogsButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () =>
+                onPressed: () =>
                     showPluginLogsDialog(context, pluginId: result.plugin.id),
-                prefix: const Icon(FLucideIcons.scrollText, size: 12),
+                leading: const Icon(FLucideIcons.scrollText, size: 12),
                 child: const Text('查看完整日志'),
               ),
               const SizedBox(width: 8),
             ],
-            FButton(
+            SaButton.custom(
               key: const Key('shell.plugins.install.doneButton'),
-              variant: FButtonVariant.primary,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.primary,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => Navigator.of(context).pop(result),
+              onPressed: () => Navigator.of(context).pop(result),
               child: const Text('完成'),
             ),
           ],
@@ -692,8 +692,8 @@ class _PrerequisitePreviewRow extends StatelessWidget {
                 const SizedBox(width: 6),
                 AppIconButton(
                   semanticLabel: '复制安装命令',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: () {
                     Clipboard.setData(ClipboardData(text: installCmd));
                     ActionToastScope.maybeOf(context)?.showInfo('已复制安装命令');

@@ -392,14 +392,14 @@ class _SkillsStageState extends State<SkillsStage> {
                 runSpacing: 6,
                 children: [
                   for (final rel in skill.files)
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.skills.file.$rel'),
                       variant: rel == _selectedFilePath
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => unawaited(_loadFile(skill.name, rel)),
+                      onPressed: () => unawaited(_loadFile(skill.name, rel)),
                       child: Text(rel),
                     ),
                 ],

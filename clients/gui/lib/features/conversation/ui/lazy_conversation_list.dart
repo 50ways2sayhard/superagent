@@ -701,7 +701,7 @@ class _RenderTopAlignedReverseViewport extends RenderViewport {
       if (itemHeight != null && minExt <= maxExt) {
         final clampedTarget = (targetK + itemHeight).clamp(minExt, maxExt);
         final delta = clampedTarget - offset.pixels;
-        if (delta.abs() > 0.5) {
+        if (delta.abs() > 0.01) {
           offset.correctBy(delta);
           super.performLayout();
           final nextSplit = _measureSplitExtents();
@@ -1036,12 +1036,12 @@ class _OlderHistoryBanner extends StatelessWidget {
                   color: theme.colors.mutedForeground,
                 ),
               )
-            : FButton(
+            : SaButton.custom(
                 key: const Key('shell.conversation.loadOlderButton'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: onTap,
+                onPressed: onTap,
                 child: Text(
                   '向上滚动或点击加载更早会话',
                   style: theme.typography.body.xs.copyWith(

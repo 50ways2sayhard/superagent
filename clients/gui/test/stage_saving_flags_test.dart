@@ -628,7 +628,7 @@ void main() {
 
         expect(find.byKey(indicatorKey), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(toggleKey)).onPress,
+          tester.widget<SaButton>(find.byKey(toggleKey)).onPressed,
           isNotNull,
         );
 
@@ -654,32 +654,50 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(tester.widget<FButton>(find.byKey(createKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(toggleKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(editKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(deleteKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(retryKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(createKey)).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(toggleKey)).onPressed,
+          isNull,
+        );
+        expect(tester.widget<SaButton>(find.byKey(editKey)).onPressed, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(deleteKey)).onPressed,
+          isNull,
+        );
+        expect(tester.widget<SaButton>(find.byKey(retryKey)).onPressed, isNull);
         // Test button remains controlled by testingHookId, not isSaving.
-        expect(tester.widget<FButton>(find.byKey(testKey)).onPress, isNotNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(testKey)).onPressed,
+          isNotNull,
+        );
 
         saveGate.complete();
         await tester.pumpAndSettle();
 
         expect(find.byKey(indicatorKey), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(createKey)).onPress,
+          tester.widget<SaButton>(find.byKey(createKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(toggleKey)).onPress,
+          tester.widget<SaButton>(find.byKey(toggleKey)).onPressed,
           isNotNull,
         );
-        expect(tester.widget<FButton>(find.byKey(editKey)).onPress, isNotNull);
         expect(
-          tester.widget<FButton>(find.byKey(deleteKey)).onPress,
+          tester.widget<SaButton>(find.byKey(editKey)).onPressed,
           isNotNull,
         );
-        expect(tester.widget<FButton>(find.byKey(retryKey)).onPress, isNotNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(deleteKey)).onPressed,
+          isNotNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(retryKey)).onPressed,
+          isNotNull,
+        );
 
         // 2) Retry run fails -> disables while in-flight, recovers on error
         final retryErrGate = Completer<void>();
@@ -689,8 +707,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(find.byKey(indicatorKey), findsOneWidget);
-        expect(tester.widget<FButton>(find.byKey(retryKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(toggleKey)).onPress, isNull);
+        expect(tester.widget<SaButton>(find.byKey(retryKey)).onPressed, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(toggleKey)).onPressed,
+          isNull,
+        );
 
         retryErrGate.completeError(
           const SuperAgentApiException(500, 'retry boom'),
@@ -698,9 +719,12 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(indicatorKey), findsNothing);
-        expect(tester.widget<FButton>(find.byKey(retryKey)).onPress, isNotNull);
         expect(
-          tester.widget<FButton>(find.byKey(toggleKey)).onPress,
+          tester.widget<SaButton>(find.byKey(retryKey)).onPressed,
+          isNotNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(toggleKey)).onPressed,
           isNotNull,
         );
       },
@@ -789,15 +813,15 @@ void main() {
 
         expect(find.byKey(headerIndicator), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(dismissKey)).onPress,
+          tester.widget<SaButton>(find.byKey(dismissKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(promoteKey)).onPress,
+          tester.widget<SaButton>(find.byKey(promoteKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(memEditKey)).onPress,
+          tester.widget<SaButton>(find.byKey(memEditKey)).onPressed,
           isNotNull,
         );
         expect(
@@ -805,7 +829,7 @@ void main() {
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(decEditKey)).onPress,
+          tester.widget<SaButton>(find.byKey(decEditKey)).onPressed,
           isNotNull,
         );
         expect(
@@ -829,15 +853,30 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(tester.widget<FButton>(find.byKey(createKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(dismissKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(promoteKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(memEditKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(createKey)).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(dismissKey)).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(promoteKey)).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(memEditKey)).onPressed,
+          isNull,
+        );
         expect(
           tester.widget<AppIconButton>(find.byKey(memMoreKey)).onPress,
           isNull,
         );
-        expect(tester.widget<FButton>(find.byKey(decEditKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(decEditKey)).onPressed,
+          isNull,
+        );
         expect(
           tester.widget<AppIconButton>(find.byKey(decMoreKey)).onPress,
           isNull,
@@ -850,19 +889,19 @@ void main() {
 
         expect(find.byKey(headerIndicator), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(createKey)).onPress,
+          tester.widget<SaButton>(find.byKey(createKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(dismissKey)).onPress,
+          tester.widget<SaButton>(find.byKey(dismissKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(promoteKey)).onPress,
+          tester.widget<SaButton>(find.byKey(promoteKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(memEditKey)).onPress,
+          tester.widget<SaButton>(find.byKey(memEditKey)).onPressed,
           isNotNull,
         );
         expect(
@@ -870,7 +909,7 @@ void main() {
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(decEditKey)).onPress,
+          tester.widget<SaButton>(find.byKey(decEditKey)).onPressed,
           isNotNull,
         );
         expect(
@@ -886,14 +925,17 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(find.byKey(headerIndicator), findsOneWidget);
-        expect(tester.widget<FButton>(find.byKey(promoteKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(promoteKey)).onPressed,
+          isNull,
+        );
 
         okGate.complete();
         await tester.pumpAndSettle();
 
         expect(find.byKey(headerIndicator), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(createKey)).onPress,
+          tester.widget<SaButton>(find.byKey(createKey)).onPressed,
           isNotNull,
         );
       },
@@ -964,7 +1006,7 @@ void main() {
 
         const emptyCreateKey = Key('shell.memories.emptyCreateButton');
         expect(
-          tester.widget<FButton>(find.byKey(emptyCreateKey)).onPress,
+          tester.widget<SaButton>(find.byKey(emptyCreateKey)).onPressed,
           isNotNull,
         );
 
@@ -975,7 +1017,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(
-          tester.widget<FButton>(find.byKey(emptyCreateKey)).onPress,
+          tester.widget<SaButton>(find.byKey(emptyCreateKey)).onPressed,
           isNull,
         );
 
@@ -983,7 +1025,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          tester.widget<FButton>(find.byKey(emptyCreateKey)).onPress,
+          tester.widget<SaButton>(find.byKey(emptyCreateKey)).onPressed,
           isNotNull,
         );
       },
@@ -1038,7 +1080,7 @@ void main() {
         const resumeKey = Key('shell.resumeBannerButton');
         expect(find.byKey(const Key('shell.pauseBanner')), findsOneWidget);
         expect(
-          tester.widget<FButton>(find.byKey(resumeKey)).onPress,
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
           isNotNull,
         );
         expect(find.text('恢复运行'), findsOneWidget);
@@ -1057,7 +1099,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        expect(tester.widget<FButton>(find.byKey(resumeKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
+          isNull,
+        );
         expect(
           find.descendant(
             of: find.byKey(resumeKey),
@@ -1073,7 +1118,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          tester.widget<FButton>(find.byKey(resumeKey)).onPress,
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
           isNotNull,
         );
         expect(find.text('恢复运行'), findsOneWidget);
@@ -1092,7 +1137,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        expect(tester.widget<FButton>(find.byKey(resumeKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
+          isNull,
+        );
         expect(find.text('恢复中…'), findsOneWidget);
 
         okGate.complete();
@@ -1101,7 +1149,7 @@ void main() {
         expect(conn.state.isPaused, isFalse);
         expect(conn.state.isTogglingPause, isFalse);
         expect(
-          tester.widget<FButton>(find.byKey(resumeKey)).onPress,
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
           isNotNull,
         );
         expect(find.text('恢复运行'), findsOneWidget);
@@ -1186,12 +1234,15 @@ void main() {
 
         expect(find.byKey(healthIndicator), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(resumeKey)).onPress,
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
           isNotNull,
         );
-        expect(tester.widget<FButton>(find.byKey(retryKey)).onPress, isNotNull);
         expect(
-          tester.widget<FButton>(find.byKey(dismissKey)).onPress,
+          tester.widget<SaButton>(find.byKey(retryKey)).onPressed,
+          isNotNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(dismissKey)).onPressed,
           isNotNull,
         );
 
@@ -1202,7 +1253,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        expect(tester.widget<FButton>(find.byKey(resumeKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
+          isNull,
+        );
         expect(
           find.descendant(
             of: find.byKey(resumeKey),
@@ -1218,7 +1272,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          tester.widget<FButton>(find.byKey(resumeKey)).onPress,
+          tester.widget<SaButton>(find.byKey(resumeKey)).onPressed,
           isNotNull,
         );
         expect(find.text('恢复运行'), findsOneWidget);
@@ -1238,8 +1292,11 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(tester.widget<FButton>(find.byKey(retryKey)).onPress, isNull);
-        expect(tester.widget<FButton>(find.byKey(dismissKey)).onPress, isNull);
+        expect(tester.widget<SaButton>(find.byKey(retryKey)).onPressed, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(dismissKey)).onPressed,
+          isNull,
+        );
 
         retryErrGate.completeError(
           const SuperAgentApiException(500, 'retry failed'),
@@ -1247,9 +1304,12 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(healthIndicator), findsNothing);
-        expect(tester.widget<FButton>(find.byKey(retryKey)).onPress, isNotNull);
         expect(
-          tester.widget<FButton>(find.byKey(dismissKey)).onPress,
+          tester.widget<SaButton>(find.byKey(retryKey)).onPressed,
+          isNotNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(dismissKey)).onPressed,
           isNotNull,
         );
 
@@ -1329,7 +1389,7 @@ void main() {
 
         expect(find.byKey(indicatorKey), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(toggleHookKey)).onPress,
+          tester.widget<SaButton>(find.byKey(toggleHookKey)).onPressed,
           isNotNull,
         );
 
@@ -1348,27 +1408,33 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(tester.widget<FButton>(find.byKey(addHookKey)).onPress, isNull);
         expect(
-          tester.widget<FButton>(find.byKey(toggleHookKey)).onPress,
+          tester.widget<SaButton>(find.byKey(addHookKey)).onPressed,
           isNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(deleteHookKey)).onPress,
+          tester.widget<SaButton>(find.byKey(toggleHookKey)).onPressed,
           isNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(addTargetKey)).onPress,
+          tester.widget<SaButton>(find.byKey(deleteHookKey)).onPressed,
           isNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(deleteTargetKey)).onPress,
+          tester.widget<SaButton>(find.byKey(addTargetKey)).onPressed,
           isNull,
         );
-        expect(tester.widget<FButton>(find.byKey(retryRunKey)).onPress, isNull);
+        expect(
+          tester.widget<SaButton>(find.byKey(deleteTargetKey)).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(retryRunKey)).onPressed,
+          isNull,
+        );
         // Read-only navigation button stays enabled.
         expect(
-          tester.widget<FButton>(find.byKey(settingsKey)).onPress,
+          tester.widget<SaButton>(find.byKey(settingsKey)).onPressed,
           isNotNull,
         );
 
@@ -1377,11 +1443,11 @@ void main() {
 
         expect(find.byKey(indicatorKey), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(toggleHookKey)).onPress,
+          tester.widget<SaButton>(find.byKey(toggleHookKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(retryRunKey)).onPress,
+          tester.widget<SaButton>(find.byKey(retryRunKey)).onPressed,
           isNotNull,
         );
 
@@ -1393,9 +1459,12 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(find.byKey(indicatorKey), findsOneWidget);
-        expect(tester.widget<FButton>(find.byKey(retryRunKey)).onPress, isNull);
         expect(
-          tester.widget<FButton>(find.byKey(deleteTargetKey)).onPress,
+          tester.widget<SaButton>(find.byKey(retryRunKey)).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<SaButton>(find.byKey(deleteTargetKey)).onPressed,
           isNull,
         );
 
@@ -1406,11 +1475,11 @@ void main() {
 
         expect(find.byKey(indicatorKey), findsNothing);
         expect(
-          tester.widget<FButton>(find.byKey(retryRunKey)).onPress,
+          tester.widget<SaButton>(find.byKey(retryRunKey)).onPressed,
           isNotNull,
         );
         expect(
-          tester.widget<FButton>(find.byKey(deleteTargetKey)).onPress,
+          tester.widget<SaButton>(find.byKey(deleteTargetKey)).onPressed,
           isNotNull,
         );
       },

@@ -281,8 +281,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                   AppIconButton(
                     key: const Key('shell.mcps.importJson.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
                     child: const Icon(FLucideIcons.x, size: 15),
                   ),
@@ -349,31 +349,31 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              FButton(
+                              SaButton.custom(
                                 key: const Key(
                                   'shell.mcps.importJson.mode.skip',
                                 ),
                                 variant: _conflictMode == 'skip'
-                                    ? FButtonVariant.secondary
-                                    : FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                    ? SaButtonVariant.secondary
+                                    : SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: isSaving
+                                onPressed: isSaving
                                     ? null
                                     : () => _setConflictMode('skip'),
                                 child: const Text('跳过已存在'),
                               ),
                               const SizedBox(width: 2),
-                              FButton(
+                              SaButton.custom(
                                 key: const Key(
                                   'shell.mcps.importJson.mode.overwrite',
                                 ),
                                 variant: _conflictMode == 'overwrite'
-                                    ? FButtonVariant.secondary
-                                    : FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                    ? SaButtonVariant.secondary
+                                    : SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: isSaving
+                                onPressed: isSaving
                                     ? null
                                     : () => _setConflictMode('overwrite'),
                                 child: const Text('覆盖已存在'),
@@ -457,21 +457,21 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          FButton(
+                          SaButton.custom(
                             key: const Key('shell.mcps.importJson.cancel'),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.sm,
+                            variant: SaButtonVariant.outline,
+                            size: SaButtonSize.sm,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: isSaving ? null : widget.onCancel,
+                            onPressed: isSaving ? null : widget.onCancel,
                             child: const Text('取消'),
                           ),
                           const SizedBox(width: 8),
-                          FButton(
+                          SaButton.custom(
                             key: const Key('shell.mcps.importJson.submit'),
-                            variant: FButtonVariant.primary,
-                            size: FButtonSizeVariant.sm,
+                            variant: SaButtonVariant.primary,
+                            size: SaButtonSize.sm,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: _canImport
+                            onPressed: _canImport
                                 ? () => widget.onCommit(
                                     _previewedJson!,
                                     _previewedConflictMode!,

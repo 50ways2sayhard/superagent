@@ -152,8 +152,8 @@ class _PlansStageState extends State<PlansStage> {
       triggerBuilder: (context, _, toggle) => AppIconButton(
         key: const Key('plans.moreMenu'),
         semanticLabel: '新建计划',
-        variant: FButtonVariant.outline,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.outline,
+        size: SaButtonSize.xs,
         onPress: toggle,
         child: const Icon(FLucideIcons.plus, size: 15),
       ),
@@ -285,14 +285,17 @@ class _PlansStageState extends State<PlansStage> {
                                 ),
                               const SizedBox(height: 6),
                               if (hasActiveFilter) ...[
-                                FButton(
+                                SaButton.custom(
                                   key: const Key('plans.clearFilters'),
-                                  variant: FButtonVariant.outline,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.outline,
+                                  size: SaButtonSize.xs,
                                   mainAxisSize: MainAxisSize.min,
-                                  onPress: () => context.read<PlansBloc>().add(
-                                    const PlanFilterChanged(searchQuery: ''),
-                                  ),
+                                  onPressed: () =>
+                                      context.read<PlansBloc>().add(
+                                        const PlanFilterChanged(
+                                          searchQuery: '',
+                                        ),
+                                      ),
                                   child: const Text('清除筛选'),
                                 ),
                               ] else
