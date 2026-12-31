@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/directory_picker.dart';
 import 'package:superagent_gui/core/platform/external_editor.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_material_theme.dart';
@@ -162,6 +163,9 @@ void main() {
                     previewFilePath: initialFilePath,
                   ),
                   isAdmin: conn.user?.admin == true,
+                  isLoopbackHub: NativeDirectoryPicker.isLoopbackHubUrl(
+                    conn.hubUrl,
+                  ),
                   projects: gov.projects,
                   externalEditor: externalEditor,
                   autoSaveDebounceDuration: autoSaveDebounce,
@@ -789,6 +793,9 @@ void main() {
                           monoFontFamily: layoutState.monoFontFamily,
                           monoFontSize: layoutState.monoFontSize,
                           isAdmin: conn.user?.admin == true,
+                          isLoopbackHub: NativeDirectoryPicker.isLoopbackHubUrl(
+                            conn.hubUrl,
+                          ),
                           projects: govState.projects,
                           externalEditor: editor,
                         ),

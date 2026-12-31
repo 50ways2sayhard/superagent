@@ -9,7 +9,6 @@ import 'package:forui/forui.dart';
 
 import '../../../core/models/fs_models.dart';
 import '../../../core/models/governance_models.dart';
-import '../../../core/platform/directory_picker.dart';
 import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/shortcut_platform.dart';
 import '../../../core/platform/system_fonts.dart';
@@ -38,6 +37,7 @@ class FileBrowserTab extends StatefulWidget {
   final String? monoFontFamily;
   final double monoFontSize;
   final bool isAdmin;
+  final bool isLoopbackHub;
   final List<ProjectView> projects;
   final void Function(String path, {String? projectName})? onInsertFileMention;
   final void Function(
@@ -57,6 +57,7 @@ class FileBrowserTab extends StatefulWidget {
     this.monoFontFamily,
     this.monoFontSize = defaultMonoFontSize,
     this.isAdmin = false,
+    this.isLoopbackHub = false,
     this.projects = const [],
     this.onInsertFileMention,
     this.onQuoteFromFile,
@@ -585,11 +586,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   /// External editor / OS file manager launch only makes sense on desktop when
   /// connected to a local loopback Hub whose paths match the local filesystem.
-  bool get _canLaunchLocalExternalApps {
-    final hubUrl = context.read<ConnectionBloc?>()?.state.hubUrl ?? '';
-    return widget.externalEditor.isSupported &&
-        NativeDirectoryPicker.isLoopbackHubUrl(hubUrl);
-  }
+  bool get _canLaunchLocalExternalApps =>
+      widget.externalEditor.isSupported && widget.isLoopbackHub;
 
   // ---------- build ----------
 

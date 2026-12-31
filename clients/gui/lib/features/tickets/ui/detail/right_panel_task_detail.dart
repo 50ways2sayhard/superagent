@@ -388,6 +388,9 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final theme = context.theme;
     final t = widget.ticket;
     final detail = widget.detail;
+    final mainSessionBloc = widget.session == null
+        ? context.read<MainSessionBloc?>()
+        : null;
     final session =
         widget.session ??
         () {
@@ -408,7 +411,6 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
           );
         }();
     final items = _conclusiveItems(session.conversationItems);
-    _syncContentGrowth(items.length, detail.activity.length);
     final connSlice = context.select(
       (ConnectionBloc c) =>
           (phase: c.state.phase, user: c.state.user, hubUrl: c.state.hubUrl),
@@ -435,7 +437,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       widget.onOpenExecutionTab?.call();
     }
 
-    return Column(
+    final content = Column(
       key: const Key('shell.rightPanel.taskDetail'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -857,6 +859,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
           ),
         ),
       ],
+    );
+    if (mainSessionBloc == null) return content;
+    return BlocListener<MainSessionBloc, MainSessionState>(
+      bloc: mainSessionBloc,
+      listenWhen: (prev, curr) =>
+          !identical(prev.conversationItems, curr.conversationItems),
+      listener: (context, state) {
+        final nextItems = _conclusiveItems(state.conversationItems);
+        _syncContentGrowth(nextItems.length, widget.detail.activity.length);
+      },
+      child: content,
     );
   }
 

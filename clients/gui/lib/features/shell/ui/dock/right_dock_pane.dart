@@ -7,6 +7,7 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/platform/directory_picker.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../connect/state/connection_bloc.dart';
@@ -172,9 +173,14 @@ class RightDockPane extends StatelessWidget {
                                     monoFontSize: c.state.monoFontSize,
                                   ),
                                 );
-                                final isAdmin = ctx.select(
-                                  (ConnectionBloc b) =>
-                                      b.state.user?.admin == true,
+                                final connSlice = ctx.select(
+                                  (ConnectionBloc b) => (
+                                    isAdmin: b.state.user?.admin == true,
+                                    isLoopbackHub:
+                                        NativeDirectoryPicker.isLoopbackHubUrl(
+                                          b.state.hubUrl,
+                                        ),
+                                  ),
                                 );
                                 final projects = ctx.select(
                                   (GovernanceBloc b) => b.state.projects,
@@ -184,7 +190,8 @@ class RightDockPane extends StatelessWidget {
                                   tab: tab,
                                   monoFontFamily: font.monoFontFamily,
                                   monoFontSize: font.monoFontSize,
-                                  isAdmin: isAdmin,
+                                  isAdmin: connSlice.isAdmin,
+                                  isLoopbackHub: connSlice.isLoopbackHub,
                                   projects: projects,
                                   onInsertFileMention: onInsertFileMention,
                                   onQuoteFromFile: onQuoteFromFile,

@@ -29,6 +29,12 @@ import 'package:superagent_gui/features/tickets/ui/inspector/ticket_inspector_pa
 
 import 'support/fake_transport.dart';
 
+class _MutableConnectionBloc extends ConnectionBloc {
+  _MutableConnectionBloc({required super.clientFactory});
+
+  void emitState(HubConnectionState next) => emit(next);
+}
+
 TicketActivity _makeTicketActivity(int id, {String target = 'step'}) {
   return TicketActivity(
     id: id,
@@ -1048,10 +1054,38 @@ void main() {
         );
         await tester.pump();
 
+        // 5b. TicketDetailBloc global deliverables & search updates.
+        fake.currentDeliverables = const [
+          DeliverableView(
+            reportId: 901,
+            ticketId: 'T-other',
+            assignmentId: 'A-901',
+            status: 'done',
+            kind: 'report',
+            title: 'Global report',
+            at: 1_700_000_000_000,
+          ),
+        ];
+        detailBloc.add(const GlobalDeliverablesRequested());
+        await detailBloc.stream.firstWhere(
+          (s) => s.globalDeliverables.isNotEmpty,
+        );
+        detailBloc.add(const DeliverableSearchChanged(query: 'report'));
+        await detailBloc.stream.firstWhere(
+          (s) => s.deliverableSearchQuery == 'report',
+        );
+        detailBloc.add(const DeliverableSearchCleared());
+        await detailBloc.stream.firstWhere(
+          (s) =>
+              s.deliverableSearchQuery == null ||
+              s.deliverableSearchQuery!.isEmpty,
+        );
+        await tester.pump();
+
         expect(
           ticketInspectorRebuilds,
           0,
-          reason: 'TicketInspectorPane must not rebuild on TicketDetailBloc contextSnapshot updates',
+          reason: 'TicketInspectorPane must not rebuild on TicketDetailBloc contextSnapshot or global deliverable/search updates',
         );
 
         // 6. Positive propagation: monoFontSize change propagates to all 3 tabs.
@@ -1216,6 +1250,397 @@ void main() {
           greaterThan(0),
           reason: 'RightPanelTaskDetail must receive MainSessionBloc conversationItems updates directly',
         );
+
+        // MainSessionBloc sending + failedDraftNonce transitions also rebuild
+        // RightPanelTaskDetail without rebuilding TicketInspectorPane.
+        rightPanelTaskDetailRebuilds = 0;
+        fake.replyError = Exception('temporary network error');
+        mainSession.add(
+          const MainSessionReplySubmitted(
+            ticketId: 'T-dock-2',
+            text: 'Draft that fails',
+            draftText: 'Draft that fails',
+          ),
+        );
+        await mainSession.stream.firstWhere(
+          (s) => !s.sending && s.failedDraftNonce > 0,
+        );
+        await tester.pump();
+
+        expect(
+          ticketInspectorRebuilds,
+          0,
+          reason: 'TicketInspectorPane must not rebuild on MainSessionBloc sending/failedDraftNonce updates',
+        );
+        expect(
+          rightPanelTaskDetailRebuilds,
+          greaterThan(0),
+          reason: 'RightPanelTaskDetail must receive MainSessionBloc sending and failedDraftNonce updates',
+        );
+      },
+    );
+
+    testWidgets(
+      'FileBrowserTab updates isLoopbackHub reactively when hubUrl switches between loopback and remote with user?.admin unchanged',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'alice', admin: false),
+        );
+        fake.currentProjects = const [
+          ProjectView(name: 'alpha', kind: 'local', path: '/repo/alpha'),
+        ];
+
+        final conn = _MutableConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final board = TicketBoardCubit(connection: conn);
+        final plansBloc = PlansBloc(connection: conn);
+        final detailBloc = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detailBloc,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+
+        addTearDown(() async {
+          debugOnRebuildDirtyWidget = null;
+          await dockCubit.close();
+          await layoutCubit.close();
+          await mainSession.close();
+          await detailBloc.close();
+          await plansBloc.close();
+          await board.close();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        dockCubit.openFilesTab(rootPath: '/repo/alpha', projectName: 'alpha');
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<GovernanceBloc>.value(value: gov),
+              BlocProvider<TicketBoardCubit>.value(value: board),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSession),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+            ],
+            child: _wrapWithForui(
+              const SizedBox(
+                width: 600,
+                height: 800,
+                child: RightDockPane(sizeClass: WindowSizeClass.expanded),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final initialTab = tester.widget<FileBrowserTab>(
+          find.byType(FileBrowserTab),
+        );
+        expect(initialTab.isAdmin, isFalse);
+        expect(initialTab.isLoopbackHub, isTrue);
+
+        var fileBrowserRebuilds = 0;
+        debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+          if (e.widget is FileBrowserTab) {
+            fileBrowserRebuilds++;
+          }
+        };
+
+        // Switch to a remote Hub while keeping user?.admin == false unchanged.
+        conn.emitState(conn.state.copyWith(hubUrl: 'https://hub.example.com'));
+        await tester.pump();
+        await tester.pump();
+
+        final remoteTab = tester.widget<FileBrowserTab>(
+          find.byType(FileBrowserTab),
+        );
+        expect(fileBrowserRebuilds, greaterThan(0));
+        expect(remoteTab.isAdmin, isFalse);
+        expect(remoteTab.isLoopbackHub, isFalse);
+
+        // Health checks on the remote Hub still must not rebuild FileBrowserTab.
+        fileBrowserRebuilds = 0;
+        fake.currentStatus = const HubStatus(code: 2, items: []);
+        conn.add(const ConnectionHealthCheckTicked());
+        await conn.stream.firstWhere((s) => s.hubStatus?.code == 2);
+        await tester.pump();
+        expect(fileBrowserRebuilds, 0);
+
+        // Switch back to a loopback Hub while keeping user?.admin == false unchanged.
+        conn.emitState(conn.state.copyWith(hubUrl: 'http://localhost:7788'));
+        await tester.pump();
+        await tester.pump();
+
+        final loopbackAgainTab = tester.widget<FileBrowserTab>(
+          find.byType(FileBrowserTab),
+        );
+        expect(fileBrowserRebuilds, greaterThan(0));
+        expect(loopbackAgainTab.isAdmin, isFalse);
+        expect(loopbackAgainTab.isLoopbackHub, isTrue);
+      },
+    );
+
+    testWidgets(
+      'positive propagation updates isAdmin, projects, roles, watches, and wakeups across mounted dock tabs',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'alice', admin: false),
+        );
+        const ticket = TicketSummary(
+          id: 'T-prop-1',
+          shortName: 't-prop-1',
+          title: 'Propagation ticket',
+          project: 'alpha',
+          role: 'coder',
+          phase: TicketPhase.working,
+        );
+        fake.currentTickets = [ticket];
+        fake.currentProjects = const [
+          ProjectView(name: 'alpha', kind: 'local', path: '/repo/alpha'),
+        ];
+
+        final conn = _MutableConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final board = TicketBoardCubit(connection: conn);
+        final plansBloc = PlansBloc(connection: conn);
+        final detailBloc = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detailBloc,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+
+        addTearDown(() async {
+          await dockCubit.close();
+          await layoutCubit.close();
+          await mainSession.close();
+          await detailBloc.close();
+          await plansBloc.close();
+          await board.close();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        await board.refresh();
+
+        detailBloc.add(const TicketPanelOpened('T-prop-1'));
+        await detailBloc.stream.firstWhere((s) => s.ticket?.id == 'T-prop-1');
+        dockCubit.openTicketTab('T-prop-1');
+        dockCubit.openFilesTab(rootPath: '/repo/alpha', projectName: 'alpha');
+        dockCubit.openDiffTab(rootPath: '/repo/alpha', projectName: 'alpha');
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<GovernanceBloc>.value(value: gov),
+              BlocProvider<TicketBoardCubit>.value(value: board),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSession),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+            ],
+            child: _wrapWithForui(
+              const SizedBox(
+                width: 600,
+                height: 800,
+                child: RightDockPane(sizeClass: WindowSizeClass.expanded),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // 1. isAdmin change propagates to FileBrowserTab and TicketInspectorPane.
+        expect(
+          tester
+              .widget<FileBrowserTab>(
+                find.byType(FileBrowserTab, skipOffstage: false),
+              )
+              .isAdmin,
+          isFalse,
+        );
+        expect(
+          tester
+              .widget<TicketInspectorPane>(
+                find.byType(TicketInspectorPane, skipOffstage: false),
+              )
+              .isAdmin,
+          isFalse,
+        );
+
+        conn.emitState(
+          conn.state.copyWith(user: const HubUser(login: 'alice', admin: true)),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(
+          tester
+              .widget<FileBrowserTab>(
+                find.byType(FileBrowserTab, skipOffstage: false),
+              )
+              .isAdmin,
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<TicketInspectorPane>(
+                find.byType(TicketInspectorPane, skipOffstage: false),
+              )
+              .isAdmin,
+          isTrue,
+        );
+
+        // 2. projects update propagates to FileBrowserTab, GitDiffTab, and TicketInspectorPane.
+        gov.add(
+          const GovernanceProjectSaved(
+            project: ProjectView(
+              name: 'beta',
+              kind: 'local',
+              path: '/repo/beta',
+            ),
+          ),
+        );
+        await gov.stream.firstWhere(
+          (s) => s.projects.any((p) => p.name == 'beta'),
+        );
+        await tester.pump();
+
+        expect(
+          tester
+              .widget<FileBrowserTab>(
+                find.byType(FileBrowserTab, skipOffstage: false),
+              )
+              .projects
+              .any((p) => p.name == 'beta'),
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<GitDiffTab>(find.byType(GitDiffTab, skipOffstage: false))
+              .projects
+              .any((p) => p.name == 'beta'),
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<TicketInspectorPane>(
+                find.byType(TicketInspectorPane, skipOffstage: false),
+              )
+              .gov
+              .projects
+              .any((p) => p.name == 'beta'),
+          isTrue,
+        );
+
+        // 3. roles update propagates to TicketInspectorPane.
+        gov.add(
+          const GovernanceRoleSaved(
+            role: RoleView(
+              name: 'reviewer',
+              prompt: 'Review code carefully.',
+              providerKind: 'anthropic',
+              providerName: 'anthropic',
+              modelId: 'claude-sonnet-4-5',
+              collaboration: 'solo',
+            ),
+          ),
+        );
+        await gov.stream.firstWhere(
+          (s) => s.roles.any((r) => r.name == 'reviewer'),
+        );
+        await tester.pump();
+
+        expect(
+          tester
+              .widget<TicketInspectorPane>(
+                find.byType(TicketInspectorPane, skipOffstage: false),
+              )
+              .gov
+              .roles
+              .any((r) => r.name == 'reviewer'),
+          isTrue,
+        );
+
+        // 4. watches and wakeups updates propagate to TicketInspectorPane.
+        fake.currentWatches = const [
+          ExternalWatchView(
+            id: 'watch-1',
+            ownerKind: 'ticket',
+            ownerId: 'T-prop-1',
+            integrationId: 'github',
+            mode: 'mcp_poll',
+            label: 'PR checks',
+          ),
+        ];
+        fake.currentWakeups = const [
+          ScheduledWakeupView(
+            id: 'wake-1',
+            ownerKind: 'ticket',
+            ownerId: 'T-prop-1',
+            wakeKey: 'followup',
+            about: 'Check deploy',
+            wakeAt: 1_700_000_060_000,
+          ),
+        ];
+        gov.add(const GovernanceWatchesReloadRequested());
+        await gov.stream.firstWhere(
+          (s) => s.watches.isNotEmpty && s.wakeups.isNotEmpty,
+        );
+        await tester.pump();
+
+        final inspectorGov = tester
+            .widget<TicketInspectorPane>(
+              find.byType(TicketInspectorPane, skipOffstage: false),
+            )
+            .gov;
+        expect(inspectorGov.watches.any((w) => w.id == 'watch-1'), isTrue);
+        expect(inspectorGov.wakeups.any((w) => w.id == 'wake-1'), isTrue);
       },
     );
   });
