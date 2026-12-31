@@ -973,20 +973,12 @@ class _LiveProgressPreviewCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusFull,
-                      ),
-                      child: FDeterminateProgress(
-                        value: total == 0 ? 0.0 : done / total,
-                        style: .delta(
-                          constraints: const .tightFor(height: 3.5),
-                          trackDecoration: .shapeDelta(color: tokens.hairline),
-                          fillDecoration: .shapeDelta(
-                            color: theme.colors.primary,
-                          ),
-                        ),
-                      ),
+                    child: SaProgress(
+                      value: total == 0 ? 0.0 : done / total,
+                      showPercentage: false,
+                      height: 3.5,
+                      trackColor: tokens.hairline,
+                      fillColor: theme.colors.primary,
                     ),
                   ),
                 ],

@@ -674,20 +674,12 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusFull,
-                    ),
-                    child: FDeterminateProgress(
-                      value: progress,
-                      style: .delta(
-                        constraints: const .tightFor(height: 4),
-                        trackDecoration: .shapeDelta(color: tokens.hairline),
-                        fillDecoration: .shapeDelta(
-                          color: theme.colors.primary,
-                        ),
-                      ),
-                    ),
+                  child: SaProgress(
+                    value: progress,
+                    showPercentage: false,
+                    height: 4,
+                    trackColor: tokens.hairline,
+                    fillColor: theme.colors.primary,
                   ),
                 ),
               ],

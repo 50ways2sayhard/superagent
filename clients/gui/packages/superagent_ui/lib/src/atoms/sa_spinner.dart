@@ -144,6 +144,9 @@ class SaProgress extends StatelessWidget {
     this.label,
     this.showPercentage = true,
     this.completed = false,
+    this.height = 6,
+    this.trackColor,
+    this.fillColor,
     this.reducedMotionOverride,
     super.key,
   });
@@ -156,6 +159,9 @@ class SaProgress extends StatelessWidget {
   /// Uses semantic secondary color (green/emerald) for passed gates.
   final bool completed;
 
+  final double height;
+  final Color? trackColor;
+  final Color? fillColor;
   final bool? reducedMotionOverride;
 
   @override
@@ -173,7 +179,8 @@ class SaProgress extends StatelessWidget {
       SaMotion.easePanel,
       reducedOverride: reducedMotionOverride,
     );
-    final fillColor = (completed || clamped >= 1.0) ? t.secondary : t.primary;
+    final resolvedFill =
+        fillColor ?? ((completed || clamped >= 1.0) ? t.secondary : t.primary);
 
     return Semantics(
       label: label,
@@ -213,9 +220,9 @@ class SaProgress extends StatelessWidget {
             const SizedBox(height: 6),
           ],
           Container(
-            height: 6,
+            height: height,
             decoration: BoxDecoration(
-              color: t.surfaceContainerHigh,
+              color: trackColor ?? t.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(SaTokens.radiusFull),
             ),
             clipBehavior: Clip.antiAlias,
@@ -226,9 +233,9 @@ class SaProgress extends StatelessWidget {
                   duration: dur,
                   curve: curve,
                   width: constraints.maxWidth * clamped,
-                  height: 6,
+                  height: height,
                   decoration: BoxDecoration(
-                    color: fillColor,
+                    color: resolvedFill,
                     borderRadius: BorderRadius.circular(SaTokens.radiusFull),
                   ),
                 ),

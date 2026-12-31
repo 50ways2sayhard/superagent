@@ -313,16 +313,12 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             ),
           ),
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-            child: FDeterminateProgress(
-              value: ratio,
-              style: .delta(
-                constraints: const .tightFor(height: 5),
-                trackDecoration: .shapeDelta(color: tokens.hairline),
-                fillDecoration: .shapeDelta(color: barColor),
-              ),
-            ),
+          SaProgress(
+            value: ratio,
+            showPercentage: false,
+            height: 5,
+            trackColor: tokens.hairline,
+            fillColor: barColor,
           ),
           const SizedBox(height: 8),
           SizedBox(
