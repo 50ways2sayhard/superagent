@@ -10,8 +10,8 @@ import { join } from 'node:path'
 import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import * as openaiCompletions from '@earendil-works/pi-ai/api/openai-completions'
 import { openHub } from '../../src/hub/hub.ts'
-import { recordDecision } from '../../src/hub/engine/context.ts'
-import { openStore, tx } from '../../src/hub/store/db.ts'
+import { recordTriggerDecision } from '../../src/hub/engine/context.ts'
+import { onTxCommit, openStore, tx } from '../../src/hub/store/db.ts'
 import { getLatestDecisionForTrigger } from '../../src/hub/repos/triggers.ts'
 import { PiMainSession } from '../../src/adapters/sessions/main/pi.ts'
 import type { Candidate, MainSession, Route } from '../../src/hub/session/main-session.ts'
@@ -317,7 +317,7 @@ test('PiMainSession.waitForCandidate falls back to polling when engine.onDecisio
   )
 })
 
-test('recordDecision does not notify on rolled-back tx and isolates listener errors', async (t) => {
+test('recordTriggerDecision does not notify on rolled-back tx and isolates listener errors', async (t) => {
   // 1. Rolled-back transaction must never notify listeners.
   const db = openStore(':memory:')
   t.after(() => db.close())
@@ -325,7 +325,7 @@ test('recordDecision does not notify on rolled-back tx and isolates listener err
   assert.throws(
     () =>
       tx(db, () => {
-        recordDecision(
+        recordTriggerDecision(
           {
             db,
             notifyDecision: (triggerId, d) =>
@@ -344,13 +344,20 @@ test('recordDecision does not notify on rolled-back tx and isolates listener err
             at: 1_750_000_000_000,
           },
         )
-        throw new Error('simulated failure after recordDecision')
+        throw new Error('simulated failure after recordTriggerDecision')
       }),
     /simulated failure/,
   )
   await new Promise<void>((r) => queueMicrotask(r))
   assert.equal(notified.length, 0, 'rolled-back decision must not notify listeners')
   assert.equal(getLatestDecisionForTrigger(db, 'trig-rollback'), undefined)
+
+  // 1b. Out-of-transaction onTxCommit hooks isolate thrown errors too.
+  assert.doesNotThrow(() => {
+    onTxCommit(db, () => {
+      throw new Error('out-of-tx hook boom')
+    })
+  })
 
   // 2. One throwing onDecision listener must not break other listeners or the committed mutation.
   let engine!: SessionEngine
@@ -526,7 +533,7 @@ test('all plan decision writers fire onDecision post-commit', async (t) => {
   assert.equal(acceptRes.ok, true)
   assert.deepEqual(await pAccept, { decision: 'direct', note: 'plan_accepted_forwarded' })
 
-  // 7. revisePlan (manual plan -> applyDecision; and planning-ticket plan -> direct recordDecision)
+  // 7. revisePlan (manual plan -> applyDecision; and planning-ticket plan -> direct recordTriggerDecision)
   const revisePlan = hub.createPlan({
     title: 'Revise Plan',
     initiator: 'alice',

@@ -4735,6 +4735,7 @@ export function openHub(opts: HubOptions): Hub {
       await c.planSessions?.close?.()
       await c.roleSessions?.close?.()
       await c.mainSession.close?.()
+      decisionListeners.clear()
       c.db.close()
     },
   }

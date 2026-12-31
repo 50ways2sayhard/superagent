@@ -920,7 +920,11 @@ export function onTxCommit(db: Db, fn: () => void): void {
   if (hooks) {
     hooks.push(fn)
   } else {
-    fn()
+    try {
+      fn()
+    } catch {
+      // Post-commit hooks must not fail callers.
+    }
   }
 }
 

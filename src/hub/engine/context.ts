@@ -305,7 +305,7 @@ export function assignmentTicket(c: Ctx, assignmentId: string): string {
   return getAssignmentTicketId(c.db, assignmentId)
 }
 
-export function recordDecision(
+export function recordTriggerDecision(
   c: Pick<Ctx, 'db' | 'notifyDecision'>,
   input: Omit<Parameters<typeof insertDecisionRow>[1], 'decision'> & { decision: DecisionKind },
 ): void {

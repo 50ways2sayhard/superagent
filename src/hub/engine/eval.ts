@@ -62,7 +62,7 @@ import {
   enqueueReply,
   loadTrigger,
   notePhase,
-  recordDecision,
+  recordTriggerDecision,
   ticketPlacement,
   type Ctx,
   type TicketPlacement,
@@ -294,7 +294,7 @@ export function applyDecision(
         : r.decision === 'attach'
           ? r.ticketId!
           : null
-    recordDecision(c, {
+    recordTriggerDecision(c, {
       triggerId: trigger.id,
       threadId: trigger.threadId,
       strength: candidate.strength,

@@ -53,7 +53,7 @@ import {
   enqueueReply,
   loadTrigger,
   notePhase,
-  recordDecision,
+  recordTriggerDecision,
   resolveSource,
   ticketChannel,
   ticketFollows,
@@ -1302,7 +1302,7 @@ export function sessionEngine(
       const { plan, createdTicketIds, startedTicketIds, backlogTicketIds } = res.result
       tx(c.db, () => {
         updateTriggerDisposition(c.db, args.triggerId, 'plan_executed')
-        recordDecision(c, {
+        recordTriggerDecision(c, {
           triggerId: trig.id,
           threadId: trig.threadId,
           strength: trig.actor.human ? 'explicit' : 'inferred',
@@ -1355,7 +1355,7 @@ export function sessionEngine(
       if (!res.ok) return { ok: false, error: res.error }
       tx(c.db, () => {
         updateTriggerDisposition(c.db, args.triggerId, 'plan_executed')
-        recordDecision(c, {
+        recordTriggerDecision(c, {
           triggerId: trig.id,
           threadId: trig.threadId,
           strength: trig.actor.human ? 'explicit' : 'inferred',
@@ -1422,7 +1422,7 @@ export function sessionEngine(
           bindPlanExternalChannel(c, planId, trig.channel, trig.threadId)
           insertTicketInput(c.db, tid, trig.id, contextItem(trig))
           updateTriggerDisposition(c.db, trig.id, 'plan_revised')
-          recordDecision(c, {
+          recordTriggerDecision(c, {
             triggerId: trig.id,
             threadId: trig.threadId,
             strength: trig.actor.human ? 'explicit' : 'inferred',
@@ -1520,7 +1520,7 @@ export function sessionEngine(
           if (!created.ok) return { ok: false, error: created.error }
           bindPlanExternalChannel(c, created.planId, trig.channel, trig.threadId)
           updateTriggerDisposition(c.db, trig.id, 'accepted')
-          recordDecision(c, {
+          recordTriggerDecision(c, {
             triggerId: trig.id,
             threadId: trig.threadId,
             strength: trig.actor.human ? 'explicit' : 'inferred',
@@ -1612,7 +1612,7 @@ export function sessionEngine(
         tx(c.db, () => {
           bindPlanExternalChannel(c, planId, trig.channel, trig.threadId)
           updateTriggerDisposition(c.db, trig.id, 'accepted')
-          recordDecision(c, {
+          recordTriggerDecision(c, {
             triggerId: trig.id,
             threadId: trig.threadId,
             strength: trig.actor.human ? 'explicit' : 'inferred',
@@ -1652,7 +1652,7 @@ export function sessionEngine(
         tx(c.db, () => {
           bindPlanExternalChannel(c, planId, trig.channel, trig.threadId)
           updateTriggerDisposition(c.db, trig.id, 'accepted')
-          recordDecision(c, {
+          recordTriggerDecision(c, {
             triggerId: trig.id,
             threadId: trig.threadId,
             strength: trig.actor.human ? 'explicit' : 'inferred',
@@ -1686,7 +1686,7 @@ export function sessionEngine(
       const res = tx(c.db, () => {
         bindPlanExternalChannel(c, planId, trig.channel, trig.threadId)
         updateTriggerDisposition(c.db, trig.id, 'accepted')
-        recordDecision(c, {
+        recordTriggerDecision(c, {
           triggerId: trig.id,
           threadId: trig.threadId,
           strength: trig.actor.human ? 'explicit' : 'inferred',
