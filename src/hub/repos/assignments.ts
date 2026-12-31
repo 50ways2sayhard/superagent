@@ -7,10 +7,14 @@ import type {
   Report,
   TodoProgressItem,
 } from '../../protocol/assignment.ts'
-import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
+import type { GitDiffTarget } from '../../protocol/git-diff.ts'
 import type { Db } from '../store/db.ts'
 import { tableExists } from './kv.ts'
-import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
+import {
+  forEachPositiveIntIdChunk,
+  forEachStringIdChunk,
+  parseExtractedDiffTargetRows,
+} from './sql.ts'
 
 export interface ReportSummaryRow {
   id: number
@@ -95,24 +99,6 @@ export function listNonProgressReportsForTicket(db: Db, ticketId: string): Repor
   return rows.map(mapReportRow)
 }
 
-function parseExtractedDiffTargetRows(
-  rows: readonly { diff_targets: string | null }[],
-): GitDiffTarget[] {
-  const out: GitDiffTarget[] = []
-  for (const row of rows) {
-    if (!row.diff_targets) continue
-    try {
-      const parsed = JSON.parse(row.diff_targets) as unknown
-      for (const t of cleanGitDiffTargets(parsed)) {
-        out.push(t)
-      }
-    } catch {
-      // Skip malformed report diffTargets JSON.
-    }
-  }
-  return out
-}
-
 export function listNonProgressReportDiffTargetsForPlan(db: Db, planId: number): GitDiffTarget[] {
   const rows = db
     .prepare(
@@ -121,11 +107,10 @@ export function listNonProgressReportDiffTargetsForPlan(db: Db, planId: number):
          JOIN report r ON r.ticket_id = t.id
         WHERE t.plan_id = ?
           AND r.status != 'progress'
-          AND CASE
-                WHEN NOT json_valid(r.data) THEN 0
-                WHEN json_type(r.data, '$.diffTargets') != 'array' THEN 0
-                ELSE json_array_length(r.data, '$.diffTargets') > 0
-              END`,
+          AND json_valid(r.data)
+          AND json_type(r.data, '$.diffTargets') = 'array'
+          AND json_array_length(r.data, '$.diffTargets') > 0
+        ORDER BY r.id ASC`,
     )
     .all(planId) as unknown as { diff_targets: string | null }[]
   return parseExtractedDiffTargetRows(rows)
@@ -141,11 +126,10 @@ export function listNonProgressReportDiffTargetsForTicket(
          FROM report
         WHERE ticket_id = ?
           AND status != 'progress'
-          AND CASE
-                WHEN NOT json_valid(data) THEN 0
-                WHEN json_type(data, '$.diffTargets') != 'array' THEN 0
-                ELSE json_array_length(data, '$.diffTargets') > 0
-              END`,
+          AND json_valid(data)
+          AND json_type(data, '$.diffTargets') = 'array'
+          AND json_array_length(data, '$.diffTargets') > 0
+        ORDER BY id ASC`,
     )
     .all(ticketId) as unknown as { diff_targets: string | null }[]
   return parseExtractedDiffTargetRows(rows)

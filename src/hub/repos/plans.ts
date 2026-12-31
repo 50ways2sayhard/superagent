@@ -1,7 +1,7 @@
 import type { Db } from '../store/db.ts'
 import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
 import { tableExists } from './kv.ts'
-import { forEachPositiveIntIdChunk } from './sql.ts'
+import { forEachPositiveIntIdChunk, parseExtractedDiffTargetRows } from './sql.ts'
 
 export function getPlanOwner(
   db: Db,
@@ -1323,27 +1323,13 @@ export function listPlanArtifactDiffTargets(db: Db, planId: number): GitDiffTarg
          FROM plan_artifact
         WHERE plan_id = ?
           AND meta_json IS NOT NULL
-          AND CASE
-                WHEN NOT json_valid(meta_json) THEN 0
-                WHEN json_type(meta_json, '$.diffTargets') != 'array' THEN 0
-                ELSE json_array_length(meta_json, '$.diffTargets') > 0
-              END
+          AND json_valid(meta_json)
+          AND json_type(meta_json, '$.diffTargets') = 'array'
+          AND json_array_length(meta_json, '$.diffTargets') > 0
         ORDER BY updated_at DESC, id DESC`,
     )
     .all(planId) as unknown as { diff_targets: string | null }[]
-  const out: GitDiffTarget[] = []
-  for (const row of rows) {
-    if (!row.diff_targets) continue
-    try {
-      const parsed = JSON.parse(row.diff_targets) as unknown
-      for (const t of cleanGitDiffTargets(parsed)) {
-        out.push(t)
-      }
-    } catch {
-      // Skip malformed artifact diffTargets JSON.
-    }
-  }
-  return out
+  return parseExtractedDiffTargetRows(rows)
 }
 
 export function listPlanArtifactCountRowsForPlans(

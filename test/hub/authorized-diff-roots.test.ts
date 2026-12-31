@@ -9,6 +9,10 @@ import { openStore, type Db } from '../../src/hub/store/db.ts'
 import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
 import { insertPlan, upsertPlanArtifact } from '../../src/hub/repos/plans.ts'
 import { upsertPlanTarget } from '../../src/hub/repos/hooks.ts'
+import {
+  listNonProgressReportDiffTargetsForPlan,
+  listNonProgressReportDiffTargetsForTicket,
+} from '../../src/hub/repos/assignments.ts'
 
 interface CapturedSql {
   sql: string
@@ -385,6 +389,73 @@ test('listAuthorizedDiffRoots remains compatible when plan_artifact table is abs
       '/tmp/legacy-no-artifact/rep-repo-0',
       '/tmp/legacy-no-artifact/ws-repo',
     ])
+  } finally {
+    db.close()
+  }
+})
+
+test('listNonProgressReportDiffTargetsForPlan and ForTicket return targets ordered by report id ASC', () => {
+  const db = openStore(':memory:')
+  try {
+    const planId = insertPlan(db, {
+      sessionId: 'sess-order',
+      slug: 'order-check',
+      title: 'Order Check',
+      summary: 'Test deterministic report ordering',
+      bodyMarkdown: '',
+      status: 1,
+      projectId: null,
+      projectName: null,
+      authorRole: null,
+      orchestratorRoleId: null,
+      orchestratorRole: null,
+      planningTicketId: null,
+      initiator: 'alice',
+      syncToProjectFile: false,
+      createdAt: 1000,
+      updatedAt: 1000,
+    })
+
+    const insertTicket = db.prepare(
+      'INSERT INTO ticket (id, short_name, channel, mandate, placement, plan_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    insertTicket.run('T-b', 'T-b', 'cli', '{}', '{"initiator":"alice"}', planId, 1001)
+    insertTicket.run('T-a', 'T-a', 'cli', '{}', '{"initiator":"alice"}', planId, 1002)
+
+    const insertReport = db.prepare(
+      'INSERT INTO report (ticket_id, assignment_id, status, data, at) VALUES (?, ?, ?, ?, ?)',
+    )
+    // Interleave reports across tickets to ensure ORDER BY r.id ASC controls output order
+    insertReport.run(
+      'T-b',
+      'A-1',
+      'ready',
+      JSON.stringify({ diffTargets: [{ repoPath: '/tmp/order/first', scope: 'working' }] }),
+      2000,
+    )
+    insertReport.run(
+      'T-a',
+      'A-2',
+      'ready',
+      JSON.stringify({ diffTargets: [{ repoPath: '/tmp/order/second', scope: 'working' }] }),
+      2001,
+    )
+    insertReport.run(
+      'T-b',
+      'A-3',
+      'ready',
+      JSON.stringify({ diffTargets: [{ repoPath: '/tmp/order/third', scope: 'working' }] }),
+      2002,
+    )
+
+    assert.deepEqual(
+      listNonProgressReportDiffTargetsForPlan(db, planId).map((t) => t.repoPath),
+      ['/tmp/order/first', '/tmp/order/second', '/tmp/order/third'],
+    )
+    assert.deepEqual(
+      listNonProgressReportDiffTargetsForTicket(db, 'T-b').map((t) => t.repoPath),
+      ['/tmp/order/first', '/tmp/order/third'],
+    )
   } finally {
     db.close()
   }
