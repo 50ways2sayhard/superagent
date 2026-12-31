@@ -229,8 +229,7 @@ class DockToolbar extends StatelessWidget {
     final regularActions = actions.where((a) => !a.destructive).toList();
     final destructiveActions = actions.where((a) => a.destructive).toList();
 
-    FItem buildOverflowItem(
-      FPopoverController controller,
+    SaMenuItem buildOverflowItem(
       DockToolbarAction action, {
       required bool destructive,
     }) {
@@ -255,59 +254,38 @@ class DockToolbar extends StatelessWidget {
               action.tooltip != action.effectiveSemanticLabel
           ? action.tooltip
           : null;
-      return FItem(
+      return SaMenuItem(
         key: action.key,
         focusNode: action.focusNode,
-        semanticsLabel: action.effectiveSemanticLabel,
-        semanticsTooltip: itemTooltip,
-        prefix: prefixWidget,
-        title: Text(
-          action.label,
-          style: destructive
-              ? theme.typography.body.sm.copyWith(
-                  color: action.isEnabled
-                      ? tokens.dangerText
-                      : tokens.actionDisabledFg,
-                )
-              : null,
-        ),
-        onPress: action.isEnabled
-            ? () {
-                controller.hide();
-                action.onPress?.call();
-              }
-            : null,
+        label: action.label,
+        semanticLabel: action.effectiveSemanticLabel,
+        semanticTooltip: itemTooltip,
+        destructive: destructive,
+        enabled: action.isEnabled,
+        icon: prefixWidget,
+        onSelected: () {
+          if (action.isEnabled) action.onPress?.call();
+        },
       );
     }
 
-    return FPopoverMenu(
-      menuAnchor: Alignment.topRight,
-      childAnchor: Alignment.bottomRight,
-      spacing: const FPortalSpacing(4),
-      menuBuilder: (menuContext, controller, _) => [
-        if (regularActions.isNotEmpty)
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final action in regularActions)
-                buildOverflowItem(controller, action, destructive: false),
-            ],
-          ),
-        if (destructiveActions.isNotEmpty)
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final action in destructiveActions)
-                buildOverflowItem(controller, action, destructive: true),
-            ],
-          ),
+    return SaMenu(
+      alignEnd: true,
+      popupGap: 4,
+      entriesBuilder: (_) => <SaMenuEntry>[
+        for (final action in regularActions)
+          buildOverflowItem(action, destructive: false),
+        if (regularActions.isNotEmpty && destructiveActions.isNotEmpty)
+          const SaMenuDivider(),
+        for (final action in destructiveActions)
+          buildOverflowItem(action, destructive: true),
       ],
-      builder: (ctx, controller, _) => AppIconButton.compact(
+      triggerBuilder: (ctx, _, toggle) => AppIconButton.compact(
         key: overflowButtonKey,
         semanticLabel: overflowSemanticLabel,
         tooltip: overflowSemanticLabel,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-        onPress: controller.toggle,
+        onPress: toggle,
         child: Icon(
           FLucideIcons.ellipsis,
           size: 14,

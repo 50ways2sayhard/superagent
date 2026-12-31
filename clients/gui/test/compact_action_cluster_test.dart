@@ -131,37 +131,44 @@ void main() {
         await tester.tap(triggerFinder);
         await tester.pumpAndSettle();
 
-        final popoverMenu = tester.widget<FPopoverMenu>(
-          find.byType(FPopoverMenu),
+        final menu = tester.widget<SaMenu>(find.byType(SaMenu));
+        final entries = menu.entriesBuilder!(
+          tester.element(find.byType(SaMenu)),
         );
-        expect(popoverMenu.divider, FItemDivider.full);
-        final itemGroups = tester
-            .widgetList<FItemGroup>(find.byType(FItemGroup))
-            .toList();
-        // Outer merged FItemGroup carries the full divider between the 2 inner groups.
-        expect(
-          itemGroups.where((g) => g.divider == FItemDivider.full),
-          hasLength(1),
-        );
-        expect(
-          itemGroups.where((g) => g.divider == FItemDivider.none),
-          hasLength(2),
-        );
+        expect(entries.whereType<SaMenuDivider>(), hasLength(1));
+        final actionItems = entries.whereType<SaMenuItem>().toList();
+        expect(actionItems.where((i) => i.destructive), hasLength(1));
 
         expect(find.byKey(const Key('test.cluster.toggle')), findsOneWidget);
         expect(find.byKey(const Key('test.cluster.disabled')), findsOneWidget);
         expect(find.byKey(const Key('test.cluster.delete')), findsOneWidget);
 
-        final disabledItem = tester.widget<FItem>(
+        final disabledItem = tester.widget<GestureDetector>(
           find.byKey(const Key('test.cluster.disabled')),
         );
-        expect(disabledItem.enabled, isFalse);
-        expect(disabledItem.onPress, isNull);
-
-        final deleteItem = tester.widget<FItem>(
-          find.byKey(const Key('test.cluster.delete')),
+        expect(disabledItem.onTap, isNull);
+        final disabledSem = tester.widget<Semantics>(
+          find
+              .ancestor(
+                of: find.byKey(const Key('test.cluster.disabled')),
+                matching: find.byWidgetPredicate(
+                  (w) => w is Semantics && w.properties.button == true,
+                ),
+              )
+              .first,
         );
-        expect(deleteItem.variant, FItemVariant.destructive);
+        expect(disabledSem.properties.enabled, isFalse);
+
+        final deleteText = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('test.cluster.delete')),
+            matching: find.text('删除'),
+          ),
+        );
+        expect(
+          deleteText.style?.color,
+          anyOf(SaTokens.dark.error, SaTokens.light.error),
+        );
 
         // Tap toggle inside popover.
         await tester.tap(find.byKey(const Key('test.cluster.toggle')));
@@ -374,10 +381,18 @@ void main() {
         expect(find.text('停用'), findsOneWidget);
         expect(find.text('编辑'), findsOneWidget);
         expect(find.text('删除'), findsOneWidget);
-        final deleteItem = tester.widget<FItem>(
-          find.byKey(const Key('shell.hooks.card.post-merge-cleanup.delete')),
+        final deleteText = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(
+              const Key('shell.hooks.card.post-merge-cleanup.delete'),
+            ),
+            matching: find.text('删除'),
+          ),
         );
-        expect(deleteItem.variant, FItemVariant.destructive);
+        expect(
+          deleteText.style?.color,
+          anyOf(SaTokens.dark.error, SaTokens.light.error),
+        );
 
         // Tap 停用 inside popover -> dispatches hooks/save.
         fake.calls.clear();
@@ -847,10 +862,16 @@ void main() {
         // Open hook ellipsis menu -> check destructive 删除, tap 禁用, then tap 删除.
         await tester.tap(hookMore);
         await tester.pumpAndSettle();
-        final hookDeleteItem = tester.widget<FItem>(
-          find.byKey(const Key('plans.hooks.item.custom-clean.delete')),
+        final hookDeleteText = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('plans.hooks.item.custom-clean.delete')),
+            matching: find.text('删除'),
+          ),
         );
-        expect(hookDeleteItem.variant, FItemVariant.destructive);
+        expect(
+          hookDeleteText.style?.color,
+          anyOf(SaTokens.dark.error, SaTokens.light.error),
+        );
         fake.calls.clear();
         await tester.tap(
           find.byKey(const Key('plans.hooks.item.custom-clean.toggle')),
@@ -906,10 +927,16 @@ void main() {
           find.byKey(const Key('plans.targets.ext-repo.openDiff')),
           findsOneWidget,
         );
-        final targetRemoveItem = tester.widget<FItem>(
-          find.byKey(const Key('plans.targets.ext-repo.remove')),
+        final targetRemoveText = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('plans.targets.ext-repo.remove')),
+            matching: find.text('移除'),
+          ),
         );
-        expect(targetRemoveItem.variant, FItemVariant.destructive);
+        expect(
+          targetRemoveText.style?.color,
+          anyOf(SaTokens.dark.error, SaTokens.light.error),
+        );
         await tester.tap(
           find.byKey(const Key('plans.targets.ext-repo.openDiff')),
         );

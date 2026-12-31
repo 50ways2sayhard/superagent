@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_icon_button.dart';
@@ -486,57 +487,37 @@ class CompactActionCluster extends StatelessWidget {
       }
     }
 
-    FItem buildMenuItem(
-      CompactActionItem item,
-      FPopoverController controller,
-    ) => FItem(
+    SaMenuItem buildMenuItem(CompactActionItem item) => SaMenuItem(
       key: item.key,
-      variant: item.destructive
-          ? FItemVariant.destructive
-          : FItemVariant.primary,
+      label: item.label,
+      destructive: item.destructive,
       enabled: item.enabled,
-      prefix: item.isBusy
+      icon: item.isBusy
           ? const ButtonLoadingSpinner(dimension: 12)
           : (item.icon != null ? Icon(item.icon, size: 14) : null),
-      title: Text(item.label),
-      onPress: item.enabled
-          ? () {
-              controller.hide();
-              item.onPress!();
-            }
-          : null,
+      onSelected: () {
+        if (item.enabled) item.onPress!();
+      },
     );
 
     final hasBothGroups = normalItems.isNotEmpty && destructiveItems.isNotEmpty;
 
-    return FPopoverMenu(
-      menuAnchor: menuAnchor,
-      childAnchor: childAnchor,
-      spacing: const FPortalSpacing(4),
-      divider: hasBothGroups ? FItemDivider.full : FItemDivider.none,
-      menuBuilder: (menuContext, controller, _) => [
-        if (normalItems.isNotEmpty)
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final item in normalItems) buildMenuItem(item, controller),
-            ],
-          ),
-        if (destructiveItems.isNotEmpty)
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final item in destructiveItems)
-                buildMenuItem(item, controller),
-            ],
-          ),
+    return SaMenu(
+      alignEnd:
+          menuAnchor == Alignment.topRight ||
+          menuAnchor == Alignment.bottomRight,
+      popupGap: 4,
+      entriesBuilder: (_) => <SaMenuEntry>[
+        for (final item in normalItems) buildMenuItem(item),
+        if (hasBothGroups) const SaMenuDivider(),
+        for (final item in destructiveItems) buildMenuItem(item),
       ],
-      builder: (ctx, controller, _) => AppIconButton(
+      triggerBuilder: (ctx, _, toggle) => AppIconButton(
         key: overflowButtonKey,
         semanticLabel: overflowSemanticLabel,
         variant: FButtonVariant.ghost,
         size: FButtonSizeVariant.xs,
-        onPress: controller.toggle,
+        onPress: toggle,
         child: const Icon(FLucideIcons.ellipsis, size: 16),
       ),
     );

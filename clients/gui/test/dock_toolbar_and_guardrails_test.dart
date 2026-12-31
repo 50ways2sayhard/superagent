@@ -356,12 +356,23 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
 
-        final metaItem = tester.widget<FItem>(
-          find.byKey(const Key('test.overflow.withMeta')),
+        final metaFinder = find.byKey(const Key('test.overflow.withMeta'));
+        final metaSemantics = tester.widget<Semantics>(
+          find
+              .ancestor(
+                of: metaFinder,
+                matching: find.byWidgetPredicate(
+                  (w) => w is Semantics && w.properties.button == true,
+                ),
+              )
+              .first,
         );
-        expect(metaItem.semanticsLabel, '在外部编辑器打开');
-        expect(metaItem.semanticsTooltip, '使用默认 IDE 打开当前文件');
-        expect(metaItem.focusNode, same(overflowFocusNode));
+        expect(metaSemantics.properties.label, '在外部编辑器打开');
+        expect(metaSemantics.properties.tooltip, '使用默认 IDE 打开当前文件');
+        final metaFocus = tester.widget<Focus>(
+          find.ancestor(of: metaFinder, matching: find.byType(Focus)).first,
+        );
+        expect(metaFocus.focusNode, same(overflowFocusNode));
 
         final loadingFinder = find.byKey(const Key('test.overflow.loading'));
         expect(loadingFinder, findsOneWidget);
@@ -782,10 +793,20 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('引用 (1)'), findsOneWidget);
-          final quoteItem = tester.widget<FItem>(
-            find.byKey(const Key('shell.gitDiff.quoteToChatButton')),
+          final quoteFinder = find.byKey(
+            const Key('shell.gitDiff.quoteToChatButton'),
           );
-          expect(quoteItem.semanticsLabel, '引用已选 1 行到对话');
+          final quoteSemantics = tester.widget<Semantics>(
+            find
+                .ancestor(
+                  of: quoteFinder,
+                  matching: find.byWidgetPredicate(
+                    (w) => w is Semantics && w.properties.button == true,
+                  ),
+                )
+                .first,
+          );
+          expect(quoteSemantics.properties.label, '引用已选 1 行到对话');
           expect(
             find.byKey(const Key('shell.gitDiff.revertFileButton')),
             findsOneWidget,

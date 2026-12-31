@@ -22,20 +22,57 @@ class SaMenuItem extends SaMenuEntry {
   const SaMenuItem({
     required this.label,
     required this.onSelected,
+    this.key,
+    this.focusNode,
+    this.labelWidget,
+    this.subtitle,
     this.icon,
+    this.trailing,
     this.shortcut,
+    this.semanticLabel,
+    this.semanticTooltip,
     this.destructive = false,
     this.selected = false,
     this.enabled = true,
   });
 
+  final Key? key;
+  final FocusNode? focusNode;
   final String label;
+  final Widget? labelWidget;
+  final String? subtitle;
   final VoidCallback onSelected;
   final Widget? icon;
+  final Widget? trailing;
   final String? shortcut;
+  final String? semanticLabel;
+  final String? semanticTooltip;
   final bool destructive;
   final bool selected;
   final bool enabled;
+}
+
+/// Optional imperative controller for [SaPopover] / [SaMenu].
+class SaPopoverController extends ChangeNotifier {
+  VoidCallback? _open;
+  VoidCallback? _close;
+  VoidCallback? _toggle;
+
+  void show() => _open?.call();
+  void hide() => _close?.call();
+  void toggle() => _toggle?.call();
+
+  void _attach(VoidCallback open, VoidCallback close, VoidCallback toggle) {
+    _open = open;
+    _close = close;
+    _toggle = toggle;
+  }
+
+  void _detach() {
+    _open = null;
+    _close = null;
+    _toggle = null;
+  }
 }
 
 /// Anchored floating popover matching `docs/components/sapopover_samenu.md`.
@@ -46,6 +83,7 @@ class SaPopover extends StatefulWidget {
   const SaPopover({
     required this.triggerBuilder,
     required this.contentBuilder,
+    this.controller,
     this.alignEnd = true,
     this.popupGap = 6,
     this.minWidth = 188,
@@ -60,6 +98,7 @@ class SaPopover extends StatefulWidget {
   triggerBuilder;
   final Widget Function(BuildContext context, VoidCallback close)
   contentBuilder;
+  final SaPopoverController? controller;
   final bool alignEnd;
   final double popupGap;
   final double minWidth;
@@ -80,6 +119,7 @@ class _SaPopoverState extends State<SaPopover>
     with SingleTickerProviderStateMixin {
   final LayerLink _link = LayerLink();
   final OverlayPortalController _overlayCtrl = OverlayPortalController();
+  final FocusNode _overlayFocus = FocusNode();
   final Object _tapGroup = Object();
   late final AnimationController _anim = AnimationController(
     vsync: this,
@@ -115,6 +155,21 @@ class _SaPopoverState extends State<SaPopover>
     _anim.reverseDuration = reduced ? SaMotion.reducedMotion : SaMotion.navRow;
   }
 
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?._attach(_open, _close, _toggle);
+  }
+
+  @override
+  void didUpdateWidget(SaPopover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?._detach();
+      widget.controller?._attach(_open, _close, _toggle);
+    }
+  }
+
   void _open() {
     if (!mounted) return;
     _measure();
@@ -122,6 +177,9 @@ class _SaPopoverState extends State<SaPopover>
     setState(() => _isOpen = true);
     if (!_overlayCtrl.isShowing) _overlayCtrl.show();
     _anim.forward();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isOpen) _overlayFocus.requestFocus();
+    });
   }
 
   void _close() {
@@ -141,8 +199,10 @@ class _SaPopoverState extends State<SaPopover>
 
   @override
   void dispose() {
+    widget.controller?._detach();
     _anim.removeStatusListener(_onStatus);
     _anim.dispose();
+    _overlayFocus.dispose();
     if (_overlayCtrl.isShowing) _overlayCtrl.hide();
     super.dispose();
   }
@@ -201,6 +261,7 @@ class _SaPopoverState extends State<SaPopover>
               );
             },
             child: Focus(
+              focusNode: _overlayFocus,
               autofocus: true,
               onKeyEvent: (_, event) {
                 if (event is KeyDownEvent &&
@@ -275,30 +336,45 @@ class _SaPopoverState extends State<SaPopover>
 /// `docs/components/sapopover_samenu.md`.
 class SaMenu extends StatelessWidget {
   const SaMenu({
-    required this.entries,
+    this.entries = const <SaMenuEntry>[],
+    this.entriesBuilder,
     required this.triggerBuilder,
+    this.controller,
     this.alignEnd = true,
+    this.popupGap = 6,
     this.minWidth = 200,
+    this.maxWidth,
     this.reducedMotionOverride,
     super.key,
   });
 
   final List<SaMenuEntry> entries;
+
+  /// Optional lazy builder invoked when the menu opens.
+  final List<SaMenuEntry> Function(BuildContext context)? entriesBuilder;
   final Widget Function(BuildContext context, bool isOpen, VoidCallback toggle)
   triggerBuilder;
+  final SaPopoverController? controller;
   final bool alignEnd;
+  final double popupGap;
   final double minWidth;
+  final double? maxWidth;
   final bool? reducedMotionOverride;
 
   @override
   Widget build(BuildContext context) {
     return SaPopover(
+      controller: controller,
       alignEnd: alignEnd,
+      popupGap: popupGap,
       minWidth: minWidth,
+      maxWidth: maxWidth,
       reducedMotionOverride: reducedMotionOverride,
       triggerBuilder: triggerBuilder,
-      contentBuilder: (context, close) =>
-          _SaMenuList(entries: entries, onClose: close),
+      contentBuilder: (ctx, close) => _SaMenuList(
+        entries: entriesBuilder != null ? entriesBuilder!(ctx) : entries,
+        onClose: close,
+      ),
     );
   }
 }
@@ -426,54 +502,98 @@ class _SaMenuItemRow extends StatelessWidget {
         ? t.error
         : (highlighted ? t.onSurface : t.onSurfaceVariant);
 
-    return Opacity(
-      opacity: item.enabled ? 1.0 : SaTokens.opacityDisabled,
-      child: MouseRegion(
-        cursor: item.enabled
-            ? SystemMouseCursors.click
-            : SystemMouseCursors.basic,
-        onEnter: onHover != null ? (_) => onHover!() : null,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: item.enabled ? onTap : null,
-          child: AnimatedContainer(
-            duration: SaMotion.navRow,
-            curve: SaMotion.linear,
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-            ),
-            child: Row(
-              children: <Widget>[
-                if (item.icon != null) ...<Widget>[
-                  IconTheme(
-                    data: IconThemeData(color: iconColor, size: 15),
-                    child: item.icon!,
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textHeightBehavior: SaTypography.textHeightBehavior,
-                    style: SaTypography.bodySm.copyWith(color: fg),
-                  ),
+    return Semantics(
+      label: item.semanticLabel ?? item.label,
+      tooltip: item.semanticTooltip,
+      button: true,
+      enabled: item.enabled,
+      selected: item.selected,
+      child: Opacity(
+        opacity: item.enabled ? 1.0 : SaTokens.opacityDisabled,
+        child: Focus(
+          focusNode: item.focusNode,
+          canRequestFocus: item.enabled,
+          child: MouseRegion(
+            cursor: item.enabled
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            onEnter: onHover != null ? (_) => onHover!() : null,
+            child: GestureDetector(
+              key: item.key,
+              behavior: HitTestBehavior.opaque,
+              onTap: item.enabled ? onTap : null,
+              child: AnimatedContainer(
+                duration: SaMotion.navRow,
+                curve: SaMotion.linear,
+                constraints: const BoxConstraints(minHeight: 32),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
                 ),
-                if (item.shortcut != null) ...<Widget>[
-                  const SizedBox(width: 16),
-                  Text(
-                    item.shortcut!,
-                    textHeightBehavior: SaTypography.textHeightBehavior,
-                    style: SaTypography.monoSm.copyWith(
-                      color: t.onSurfaceVariant,
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    if (item.icon != null) ...<Widget>[
+                      IconTheme(
+                        data: IconThemeData(color: iconColor, size: 15),
+                        child: item.icon!,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          if (item.labelWidget != null)
+                            DefaultTextStyle.merge(
+                              style: SaTypography.bodySm.copyWith(color: fg),
+                              child: item.labelWidget!,
+                            )
+                          else
+                            Text(
+                              item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textHeightBehavior:
+                                  SaTypography.textHeightBehavior,
+                              style: SaTypography.bodySm.copyWith(color: fg),
+                            ),
+                          if (item.subtitle != null)
+                            Text(
+                              item.subtitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textHeightBehavior:
+                                  SaTypography.textHeightBehavior,
+                              style: SaTypography.labelSm.copyWith(
+                                color: t.onSurfaceVariant,
+                                fontWeight: SaTypography.weightRegular,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ],
+                    if (item.trailing != null) ...<Widget>[
+                      const SizedBox(width: 10),
+                      item.trailing!,
+                    ],
+                    if (item.shortcut != null) ...<Widget>[
+                      const SizedBox(width: 16),
+                      Text(
+                        item.shortcut!,
+                        textHeightBehavior: SaTypography.textHeightBehavior,
+                        style: SaTypography.monoSm.copyWith(
+                          color: t.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
