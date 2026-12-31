@@ -300,14 +300,13 @@ class _ScopeClearButton extends StatelessWidget {
         semanticLabel: '切换回全部项目',
         borderRadius: radius,
         builder: (context, hovered, focused) => MinTargetBox(
-          child: AnimatedContainer(
-            duration: FocusableInteractiveControl.transitionDuration(context),
+          child: SaAnimatedSurface(
+            baseColor: tokens.softCard,
+            color: hovered ? tokens.active : null,
+            borderWidth: 0,
+            borderRadius: radius,
             width: AppVisualTokens.minTargetSize,
             height: AppVisualTokens.minTargetSize,
-            decoration: BoxDecoration(
-              color: hovered ? tokens.active : Colors.transparent,
-              borderRadius: radius,
-            ),
             alignment: Alignment.center,
             child: Icon(
               LucideIcons.x,

@@ -512,14 +512,12 @@ class _ProviderSegmentButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       semanticLabel: label,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      child: SaAnimatedSurface(
+        baseColor: tokens.softCard,
+        color: selected ? tokens.elevated : null,
+        borderColor: selected ? tokens.borderSubtle : null,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? tokens.elevated : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          border: selected ? Border.all(color: tokens.borderSubtle) : null,
-        ),
         child: Text(
           label,
           style: TextStyle(

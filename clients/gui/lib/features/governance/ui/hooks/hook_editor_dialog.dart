@@ -856,18 +856,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           expanded: _advancedOpen,
                           onTap: () =>
                               setState(() => _advancedOpen = !_advancedOpen),
-                          builder: (context, hovered, _) => AnimatedContainer(
-                            duration:
-                                FocusableInteractiveControl.transitionDuration(
-                                  context,
-                                ),
-                            decoration: BoxDecoration(
-                              color: hovered
-                                  ? tokens.hover
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radiusSm,
-                              ),
+                          builder: (context, hovered, _) => SaAnimatedSurface(
+                            baseColor: tokens.elevated,
+                            color: hovered ? tokens.hover : null,
+                            borderWidth: 0,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
                             ),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 4,

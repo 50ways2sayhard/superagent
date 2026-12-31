@@ -257,17 +257,13 @@ class _RouteTriggerPill extends StatelessWidget {
       onTap: onTap,
       semanticLabel: label,
       borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: tokens.elevated,
+        color: hovered ? tokens.hover : null,
+        borderColor: explicit != null ? tokens.borderSubtle : null,
+        borderRadius: radius,
         constraints: const BoxConstraints(minHeight: 30),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: hovered ? tokens.hover : Colors.transparent,
-          borderRadius: radius,
-          border: explicit != null
-              ? Border.all(color: tokens.borderSubtle)
-              : null,
-        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,

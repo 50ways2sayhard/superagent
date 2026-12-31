@@ -7928,7 +7928,7 @@ void main() {
               .first,
         );
         final quoteDecoration = quoteAnimated.decoration! as BoxDecoration;
-        expect(quoteDecoration.color, Colors.transparent);
+        expect(quoteDecoration.color?.a, 0.0);
         expect(quoteDecoration.border, isNull);
 
         // 3. LiveWorkingReplyCard: translucent working border in both dark & light themes.

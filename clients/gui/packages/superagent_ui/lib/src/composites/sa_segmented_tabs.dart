@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-import '../theme/sa_motion.dart';
+import '../base/sa_animated_surface.dart';
 import '../theme/sa_tokens.dart';
 import '../theme/sa_typography.dart';
 
@@ -74,8 +74,9 @@ class _SegButtonState extends State<_SegButton> {
   Widget build(BuildContext context) {
     final t = context.saTokens;
     final fg = widget.selected || _hovered ? t.onSurface : t.onSurfaceVariant;
+    final trackColor = t.surfaceContainer;
     final selectedBg = t.isDark ? t.surfaceBright : t.surface;
-    final bg = widget.selected ? selectedBg : selectedBg.withValues(alpha: 0);
+    final activeBorder = t.isDark ? t.controlBorder : t.outlineVariant;
 
     return Semantics(
       button: true,
@@ -85,14 +86,17 @@ class _SegButtonState extends State<_SegButton> {
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: SaMotion.navRow,
-            curve: SaMotion.linear,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: bg,
+          child: SelectionContainer.disabled(
+            child: SaAnimatedSurface(
+              baseColor: trackColor,
+              color: widget.selected
+                  ? selectedBg
+                  : (_hovered ? t.hoverOverlay : null),
+              borderColor: widget.selected ? activeBorder : null,
               borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               boxShadow: widget.selected && !t.isDark
                   ? const <BoxShadow>[
                       BoxShadow(
@@ -102,32 +106,32 @@ class _SegButtonState extends State<_SegButton> {
                       ),
                     ]
                   : null,
-            ),
-            child: IconTheme(
-              data: IconThemeData(color: fg, size: 14),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (widget.item.icon != null) ...<Widget>[
-                    widget.item.icon!,
-                    const SizedBox(width: 5),
-                  ],
-                  Text(
-                    widget.item.label,
-                    textHeightBehavior: SaTypography.textHeightBehavior,
-                    style: SaTypography.labelSm.copyWith(color: fg),
-                  ),
-                  if (widget.item.count != null) ...<Widget>[
-                    const SizedBox(width: 5),
+              child: IconTheme(
+                data: IconThemeData(color: fg, size: 14),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (widget.item.icon != null) ...<Widget>[
+                      widget.item.icon!,
+                      const SizedBox(width: 5),
+                    ],
                     Text(
-                      '${widget.item.count}',
+                      widget.item.label,
                       textHeightBehavior: SaTypography.textHeightBehavior,
-                      style: SaTypography.monoSm.copyWith(
-                        color: t.onSurfaceVariant,
-                      ),
+                      style: SaTypography.labelSm.copyWith(color: fg),
                     ),
+                    if (widget.item.count != null) ...<Widget>[
+                      const SizedBox(width: 5),
+                      Text(
+                        '${widget.item.count}',
+                        textHeightBehavior: SaTypography.textHeightBehavior,
+                        style: SaTypography.monoSm.copyWith(
+                          color: t.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

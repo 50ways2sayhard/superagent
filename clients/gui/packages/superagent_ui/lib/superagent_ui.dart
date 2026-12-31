@@ -15,6 +15,7 @@ export 'src/atoms/sa_keycap.dart';
 export 'src/atoms/sa_quiet_tag.dart';
 export 'src/atoms/sa_spinner.dart';
 export 'src/atoms/sa_status_dot.dart';
+export 'src/base/sa_animated_surface.dart';
 export 'src/base/sa_button.dart';
 export 'src/base/sa_callout.dart';
 export 'src/base/sa_card.dart';

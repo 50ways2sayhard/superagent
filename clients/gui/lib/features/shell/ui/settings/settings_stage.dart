@@ -362,20 +362,17 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
         semanticLabel: item.label,
         borderRadius: radius,
         builder: (context, hovered, focused) {
-          // The resting fill is the nav column's own sidebar surface rather
-          // than `Colors.transparent`: lerping from transparent black towards
-          // the hover tone drags the RGB channels through a darker midpoint, so
-          // the row flashed darker than its hover fill before settling.
-          final filled = selected
-              ? tokens.active
-              : hovered
-              ? tokens.hover
-              : tokens.sidebar;
-          return AnimatedContainer(
-            duration: FocusableInteractiveControl.transitionDuration(context),
+          return SaAnimatedSurface(
+            baseColor: tokens.sidebar,
+            color: selected
+                ? tokens.active
+                : hovered
+                ? tokens.hover
+                : null,
+            borderWidth: 0,
+            borderRadius: radius,
             constraints: const BoxConstraints(minHeight: 36),
             padding: const EdgeInsetsDirectional.fromSTEB(9, 6, 10, 6),
-            decoration: BoxDecoration(color: filled, borderRadius: radius),
             child: Row(
               children: [
                 Icon(
@@ -1902,19 +1899,16 @@ class _CompactNavPillState extends State<_CompactNavPill> {
       selected: selected,
       semanticLabel: widget.label,
       borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: tokens.sidebar,
+        color: selected
+            ? tokens.active
+            : hovered
+            ? tokens.hover
+            : null,
+        borderWidth: 0,
+        borderRadius: radius,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          // Rest on the host bar's own `tokens.sidebar` fill; see
-          // `_SettingsNavRow` for why `Colors.transparent` flashes darker.
-          color: selected
-              ? tokens.active
-              : hovered
-              ? tokens.hover
-              : tokens.sidebar,
-          borderRadius: radius,
-        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

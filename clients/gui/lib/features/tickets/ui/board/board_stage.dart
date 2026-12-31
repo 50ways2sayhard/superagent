@@ -2930,20 +2930,18 @@ class _BoardActionPill extends StatelessWidget {
       selected: active,
       semanticLabel: label,
       borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: tokens.canvas,
+        color: active
+            ? tokens.active
+            : hovered
+            ? tokens.hover
+            : null,
+        borderColor: active || hovered
+            ? tokens.borderFocus
+            : tokens.borderSubtle,
+        borderRadius: radius,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: active
-              ? tokens.active
-              : hovered
-              ? tokens.hover
-              : Colors.transparent,
-          borderRadius: radius,
-          border: Border.all(
-            color: active || hovered ? tokens.borderFocus : tokens.borderSubtle,
-          ),
-        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

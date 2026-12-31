@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/theme/app_theme.dart';
 
@@ -475,12 +476,10 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
             expanded: expanded,
             onTap: () => setState(() => _expanded = !expanded),
-            builder: (context, hovered, _) => AnimatedContainer(
-              duration: FocusableInteractiveControl.transitionDuration(context),
-              decoration: BoxDecoration(
-                color: hovered ? tokens.hover : Colors.transparent,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              ),
+            builder: (context, hovered, _) => SaAnimatedSurface.overlay(
+              washColor: tokens.hover,
+              active: hovered,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: liveRow,
             ),

@@ -1063,5 +1063,112 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('自定义内容'), findsNothing);
     });
+
+    testWidgets(
+      'SaSegmentedTabs stays fully opaque and never flashes darker than track on switch',
+      (tester) async {
+        for (final tokens in const <SaTokens>[SaTokens.light, SaTokens.dark]) {
+          var selected = 0;
+          final trackColor = tokens.surfaceContainer;
+          final trackLum = trackColor.computeLuminance();
+
+          await tester.pumpWidget(
+            SaTheme(
+              data: tokens,
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: StatefulBuilder(
+                  builder: (context, setState) => SaSegmentedTabs(
+                    selectedIndex: selected,
+                    onChanged: (i) => setState(() => selected = i),
+                    items: const <SaTabItem>[
+                      SaTabItem(label: '看板'),
+                      SaTabItem(label: '依赖拓扑'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('依赖拓扑'));
+          for (final ms in const <int>[16, 40, 70, 100, 140]) {
+            await tester.pump(Duration(milliseconds: ms));
+            final boxes = tester.widgetList<DecoratedBox>(
+              find.descendant(
+                of: find.byType(SaAnimatedSurface),
+                matching: find.byType(DecoratedBox),
+              ),
+            );
+            for (final box in boxes) {
+              final deco = box.decoration as BoxDecoration;
+              final color = deco.color!;
+              expect(color.a, closeTo(1.0, 0.001));
+              expect(
+                color.computeLuminance(),
+                greaterThanOrEqualTo(trackLum - 0.002),
+              );
+            }
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'SaAnimatedSurface.overlay preserves RGB channels at alpha 0 while resting',
+      (tester) async {
+        const wash = Color(0x14FAFAFA);
+        var active = false;
+
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: StatefulBuilder(
+              builder: (context, setState) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => active = !active),
+                child: SaAnimatedSurface.overlay(
+                  washColor: wash,
+                  active: active,
+                  child: const SizedBox(width: 40, height: 20),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final resting =
+            tester
+                    .widget<AnimatedContainer>(find.byType(AnimatedContainer))
+                    .decoration!
+                as BoxDecoration;
+        expect(resting.border, isNull);
+        expect(resting.boxShadow, isNull);
+        expect(resting.color!.a, 0.0);
+        expect(resting.color!.r, closeTo(wash.r, 0.001));
+        expect(resting.color!.g, closeTo(wash.g, 0.001));
+        expect(resting.color!.b, closeTo(wash.b, 0.001));
+
+        await tester.tap(find.byType(SaAnimatedSurface));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 70));
+        final mid =
+            tester
+                    .widget<DecoratedBox>(
+                      find.descendant(
+                        of: find.byType(SaAnimatedSurface),
+                        matching: find.byType(DecoratedBox),
+                      ),
+                    )
+                    .decoration
+                as BoxDecoration;
+        expect(mid.color!.a, greaterThan(0.0));
+        expect(mid.color!.r, closeTo(wash.r, 0.01));
+        expect(mid.color!.g, closeTo(wash.g, 0.01));
+        expect(mid.color!.b, closeTo(wash.b, 0.01));
+      },
+    );
   });
 }

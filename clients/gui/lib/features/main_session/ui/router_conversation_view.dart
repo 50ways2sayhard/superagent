@@ -1502,11 +1502,10 @@ class _ReadinessStepRow extends StatelessWidget {
             FocusableInteractiveControl(
               onTap: onTap,
               semanticLabel: title,
-              builder: (context, hovered, focused) => AnimatedContainer(
-                duration: FocusableInteractiveControl.transitionDuration(
-                  context,
-                ),
-                color: hovered ? tokens.hover : Colors.transparent,
+              builder: (context, hovered, focused) => SaAnimatedSurface(
+                baseColor: tokens.card,
+                color: hovered ? tokens.hover : null,
+                borderWidth: 0,
                 child: header,
               ),
             )

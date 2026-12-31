@@ -191,30 +191,22 @@ class _SegmentedPillOption<T> extends StatelessWidget {
     final tokens = context.visualTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final radius = BorderRadius.circular(SaTokens.radiusSm);
+    final activeBg = isDark ? t.surfaceContainerHighest : t.surface;
+    final activeBorder = isDark ? t.controlBorder : t.outlineVariant;
+    final trackColor = t.surfaceContainer;
     return FocusableInteractiveControl(
       key: item.key,
       onTap: onTap,
       selected: selected,
       semanticLabel: item.label,
       borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: SaMotion.navRow,
-        curve: SaMotion.linear,
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: trackColor,
+        color: selected ? activeBg : (hovered ? t.hoverOverlay : null),
+        borderColor: selected ? activeBorder : null,
+        borderRadius: radius,
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected
-              ? (isDark ? t.surfaceContainerHighest : t.surface)
-              : hovered
-              ? t.hoverOverlay
-              : Colors.transparent,
-          borderRadius: radius,
-          border: Border.all(
-            color: selected
-                ? (isDark ? t.controlBorder : t.outlineVariant)
-                : Colors.transparent,
-          ),
-          boxShadow: selected && !isDark ? tokens.segmentShadow : null,
-        ),
+        boxShadow: selected && !isDark ? tokens.segmentShadow : null,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
