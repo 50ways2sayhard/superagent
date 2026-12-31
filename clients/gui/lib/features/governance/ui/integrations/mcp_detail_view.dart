@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -34,7 +36,7 @@ String formatMcpEndpoint(IntegrationView item) {
 
 /// Returns a quiet badge style icon for an MCP server based on its transport.
 IconData mcpTransportIcon(IntegrationView item) {
-  return item.transport == 'http' ? FLucideIcons.globe : FLucideIcons.terminal;
+  return item.transport == 'http' ? LucideIcons.globe : LucideIcons.terminal;
 }
 
 /// Returns human-friendly permission label for an MCP server.
@@ -306,7 +308,7 @@ class _McpDetailViewState extends State<McpDetailView> {
           menuActions: [
             GovernanceDetailMenuAction(
               key: const Key('shell.mcps.detail.test'),
-              icon: FLucideIcons.plug,
+              icon: LucideIcons.plug,
               label: '测试连接',
               onPress: () {
                 setState(() => _testedHere = true);
@@ -315,14 +317,14 @@ class _McpDetailViewState extends State<McpDetailView> {
             ),
             GovernanceDetailMenuAction(
               key: const Key('shell.mcps.detail.refresh'),
-              icon: FLucideIcons.refreshCw,
+              icon: LucideIcons.refreshCw,
               label: '刷新工具列表',
               onPress: widget.onRefreshTools,
             ),
             GovernanceDetailMenuAction(
               key: const Key('shell.mcps.detail.delete'),
               destructive: true,
-              icon: FLucideIcons.trash2,
+              icon: LucideIcons.trash2,
               label: '删除服务',
               onPress: widget.onDelete,
             ),

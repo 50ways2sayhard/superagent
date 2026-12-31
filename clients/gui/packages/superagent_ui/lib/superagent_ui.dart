@@ -25,6 +25,7 @@ export 'src/base/sa_text_field.dart';
 export 'src/base/sa_tooltip.dart';
 export 'src/composites/sa_artifact_list.dart';
 export 'src/composites/sa_autocomplete.dart';
+export 'src/composites/sa_bottom_nav_bar.dart';
 export 'src/composites/sa_composer.dart';
 export 'src/composites/sa_decision_gate.dart';
 export 'src/composites/sa_dialog.dart';

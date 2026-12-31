@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
@@ -64,7 +67,7 @@ class ServerLogsDrawer extends StatelessWidget {
                     child: Row(
                       children: [
                         Icon(
-                          FLucideIcons.terminal,
+                          LucideIcons.terminal,
                           size: 13,
                           color: tokens.textSecondary,
                         ),
@@ -104,8 +107,8 @@ class ServerLogsDrawer extends StatelessWidget {
                         const Spacer(),
                         Icon(
                           open
-                              ? FLucideIcons.chevronDown
-                              : FLucideIcons.chevronUp,
+                              ? LucideIcons.chevronDown
+                              : LucideIcons.chevronUp,
                           size: 13,
                           color: tokens.textSecondary,
                         ),
@@ -123,7 +126,7 @@ class ServerLogsDrawer extends StatelessWidget {
                     tooltip: '清空日志',
                     onPress: onClear,
                     child: Icon(
-                      FLucideIcons.trash2,
+                      LucideIcons.trash2,
                       size: 12,
                       color: tokens.textSecondary,
                     ),

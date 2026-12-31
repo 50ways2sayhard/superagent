@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -182,7 +184,7 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                 children: [
                   Row(
                     children: [
-                      const Icon(FLucideIcons.terminal, size: 13),
+                      const Icon(LucideIcons.terminal, size: 13),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -197,7 +199,7 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                         variant: SaButtonVariant.outline,
                         size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        leading: const Icon(FLucideIcons.refreshCw, size: 11),
+                        leading: const Icon(LucideIcons.refreshCw, size: 11),
                         onPressed: gov.probingRuntimes
                             ? null
                             : () => context.read<GovernanceBloc>().add(
@@ -474,7 +476,7 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
         else if (gov.profiles.isEmpty)
           StageEmptyCard.roleAware(
             cardKey: const Key('shell.executors.emptyProfiles'),
-            icon: FLucideIcons.cpu,
+            icon: LucideIcons.cpu,
             title: '暂未配置本机执行器',
             isAdmin: isAdmin,
             adminDescription:
@@ -484,7 +486,7 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
         else if (filtered.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.executors.emptyFiltered'),
-            icon: FLucideIcons.cpu,
+            icon: LucideIcons.cpu,
             title: '没有匹配的本机执行器',
             description: '当前筛选条件下未找到匹配的执行器，可清除筛选条件后重试。',
             liveStatus: true,

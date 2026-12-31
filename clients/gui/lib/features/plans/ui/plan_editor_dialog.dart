@@ -1,7 +1,9 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -652,7 +654,7 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                 AppTooltip(
                   message: '已关联工单 ${step.boundTicketId}，不可删除',
                   child: Icon(
-                    FLucideIcons.lock,
+                    LucideIcons.lock,
                     size: 16,
                     color: theme.colors.mutedForeground,
                   ),
@@ -663,7 +665,7 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                   variant: SaButtonVariant.ghost,
                   size: SaButtonSize.xs,
                   onPress: () => _removeStep(index),
-                  child: const Icon(FLucideIcons.trash2, size: 15),
+                  child: const Icon(LucideIcons.trash2, size: 15),
                 ),
             ],
           ),

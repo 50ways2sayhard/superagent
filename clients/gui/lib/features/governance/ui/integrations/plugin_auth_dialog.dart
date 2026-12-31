@@ -2,7 +2,10 @@ import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -299,7 +302,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.shieldCheck,
+                    LucideIcons.shieldCheck,
                     size: 17,
                     color: tokens.textPrimary,
                   ),
@@ -494,7 +497,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                         Clipboard.setData(ClipboardData(text: code));
                         ActionToastScope.maybeOf(context)?.showInfo('已复制设备码');
                       },
-                      leading: const Icon(FLucideIcons.copy, size: 12),
+                      leading: const Icon(LucideIcons.copy, size: 12),
                       child: const Text('复制'),
                     ),
                   ],
@@ -524,7 +527,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
                   onPressed: () => _openUrl(url),
-                  leading: const Icon(FLucideIcons.externalLink, size: 12),
+                  leading: const Icon(LucideIcons.externalLink, size: 12),
                   child: const Text('打开浏览器授权'),
                 ),
               SaButton.custom(
@@ -533,7 +536,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
                 onPressed: _loading ? null : _pollStatus,
-                leading: const Icon(FLucideIcons.refreshCw, size: 12),
+                leading: const Icon(LucideIcons.refreshCw, size: 12),
                 child: Text(_loading ? '检查中…' : '检查授权状态'),
               ),
             ],
@@ -599,7 +602,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
                   onPressed: () => _openUrl(url),
-                  leading: const Icon(FLucideIcons.externalLink, size: 12),
+                  leading: const Icon(LucideIcons.externalLink, size: 12),
                   child: const Text('打开浏览器授权'),
                 ),
               SaButton.custom(
@@ -608,7 +611,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
                 onPressed: _loading ? null : _pollStatus,
-                leading: const Icon(FLucideIcons.refreshCw, size: 12),
+                leading: const Icon(LucideIcons.refreshCw, size: 12),
                 child: Text(_loading ? '检查中…' : '检查授权状态'),
               ),
             ],
@@ -699,7 +702,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                         Clipboard.setData(ClipboardData(text: cmd));
                         ActionToastScope.maybeOf(context)?.showInfo('已复制登录命令');
                       },
-                      child: const Icon(FLucideIcons.copy, size: 12),
+                      child: const Icon(LucideIcons.copy, size: 12),
                     ),
                   ],
                 ),
@@ -721,7 +724,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               gov.add(GovernanceIntegrationTested(id: widget.integration.id));
               Navigator.of(context).pop(false);
             },
-            leading: const Icon(FLucideIcons.refreshCw, size: 12),
+            leading: const Icon(LucideIcons.refreshCw, size: 12),
             child: const Text('重新检测连接'),
           ),
         ),

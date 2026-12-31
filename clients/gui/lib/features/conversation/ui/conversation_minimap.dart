@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/widgets/accessible_hover_focus_popover.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
@@ -418,7 +419,7 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
     );
   }
 
-  Widget _buildDot(FThemeData theme, int index, MinimapTurn turn) {
+  Widget _buildDot(AppThemeData theme, int index, MinimapTurn turn) {
     final tokens = context.visualTokens;
     final isActive = _activeIndex == index;
 

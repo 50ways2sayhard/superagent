@@ -8,7 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -818,7 +819,7 @@ void main() {
                   darkMode ? AppVisualTokens.dark : AppVisualTokens.light,
                 ],
               ),
-              home: FTheme(
+              home: AppTheme(
                 data: darkMode
                     ? systemCjkDarkDesktopTheme
                     : systemCjkLightDesktopTheme,
@@ -991,7 +992,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SizedBox(
@@ -1053,7 +1054,7 @@ void main() {
         theme: ThemeData.light().copyWith(
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: Scaffold(
             body: SizedBox(
@@ -5227,7 +5228,7 @@ void main() {
       expect(sysLabel, findsOneWidget);
       final sysIcon = find.descendant(
         of: systemStrip,
-        matching: find.byIcon(FLucideIcons.triangleAlert),
+        matching: find.byIcon(LucideIcons.triangleAlert),
       );
       expect(sysIcon, findsOneWidget);
       expect(

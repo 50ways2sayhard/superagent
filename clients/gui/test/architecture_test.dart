@@ -886,14 +886,14 @@ void main() {
     // Verify the guardrail catches unlabeled icon-only regressions.
     expect(
       findViolations(
-        'FocusableInteractiveControl(onTap: () {}, child: const Icon(FLucideIcons.plus))',
+        'FocusableInteractiveControl(onTap: () {}, child: const Icon(LucideIcons.plus))',
         'features/example/unlabeled.dart',
       ),
       ['features/example/unlabeled.dart:1'],
     );
     expect(
       findViolations(
-        'Semantics(label: "Zoom in", child: FocusableInteractiveControl(onTap: () {}, child: const Icon(FLucideIcons.plus)))',
+        'Semantics(label: "Zoom in", child: FocusableInteractiveControl(onTap: () {}, child: const Icon(LucideIcons.plus)))',
         'features/example/labeled.dart',
       ),
       isEmpty,

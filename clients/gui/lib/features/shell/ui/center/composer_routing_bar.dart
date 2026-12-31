@@ -1,4 +1,4 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -199,7 +199,7 @@ class ComposerRoutingBar extends StatelessWidget {
           SaMenuItem(
             key: const Key('shell.composer.routeAuto'),
             icon: Icon(
-              FLucideIcons.sparkles,
+              LucideIcons.sparkles,
               size: 14,
               color: tokens.textSecondary,
             ),
@@ -285,11 +285,7 @@ class _RouteTriggerPill extends StatelessWidget {
                 ),
               ),
             ] else ...[
-              Icon(
-                FLucideIcons.sparkles,
-                size: 13,
-                color: tokens.textSecondary,
-              ),
+              Icon(LucideIcons.sparkles, size: 13, color: tokens.textSecondary),
               const SizedBox(width: 5),
               Text(
                 '自动分配',
@@ -301,11 +297,7 @@ class _RouteTriggerPill extends StatelessWidget {
               ),
             ],
             const SizedBox(width: 3),
-            Icon(
-              FLucideIcons.chevronDown,
-              size: 12,
-              color: tokens.textTertiary,
-            ),
+            Icon(LucideIcons.chevronDown, size: 12, color: tokens.textTertiary),
           ],
         ),
       ),

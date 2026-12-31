@@ -1,5 +1,8 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/fs_models.dart';
@@ -133,7 +136,7 @@ class GitPrActionBar extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        FLucideIcons.gitBranch,
+                        LucideIcons.gitBranch,
                         size: 14,
                         color: tokens.textSecondary,
                       ),
@@ -152,7 +155,7 @@ class GitPrActionBar extends StatelessWidget {
                   if (isCrossBranchReadOnly) ...[
                     _StatusPill(
                       key: const Key('shell.gitDiff.readOnlyCompareBadge'),
-                      icon: FLucideIcons.eye,
+                      icon: LucideIcons.eye,
                       label: '只读审查（当前: $branch）',
                       bgColor: tokens.statusInfoSurface,
                       borderColor: tokens.statusInfoBorder,
@@ -217,7 +220,7 @@ class GitPrActionBar extends StatelessWidget {
                     if (pr.hasMergeConflicts)
                       _StatusPill(
                         key: const Key('shell.gitDiff.conflictBadge'),
-                        icon: FLucideIcons.triangleAlert,
+                        icon: LucideIcons.triangleAlert,
                         label: '存在冲突',
                         bgColor: tokens.dangerSurface,
                         borderColor: tokens.alertBorder,
@@ -226,7 +229,7 @@ class GitPrActionBar extends StatelessWidget {
                     if (pr.changesRequested)
                       _StatusPill(
                         key: const Key('shell.gitDiff.changesRequestedBadge'),
-                        icon: FLucideIcons.messageSquareWarning,
+                        icon: LucideIcons.messageSquareWarning,
                         label: '需修改',
                         bgColor: tokens.statusWarningSurface,
                         borderColor: tokens.statusWarningBorder,
@@ -318,7 +321,7 @@ class GitPrActionBar extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(FLucideIcons.info, size: 13, color: tokens.statusInfo),
+                Icon(LucideIcons.info, size: 13, color: tokens.statusInfo),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -343,7 +346,7 @@ class GitPrActionBar extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  FLucideIcons.circleAlert,
+                  LucideIcons.circleAlert,
                   size: 13,
                   color: tokens.dangerText,
                 ),
@@ -384,8 +387,8 @@ class GitPrActionBar extends StatelessWidget {
               children: [
                 Icon(
                   mutationError != null
-                      ? FLucideIcons.circleAlert
-                      : FLucideIcons.checkCircle2,
+                      ? LucideIcons.circleAlert
+                      : LucideIcons.checkCircle2,
                   size: 13,
                   color: mutationError != null
                       ? tokens.dangerText
@@ -421,7 +424,7 @@ class GitPrActionBar extends StatelessWidget {
                   size: SaButtonSize.xs,
                   onPress: onDismissFeedback,
                   child: Icon(
-                    FLucideIcons.x,
+                    LucideIcons.x,
                     size: 12,
                     color: mutationError != null
                         ? tokens.dangerText
@@ -453,7 +456,7 @@ class GitPrActionBar extends StatelessWidget {
     } else if (pr.hasFailingChecks) {
       pill = _StatusPill(
         key: const Key('shell.gitDiff.checksPill'),
-        icon: FLucideIcons.circleX,
+        icon: LucideIcons.circleX,
         label: '检查失败 (${pr.checksFailed}/${pr.checksTotal})',
         bgColor: tokens.dangerSurface,
         borderColor: tokens.alertBorder,
@@ -462,7 +465,7 @@ class GitPrActionBar extends StatelessWidget {
     } else if (pr.hasPendingChecks) {
       pill = _StatusPill(
         key: const Key('shell.gitDiff.checksPill'),
-        icon: FLucideIcons.clock,
+        icon: LucideIcons.clock,
         label: '检查运行中 (${pr.checksPassed}/${pr.checksTotal})',
         bgColor: tokens.statusWarningSurface,
         borderColor: tokens.statusWarningBorder,
@@ -471,7 +474,7 @@ class GitPrActionBar extends StatelessWidget {
     } else if (pr.checksPassed == 0) {
       pill = _StatusPill(
         key: const Key('shell.gitDiff.checksPill'),
-        icon: FLucideIcons.minusCircle,
+        icon: LucideIcons.minusCircle,
         label: '检查已跳过 (${pr.checksTotal})',
         bgColor: tokens.hover,
         borderColor: tokens.borderSubtle,
@@ -480,7 +483,7 @@ class GitPrActionBar extends StatelessWidget {
     } else {
       pill = _StatusPill(
         key: const Key('shell.gitDiff.checksPill'),
-        icon: FLucideIcons.checkCircle2,
+        icon: LucideIcons.checkCircle2,
         label: '检查通过 (${pr.checksPassed}/${pr.checksTotal})',
         bgColor: tokens.statusSuccessSurface,
         borderColor: tokens.statusSuccessBorder,

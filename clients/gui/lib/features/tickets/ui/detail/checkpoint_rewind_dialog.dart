@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -306,7 +308,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildHeader(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     TicketSummary activeTicket,
   ) {
@@ -315,7 +317,7 @@ class _CheckpointRewindDialogBodyState
       children: [
         Row(
           children: [
-            Icon(FLucideIcons.history, size: 16, color: tokens.textPrimary),
+            Icon(LucideIcons.history, size: 16, color: tokens.textPrimary),
             const SizedBox(width: 8),
             Expanded(
               child: SemanticHeading(
@@ -343,7 +345,7 @@ class _CheckpointRewindDialogBodyState
                   borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 ),
                 child: Icon(
-                  FLucideIcons.x,
+                  LucideIcons.x,
                   size: 15,
                   color: tokens.textSecondary,
                 ),
@@ -365,7 +367,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildBody(
     BuildContext context, {
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketSummary activeTicket,
@@ -513,7 +515,7 @@ class _CheckpointRewindDialogBodyState
   }
 
   Widget _buildCheckpointListPane({
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketSummary activeTicket,
@@ -605,7 +607,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildDiffPreviewPane(
     BuildContext context, {
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketSummary activeTicket,
@@ -905,7 +907,7 @@ class _CheckpointRewindDialogBodyState
   }
 
   Widget _buildUnifiedDiffContent({
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required CheckpointDiffFile file,
     required List<DiffHunk> hunks,
@@ -1073,7 +1075,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildFooter(
     BuildContext context, {
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketCheckpointView? selected,

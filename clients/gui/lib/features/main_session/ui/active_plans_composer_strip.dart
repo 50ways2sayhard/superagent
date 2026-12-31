@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -199,7 +199,7 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip> {
                             ),
                             const SizedBox(width: 2),
                             Icon(
-                              FLucideIcons.chevronRight,
+                              LucideIcons.chevronRight,
                               size: 12,
                               color: tokens.textTertiary,
                             ),
@@ -415,7 +415,7 @@ class _ActivePlanRow extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 onPress: onCite,
                 child: Icon(
-                  FLucideIcons.atSign,
+                  LucideIcons.atSign,
                   size: 13,
                   color: tokens.textTertiary,
                 ),
@@ -428,7 +428,7 @@ class _ActivePlanRow extends StatelessWidget {
                   width: 18,
                   child: Center(
                     child: Icon(
-                      FLucideIcons.chevronRight,
+                      LucideIcons.chevronRight,
                       size: 13.5,
                       color: tokens.textTertiary,
                     ),

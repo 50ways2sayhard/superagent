@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -158,14 +159,14 @@ void _expectErrorToast(WidgetTester tester, String expectedTextSubstring) {
   expect(
     find.descendant(
       of: toastFinder,
-      matching: find.byIcon(FLucideIcons.triangleAlert),
+      matching: find.byIcon(LucideIcons.triangleAlert),
     ),
     findsOneWidget,
   );
   expect(
     find.descendant(
       of: toastFinder,
-      matching: find.byIcon(FLucideIcons.circleCheck),
+      matching: find.byIcon(LucideIcons.circleCheck),
     ),
     findsNothing,
   );
@@ -185,14 +186,14 @@ void _expectInfoToast(WidgetTester tester, String expectedTextSubstring) {
   expect(
     find.descendant(
       of: toastFinder,
-      matching: find.byIcon(FLucideIcons.circleCheck),
+      matching: find.byIcon(LucideIcons.circleCheck),
     ),
     findsOneWidget,
   );
   expect(
     find.descendant(
       of: toastFinder,
-      matching: find.byIcon(FLucideIcons.triangleAlert),
+      matching: find.byIcon(LucideIcons.triangleAlert),
     ),
     findsNothing,
   );
@@ -209,7 +210,7 @@ void _expectInfoToast(WidgetTester tester, String expectedTextSubstring) {
 Widget _wrapWithToastApp(Widget child) {
   return MaterialApp(
     theme: ThemeData(extensions: const [AppVisualTokens.light]),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: ActionToastHost(child: Scaffold(body: child)),
     ),

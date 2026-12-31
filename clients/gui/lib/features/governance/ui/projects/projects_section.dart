@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -181,7 +183,7 @@ class _ProjectsSectionState extends State<ProjectsSection> {
               child: Column(
                 children: [
                   Icon(
-                    FLucideIcons.folderGit2,
+                    LucideIcons.folderGit2,
                     size: 28,
                     color: theme.colors.mutedForeground,
                   ),
@@ -207,7 +209,7 @@ class _ProjectsSectionState extends State<ProjectsSection> {
                       variant: SaButtonVariant.outline,
                       size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      leading: const Icon(FLucideIcons.plus, size: 14),
+                      leading: const Icon(LucideIcons.plus, size: 14),
                       onPressed: _openEditor,
                       child: const Text('新建项目'),
                     ),
@@ -219,7 +221,7 @@ class _ProjectsSectionState extends State<ProjectsSection> {
         else if (filtered.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.projects.emptyFiltered'),
-            icon: FLucideIcons.folderGit2,
+            icon: LucideIcons.folderGit2,
             title: '没有匹配的项目',
             description: '当前筛选条件下未找到匹配的项目，可清除筛选条件后重试。',
             liveStatus: true,

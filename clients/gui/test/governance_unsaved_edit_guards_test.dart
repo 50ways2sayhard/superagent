@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -118,11 +118,9 @@ Widget _wrapForui(Widget child) {
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
-      child: FToaster(
-        child: ActionToastHost(child: Scaffold(body: child)),
-      ),
+      child: ActionToastHost(child: Scaffold(body: child)),
     ),
   );
 }

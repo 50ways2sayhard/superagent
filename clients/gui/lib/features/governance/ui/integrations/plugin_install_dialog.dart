@@ -1,7 +1,10 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -164,7 +167,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.packagePlus,
+                  LucideIcons.packagePlus,
                   size: 17,
                   color: tokens.textPrimary,
                 ),
@@ -289,7 +292,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
               size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
               onPressed: _busy ? null : _previewInstall,
-              leading: const Icon(FLucideIcons.eye, size: 12),
+              leading: const Icon(LucideIcons.eye, size: 12),
               child: Text(_busy ? '预览中…' : '预览插件清单'),
             ),
           ],
@@ -601,7 +604,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
                 mainAxisSize: MainAxisSize.min,
                 onPressed: () =>
                     showPluginLogsDialog(context, pluginId: result.plugin.id),
-                leading: const Icon(FLucideIcons.scrollText, size: 12),
+                leading: const Icon(LucideIcons.scrollText, size: 12),
                 child: const Text('查看完整日志'),
               ),
               const SizedBox(width: 8),
@@ -652,7 +655,7 @@ class _PrerequisitePreviewRow extends StatelessWidget {
           Row(
             children: [
               Icon(
-                ok ? FLucideIcons.circleCheck : FLucideIcons.triangleAlert,
+                ok ? LucideIcons.circleCheck : LucideIcons.triangleAlert,
                 size: 13,
                 color: ok ? tokens.statusSuccess : tokens.statusWarning,
               ),
@@ -698,7 +701,7 @@ class _PrerequisitePreviewRow extends StatelessWidget {
                     Clipboard.setData(ClipboardData(text: installCmd));
                     ActionToastScope.maybeOf(context)?.showInfo('已复制安装命令');
                   },
-                  child: const Icon(FLucideIcons.copy, size: 12),
+                  child: const Icon(LucideIcons.copy, size: 12),
                 ),
               ],
             ),

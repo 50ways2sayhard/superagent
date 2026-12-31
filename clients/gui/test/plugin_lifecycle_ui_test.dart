@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
@@ -45,7 +45,7 @@ _pumpIntegrationsStage(WidgetTester tester, FakeTransport fake) async {
 
   await tester.pumpWidget(
     MaterialApp(
-      home: FTheme(
+      home: AppTheme(
         data: systemCjkLightDesktopTheme,
         child: ActionToastHost(
           child: MultiBlocProvider(

@@ -1,6 +1,9 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
@@ -143,7 +146,7 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 18,
                   color: theme.colors.destructive,
                 ),

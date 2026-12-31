@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -487,7 +490,7 @@ class _CronStageState extends State<CronStage> {
                     entriesBuilder: (_) => <SaMenuEntry>[
                       SaMenuItem(
                         key: const Key('shell.cron.menu.disableAll'),
-                        icon: const Icon(FLucideIcons.power, size: 14),
+                        icon: const Icon(LucideIcons.power, size: 14),
                         label: '全部停用',
                         onSelected: () => _handleDisableAll(context, jobs),
                       ),
@@ -498,7 +501,7 @@ class _CronStageState extends State<CronStage> {
                       variant: SaButtonVariant.ghost,
                       size: SaButtonSize.xs,
                       onPress: toggle,
-                      child: const Icon(FLucideIcons.ellipsis, size: 16),
+                      child: const Icon(LucideIcons.ellipsis, size: 16),
                     ),
                   )
                 : null,
@@ -516,7 +519,7 @@ class _CronStageState extends State<CronStage> {
                   key: const Key('shell.cron.tab.jobs'),
                   value: CronStageTab.jobs,
                   label: '周期任务',
-                  icon: FLucideIcons.calendarClock,
+                  icon: LucideIcons.calendarClock,
                   trailing: jobs.isNotEmpty
                       ? Container(
                           padding: const EdgeInsets.symmetric(
@@ -544,7 +547,7 @@ class _CronStageState extends State<CronStage> {
                   key: const Key('shell.cron.tab.watches'),
                   value: CronStageTab.watches,
                   label: '临时复查与监听',
-                  icon: FLucideIcons.bellRing,
+                  icon: LucideIcons.bellRing,
                   trailing: activeRuntimeCount > 0
                       ? Container(
                           key: const Key('shell.cron.watchesBadge'),
@@ -652,7 +655,7 @@ class _CronStageState extends State<CronStage> {
               skeletonKey: const Key('shell.cron.loading'),
               emptyBuilder: (_) => StageEmptyCard.roleAware(
                 cardKey: const Key('shell.cron.empty'),
-                icon: FLucideIcons.calendarClock,
+                icon: LucideIcons.calendarClock,
                 title: '暂无定时任务',
                 isAdmin: isAdmin,
                 adminDescription: '点击右上角「新建任务」配置周期调度。',
@@ -825,7 +828,7 @@ class _CronJobRow extends StatelessWidget {
                       ),
                       alignment: Alignment.center,
                       child: Icon(
-                        FLucideIcons.calendarClock,
+                        LucideIcons.calendarClock,
                         size: 18,
                         color: job.enabled
                             ? tokens.textPrimary
@@ -925,7 +928,7 @@ class _CronJobRow extends StatelessWidget {
                           height: 12,
                           child: SaSpinner(size: SaSpinnerSize.sm),
                         )
-                      : const Icon(FLucideIcons.play, size: 13),
+                      : const Icon(LucideIcons.play, size: 13),
                 ),
                 const SizedBox(width: 10),
                 Transform.scale(
@@ -947,7 +950,7 @@ class _CronJobRow extends StatelessWidget {
                 ),
               const SizedBox(width: 6),
               Icon(
-                FLucideIcons.chevronRight,
+                LucideIcons.chevronRight,
                 size: 15,
                 color: tokens.textTertiary,
               ),

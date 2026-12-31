@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -193,7 +196,7 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: widget.onRefresh,
-              child: const Icon(FLucideIcons.refreshCw, size: 15),
+              child: const Icon(LucideIcons.refreshCw, size: 15),
             ),
           ],
         ),
@@ -202,7 +205,7 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
         if (totalCount == 0)
           const StageEmptyCard(
             cardKey: Key('shell.cron.watches.empty'),
-            icon: FLucideIcons.bellRing,
+            icon: LucideIcons.bellRing,
             title: '暂无待触发复查或活跃监听',
             description:
                 '当计划或工单会话等待 CI、外部变更或延迟检查时，会自动在此显示一次性复查与外部监听，方便统一查看和取消。',
@@ -383,11 +386,7 @@ class _WakeupRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             ),
             alignment: Alignment.center,
-            child: Icon(
-              FLucideIcons.clock,
-              size: 18,
-              color: tokens.textPrimary,
-            ),
+            child: Icon(LucideIcons.clock, size: 18, color: tokens.textPrimary),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -508,8 +507,8 @@ class _WatchRow extends StatelessWidget {
             alignment: Alignment.center,
             child: Icon(
               watch.mode == 'mcp_poll'
-                  ? FLucideIcons.refreshCw
-                  : FLucideIcons.bellRing,
+                  ? LucideIcons.refreshCw
+                  : LucideIcons.bellRing,
               size: 18,
               color: hasError ? tokens.dangerText : tokens.textPrimary,
             ),
@@ -679,7 +678,7 @@ class _OwnerLink extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 2),
-              Icon(FLucideIcons.arrowUpRight, size: 11, color: tokens.link),
+              Icon(LucideIcons.arrowUpRight, size: 11, color: tokens.link),
             ],
           ),
         ),

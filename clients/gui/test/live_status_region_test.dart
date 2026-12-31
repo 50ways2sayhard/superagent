@@ -4,7 +4,8 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -60,7 +61,7 @@ Widget _wrapWithTheme(Widget child) {
       useMaterial3: true,
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: fTheme,
       child: Scaffold(body: child),
     ),
@@ -1211,14 +1212,14 @@ void main() {
                 children: [
                   SearchResultStatus(
                     message: '匹配 3 / 12',
-                    child: FBadge(
+                    child: SaBadge.custom(
                       key: const Key('shell.board.searchChip'),
-                      variant: FBadgeVariant.secondary,
+                      variant: SaBadgeVariant.neutral,
                       child: const Text('匹配 3 / 12'),
                     ),
                   ),
                   StageEmptyCard(
-                    icon: FLucideIcons.brain,
+                    icon: LucideIcons.brain,
                     title: '没有匹配的记忆记录',
                     description: '可清除筛选条件后重试。',
                     liveStatus: true,

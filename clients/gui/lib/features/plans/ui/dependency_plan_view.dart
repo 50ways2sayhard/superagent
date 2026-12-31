@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -267,7 +269,7 @@ class _DependencyLayerColumn extends StatelessWidget {
                                   Row(
                                     children: [
                                       Icon(
-                                        FLucideIcons.gitBranch,
+                                        LucideIcons.gitBranch,
                                         size: 12,
                                         color: visualTokens.textTertiary,
                                       ),
@@ -329,7 +331,7 @@ class _DependencyLayerColumn extends StatelessWidget {
                                     key: Key('shell.board.tokens.${t.id}'),
                                     children: [
                                       Icon(
-                                        FLucideIcons.coins,
+                                        LucideIcons.coins,
                                         size: 12,
                                         color: visualTokens.textTertiary,
                                       ),

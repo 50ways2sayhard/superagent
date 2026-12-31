@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -364,7 +364,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: BlocBuilder<InsightsBloc, InsightsState>(
                   builder: (context, state) => DecisionsStage(
@@ -554,7 +554,7 @@ void main() {
                 extensions: const [AppVisualTokens.light],
               ),
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: Builder(
                   builder: (ctx) => Center(
@@ -730,7 +730,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: BlocBuilder<InsightsBloc, InsightsState>(
                   builder: (context, state) => ObservabilityStage(

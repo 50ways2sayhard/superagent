@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -176,10 +178,9 @@ class _TestTerminalRepository implements TerminalRepository {
 Widget _wrapAtWidth(double width, Widget child, {double height = 560}) {
   final fTheme = buildSystemCjkTheme(dark: false);
   return MaterialApp(
-    theme: fTheme.toApproximateMaterialTheme().copyWith(
-      extensions: const [AppVisualTokens.light],
-    ),
-    home: FTheme(
+    theme: buildAppMaterialTheme(fTheme)
+        .copyWith(extensions: const [AppVisualTokens.light]),
+    home: AppTheme(
       data: fTheme,
       child: Scaffold(
         body: SizedBox(width: width, height: height, child: child),
@@ -211,7 +212,7 @@ void main() {
                 trailingActions: [
                   DockToolbarAction(
                     key: const Key('test.dockToolbar.compactable'),
-                    icon: FLucideIcons.minimize2,
+                    icon: LucideIcons.minimize2,
                     label: '压缩上下文',
                     tooltip: '压缩当前上下文',
                     semanticLabel: '压缩上下文',
@@ -222,13 +223,13 @@ void main() {
                 overflowActions: [
                   DockToolbarAction(
                     key: const Key('test.dockToolbar.openIde'),
-                    icon: FLucideIcons.externalLink,
+                    icon: LucideIcons.externalLink,
                     label: '在 IDE 中打开',
                     onPress: () => overflowTapped++,
                   ),
                   DockToolbarAction(
                     key: const Key('test.dockToolbar.revert'),
-                    icon: FLucideIcons.undo2,
+                    icon: LucideIcons.undo2,
                     label: '撤回修改',
                     destructive: true,
                     onPress: () => destructiveTapped++,
@@ -332,7 +333,7 @@ void main() {
               overflowActions: [
                 DockToolbarAction(
                   key: const Key('test.overflow.withMeta'),
-                  icon: FLucideIcons.externalLink,
+                  icon: LucideIcons.externalLink,
                   label: '打开',
                   semanticLabel: '在外部编辑器打开',
                   tooltip: '使用默认 IDE 打开当前文件',
@@ -341,7 +342,7 @@ void main() {
                 ),
                 DockToolbarAction(
                   key: const Key('test.overflow.loading'),
-                  icon: FLucideIcons.refreshCw,
+                  icon: LucideIcons.refreshCw,
                   label: '同步中',
                   loading: true,
                   onPress: () => loadingTapped++,
@@ -394,14 +395,14 @@ void main() {
               trailingActions: [
                 DockToolbarAction(
                   key: const Key('test.regular.sameTooltip'),
-                  icon: FLucideIcons.refreshCw,
+                  icon: LucideIcons.refreshCw,
                   label: '刷新',
                   showLabelInRegular: true,
                   onPress: () {},
                 ),
                 DockToolbarAction(
                   key: const Key('test.regular.customTooltip'),
-                  icon: FLucideIcons.minimize2,
+                  icon: LucideIcons.minimize2,
                   label: '压缩',
                   tooltip: '压缩当前主会话历史',
                   showLabelInRegular: true,

@@ -2,7 +2,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -128,8 +131,8 @@ class RightDockPane extends StatelessWidget {
                             .toggleRightInspectorWide(),
                         child: Icon(
                           rightInspectorWide
-                              ? FLucideIcons.minimize2
-                              : FLucideIcons.maximize2,
+                              ? LucideIcons.minimize2
+                              : LucideIcons.maximize2,
                           size: 14,
                         ),
                       ),
@@ -142,7 +145,7 @@ class RightDockPane extends StatelessWidget {
                     onPress: () => context
                         .read<ShellLayoutCubit>()
                         .toggleRightInspector(sizeClass: sizeClass),
-                    child: const Icon(FLucideIcons.x, size: 14),
+                    child: const Icon(LucideIcons.x, size: 14),
                   ),
                   const SizedBox(width: 4),
                 ],
@@ -314,13 +317,13 @@ class _DockTabChipState extends State<_DockTabChip> {
   }
 
   IconData get _icon => switch (tab.kind) {
-    RightPanelTabKind.plan => FLucideIcons.listTodo,
-    RightPanelTabKind.ticket => FLucideIcons.ticket,
-    RightPanelTabKind.context => FLucideIcons.layers,
-    RightPanelTabKind.files => FLucideIcons.folderTree,
-    RightPanelTabKind.diff => FLucideIcons.fileDiff,
-    RightPanelTabKind.terminal => FLucideIcons.terminal,
-    RightPanelTabKind.preview => FLucideIcons.globe,
+    RightPanelTabKind.plan => LucideIcons.listTodo,
+    RightPanelTabKind.ticket => LucideIcons.ticket,
+    RightPanelTabKind.context => LucideIcons.layers,
+    RightPanelTabKind.files => LucideIcons.folderTree,
+    RightPanelTabKind.diff => LucideIcons.fileDiff,
+    RightPanelTabKind.terminal => LucideIcons.terminal,
+    RightPanelTabKind.preview => LucideIcons.globe,
   };
 
   Future<void> _renameTerminal(BuildContext context) async {
@@ -455,7 +458,7 @@ class _TabRenameButton extends StatelessWidget {
         onPress: onPress,
         padding: const EdgeInsets.all(4),
         child: Icon(
-          FLucideIcons.pencil,
+          LucideIcons.pencil,
           size: 11,
           color: theme.colors.mutedForeground,
         ),
@@ -482,7 +485,7 @@ class _TabCloseButton extends StatelessWidget {
         size: SaButtonSize.xs,
         onPress: () => context.read<RightDockCubit>().closeTab(tabId),
         child: Icon(
-          FLucideIcons.x,
+          LucideIcons.x,
           size: 11,
           color: theme.colors.mutedForeground,
         ),
@@ -762,7 +765,7 @@ class _EmptyDockLauncher extends StatelessWidget {
                 ),
                 if (enabled)
                   Icon(
-                    FLucideIcons.chevronRight,
+                    LucideIcons.chevronRight,
                     size: 14,
                     color: tokens.textTertiary,
                   ),
@@ -800,7 +803,7 @@ class _EmptyDockLauncher extends StatelessWidget {
           if (activePlanId != null)
             launcherItem(
               key: const Key('shell.rightDock.launch.plan'),
-              icon: FLucideIcons.listTodo,
+              icon: LucideIcons.listTodo,
               title: '计划产出与任务',
               subtitle: '查看核心产物、步骤报告与任务列表',
               onTap: () => context.read<RightDockCubit>().openPlanTab(
@@ -809,28 +812,28 @@ class _EmptyDockLauncher extends StatelessWidget {
             ),
           launcherItem(
             key: const Key('shell.rightDock.launch.files'),
-            icon: FLucideIcons.folderTree,
+            icon: LucideIcons.folderTree,
             title: '文件浏览器',
             subtitle: '浏览项目目录并预览源码文件',
             onTap: dock.canAddFilesTab ? () => _openDockFiles(context) : null,
           ),
           launcherItem(
             key: const Key('shell.rightDock.launch.diff'),
-            icon: FLucideIcons.fileDiff,
+            icon: LucideIcons.fileDiff,
             title: 'Git Diff',
             subtitle: '查看工作区或计划/工单代码变更',
             onTap: dock.canAddDiffTab ? () => _openDockDiff(context) : null,
           ),
           launcherItem(
             key: const Key('shell.rightDock.launch.context'),
-            icon: FLucideIcons.layers,
+            icon: LucideIcons.layers,
             title: '当前上下文',
             subtitle: 'Token 水位、Prompt Cache 与提示词分区',
             onTap: () => context.read<RightDockCubit>().openContextTab(),
           ),
           launcherItem(
             key: const Key('shell.rightDock.launch.terminal'),
-            icon: FLucideIcons.terminal,
+            icon: LucideIcons.terminal,
             title: '终端',
             subtitle: !kTerminalNativeSupported
                 ? '当前 Web 端暂不支持'
@@ -866,7 +869,7 @@ class _AddTabButton extends StatelessWidget {
           if (activePlanId != null && !hasPlanTab)
             SaMenuItem(
               key: const Key('shell.rightDock.add.plan'),
-              icon: const Icon(FLucideIcons.listTodo, size: 15),
+              icon: const Icon(LucideIcons.listTodo, size: 15),
               label: '计划产出与任务',
               onSelected: () => actionContext
                   .read<RightDockCubit>()
@@ -875,7 +878,7 @@ class _AddTabButton extends StatelessWidget {
           SaMenuItem(
             key: const Key('shell.rightDock.add.files'),
             enabled: dock.canAddFilesTab,
-            icon: const Icon(FLucideIcons.folderTree, size: 15),
+            icon: const Icon(LucideIcons.folderTree, size: 15),
             label: '文件浏览器',
             subtitle: dock.canAddFilesTab ? null : '已达标签上限 (8)',
             onSelected: () => _openDockFiles(actionContext),
@@ -883,7 +886,7 @@ class _AddTabButton extends StatelessWidget {
           SaMenuItem(
             key: const Key('shell.rightDock.add.diff'),
             enabled: dock.canAddDiffTab,
-            icon: const Icon(FLucideIcons.fileDiff, size: 15),
+            icon: const Icon(LucideIcons.fileDiff, size: 15),
             label: 'Git Diff',
             subtitle: dock.canAddDiffTab ? null : '已达标签上限 (8)',
             onSelected: () => _openDockDiff(actionContext),
@@ -891,7 +894,7 @@ class _AddTabButton extends StatelessWidget {
           SaMenuItem(
             key: const Key('shell.rightDock.add.preview'),
             enabled: dock.canAddPreviewTab,
-            icon: const Icon(FLucideIcons.globe, size: 15),
+            icon: const Icon(LucideIcons.globe, size: 15),
             label: '预览',
             subtitle: dock.canAddPreviewTab ? null : '已达标签上限 (8)',
             onSelected: () {
@@ -914,7 +917,7 @@ class _AddTabButton extends StatelessWidget {
           ),
           SaMenuItem(
             key: const Key('shell.rightDock.add.context'),
-            icon: const Icon(FLucideIcons.layers, size: 15),
+            icon: const Icon(LucideIcons.layers, size: 15),
             label: '当前上下文',
             onSelected: () =>
                 actionContext.read<RightDockCubit>().openContextTab(),
@@ -923,7 +926,7 @@ class _AddTabButton extends StatelessWidget {
             key: const Key('shell.rightDock.add.terminal'),
             enabled:
                 kTerminalNativeSupported && isAdmin && dock.canAddTerminalTab,
-            icon: const Icon(FLucideIcons.terminal, size: 15),
+            icon: const Icon(LucideIcons.terminal, size: 15),
             label: '终端',
             subtitle: !kTerminalNativeSupported
                 ? '当前 Web 端暂不支持'
@@ -940,7 +943,7 @@ class _AddTabButton extends StatelessWidget {
         variant: SaButtonVariant.ghost,
         size: SaButtonSize.xs,
         onPress: toggle,
-        child: const Icon(FLucideIcons.plus, size: 15),
+        child: const Icon(LucideIcons.plus, size: 15),
       ),
     );
   }

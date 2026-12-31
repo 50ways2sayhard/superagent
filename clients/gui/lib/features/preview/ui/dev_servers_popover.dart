@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -255,7 +258,7 @@ class DevServersPopover extends StatelessWidget {
                                             onRestartServer(s);
                                           },
                                     child: Icon(
-                                      FLucideIcons.rotateCw,
+                                      LucideIcons.rotateCw,
                                       size: 13,
                                       color: tokens.textSecondary,
                                     ),
@@ -273,7 +276,7 @@ class DevServersPopover extends StatelessWidget {
                                             onStopServer(s);
                                           },
                                     child: Icon(
-                                      FLucideIcons.square,
+                                      LucideIcons.square,
                                       size: 12,
                                       color: tokens.dangerText,
                                     ),
@@ -292,7 +295,7 @@ class DevServersPopover extends StatelessWidget {
                                             onStartServer(s);
                                           },
                                     child: Icon(
-                                      FLucideIcons.play,
+                                      LucideIcons.play,
                                       size: 13,
                                       color: tokens.statusSuccess,
                                     ),
@@ -318,7 +321,7 @@ class DevServersPopover extends StatelessWidget {
                         close();
                         onDetectServers();
                       },
-                leading: const Icon(FLucideIcons.sparkles, size: 13),
+                leading: const Icon(LucideIcons.sparkles, size: 13),
                 child: const Text('检测开发服务'),
               ),
             ),
@@ -363,7 +366,7 @@ class DevServersPopover extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Icon(
-                FLucideIcons.chevronDown,
+                LucideIcons.chevronDown,
                 size: 12,
                 color: tokens.textSecondary,
               ),

@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
@@ -51,7 +53,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final s in mentions.skills)
         _ContextChip(
           key: Key('shell.composer.chip.skill.$s'),
-          icon: FLucideIcons.zap,
+          icon: LucideIcons.zap,
           label: '技能: $s',
           tooltip: '调用本地技能 /$s（点击移除）',
           onRemove: () => onRemove(ComposerMentionKind.skill, s),
@@ -59,7 +61,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final pl in mentions.plans)
         _ContextChip(
           key: Key('shell.composer.chip.plan.$pl'),
-          icon: FLucideIcons.listChecks,
+          icon: LucideIcons.listChecks,
           label: '计划: $pl',
           tooltip: '引用计划 @plan:$pl（点击移除）',
           onRemove: () => onRemove(ComposerMentionKind.plan, pl),
@@ -67,7 +69,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final p in mentions.projects)
         _ContextChip(
           key: Key('shell.composer.chip.project.$p'),
-          icon: FLucideIcons.folderGit2,
+          icon: LucideIcons.folderGit2,
           label: '项目: $p',
           tooltip: '关联项目 $p（点击移除）',
           onRemove: () => onRemove(ComposerMentionKind.project, p),
@@ -75,9 +77,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final f in mentions.files)
         _ContextChip(
           key: Key('shell.composer.chip.file.$f'),
-          icon: _isImageFilePath(f)
-              ? FLucideIcons.image
-              : FLucideIcons.fileText,
+          icon: _isImageFilePath(f) ? LucideIcons.image : LucideIcons.fileText,
           label: _isImageFilePath(f)
               ? '图片: ${_fileBasename(f)}'
               : '文件: ${_fileBasename(f)}',
@@ -105,9 +105,9 @@ class ComposerContextChips extends StatelessWidget {
 
 IconData _slashCommandIcon(BuiltinSlashCommandId id) {
   return switch (id) {
-    BuiltinSlashCommandId.plan => FLucideIcons.listChecks,
-    BuiltinSlashCommandId.compact => FLucideIcons.minimize2,
-    BuiltinSlashCommandId.rewind => FLucideIcons.undo2,
+    BuiltinSlashCommandId.plan => LucideIcons.listChecks,
+    BuiltinSlashCommandId.compact => LucideIcons.minimize2,
+    BuiltinSlashCommandId.rewind => LucideIcons.undo2,
   };
 }
 
@@ -172,7 +172,7 @@ class _ContextChip extends StatelessWidget {
             shape: BoxShape.circle,
             child: MinTargetBox(
               child: Icon(
-                FLucideIcons.x,
+                LucideIcons.x,
                 size: 12,
                 color: theme.colors.mutedForeground,
               ),
@@ -258,7 +258,7 @@ class ComposerMentionPopup extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Icon(FLucideIcons.circleAlert, size: 15, color: tokens.dangerText),
+            Icon(LucideIcons.circleAlert, size: 15, color: tokens.dangerText),
             const SizedBox(width: 8),
             Expanded(
               child: LiveStatusRegion(
@@ -349,10 +349,10 @@ class ComposerMentionPopup extends StatelessWidget {
               children: [
                 Icon(
                   isSlashMode
-                      ? FLucideIcons.terminal
+                      ? LucideIcons.terminal
                       : fileMode
-                      ? FLucideIcons.fileText
-                      : FLucideIcons.atSign,
+                      ? LucideIcons.fileText
+                      : LucideIcons.atSign,
                   size: 13,
                   color: theme.colors.primary,
                 ),
@@ -464,7 +464,7 @@ class _MentionRow extends StatelessWidget {
         final owner = p.ownerRole;
         final ownerAvatar = gov.avatarForRole(owner);
         leading = Icon(
-          p.isGit ? FLucideIcons.gitBranch : FLucideIcons.folder,
+          p.isGit ? LucideIcons.gitBranch : LucideIcons.folder,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
@@ -502,7 +502,7 @@ class _MentionRow extends StatelessWidget {
       case ComposerMentionKind.plan:
         final pl = item.plan!;
         leading = Icon(
-          FLucideIcons.listChecks,
+          LucideIcons.listChecks,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
@@ -528,7 +528,7 @@ class _MentionRow extends StatelessWidget {
       case ComposerMentionKind.skill:
         final s = item.skill!;
         leading = Icon(
-          FLucideIcons.zap,
+          LucideIcons.zap,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
@@ -545,7 +545,7 @@ class _MentionRow extends StatelessWidget {
       case ComposerMentionKind.file:
         final f = item.file!;
         leading = Icon(
-          FLucideIcons.fileCode2,
+          LucideIcons.fileCode2,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
@@ -559,7 +559,7 @@ class _MentionRow extends StatelessWidget {
         }
       case ComposerMentionKind.fileTrigger:
         leading = Icon(
-          FLucideIcons.paperclip,
+          LucideIcons.paperclip,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.foreground,
         );
@@ -572,7 +572,7 @@ class _MentionRow extends StatelessWidget {
       case ComposerMentionKind.fsEntry:
         final e = item.fsEntry!;
         leading = Icon(
-          e.isDir ? FLucideIcons.folder : FLucideIcons.file,
+          e.isDir ? LucideIcons.folder : LucideIcons.file,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );

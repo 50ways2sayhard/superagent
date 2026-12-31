@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -179,7 +179,7 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: SizedBox.expand(
@@ -344,7 +344,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(extensions: const [AppVisualTokens.light]),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: Scaffold(
               body: StatefulBuilder(

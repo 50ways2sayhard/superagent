@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/composer_reply_target.dart';
@@ -68,7 +69,7 @@ Widget _wrapTestApp(Widget child) {
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: Center(child: child)),
     ),
@@ -388,14 +389,14 @@ void main() {
               children: [
                 EditorialGhostAction(
                   key: const Key('ghost.default'),
-                  icon: FLucideIcons.quote,
+                  icon: LucideIcons.quote,
                   label: '引用',
                   onTap: () {},
                 ),
                 const SizedBox(width: 4),
                 EditorialGhostAction(
                   key: const Key('ghost.compact'),
-                  icon: FLucideIcons.quote,
+                  icon: LucideIcons.quote,
                   label: '引用',
                   compact: true,
                   onTap: () {},
@@ -403,7 +404,7 @@ void main() {
                 const SizedBox(width: 4),
                 EditorialGhostAction(
                   key: const Key('ghost.iconOnly'),
-                  icon: FLucideIcons.x,
+                  icon: LucideIcons.x,
                   label: '',
                   compact: true,
                   onTap: () {},
@@ -531,7 +532,7 @@ void main() {
 
       final removeIcons = find.descendant(
         of: find.byType(ComposerContextChips),
-        matching: find.byIcon(FLucideIcons.x),
+        matching: find.byIcon(LucideIcons.x),
       );
       expect(removeIcons, findsNWidgets(2));
 

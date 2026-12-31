@@ -5,7 +5,10 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -813,7 +816,7 @@ class _BoardStageState extends State<BoardStage> {
             project: entry.question.ticketId != null
                 ? ticketById[entry.question.ticketId!]?.projectLabel
                 : null,
-            icon: FLucideIcons.messageCircleQuestionMark,
+            icon: LucideIcons.messageCircleQuestionMark,
             onTap: () {
               final pid = entry.question.planId;
               if (pid != null && pid > 0) {
@@ -830,7 +833,7 @@ class _BoardStageState extends State<BoardStage> {
             cardKey: Key('shell.planAttentionTile.${fb.planId}'),
             statusLabel: fb.count > 1 ? '待回答问题 (${fb.count})' : '待回答问题',
             title: '计划 #${fb.planId}',
-            icon: FLucideIcons.messageCircleQuestionMark,
+            icon: LucideIcons.messageCircleQuestionMark,
             onTap: () => _openPlan(context, fb.planId),
           ),
         for (final entry in standaloneProposals)
@@ -848,7 +851,7 @@ class _BoardStageState extends State<BoardStage> {
             project: entry.proposal.sourceTicketId != null
                 ? ticketById[entry.proposal.sourceTicketId!]?.projectLabel
                 : null,
-            icon: FLucideIcons.shieldAlert,
+            icon: LucideIcons.shieldAlert,
             onTap: () => context
                 .read<ShellLayoutCubit>()
                 .openMainSessionMessage('conv:${entry.itemId}'),
@@ -1147,7 +1150,7 @@ class _BoardStageState extends State<BoardStage> {
                                     key: const Key(
                                       'shell.board.viewOptionsButton',
                                     ),
-                                    icon: FLucideIcons.slidersHorizontal,
+                                    icon: LucideIcons.slidersHorizontal,
                                     label: '视图',
                                     active: showTokens,
                                     onTap: toggle,
@@ -1156,7 +1159,7 @@ class _BoardStageState extends State<BoardStage> {
                           ),
                         _BoardPrimaryButton(
                           key: const Key('shell.board.createTaskButton'),
-                          icon: FLucideIcons.plus,
+                          icon: LucideIcons.plus,
                           label: '新建任务',
                           onTap: () => showBoardCreateTaskDialog(
                             context,
@@ -1760,7 +1763,7 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                         Row(
                           children: [
                             Icon(
-                              FLucideIcons.gitBranch,
+                              LucideIcons.gitBranch,
                               size: 12.5,
                               color: tokens.textTertiary,
                             ),
@@ -1800,7 +1803,7 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                           Row(
                             children: [
                               Icon(
-                                FLucideIcons.link2,
+                                LucideIcons.link2,
                                 size: 12.5,
                                 color: tokens.textTertiary,
                               ),
@@ -1827,7 +1830,7 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                             key: Key('shell.board.tokens.${ticket.id}'),
                             children: [
                               Icon(
-                                FLucideIcons.coins,
+                                LucideIcons.coins,
                                 size: 12,
                                 color: tokens.textTertiary,
                               ),
@@ -2001,7 +2004,7 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                               alignment: Alignment.center,
                               child: checked
                                   ? Icon(
-                                      FLucideIcons.check,
+                                      LucideIcons.check,
                                       size: 12,
                                       color: theme.colors.primaryForeground,
                                     )
@@ -2197,7 +2200,7 @@ class _SnoozedAttentionSection extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Icon(
-                  FLucideIcons.bellOff,
+                  LucideIcons.bellOff,
                   size: 12.5,
                   color: tokens.textTertiary,
                 ),
@@ -2482,7 +2485,7 @@ class _BoardListViewState extends State<_BoardListView> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
-                                      FLucideIcons.gitBranch,
+                                      LucideIcons.gitBranch,
                                       size: 12,
                                       color: tokens.textTertiary,
                                     ),
@@ -2502,7 +2505,7 @@ class _BoardListViewState extends State<_BoardListView> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        FLucideIcons.folderGit2,
+                                        LucideIcons.folderGit2,
                                         size: 12,
                                         color: tokens.textTertiary,
                                       ),
@@ -2624,7 +2627,7 @@ class _BoardListViewState extends State<_BoardListView> {
                             CompactActionItem(
                               key: Key('shell.board.start.${t.id}'),
                               label: '立即开始',
-                              icon: FLucideIcons.play,
+                              icon: LucideIcons.play,
                               variant: SaButtonVariant.outline,
                               onPress: () => widget.onStartBacklog(t),
                             ),
@@ -2670,7 +2673,7 @@ class _BoardListViewState extends State<_BoardListView> {
               color: tokens.textTertiary,
             ),
             const SizedBox(width: 6),
-            Icon(FLucideIcons.archive, size: 13, color: tokens.textTertiary),
+            Icon(LucideIcons.archive, size: 13, color: tokens.textTertiary),
             const SizedBox(width: 6),
             Expanded(
               child: SemanticHeading(
@@ -2790,7 +2793,7 @@ class _FallbackCardIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       alignment: Alignment.center,
-      child: Icon(FLucideIcons.sparkles, size: 12, color: tokens.textSecondary),
+      child: Icon(LucideIcons.sparkles, size: 12, color: tokens.textSecondary),
     );
   }
 }
@@ -2842,7 +2845,7 @@ class _CompactWorkingSpinnerState extends State<_CompactWorkingSpinner>
 
   @override
   Widget build(BuildContext context) {
-    final icon = Icon(FLucideIcons.loaderCircle, size: 12, color: widget.color);
+    final icon = Icon(LucideIcons.loaderCircle, size: 12, color: widget.color);
     if (!_shouldAnimate(context)) return icon;
     return RotationTransition(turns: _controller, child: icon);
   }
@@ -3145,8 +3148,8 @@ class _BoardPrRefActions extends StatelessWidget {
                   children: [
                     Icon(
                       prRef.isPr
-                          ? FLucideIcons.gitPullRequest
-                          : FLucideIcons.circleDot,
+                          ? LucideIcons.gitPullRequest
+                          : LucideIcons.circleDot,
                       size: iconSize,
                       color: tokens.textTertiary,
                     ),
@@ -3172,7 +3175,7 @@ class _BoardPrRefActions extends StatelessWidget {
                     ],
                     const SizedBox(width: 3),
                     Icon(
-                      FLucideIcons.externalLink,
+                      LucideIcons.externalLink,
                       size: 10,
                       color: tokens.textTertiary,
                     ),
@@ -3192,7 +3195,7 @@ class _BoardPrRefActions extends StatelessWidget {
             padding: const EdgeInsets.all(2),
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
             child: Icon(
-              FLucideIcons.gitCompareArrows,
+              LucideIcons.gitCompareArrows,
               size: 11,
               color: tokens.textTertiary,
             ),
@@ -3206,7 +3209,7 @@ class _BoardPrRefActions extends StatelessWidget {
           onPress: () => _copyUrl(context),
           padding: const EdgeInsets.all(2),
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-          child: Icon(FLucideIcons.copy, size: 11, color: tokens.textTertiary),
+          child: Icon(LucideIcons.copy, size: 11, color: tokens.textTertiary),
         ),
       ],
     );

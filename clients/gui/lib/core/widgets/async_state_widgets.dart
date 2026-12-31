@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -169,7 +172,7 @@ class AsyncErrorCard extends StatelessWidget {
     final messageColor = isWarning ? tokens.textSecondary : tokens.dangerText;
     final resolvedIcon =
         icon ??
-        (isWarning ? FLucideIcons.triangleAlert : FLucideIcons.circleAlert);
+        (isWarning ? LucideIcons.triangleAlert : LucideIcons.circleAlert);
 
     final retryButton = onRetry != null
         ? ConstrainedBox(
@@ -356,7 +359,7 @@ class DetailBackHeader extends StatelessWidget {
                 variant: SaButtonVariant.ghost,
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.arrowLeft, size: 14),
+                leading: const Icon(LucideIcons.arrowLeft, size: 14),
                 onPressed: onBack,
                 child: Text(backLabel),
               ),

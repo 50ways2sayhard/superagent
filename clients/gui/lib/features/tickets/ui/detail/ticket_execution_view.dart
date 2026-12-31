@@ -1,6 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -702,10 +704,10 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                           padding: const EdgeInsets.only(top: 2),
                           child: Icon(
                             item.isCompleted
-                                ? FLucideIcons.circleCheck
+                                ? LucideIcons.circleCheck
                                 : item.isInProgress
-                                ? FLucideIcons.loader
-                                : FLucideIcons.circle,
+                                ? LucideIcons.loader
+                                : LucideIcons.circle,
                             size: 12,
                             color: item.isCompleted
                                 ? tokens.statusSuccess

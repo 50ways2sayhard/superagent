@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -334,13 +336,13 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                   key: Key('shell.observability.tab.overview'),
                   value: ObservabilitySubTab.overview,
                   label: '概览与成本',
-                  icon: FLucideIcons.coins,
+                  icon: LucideIcons.coins,
                 ),
                 SegmentedPillItem<ObservabilitySubTab>(
                   key: const Key('shell.observability.tab.health'),
                   value: ObservabilitySubTab.health,
                   label: '健康与自检',
-                  icon: FLucideIcons.activity,
+                  icon: LucideIcons.activity,
                   trailing: anomalyCount > 0
                       ? Container(
                           key: const Key(
@@ -373,7 +375,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                     key: Key('shell.observability.tab.diagnostics'),
                     value: ObservabilitySubTab.diagnostics,
                     label: '队列与事件流',
-                    icon: FLucideIcons.layers,
+                    icon: LucideIcons.layers,
                   ),
               ],
             ),
@@ -411,7 +413,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 
   List<Widget> _buildOverviewTab({
     required BuildContext context,
-    required FThemeData theme,
+    required AppThemeData theme,
     required UsageSummaryView usage,
     required bool showKpiSkeleton,
     required List<TicketUsageItem> sortedTickets,
@@ -435,7 +437,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           _KpiCard(
             label: '运行轮次',
             value: '${usage.runs} 次',
-            icon: FLucideIcons.play,
+            icon: LucideIcons.play,
             isLoading: showKpiSkeleton,
             skeletonKey: const Key('shell.observability.kpiSkeleton.runs'),
             skeletonWidth: 64,
@@ -444,7 +446,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
             label: '输入 / 输出 Token',
             value:
                 '${formatTokenCount(usage.inputTokens)} / ${formatTokenCount(usage.outputTokens)}',
-            icon: FLucideIcons.cpu,
+            icon: LucideIcons.cpu,
             isLoading: showKpiSkeleton,
             skeletonKey: const Key('shell.observability.kpiSkeleton.tokens'),
             skeletonWidth: 112,
@@ -452,7 +454,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           _KpiCard(
             label: '累计花费',
             value: '\$${usage.costUsd.toStringAsFixed(4)}',
-            icon: FLucideIcons.coins,
+            icon: LucideIcons.coins,
             isLoading: showKpiSkeleton,
             skeletonKey: const Key('shell.observability.kpiSkeleton.cost'),
             skeletonWidth: 84,
@@ -460,7 +462,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           _KpiCard(
             label: '总耗时',
             value: formatDurationHuman(usage.durationMs),
-            icon: FLucideIcons.clock,
+            icon: LucideIcons.clock,
             isLoading: showKpiSkeleton,
             skeletonKey: const Key('shell.observability.kpiSkeleton.duration'),
             skeletonWidth: 76,
@@ -563,7 +565,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 
   List<Widget> _buildHealthTab({
     required BuildContext context,
-    required FThemeData theme,
+    required AppThemeData theme,
     required HubConnectionState conn,
     required InsightsState insights,
     required HubStatus? hubStatus,
@@ -622,7 +624,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
             child: Row(
               children: [
                 Icon(
-                  FLucideIcons.circleCheck,
+                  LucideIcons.circleCheck,
                   size: 18,
                   color: theme.colors.primary,
                 ),
@@ -734,7 +736,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     required HubStatusItem item,
     required HubConnectionState conn,
     required InsightsState insights,
-    required FThemeData theme,
+    required AppThemeData theme,
     required bool isAdmin,
   }) {
     final actions = <CompactActionItem>[
@@ -742,7 +744,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         CompactActionItem(
           key: Key('shell.health.jump.${item.ticketId}'),
           label: '查看工单 →',
-          icon: FLucideIcons.arrowUpRight,
+          icon: LucideIcons.arrowUpRight,
           variant: SaButtonVariant.ghost,
           onPress: () => _openTicket(context, item.ticketId!),
         ),
@@ -750,7 +752,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         CompactActionItem(
           key: const Key('shell.health.resumeHub'),
           label: conn.isTogglingPause ? '恢复中…' : '恢复运行',
-          icon: FLucideIcons.play,
+          icon: LucideIcons.play,
           isBusy: conn.isTogglingPause,
           variant: SaButtonVariant.outline,
           onPress: conn.isTogglingPause
@@ -763,7 +765,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         CompactActionItem(
           key: Key('shell.health.retry.${item.id}'),
           label: '重试',
-          icon: FLucideIcons.rotateCcw,
+          icon: LucideIcons.rotateCcw,
           variant: SaButtonVariant.outline,
           onPress: insights.isSaving
               ? null
@@ -777,7 +779,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         CompactActionItem(
           key: Key('shell.health.dismiss.${item.id}'),
           label: '忽略',
-          icon: FLucideIcons.eyeOff,
+          icon: LucideIcons.eyeOff,
           variant: SaButtonVariant.ghost,
           onPress: insights.isSaving
               ? null
@@ -804,7 +806,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 16,
                   color: theme.colors.destructive,
                 ),
@@ -848,7 +850,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 
   List<Widget> _buildDiagnosticsTab({
     required BuildContext context,
-    required FThemeData theme,
+    required AppThemeData theme,
     required InsightsState insights,
   }) {
     return [
@@ -1075,8 +1077,8 @@ class _DoctorCard extends StatelessWidget {
                 children: [
                   Icon(
                     data.ok
-                        ? FLucideIcons.circleCheck
-                        : FLucideIcons.triangleAlert,
+                        ? LucideIcons.circleCheck
+                        : LucideIcons.triangleAlert,
                     size: 16,
                     color: data.ok
                         ? statusToneColors(StatusTone.success, tokens).color
@@ -1930,7 +1932,7 @@ class _JournalSectionState extends State<_JournalSection> {
 
   Widget _buildJournalEntryCard(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     TraceEntryView e,
   ) {

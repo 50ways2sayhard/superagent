@@ -1,6 +1,9 @@
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -371,7 +374,7 @@ class _GuardedDialogShellState<T> extends State<GuardedDialogShell<T>> {
             variant: SaButtonVariant.ghost,
             size: SaButtonSize.xs,
             onPress: isBusy ? null : _handleCloseRequested,
-            child: const Icon(FLucideIcons.x, size: 15),
+            child: const Icon(LucideIcons.x, size: 15),
           ),
         ],
       ),

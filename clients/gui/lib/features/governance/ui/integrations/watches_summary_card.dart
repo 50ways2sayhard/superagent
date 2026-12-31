@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -64,11 +66,7 @@ class WatchesSummaryCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
-                FLucideIcons.bellRing,
-                size: 14,
-                color: tokens.textSecondary,
-              ),
+              Icon(LucideIcons.bellRing, size: 14, color: tokens.textSecondary),
               const SizedBox(width: 6),
               Text(
                 heading,

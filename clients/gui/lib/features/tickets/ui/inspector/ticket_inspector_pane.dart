@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -130,7 +133,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    FLucideIcons.circleAlert,
+                    LucideIcons.circleAlert,
                     size: 20,
                     color: theme.colors.mutedForeground,
                   ),
@@ -200,7 +203,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                       variant: SaButtonVariant.ghost,
                       size: SaButtonSize.xs,
                       onPress: () => _close(context),
-                      child: const Icon(FLucideIcons.x, size: 15),
+                      child: const Icon(LucideIcons.x, size: 15),
                     ),
                 ],
               ),
@@ -332,7 +335,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
-                                      FLucideIcons.folder,
+                                      LucideIcons.folder,
                                       size: 11,
                                       color: tokens.textTertiary,
                                     ),
@@ -471,7 +474,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                         variant: SaButtonVariant.ghost,
                         size: SaButtonSize.xs,
                         onPress: () => _close(context),
-                        child: const Icon(FLucideIcons.x, size: 15),
+                        child: const Icon(LucideIcons.x, size: 15),
                       ),
                   ],
                 ),

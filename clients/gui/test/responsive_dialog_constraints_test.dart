@@ -1,6 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -57,7 +57,7 @@ Widget _buildProbeApp({
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: MediaQuery(
         data: MediaQueryData(size: size, viewInsets: viewInsets),
@@ -158,7 +158,7 @@ Future<void> _pumpDialogHost(
         theme: ThemeData.light().copyWith(
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: Scaffold(
             body: Builder(
@@ -718,7 +718,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: HooksStage(
@@ -807,7 +807,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: PluginsStage(
@@ -908,7 +908,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: QuickSearchOverlay(
@@ -1044,7 +1044,7 @@ void main() {
                 theme: ThemeData.light().copyWith(
                   extensions: const [AppVisualTokens.light],
                 ),
-                home: FTheme(
+                home: AppTheme(
                   data: systemCjkLightDesktopTheme,
                   child: MediaQuery(
                     data: MediaQueryData(
@@ -1122,7 +1122,7 @@ void main() {
         theme: ThemeData.light().copyWith(
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: MediaQuery(
             data: MediaQueryData(
@@ -1466,7 +1466,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: const Scaffold(body: PlanHooksPanel(plan: samplePlan)),
             ),
@@ -1504,7 +1504,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: DecisionsStage(
@@ -1680,7 +1680,7 @@ void main() {
               theme: ThemeData.light().copyWith(
                 extensions: const [AppVisualTokens.light],
               ),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Builder(

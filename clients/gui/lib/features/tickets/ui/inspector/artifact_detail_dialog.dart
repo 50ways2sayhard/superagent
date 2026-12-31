@@ -2,7 +2,10 @@ import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -129,18 +132,18 @@ void jumpToArtifactPlan(BuildContext context, DeliverableView deliverable) {
 }
 
 IconData _deliverableIcon(DeliverableView d) {
-  if (d.pr != null || d.kind == 'pr') return FLucideIcons.gitPullRequest;
-  if (d.kind == 'diff' || d.hasDiffTargets) return FLucideIcons.fileDiff;
-  if (d.kind == 'summary') return FLucideIcons.sparkles;
+  if (d.pr != null || d.kind == 'pr') return LucideIcons.gitPullRequest;
+  if (d.kind == 'diff' || d.hasDiffTargets) return LucideIcons.fileDiff;
+  if (d.kind == 'summary') return LucideIcons.sparkles;
   if (d.kind == 'file' ||
       (d.allFilePaths.isNotEmpty &&
           d.kind != 'document' &&
           d.kind != 'report' &&
           d.kind != 'plan_doc')) {
-    return FLucideIcons.fileCode;
+    return LucideIcons.fileCode;
   }
-  if (d.kind == 'link') return FLucideIcons.externalLink;
-  return FLucideIcons.fileText;
+  if (d.kind == 'link') return LucideIcons.externalLink;
+  return LucideIcons.fileText;
 }
 
 String? _deliverableKindLabel(String? kind) => switch (kind) {
@@ -370,7 +373,7 @@ class ArtifactListRow extends StatelessWidget {
                             d,
                             project: d.project,
                           ),
-                          child: const Icon(FLucideIcons.fileDiff, size: 13),
+                          child: const Icon(LucideIcons.fileDiff, size: 13),
                         ),
                       ],
                       if (showFolderButton) ...[
@@ -385,7 +388,7 @@ class ArtifactListRow extends StatelessWidget {
                           variant: SaButtonVariant.ghost,
                           size: SaButtonSize.xs,
                           onPress: () => onOpenFilePath!(files.first),
-                          child: const Icon(FLucideIcons.folderOpen, size: 13),
+                          child: const Icon(LucideIcons.folderOpen, size: 13),
                         ),
                       ],
                     ],
@@ -405,12 +408,12 @@ class ArtifactListRow extends StatelessWidget {
                   variant: SaButtonVariant.ghost,
                   size: SaButtonSize.xs,
                   onPress: onJumpToSource,
-                  child: const Icon(FLucideIcons.arrowUpRight, size: 13),
+                  child: const Icon(LucideIcons.arrowUpRight, size: 13),
                 ),
               ],
               const SizedBox(width: 6),
               Icon(
-                FLucideIcons.chevronRight,
+                LucideIcons.chevronRight,
                 size: 13,
                 color: theme.colors.mutedForeground,
               ),
@@ -705,7 +708,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -769,7 +772,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                               size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
                               leading: const Icon(
-                                FLucideIcons.fileDiff,
+                                LucideIcons.fileDiff,
                                 size: 12,
                               ),
                               onPressed: () {
@@ -797,11 +800,11 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                               size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
                               leading: const Icon(
-                                FLucideIcons.gitPullRequest,
+                                LucideIcons.gitPullRequest,
                                 size: 12,
                               ),
                               trailing: const Icon(
-                                FLucideIcons.externalLink,
+                                LucideIcons.externalLink,
                                 size: 11,
                               ),
                               onPressed: () => widget._openPrUrl(d.pr!),
@@ -821,7 +824,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                               size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
                               leading: const Icon(
-                                FLucideIcons.gitCompareArrows,
+                                LucideIcons.gitCompareArrows,
                                 size: 12,
                               ),
                               onPressed: () {
@@ -843,7 +846,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                                 Clipboard.setData(ClipboardData(text: d.pr!));
                                 widget.toast?.showInfo('已复制 PR 链接');
                               },
-                              child: const Icon(FLucideIcons.copy, size: 12),
+                              child: const Icon(LucideIcons.copy, size: 12),
                             ),
                           ],
                           for (var i = 0; i < files.length; i++)
@@ -853,7 +856,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                               size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
                               leading: const Icon(
-                                FLucideIcons.folderOpen,
+                                LucideIcons.folderOpen,
                                 size: 12,
                               ),
                               onPressed: () {
@@ -874,7 +877,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                               size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
                               leading: const Icon(
-                                FLucideIcons.externalLink,
+                                LucideIcons.externalLink,
                                 size: 12,
                               ),
                               onPressed: () {
@@ -914,7 +917,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                       variant: SaButtonVariant.outline,
                       size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      leading: const Icon(FLucideIcons.arrowUpRight, size: 13),
+                      leading: const Icon(LucideIcons.arrowUpRight, size: 13),
                       onPressed: () {
                         Navigator.of(context).pop();
                         widget.onJumpToSource!();
@@ -929,7 +932,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                       variant: SaButtonVariant.outline,
                       size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      leading: const Icon(FLucideIcons.layers, size: 13),
+                      leading: const Icon(LucideIcons.layers, size: 13),
                       onPressed: () {
                         Navigator.of(context).pop();
                         widget.onJumpToPlan!();
@@ -942,7 +945,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                       variant: SaButtonVariant.outline,
                       size: SaButtonSize.sm,
                       mainAxisSize: MainAxisSize.min,
-                      leading: const Icon(FLucideIcons.copy, size: 13),
+                      leading: const Icon(LucideIcons.copy, size: 13),
                       onPressed: isLoadingBody
                           ? null
                           : () {

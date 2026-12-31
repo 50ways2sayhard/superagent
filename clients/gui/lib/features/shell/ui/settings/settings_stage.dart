@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -41,30 +43,30 @@ import 'package:superagent_ui/superagent_ui.dart';
 typedef _SettingsNavItem = ({NavSection section, IconData icon, String label});
 
 const List<_SettingsNavItem> _kWorkspaceSettingsItems = [
-  (section: NavSection.projects, icon: FLucideIcons.folderGit2, label: '项目管理'),
-  (section: NavSection.mainSession, icon: FLucideIcons.sparkles, label: '主会话'),
-  (section: NavSection.fleet, icon: FLucideIcons.users, label: '角色管理'),
+  (section: NavSection.projects, icon: LucideIcons.folderGit2, label: '项目管理'),
+  (section: NavSection.mainSession, icon: LucideIcons.sparkles, label: '主会话'),
+  (section: NavSection.fleet, icon: LucideIcons.users, label: '角色管理'),
 ];
 
 const List<_SettingsNavItem> _kExtensionsSettingsItems = [
-  (section: NavSection.executors, icon: FLucideIcons.cpu, label: '本机执行器'),
-  (section: NavSection.mcps, icon: FLucideIcons.globe, label: 'MCP 工具'),
-  (section: NavSection.plugins, icon: FLucideIcons.plug, label: '插件'),
-  (section: NavSection.skills, icon: FLucideIcons.bookOpen, label: '本地技能'),
+  (section: NavSection.executors, icon: LucideIcons.cpu, label: '本机执行器'),
+  (section: NavSection.mcps, icon: LucideIcons.globe, label: 'MCP 工具'),
+  (section: NavSection.plugins, icon: LucideIcons.plug, label: '插件'),
+  (section: NavSection.skills, icon: LucideIcons.bookOpen, label: '本地技能'),
   (
     section: NavSection.hooks,
-    icon: FLucideIcons.webhook,
+    icon: LucideIcons.webhook,
     label: lifecycleHooksLabel,
   ),
 ];
 
 const List<_SettingsNavItem> _kAppAndHubSettingsItems = [
-  (section: NavSection.appearance, icon: FLucideIcons.palette, label: '外观'),
-  (section: NavSection.notifications, icon: FLucideIcons.bell, label: '通知'),
-  (section: NavSection.general, icon: FLucideIcons.plug, label: '连接与账号'),
+  (section: NavSection.appearance, icon: LucideIcons.palette, label: '外观'),
+  (section: NavSection.notifications, icon: LucideIcons.bell, label: '通知'),
+  (section: NavSection.general, icon: LucideIcons.plug, label: '连接与账号'),
   (
     section: NavSection.hubService,
-    icon: FLucideIcons.serverCog,
+    icon: LucideIcons.serverCog,
     label: '本机服务与策略',
   ),
 ];
@@ -510,13 +512,13 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                   SegmentedPillItem<String>(
                     value: 'light',
                     label: '浅色',
-                    icon: FLucideIcons.sun,
+                    icon: LucideIcons.sun,
                     key: Key('shell.theme.light'),
                   ),
                   SegmentedPillItem<String>(
                     value: 'dark',
                     label: '深色',
-                    icon: FLucideIcons.moon,
+                    icon: LucideIcons.moon,
                     key: Key('shell.theme.dark'),
                   ),
                 ],
@@ -611,7 +613,7 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                               .read<ShellLayoutCubit>()
                               .setMonoFontSize(layout.monoFontSize - 1)
                         : null,
-                    child: const Icon(FLucideIcons.minus, size: 13),
+                    child: const Icon(LucideIcons.minus, size: 13),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -632,7 +634,7 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                               .read<ShellLayoutCubit>()
                               .setMonoFontSize(layout.monoFontSize + 1)
                         : null,
-                    child: const Icon(FLucideIcons.plus, size: 13),
+                    child: const Icon(LucideIcons.plus, size: 13),
                   ),
                   const SizedBox(width: 8),
                   SaButton.custom(
@@ -1185,7 +1187,7 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                   variant: SaButtonVariant.outline,
                   size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  leading: const Icon(FLucideIcons.pause, size: 14),
+                  leading: const Icon(LucideIcons.pause, size: 14),
                   onPressed: () async {
                     final bloc = context.read<ConnectionBloc>();
                     final confirmed = await showConfirmActionDialog(
@@ -1212,7 +1214,7 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                 variant: SaButtonVariant.outline,
                 size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.arrowLeftRight, size: 14),
+                leading: const Icon(LucideIcons.arrowLeftRight, size: 14),
                 onPressed: () => context.read<ConnectionBloc>().add(
                   const ConnectionSwitchRequested(),
                 ),
@@ -1223,7 +1225,7 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                 variant: SaButtonVariant.destructive,
                 size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.logOut, size: 14),
+                leading: const Icon(LucideIcons.logOut, size: 14),
                 onPressed: () async {
                   final bloc = context.read<ConnectionBloc>();
                   final confirmed = await showConfirmActionDialog(
@@ -1680,7 +1682,7 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                 variant: SaButtonVariant.outline,
                 size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.refreshCw, size: 14),
+                leading: const Icon(LucideIcons.refreshCw, size: 14),
                 onPressed: () async {
                   final bloc = context.read<ConnectionBloc>();
                   if (!running) {
@@ -1705,7 +1707,7 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                 variant: SaButtonVariant.outline,
                 size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.square, size: 14),
+                leading: const Icon(LucideIcons.square, size: 14),
                 onPressed: (!running || isExternal)
                     ? null
                     : () async {

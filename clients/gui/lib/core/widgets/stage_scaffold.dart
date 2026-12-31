@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -19,13 +22,13 @@ class StageHeaderAction {
     this.key,
     required this.label,
     required this.onPress,
-    this.icon = FLucideIcons.plus,
+    this.icon = LucideIcons.plus,
   });
 }
 
 /// Shared stage header with consistent title, optional count, optional
 /// subtitle, primary creation CTA (`FButtonVariant.primary`,
-/// `FButtonSizeVariant.sm`, `FLucideIcons.plus` prefix), and optional overflow
+/// `FButtonSizeVariant.sm`, `LucideIcons.plus` prefix), and optional overflow
 /// menu. Wraps cleanly at narrow widths without clipping.
 class StageHeader extends StatelessWidget {
   final String title;
@@ -371,7 +374,7 @@ class StageWarningBanner extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            FLucideIcons.triangleAlert,
+            LucideIcons.triangleAlert,
             size: 15,
             color: tokens.statusWarning,
           ),

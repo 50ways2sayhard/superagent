@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -154,7 +156,7 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       variant: SaButtonVariant.ghost,
                       size: SaButtonSize.xs,
                       onPress: widget.onClose,
-                      child: const Icon(FLucideIcons.x, size: 14),
+                      child: const Icon(LucideIcons.x, size: 14),
                     ),
                   ],
                 ],
@@ -171,7 +173,7 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                     key: const Key('plans.detail.openAllDiffs'),
                     variant: SaButtonVariant.outline,
                     size: SaButtonSize.xs,
-                    leading: const Icon(FLucideIcons.fileDiff, size: 13),
+                    leading: const Icon(LucideIcons.fileDiff, size: 13),
                     onPressed: () {
                       final width = MediaQuery.sizeOf(context).width;
                       UiActionCoordinator.dispatch(

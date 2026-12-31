@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -520,7 +522,7 @@ class PlanHooksPanel extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              leading: const Icon(FLucideIcons.settings, size: 12),
+              leading: const Icon(LucideIcons.settings, size: 12),
               onPressed: onOpenHooksSettings,
               child: const Text('全局设置'),
             ),
@@ -532,7 +534,7 @@ class PlanHooksPanel extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              leading: const Icon(FLucideIcons.plus, size: 12),
+              leading: const Icon(LucideIcons.plus, size: 12),
               onPressed: isMutating ? null : () => _addCustomHook(context),
               child: const Text('新增'),
             ),
@@ -598,8 +600,8 @@ class PlanHooksPanel extends StatelessWidget {
                         key: Key('plans.hooks.item.${h.id}.toggle'),
                         label: h.enabled ? '禁用' : '启用',
                         icon: h.enabled
-                            ? FLucideIcons.circlePause
-                            : FLucideIcons.circlePlay,
+                            ? LucideIcons.circlePause
+                            : LucideIcons.circlePlay,
                         onPress: isMutating
                             ? null
                             : () => context.read<PlansBloc>().add(
@@ -621,8 +623,8 @@ class PlanHooksPanel extends StatelessWidget {
                           key: Key('plans.hooks.item.${h.id}.delete'),
                           label: h.sourceScope == 'plan' ? '删除' : '恢复',
                           icon: h.sourceScope == 'plan'
-                              ? FLucideIcons.trash2
-                              : FLucideIcons.rotateCcw,
+                              ? LucideIcons.trash2
+                              : LucideIcons.rotateCcw,
                           destructive: h.sourceScope == 'plan',
                           onPress: isMutating
                               ? null
@@ -656,7 +658,7 @@ class PlanHooksPanel extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              leading: const Icon(FLucideIcons.plus, size: 12),
+              leading: const Icon(LucideIcons.plus, size: 12),
               onPressed: isMutating ? null : () => _addTarget(context),
               child: const Text('登记'),
             ),
@@ -707,7 +709,7 @@ class PlanHooksPanel extends StatelessWidget {
                     CompactActionItem(
                       key: Key('plans.targets.${t.key}.openDiff'),
                       label: 'Diff',
-                      icon: FLucideIcons.fileDiff,
+                      icon: LucideIcons.fileDiff,
                       showIconInline: true,
                       onPress: () {
                         final width = MediaQuery.sizeOf(context).width;
@@ -732,7 +734,7 @@ class PlanHooksPanel extends StatelessWidget {
                   CompactActionItem(
                     key: Key('plans.targets.${t.key}.remove'),
                     label: '移除',
-                    icon: FLucideIcons.trash2,
+                    icon: LucideIcons.trash2,
                     destructive: true,
                     onPress: isMutating
                         ? null
@@ -796,14 +798,14 @@ class PlanHooksPanel extends StatelessWidget {
                     CompactActionItem(
                       key: Key('plans.hooks.run.${run.id}.log'),
                       label: '日志',
-                      icon: FLucideIcons.fileText,
+                      icon: LucideIcons.fileText,
                       onPress: () => _showLog(context, run),
                     ),
                   if (run.canRetry)
                     CompactActionItem(
                       key: Key('plans.hooks.run.${run.id}.retry'),
                       label: '重试',
-                      icon: FLucideIcons.rotateCcw,
+                      icon: LucideIcons.rotateCcw,
                       onPress: isMutating
                           ? null
                           : () => context.read<PlansBloc>().add(

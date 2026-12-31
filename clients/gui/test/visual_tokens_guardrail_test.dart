@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -551,27 +551,30 @@ final c = Colors.red;
           }),
         ];
 
-        for (final entry in <(String, ThemeData, FThemeData, AppVisualTokens)>[
-          (
-            'light',
-            ThemeData.light().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            systemCjkLightDesktopTheme,
-            AppVisualTokens.light,
-          ),
-          (
-            'dark',
-            ThemeData.dark().copyWith(extensions: const [AppVisualTokens.dark]),
-            systemCjkDarkDesktopTheme,
-            AppVisualTokens.dark,
-          ),
-        ]) {
+        for (final entry
+            in <(String, ThemeData, AppThemeData, AppVisualTokens)>[
+              (
+                'light',
+                ThemeData.light().copyWith(
+                  extensions: const [AppVisualTokens.light],
+                ),
+                systemCjkLightDesktopTheme,
+                AppVisualTokens.light,
+              ),
+              (
+                'dark',
+                ThemeData.dark().copyWith(
+                  extensions: const [AppVisualTokens.dark],
+                ),
+                systemCjkDarkDesktopTheme,
+                AppVisualTokens.dark,
+              ),
+            ]) {
           final (_, matTheme, fTheme, tokens) = entry;
           await tester.pumpWidget(
             MaterialApp(
               theme: matTheme,
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: Scaffold(body: PlanStepsGraphView(steps: steps)),
               ),
@@ -627,7 +630,7 @@ final c = Colors.red;
           toolMs: 1500,
         );
 
-        for (final entry in <(ThemeData, FThemeData, AppVisualTokens)>[
+        for (final entry in <(ThemeData, AppThemeData, AppVisualTokens)>[
           (
             ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
@@ -645,7 +648,7 @@ final c = Colors.red;
           await tester.pumpWidget(
             MaterialApp(
               theme: matTheme,
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: const Scaffold(body: RunTimingBar(timing: timing)),
               ),
@@ -686,7 +689,7 @@ final c = Colors.red;
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkDarkDesktopTheme,
               child: Scaffold(
                 body: Builder(
@@ -798,7 +801,7 @@ final c = Colors.red;
             theme: ThemeData.dark().copyWith(
               extensions: const [AppVisualTokens.dark],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkDarkDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(

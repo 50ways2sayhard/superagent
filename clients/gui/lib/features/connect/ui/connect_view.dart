@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/build_info.dart';
@@ -111,8 +113,8 @@ class _ConnectViewState extends State<ConnectView> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return FScaffold(
-      childPad: false,
+    return ColoredBox(
+      color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
         child: Stack(
@@ -157,7 +159,7 @@ class _ConnectViewState extends State<ConnectView> {
                             children: [
                               Row(
                                 children: [
-                                  const Icon(FLucideIcons.bot, size: 24),
+                                  const Icon(LucideIcons.bot, size: 24),
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: SemanticHeading(
@@ -186,7 +188,7 @@ class _ConnectViewState extends State<ConnectView> {
                                             const ConnectionSwitchCancelled(),
                                           ),
                                       child: const Icon(
-                                        FLucideIcons.x,
+                                        LucideIcons.x,
                                         size: 16,
                                       ),
                                     ),
@@ -209,13 +211,13 @@ class _ConnectViewState extends State<ConnectView> {
                                     SegmentedPillItem<HubConnectionMode>(
                                       value: HubConnectionMode.local,
                                       label: '本机服务',
-                                      icon: FLucideIcons.laptop,
+                                      icon: LucideIcons.laptop,
                                       key: Key('connect.mode.local'),
                                     ),
                                     SegmentedPillItem<HubConnectionMode>(
                                       value: HubConnectionMode.remote,
                                       label: '其他服务',
-                                      icon: FLucideIcons.globe,
+                                      icon: LucideIcons.globe,
                                       key: Key('connect.mode.remote'),
                                     ),
                                   ],
@@ -490,7 +492,7 @@ class _ConnectViewState extends State<ConnectView> {
                     onPress: connecting
                         ? null
                         : () => _confirmRemoveProfile(profile),
-                    child: const Icon(FLucideIcons.trash2, size: 13),
+                    child: const Icon(LucideIcons.trash2, size: 13),
                   ),
                 ],
               ),

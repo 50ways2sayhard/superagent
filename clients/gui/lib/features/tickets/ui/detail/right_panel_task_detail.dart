@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -414,7 +416,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     variant: SaButtonVariant.primary,
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(FLucideIcons.play, size: 11),
+                    leading: const Icon(LucideIcons.play, size: 11),
                     onPressed: _startBacklog,
                     child: const Text('立即开始'),
                   ),
@@ -424,7 +426,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     variant: SaButtonVariant.destructive,
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(FLucideIcons.square, size: 11),
+                    leading: const Icon(LucideIcons.square, size: 11),
                     onPressed: detail.stopping
                         ? null
                         : () => context.read<TicketDetailBloc>().add(
@@ -438,7 +440,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(FLucideIcons.rotateCw, size: 11),
+                    leading: const Icon(LucideIcons.rotateCw, size: 11),
                     onPressed: detail.retrying
                         ? null
                         : () => context.read<TicketDetailBloc>().add(
@@ -451,7 +453,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                   variant: SaButtonVariant.ghost,
                   size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  leading: const Icon(FLucideIcons.history, size: 11),
+                  leading: const Icon(LucideIcons.history, size: 11),
                   onPressed: detail.rewinding
                       ? null
                       : () => showCheckpointRewindDialog(context, ticket: t),
@@ -463,7 +465,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(FLucideIcons.check, size: 11),
+                    leading: const Icon(LucideIcons.check, size: 11),
                     onPressed: () => closeTicketWithGuard(
                       context,
                       ticket: t,
@@ -477,7 +479,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(FLucideIcons.archive, size: 11),
+                    leading: const Icon(LucideIcons.archive, size: 11),
                     onPressed: () => archiveTicketWithUndo(
                       context,
                       ticket: t,
@@ -491,7 +493,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     variant: SaButtonVariant.outline,
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(FLucideIcons.archiveRestore, size: 11),
+                    leading: const Icon(LucideIcons.archiveRestore, size: 11),
                     onPressed: () => context.read<TicketDetailBloc>().add(
                       TicketUnarchiveRequested(ticketId: t.id),
                     ),
@@ -684,7 +686,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
   Widget _buildStatusActionCard(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     TicketSummary selected,
   ) {
     final detailText = selected.statusDetail?.trim();
@@ -717,7 +719,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.triangleAlert,
+                    LucideIcons.triangleAlert,
                     size: 15,
                     color: selected.isStopped
                         ? theme.colors.mutedForeground
@@ -771,7 +773,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                               height: 12,
                               child: SaSpinner(size: SaSpinnerSize.sm),
                             )
-                          : const Icon(FLucideIcons.rotateCw, size: 12),
+                          : const Icon(LucideIcons.rotateCw, size: 12),
                       onPressed: retrying
                           ? null
                           : () => context.read<TicketDetailBloc>().add(
@@ -792,7 +794,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                       variant: SaButtonVariant.outline,
                       size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      leading: const Icon(FLucideIcons.cpu, size: 12),
+                      leading: const Icon(LucideIcons.cpu, size: 12),
                       onPressed: () => context
                           .read<ShellLayoutCubit>()
                           .openSettings(NavSection.executors),
@@ -809,7 +811,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
   Widget _buildRetryOptionsControl(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     TicketSummary selected, {
     required bool retrying,
   }) {
@@ -820,7 +822,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
         variant: SaButtonVariant.outline,
         size: SaButtonSize.xs,
         mainAxisSize: MainAxisSize.min,
-        leading: const Icon(FLucideIcons.refreshCw, size: 12),
+        leading: const Icon(LucideIcons.refreshCw, size: 12),
         onPressed: retrying
             ? null
             : () => context.read<TicketDetailBloc>().add(
@@ -837,7 +839,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
         SaMenuItem(
           key: const Key('shell.ticket.retryFreshItem'),
           enabled: !retrying,
-          icon: const Icon(FLucideIcons.refreshCw, size: 14),
+          icon: const Icon(LucideIcons.refreshCw, size: 14),
           label: '全新会话重试',
           subtitle: '清除旧会话上下文，重新开始',
           onSelected: () => context.read<TicketDetailBloc>().add(
@@ -850,7 +852,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             key: Key('shell.ticket.retryProfile.${p.id}'),
             enabled: !retrying,
             icon: Icon(
-              p.id == currentProfile ? FLucideIcons.check : FLucideIcons.cpu,
+              p.id == currentProfile ? LucideIcons.check : LucideIcons.cpu,
               size: 14,
             ),
             label: p.id == currentProfile ? '${p.id}（当前执行器）' : '切换至 ${p.id}',
@@ -872,8 +874,8 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
         variant: SaButtonVariant.outline,
         size: SaButtonSize.xs,
         mainAxisSize: MainAxisSize.min,
-        leading: const Icon(FLucideIcons.sparkles, size: 12),
-        trailing: const Icon(FLucideIcons.chevronDown, size: 11),
+        leading: const Icon(LucideIcons.sparkles, size: 12),
+        trailing: const Icon(LucideIcons.chevronDown, size: 11),
         onPressed: retrying ? null : toggle,
         child: const Text('全新重试 / 切换执行器'),
       ),
@@ -1043,9 +1045,9 @@ Widget _previewStepRow(
 
   final target = (meta?.target ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
   final icon = act.isThinking
-      ? FLucideIcons.sparkles
+      ? LucideIcons.sparkles
       : act.isTodo
-      ? FLucideIcons.listChecks
+      ? LucideIcons.listChecks
       : activityToolVisual(act.toolName).icon;
   final row = Row(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1118,7 +1120,7 @@ Widget _previewStepRow(
       ],
       if (isError) ...[
         const SizedBox(width: 4),
-        Icon(FLucideIcons.circleAlert, size: 12, color: errorColor),
+        Icon(LucideIcons.circleAlert, size: 12, color: errorColor),
       ],
     ],
   );

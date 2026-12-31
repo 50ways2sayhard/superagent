@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/composer_reply_target.dart';
 import '../../../core/models/hub_models.dart';
@@ -251,9 +253,7 @@ class ConversationBubble extends StatelessWidget {
                     width: 16,
                     child: Center(
                       child: Icon(
-                        isDanger
-                            ? FLucideIcons.triangleAlert
-                            : FLucideIcons.info,
+                        isDanger ? LucideIcons.triangleAlert : LucideIcons.info,
                         size: 13.5,
                         color: isDanger
                             ? tokens.dangerText
@@ -377,7 +377,7 @@ class ConversationBubble extends StatelessWidget {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: onRewindToHere,
-                    child: const Icon(FLucideIcons.history, size: 13),
+                    child: const Icon(LucideIcons.history, size: 13),
                   ),
                 if (onReply != null)
                   AppIconButton(
@@ -386,10 +386,7 @@ class ConversationBubble extends StatelessWidget {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: onReply,
-                    child: const Icon(
-                      FLucideIcons.messageCircleReply,
-                      size: 13,
-                    ),
+                    child: const Icon(LucideIcons.messageCircleReply, size: 13),
                   ),
                 if (item.text.isNotEmpty)
                   CopyButton(
@@ -517,7 +514,7 @@ class ConversationBubble extends StatelessWidget {
               size: SaButtonSize.xs,
               onPress: onStopTicket,
               child: Icon(
-                FLucideIcons.circleStop,
+                LucideIcons.circleStop,
                 size: 13,
                 color: tokens.dangerText,
               ),
@@ -534,7 +531,7 @@ class ConversationBubble extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: onReply,
-              child: const Icon(FLucideIcons.messageCircleReply, size: 13),
+              child: const Icon(LucideIcons.messageCircleReply, size: 13),
             ),
           if (onRewindToHere != null)
             AppIconButton(
@@ -545,7 +542,7 @@ class ConversationBubble extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: onRewindToHere,
-              child: const Icon(FLucideIcons.history, size: 13),
+              child: const Icon(LucideIcons.history, size: 13),
             ),
           if (hasOpenTicketAction)
             AppIconButton(
@@ -558,7 +555,7 @@ class ConversationBubble extends StatelessWidget {
               onPress:
                   onOpenTicket ??
                   () => openTicketInRightPanel(context, item.ticketId!),
-              child: const Icon(FLucideIcons.squareArrowOutUpRight, size: 13),
+              child: const Icon(LucideIcons.squareArrowOutUpRight, size: 13),
             ),
           if (closeTicketId != null && onCloseTicket != null)
             AppIconButton(
@@ -569,7 +566,7 @@ class ConversationBubble extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: onCloseTicket,
-              child: const Icon(FLucideIcons.circleCheck, size: 13),
+              child: const Icon(LucideIcons.circleCheck, size: 13),
             ),
           if (archiveTicketId != null && onArchiveTicket != null)
             AppIconButton(
@@ -580,7 +577,7 @@ class ConversationBubble extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: onArchiveTicket,
-              child: const Icon(FLucideIcons.archive, size: 13),
+              child: const Icon(LucideIcons.archive, size: 13),
             ),
         ];
 
@@ -683,7 +680,7 @@ class ConversationBubble extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            FLucideIcons.cornerDownRight,
+                            LucideIcons.cornerDownRight,
                             size: 12,
                             color: tokens.textTertiary,
                           ),

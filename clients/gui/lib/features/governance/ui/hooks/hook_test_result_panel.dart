@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -62,19 +65,19 @@ class HookTestResultPanel extends StatelessWidget {
       surfaceColor = tokens.statusSuccessSurface;
       borderColor = tokens.statusSuccessBorder;
       accentColor = tokens.statusSuccess;
-      statusIcon = FLucideIcons.circleCheck;
+      statusIcon = LucideIcons.circleCheck;
       statusTitle = '试运行通过';
     } else if (isTimedOut) {
       surfaceColor = tokens.statusWarningSurface;
       borderColor = tokens.statusWarningBorder;
       accentColor = tokens.statusWarning;
-      statusIcon = FLucideIcons.triangleAlert;
+      statusIcon = LucideIcons.triangleAlert;
       statusTitle = '试运行超时';
     } else {
       surfaceColor = tokens.dangerSurface;
       borderColor = tokens.alertBorder;
       accentColor = tokens.dangerText;
-      statusIcon = FLucideIcons.circleAlert;
+      statusIcon = LucideIcons.circleAlert;
       statusTitle = '试运行失败';
     }
 

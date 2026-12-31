@@ -1,6 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -59,7 +59,7 @@ Widget _wrapWithTheme({
         useMaterial3: true,
         extensions: const [AppVisualTokens.light],
       ),
-      builder: (context, widget) => FTheme(data: fTheme, child: widget!),
+      builder: (context, widget) => AppTheme(data: fTheme, child: widget!),
       home: Scaffold(body: child),
     ),
   );

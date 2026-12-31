@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -581,7 +581,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: Scaffold(
@@ -731,7 +731,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: BlocProvider<GovernanceBloc>.value(
@@ -819,7 +819,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: Scaffold(
@@ -960,7 +960,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: MultiBlocProvider(
@@ -1033,7 +1033,7 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: MultiBlocProvider(

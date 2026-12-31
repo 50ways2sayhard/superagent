@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/platform/system_fonts.dart';
@@ -137,13 +140,13 @@ class _PlansStageState extends State<PlansStage> {
       entriesBuilder: (menuContext) => <SaMenuEntry>[
         SaMenuItem(
           key: const Key('plans.createButton'),
-          icon: const Icon(FLucideIcons.plus, size: 15),
+          icon: const Icon(LucideIcons.plus, size: 15),
           label: '新建计划',
           onSelected: () => _openCreateDialog(context),
         ),
         SaMenuItem(
           key: const Key('plans.draftWithSlashButton'),
-          icon: const Icon(FLucideIcons.slash, size: 15),
+          icon: const Icon(LucideIcons.slash, size: 15),
           label: '用 /plan 起草',
           shortcut: '/plan',
           onSelected: widget.onDraftPlanInMainSession,
@@ -155,7 +158,7 @@ class _PlansStageState extends State<PlansStage> {
         variant: SaButtonVariant.outline,
         size: SaButtonSize.md,
         onPress: toggle,
-        child: const Icon(FLucideIcons.plus, size: 16),
+        child: const Icon(LucideIcons.plus, size: 16),
       ),
     );
 

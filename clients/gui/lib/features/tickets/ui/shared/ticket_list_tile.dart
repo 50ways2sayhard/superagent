@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -42,7 +44,7 @@ TicketStatusVisual ticketStatusVisual(
   if (phase == TicketPhase.personReview) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.circleDashedCheck,
+      icon: LucideIcons.circleDashedCheck,
       label: '待验收',
       dotKey: Key('shell.ticketTile.dot.person.$id'),
       isWorking: false,
@@ -51,7 +53,7 @@ TicketStatusVisual ticketStatusVisual(
   if (phase == TicketPhase.personFailed) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.circleAlert,
+      icon: LucideIcons.circleAlert,
       label: '异常',
       dotKey: Key('shell.ticketTile.dot.person.$id'),
       isWorking: false,
@@ -60,7 +62,7 @@ TicketStatusVisual ticketStatusVisual(
   if (phase.needsPerson) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.bellRing,
+      icon: LucideIcons.bellRing,
       label: ticket.displayPhaseLabel,
       dotKey: Key('shell.ticketTile.dot.person.$id'),
       isWorking: false,
@@ -69,7 +71,7 @@ TicketStatusVisual ticketStatusVisual(
   if (phase == TicketPhase.working) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.play,
+      icon: LucideIcons.play,
       label: '执行中',
       dotKey: Key('shell.ticketTile.dot.working.$id'),
       isWorking: true,
@@ -78,7 +80,7 @@ TicketStatusVisual ticketStatusVisual(
   if (phase == TicketPhase.ended) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.check,
+      icon: LucideIcons.check,
       label: '已结束',
       dotKey: Key('shell.ticketTile.dot.ended.$id'),
       isWorking: false,
@@ -87,7 +89,7 @@ TicketStatusVisual ticketStatusVisual(
   if (phase == TicketPhase.archived) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.archive,
+      icon: LucideIcons.archive,
       label: '已归档',
       dotKey: Key('shell.ticketTile.dot.archived.$id'),
       isWorking: false,
@@ -96,7 +98,7 @@ TicketStatusVisual ticketStatusVisual(
   if (ticket.isStopped) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.pause,
+      icon: LucideIcons.pause,
       label: '已停止',
       dotKey: Key('shell.ticketTile.dot.queued.$id'),
       isWorking: false,
@@ -105,7 +107,7 @@ TicketStatusVisual ticketStatusVisual(
   if (ticket.isBacklog) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.clock,
+      icon: LucideIcons.clock,
       label: '积压',
       dotKey: Key('shell.ticketTile.dot.queued.$id'),
       isWorking: false,
@@ -114,7 +116,7 @@ TicketStatusVisual ticketStatusVisual(
   if (phase == TicketPhase.workingQueued) {
     return (
       dotColor: toneColors.color,
-      icon: FLucideIcons.clock,
+      icon: LucideIcons.clock,
       label: '排队中',
       dotKey: Key('shell.ticketTile.dot.queued.$id'),
       isWorking: false,
@@ -122,7 +124,7 @@ TicketStatusVisual ticketStatusVisual(
   }
   return (
     dotColor: toneColors.color,
-    icon: FLucideIcons.circleDot,
+    icon: LucideIcons.circleDot,
     label: '监听中',
     dotKey: Key('shell.ticketTile.dot.queued.$id'),
     isWorking: false,
@@ -317,7 +319,7 @@ class _PlanRefChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                FLucideIcons.listChecks,
+                LucideIcons.listChecks,
                 size: 10.5,
                 color: tokens.textTertiary,
               ),
@@ -556,7 +558,7 @@ class TicketListTile extends StatelessWidget {
                             size: SaButtonSize.xs,
                             onPress: onArchive,
                             child: Icon(
-                              FLucideIcons.archive,
+                              LucideIcons.archive,
                               size: 12,
                               color: tokens.textTertiary,
                             ),
@@ -625,7 +627,7 @@ class TicketListTile extends StatelessWidget {
                             size: SaButtonSize.xs,
                             onPress: onArchive,
                             child: Icon(
-                              FLucideIcons.archive,
+                              LucideIcons.archive,
                               size: 13,
                               color: tokens.textTertiary,
                             ),
@@ -760,7 +762,7 @@ class TicketListTile extends StatelessWidget {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        FLucideIcons.listTree,
+                                        LucideIcons.listTree,
                                         size: 12,
                                         color: tokens.textTertiary,
                                       ),
@@ -787,7 +789,7 @@ class TicketListTile extends StatelessWidget {
                                   key: Key(
                                     'shell.ticketTile.quote.${ticket.id}',
                                   ),
-                                  icon: FLucideIcons.quote,
+                                  icon: LucideIcons.quote,
                                   label: condensed ? '' : '引用',
                                   tooltip: '引用到主会话输入框',
                                   compact: true,

@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -576,7 +578,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                     (_) => removed.dispose(),
                   );
                 },
-                child: const Icon(FLucideIcons.x, size: 13),
+                child: const Icon(LucideIcons.x, size: 13),
               ),
             ],
           ),
@@ -591,7 +593,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             onPressed: () => setState(() {
               _schemaKvRows.putIfAbsent(key, () => []).add(_DetailKvRow());
             }),
-            leading: const Icon(FLucideIcons.plus, size: 12),
+            leading: const Icon(LucideIcons.plus, size: 12),
             child: const Text('添加一项'),
           ),
         ),
@@ -675,7 +677,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             if (config != null)
               GovernanceDetailMenuAction(
                 key: const Key('shell.plugins.detail.test'),
-                icon: FLucideIcons.plug,
+                icon: LucideIcons.plug,
                 label: '测试连接',
                 onPress: () {
                   setState(() => _testedHere = true);
@@ -685,35 +687,35 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             if (widget.onSetup != null && manifest != null)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.setup.${manifest.id}'),
-                icon: FLucideIcons.wrench,
+                icon: LucideIcons.wrench,
                 label: '修复环境',
                 onPress: widget.onSetup,
               ),
             if (widget.onUpdate != null && manifest != null && !entry.isLink)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.update.${manifest.id}'),
-                icon: FLucideIcons.arrowUpCircle,
+                icon: LucideIcons.arrowUpCircle,
                 label: '更新插件',
                 onPress: widget.onUpdate,
               ),
             if (widget.onReload != null && manifest != null)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.reload.${manifest.id}'),
-                icon: FLucideIcons.refreshCw,
+                icon: LucideIcons.refreshCw,
                 label: '重新加载',
                 onPress: widget.onReload,
               ),
             if (widget.onViewLogs != null && manifest != null)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.logs.${manifest.id}'),
-                icon: FLucideIcons.scrollText,
+                icon: LucideIcons.scrollText,
                 label: '查看日志',
                 onPress: widget.onViewLogs,
               ),
             GovernanceDetailMenuAction(
               key: Key('shell.plugins.remove.${manifest?.id ?? entry.id}'),
               destructive: true,
-              icon: FLucideIcons.trash2,
+              icon: LucideIcons.trash2,
               label: manifest != null ? '卸载插件' : '删除插件',
               onPress: widget.onRemove,
             ),
@@ -1043,7 +1045,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                           ActionToastScope.maybeOf(context)
                               ?.showInfo('已复制回调地址');
                         },
-                        child: const Icon(FLucideIcons.copy, size: 13),
+                        child: const Icon(LucideIcons.copy, size: 13),
                       ),
                     ],
                   ),

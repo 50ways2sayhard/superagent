@@ -5,7 +5,10 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -445,7 +448,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
-  Widget _buildEmptyState(FThemeData theme) {
+  Widget _buildEmptyState(AppThemeData theme) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -453,7 +456,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              FLucideIcons.folderX,
+              LucideIcons.folderX,
               size: 32,
               color: theme.colors.mutedForeground,
             ),
@@ -473,7 +476,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
-  Widget _buildNavBar(FThemeData theme, FileBrowserState state) {
+  Widget _buildNavBar(AppThemeData theme, FileBrowserState state) {
     final dir = state.currentDir!;
     final tokens = context.visualTokens;
     final effectiveParent = state.effectiveParent;
@@ -492,14 +495,14 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               _iconButton(
                 key: const Key('shell.fileBrowser.toggleHidden'),
                 semanticLabel: state.showHidden ? '隐藏隐藏文件' : '显示隐藏文件',
-                icon: state.showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
+                icon: state.showHidden ? LucideIcons.eye : LucideIcons.eyeOff,
                 onTap: () => unawaited(_cubit.setShowHidden(!state.showHidden)),
               ),
               const SizedBox(width: 2),
               _iconButton(
                 key: const Key('shell.fileBrowser.refresh'),
                 semanticLabel: '刷新',
-                icon: FLucideIcons.refreshCw,
+                icon: LucideIcons.refreshCw,
                 onTap: () => unawaited(_cubit.reloadAll()),
               ),
               if (_isAdmin && widget.onOpenTerminalAtPath != null) ...[
@@ -511,7 +514,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                     return _iconButton(
                       key: const Key('shell.fileBrowser.openTerminal'),
                       semanticLabel: canAdd ? '在此目录打开终端' : '已达终端上限 (4)',
-                      icon: FLucideIcons.terminal,
+                      icon: LucideIcons.terminal,
                       onTap: canAdd
                           ? () {
                               final dirNow = _cubit.state.currentDir;
@@ -548,7 +551,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                     vertical: 6,
                   ),
                   leading: Icon(
-                    FLucideIcons.search,
+                    LucideIcons.search,
                     size: 13,
                     color: theme.colors.mutedForeground,
                   ),
@@ -564,7 +567,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                             _clearSearchField(notifyCubit: true);
                           },
                           child: Icon(
-                            FLucideIcons.x,
+                            LucideIcons.x,
                             size: 13,
                             color: theme.colors.mutedForeground,
                           ),
@@ -633,7 +636,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                     ),
                     onPress: () => _navigateTo(effectiveParent),
                     child: Icon(
-                      FLucideIcons.cornerLeftUp,
+                      LucideIcons.cornerLeftUp,
                       size: 12,
                       color: theme.colors.mutedForeground,
                     ),
@@ -647,14 +650,14 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
-  Widget _separator(FThemeData theme) => Text(
+  Widget _separator(AppThemeData theme) => Text(
     '/',
     style: theme.typography.body.xs.copyWith(
       color: theme.colors.mutedForeground,
     ),
   );
 
-  Widget _buildRootSelector(FThemeData theme, FileBrowserState state) {
+  Widget _buildRootSelector(AppThemeData theme, FileBrowserState state) {
     final dir = state.currentDir!;
     String label = _basename(dir);
     String? activeRoot;
@@ -675,7 +678,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(FLucideIcons.folderGit2, size: 12, color: theme.colors.primary),
+          Icon(LucideIcons.folderGit2, size: 12, color: theme.colors.primary),
           const SizedBox(width: 4),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 110),
@@ -688,7 +691,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             ),
           ),
           Icon(
-            FLucideIcons.chevronsUpDown,
+            LucideIcons.chevronsUpDown,
             size: 11,
             color: theme.colors.mutedForeground,
           ),
@@ -711,8 +714,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             key: Key('shell.fileBrowser.root.${p.name}'),
             icon: Icon(
               activeRoot == p.path!.trim()
-                  ? FLucideIcons.check
-                  : FLucideIcons.folder,
+                  ? LucideIcons.check
+                  : LucideIcons.folder,
               size: 13,
             ),
             label: p.name,
@@ -723,7 +726,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           SaMenuItem(
             key: const Key('shell.fileBrowser.root.home'),
             icon: Icon(
-              state.browsingHome ? FLucideIcons.check : FLucideIcons.house,
+              state.browsingHome ? LucideIcons.check : LucideIcons.house,
               size: 13,
             ),
             label: '~ 主目录',
@@ -757,7 +760,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   // ---------- tree pane (wide) ----------
 
-  Widget _buildTreePane(FThemeData theme, FileBrowserState state) {
+  Widget _buildTreePane(AppThemeData theme, FileBrowserState state) {
     final dir = state.currentDir!;
     final children = <Widget>[..._buildDirRows(theme, state, dir, 0)];
     return ListView(
@@ -768,7 +771,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   }
 
   List<Widget> _buildDirRows(
-    FThemeData theme,
+    AppThemeData theme,
     FileBrowserState state,
     String dir,
     int depth,
@@ -855,9 +858,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                       ),
                       const SizedBox(width: 2),
                       Icon(
-                        expanded
-                            ? FLucideIcons.folderOpen
-                            : FLucideIcons.folder,
+                        expanded ? LucideIcons.folderOpen : LucideIcons.folder,
                         size: 13,
                         color: theme.colors.primary,
                       ),
@@ -871,7 +872,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                       ),
                       if (entry.isGit)
                         Icon(
-                          FLucideIcons.gitBranch,
+                          LucideIcons.gitBranch,
                           size: 10,
                           color: theme.colors.mutedForeground,
                         ),
@@ -929,7 +930,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       SaMenuItem(
         key: Key('shell.fileBrowser.contextMenu.mention.${entry.name}'),
         enabled: widget.onInsertFileMention != null,
-        icon: const Icon(FLucideIcons.atSign, size: 14),
+        icon: const Icon(LucideIcons.atSign, size: 14),
         label: '引用到会话',
         onSelected: () => widget.onInsertFileMention?.call(
           entry.path,
@@ -938,7 +939,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       ),
       SaMenuItem(
         key: Key('shell.fileBrowser.contextMenu.copyPath.${entry.name}'),
-        icon: const Icon(FLucideIcons.copy, size: 14),
+        icon: const Icon(LucideIcons.copy, size: 14),
         label: '复制路径',
         onSelected: () {
           Clipboard.setData(ClipboardData(text: entry.path));
@@ -947,7 +948,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       ),
       SaMenuItem(
         key: Key('shell.fileBrowser.contextMenu.copyName.${entry.name}'),
-        icon: const Icon(FLucideIcons.clipboardCopy, size: 14),
+        icon: const Icon(LucideIcons.clipboardCopy, size: 14),
         label: '复制文件名',
         onSelected: () {
           Clipboard.setData(ClipboardData(text: entry.name));
@@ -958,7 +959,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   }
 
   Widget _buildFileRow(
-    FThemeData theme,
+    AppThemeData theme,
     FileBrowserState state,
     FsEntryView entry,
     int depth,
@@ -982,7 +983,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   // ---------- drill-down list (narrow) ----------
 
-  Widget _buildDrillDownList(FThemeData theme, FileBrowserState state) {
+  Widget _buildDrillDownList(AppThemeData theme, FileBrowserState state) {
     final dir = state.currentDir!;
     final listing = state.listings[dir];
     final effectiveParent = state.effectiveParent;
@@ -1027,7 +1028,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             child: Row(
               children: [
                 Icon(
-                  FLucideIcons.cornerLeftUp,
+                  LucideIcons.cornerLeftUp,
                   size: 13,
                   color: theme.colors.mutedForeground,
                 ),
@@ -1050,7 +1051,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               child: Row(
                 children: [
                   Icon(
-                    FLucideIcons.folder,
+                    LucideIcons.folder,
                     size: 14,
                     color: theme.colors.primary,
                   ),
@@ -1066,13 +1067,13 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                     Padding(
                       padding: const EdgeInsets.only(right: 4),
                       child: Icon(
-                        FLucideIcons.gitBranch,
+                        LucideIcons.gitBranch,
                         size: 10,
                         color: theme.colors.mutedForeground,
                       ),
                     ),
                   Icon(
-                    FLucideIcons.chevronRight,
+                    LucideIcons.chevronRight,
                     size: 12,
                     color: theme.colors.mutedForeground,
                   ),
@@ -1120,7 +1121,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     return ListView(key: const Key('shell.fileBrowser.list'), children: rows);
   }
 
-  Widget _buildSearchResults(FThemeData theme, FileBrowserState state) {
+  Widget _buildSearchResults(AppThemeData theme, FileBrowserState state) {
     if (state.searching) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
@@ -1197,7 +1198,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   // ---------- preview pane ----------
 
   Widget _buildPreviewPane(
-    FThemeData theme,
+    AppThemeData theme,
     FileBrowserState state, {
     bool showBackButton = false,
   }) {
@@ -1221,14 +1222,14 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         _iconButton(
           key: const Key('shell.fileBrowser.markdownModeToggle'),
           semanticLabel: _markdownRendered ? '查看源码' : '渲染预览',
-          icon: _markdownRendered ? FLucideIcons.codeXml : FLucideIcons.eye,
+          icon: _markdownRendered ? LucideIcons.codeXml : LucideIcons.eye,
           onTap: () => setState(() => _markdownRendered = !_markdownRendered),
         ),
       if (widget.onInsertFileMention != null)
         _iconButton(
           key: const Key('shell.fileBrowser.insertMention'),
           semanticLabel: previewPolicyBlocked ? '受策略限制的文件不可引用到对话' : '引用到对话',
-          icon: FLucideIcons.messageSquareQuote,
+          icon: LucideIcons.messageSquareQuote,
           onTap: previewPolicyBlocked
               ? null
               : () => widget.onInsertFileMention!.call(
@@ -1273,7 +1274,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            FLucideIcons.arrowLeft,
+                            LucideIcons.arrowLeft,
                             size: 12,
                             color: theme.colors.primary,
                           ),
@@ -1378,7 +1379,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       popupGap: 4,
       triggerBuilder: (context, _, toggle) => _iconButton(
         semanticLabel: '更多文件操作',
-        icon: FLucideIcons.ellipsis,
+        icon: LucideIcons.ellipsis,
         onTap: toggle,
       ),
       entriesBuilder: (menuContext) => <SaMenuEntry>[
@@ -1386,7 +1387,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           SaMenuItem(
             key: const Key('shell.fileBrowser.wrapToggle'),
             icon: Icon(
-              _wrap ? FLucideIcons.wrapText : FLucideIcons.alignLeft,
+              _wrap ? LucideIcons.wrapText : LucideIcons.alignLeft,
               size: 13,
             ),
             label: _wrap ? '取消自动换行' : '自动换行',
@@ -1394,7 +1395,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           ),
         SaMenuItem(
           key: const Key('shell.fileBrowser.copyPath'),
-          icon: const Icon(FLucideIcons.copy, size: 13),
+          icon: const Icon(LucideIcons.copy, size: 13),
           label: '复制路径',
           onSelected: () {
             Clipboard.setData(ClipboardData(text: selectedFilePath));
@@ -1404,7 +1405,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         if (preview != null && preview.content != null && !preview.isImage)
           SaMenuItem(
             key: const Key('shell.fileBrowser.copyContent'),
-            icon: const Icon(FLucideIcons.clipboardCopy, size: 13),
+            icon: const Icon(LucideIcons.clipboardCopy, size: 13),
             label: '复制内容',
             onSelected: () {
               Clipboard.setData(ClipboardData(text: preview.content!));
@@ -1415,7 +1416,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
-  Widget _buildPreviewBody(FThemeData theme, FileBrowserState state) {
+  Widget _buildPreviewBody(AppThemeData theme, FileBrowserState state) {
     if (state.previewLoading) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
@@ -1488,7 +1489,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     return _buildCodeView(theme, preview);
   }
 
-  Widget _buildBinaryCard(FThemeData theme, FsFilePreviewView preview) {
+  Widget _buildBinaryCard(AppThemeData theme, FsFilePreviewView preview) {
     return Center(
       child: Container(
         key: const Key('shell.fileBrowser.binaryNotice'),
@@ -1506,7 +1507,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  FLucideIcons.fileQuestion,
+                  LucideIcons.fileQuestion,
                   size: 16,
                   color: theme.colors.mutedForeground,
                 ),
@@ -1524,7 +1525,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
-  Widget _infoRow(FThemeData theme, String label, String value) {
+  Widget _infoRow(AppThemeData theme, String label, String value) {
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(
@@ -1555,7 +1556,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
-  Widget _buildCodeView(FThemeData theme, FsFilePreviewView preview) {
+  Widget _buildCodeView(AppThemeData theme, FsFilePreviewView preview) {
     final mono = buildMonoTextStyle(
       fontFamilyOverride: widget.layout.monoFontFamily,
       fontSize: widget.layout.monoFontSize,
@@ -1774,7 +1775,7 @@ class _FileBrowserInlineError extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 1),
               child: Icon(
-                FLucideIcons.lock,
+                LucideIcons.lock,
                 size: 12,
                 color: theme.colors.mutedForeground,
               ),
@@ -1804,7 +1805,7 @@ class _FileBrowserInlineError extends StatelessWidget {
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  FLucideIcons.lock,
+                  LucideIcons.lock,
                   size: 18,
                   color: theme.colors.mutedForeground,
                 ),
@@ -1985,7 +1986,7 @@ class _FileBrowserFileRowState extends State<_FileBrowserFileRow> {
                   onPress: toggle,
                   padding: const EdgeInsets.all(4),
                   child: Icon(
-                    FLucideIcons.ellipsis,
+                    LucideIcons.ellipsis,
                     size: 12,
                     color: theme.colors.mutedForeground,
                   ),

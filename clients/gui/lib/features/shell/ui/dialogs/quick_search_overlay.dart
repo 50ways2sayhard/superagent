@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -323,14 +326,14 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
 
   IconData _iconForCommand(QuickSearchCommand command) {
     return switch (command.id) {
-      QuickSearchCommandId.toggleRightDock => FLucideIcons.panelRight,
-      QuickSearchCommandId.newTerminalTab => FLucideIcons.terminal,
-      QuickSearchCommandId.focusComposer => FLucideIcons.squarePen,
-      QuickSearchCommandId.toggleTheme => FLucideIcons.sunMoon,
-      QuickSearchCommandId.toggleSidebar => FLucideIcons.panelLeft,
-      QuickSearchCommandId.openSettings => FLucideIcons.settings,
-      QuickSearchCommandId.createTicket => FLucideIcons.plus,
-      QuickSearchCommandId.showShortcuts => FLucideIcons.keyboard,
+      QuickSearchCommandId.toggleRightDock => LucideIcons.panelRight,
+      QuickSearchCommandId.newTerminalTab => LucideIcons.terminal,
+      QuickSearchCommandId.focusComposer => LucideIcons.squarePen,
+      QuickSearchCommandId.toggleTheme => LucideIcons.sunMoon,
+      QuickSearchCommandId.toggleSidebar => LucideIcons.panelLeft,
+      QuickSearchCommandId.openSettings => LucideIcons.settings,
+      QuickSearchCommandId.createTicket => LucideIcons.plus,
+      QuickSearchCommandId.showShortcuts => LucideIcons.keyboard,
     };
   }
 
@@ -339,11 +342,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       QuickSearchResultKind.command =>
         item.command != null
             ? _iconForCommand(item.command!)
-            : FLucideIcons.terminal,
-      QuickSearchResultKind.ticket => FLucideIcons.ticket,
-      QuickSearchResultKind.plan => FLucideIcons.listChecks,
-      QuickSearchResultKind.deliverable => FLucideIcons.fileText,
-      QuickSearchResultKind.applyToWork => FLucideIcons.search,
+            : LucideIcons.terminal,
+      QuickSearchResultKind.ticket => LucideIcons.ticket,
+      QuickSearchResultKind.plan => LucideIcons.listChecks,
+      QuickSearchResultKind.deliverable => LucideIcons.fileText,
+      QuickSearchResultKind.applyToWork => LucideIcons.search,
     };
   }
 
@@ -503,8 +506,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                               children: [
                                 Icon(
                                   isCommandMode
-                                      ? FLucideIcons.chevronRight
-                                      : FLucideIcons.search,
+                                      ? LucideIcons.chevronRight
+                                      : LucideIcons.search,
                                   size: 16,
                                   color: isCommandMode
                                       ? tokens.textPrimary
@@ -555,7 +558,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                       _scrollSelectedIntoView();
                                       _inputFocusNode.requestFocus();
                                     },
-                                    child: const Icon(FLucideIcons.x, size: 14),
+                                    child: const Icon(LucideIcons.x, size: 14),
                                   ),
                                 ] else ...[
                                   const SizedBox(width: 6),
@@ -569,7 +572,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   size: SaButtonSize.xs,
                                   onPress: widget.onDismiss,
                                   child: const Icon(
-                                    FLucideIcons.xCircle,
+                                    LucideIcons.xCircle,
                                     size: 14,
                                   ),
                                 ),
@@ -621,7 +624,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                         child: Row(
                                           children: [
                                             Icon(
-                                              FLucideIcons.triangleAlert,
+                                              LucideIcons.triangleAlert,
                                               size: 13,
                                               color: tokens.statusWarning,
                                             ),

@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -59,7 +62,7 @@ class GovernanceDetailTopBar extends StatelessWidget {
           size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
           onPressed: onBack,
-          leading: const Icon(FLucideIcons.chevronLeft, size: 14),
+          leading: const Icon(LucideIcons.chevronLeft, size: 14),
           child: Text(backLabel),
         ),
         const Spacer(),
@@ -85,7 +88,7 @@ class GovernanceDetailTopBar extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: toggle,
-              child: const Icon(FLucideIcons.ellipsis, size: 16),
+              child: const Icon(LucideIcons.ellipsis, size: 16),
             ),
           ),
       ],

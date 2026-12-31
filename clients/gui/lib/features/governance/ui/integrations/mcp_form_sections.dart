@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -78,7 +81,7 @@ class McpKvEditorSection extends StatelessWidget {
               size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
               onPressed: onAdd,
-              leading: const Icon(FLucideIcons.plus, size: 11),
+              leading: const Icon(LucideIcons.plus, size: 11),
               child: const Text('添加'),
             ),
           ],
@@ -131,7 +134,7 @@ class McpKvEditorSection extends StatelessWidget {
                     size: SaButtonSize.xs,
                     onPress: () => onRemove(i),
                     child: Icon(
-                      FLucideIcons.trash2,
+                      LucideIcons.trash2,
                       size: 13,
                       color: tokens.textTertiary,
                     ),

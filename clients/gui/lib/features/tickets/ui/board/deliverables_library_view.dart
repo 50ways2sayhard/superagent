@@ -1,7 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -144,7 +147,7 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
     });
   }
 
-  Widget _buildTruncationFooter(BuildContext context, FThemeData theme) {
+  Widget _buildTruncationFooter(BuildContext context, AppThemeData theme) {
     return Padding(
       key: const Key('shell.rightPanel.artifactsTruncated'),
       padding: const EdgeInsets.only(top: 12),
@@ -183,7 +186,7 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
 
   Widget _buildRemoteSearchErrorBanner(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     String errorMessage,
     VoidCallback onRetry,
   ) {
@@ -339,7 +342,7 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                               retryRemoteSearch();
                             }
                           },
-                    child: const Icon(FLucideIcons.refreshCw, size: 13),
+                    child: const Icon(LucideIcons.refreshCw, size: 13),
                   ),
                 ],
               ),

@@ -1,5 +1,8 @@
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -146,7 +149,7 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.keyboard,
+                    LucideIcons.keyboard,
                     size: 16,
                     color: tokens.textPrimary,
                   ),
@@ -169,7 +172,7 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).maybePop(),
-                    child: const Icon(FLucideIcons.x, size: 14),
+                    child: const Icon(LucideIcons.x, size: 14),
                   ),
                 ],
               ),

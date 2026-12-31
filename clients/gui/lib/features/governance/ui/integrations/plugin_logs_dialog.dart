@@ -1,7 +1,10 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -115,7 +118,7 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.scrollText,
+                  LucideIcons.scrollText,
                   size: 16,
                   color: tokens.textPrimary,
                 ),
@@ -247,7 +250,7 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
                   size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
                   onPressed: _loading ? null : _load,
-                  leading: const Icon(FLucideIcons.refreshCw, size: 12),
+                  leading: const Icon(LucideIcons.refreshCw, size: 12),
                   child: const Text('刷新'),
                 ),
                 const SizedBox(width: 8),
@@ -263,7 +266,7 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
                           ActionToastScope.maybeOf(context)
                               ?.showInfo('已复制安装日志');
                         },
-                  leading: const Icon(FLucideIcons.copy, size: 12),
+                  leading: const Icon(LucideIcons.copy, size: 12),
                   child: const Text('复制'),
                 ),
                 const SizedBox(width: 8),

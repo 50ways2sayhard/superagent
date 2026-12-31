@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -369,7 +371,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                         _syncTailTimer(activeId);
                       },
                       child: Icon(
-                        _paused ? FLucideIcons.play : FLucideIcons.pause,
+                        _paused ? LucideIcons.play : LucideIcons.pause,
                         size: 13,
                       ),
                     ),
@@ -381,7 +383,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                         : SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: () => setState(() => _rawJson = !_rawJson),
-                    child: const Icon(FLucideIcons.braces, size: 13),
+                    child: const Icon(LucideIcons.braces, size: 13),
                   ),
                   AppIconButton(
                     key: const Key('shell.execution.stream.refresh'),
@@ -393,7 +395,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                         : () => context.read<TicketDetailBloc>().add(
                             TicketRunStreamRequested(activeId),
                           ),
-                    child: const Icon(FLucideIcons.refreshCw, size: 13),
+                    child: const Icon(LucideIcons.refreshCw, size: 13),
                   ),
                   AppIconButton(
                     key: const Key('shell.execution.stream.copy'),
@@ -411,7 +413,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                       Clipboard.setData(ClipboardData(text: text));
                       ActionToastScope.maybeOf(context)?.showInfo('已复制输出');
                     },
-                    child: const Icon(FLucideIcons.copy, size: 13),
+                    child: const Icon(LucideIcons.copy, size: 13),
                   ),
                 ],
               ),
@@ -452,7 +454,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      FLucideIcons.shieldAlert,
+                      LucideIcons.shieldAlert,
                       size: 24,
                       color: tokens.dangerText,
                     ),

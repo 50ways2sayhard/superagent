@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -240,7 +242,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.folderOpen,
+                    LucideIcons.folderOpen,
                     size: 16,
                     color: theme.colors.primary,
                   ),
@@ -273,7 +275,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -315,7 +317,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     onPress: (_loading || listing?.parent == null)
                         ? null
                         : () => _load(listing!.parent),
-                    child: const Icon(FLucideIcons.arrowUp, size: 14),
+                    child: const Icon(LucideIcons.arrowUp, size: 14),
                   ),
                   const SizedBox(width: 4),
                   AppIconButton(
@@ -324,7 +326,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     variant: SaButtonVariant.outline,
                     size: SaButtonSize.xs,
                     onPress: _loading ? null : () => _load(listing?.home),
-                    child: const Icon(FLucideIcons.house, size: 14),
+                    child: const Icon(LucideIcons.house, size: 14),
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -354,7 +356,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                                     horizontal: 2,
                                   ),
                                   child: Icon(
-                                    FLucideIcons.chevronRight,
+                                    LucideIcons.chevronRight,
                                     size: 12,
                                     color: theme.colors.mutedForeground,
                                   ),
@@ -410,7 +412,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
                     leading: Icon(
-                      _showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
+                      _showHidden ? LucideIcons.eye : LucideIcons.eyeOff,
                       size: 13,
                     ),
                     onPressed: _loading
@@ -585,7 +587,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
             child: Row(
               children: [
                 Icon(
-                  entry.isGit ? FLucideIcons.folderGit2 : FLucideIcons.folder,
+                  entry.isGit ? LucideIcons.folderGit2 : LucideIcons.folder,
                   size: 16,
                   color: entry.isGit
                       ? theme.colors.primary

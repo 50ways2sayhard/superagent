@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -62,10 +65,10 @@ Future<bool> showConfirmActionDialog(
 
 /// Visual severity of an [ActionToastHost] notification.
 enum ActionToastSeverity {
-  /// Confirmation or advisory status (`FLucideIcons.circleCheck`, `LiveStatusKind.status`).
+  /// Confirmation or advisory status (`LucideIcons.circleCheck`, `LiveStatusKind.status`).
   info,
 
-  /// Failure or error alert (`FLucideIcons.triangleAlert`, `LiveStatusKind.alert`).
+  /// Failure or error alert (`LucideIcons.triangleAlert`, `LiveStatusKind.alert`).
   error,
 }
 
@@ -318,7 +321,7 @@ class _ActionToastHostState extends State<ActionToastHost> {
   }
 
   Widget _buildToastContent({
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required _ActiveToast toast,
     required bool isError,
@@ -330,7 +333,7 @@ class _ActionToastHostState extends State<ActionToastHost> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            isError ? FLucideIcons.triangleAlert : FLucideIcons.circleCheck,
+            isError ? LucideIcons.triangleAlert : LucideIcons.circleCheck,
             size: 16,
             color: accentColor,
           ),
@@ -375,7 +378,7 @@ class _ActionToastHostState extends State<ActionToastHost> {
             size: SaButtonSize.xs,
             onPress: _dismiss,
             child: Icon(
-              FLucideIcons.x,
+              LucideIcons.x,
               size: 13,
               color: isError ? tokens.dangerText : null,
             ),
@@ -425,7 +428,7 @@ class InlineErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(FLucideIcons.triangleAlert, size: 16, color: tokens.dangerText),
+          Icon(LucideIcons.triangleAlert, size: 16, color: tokens.dangerText),
           const SizedBox(width: 10),
           Expanded(
             child: LiveStatusRegion(
@@ -459,7 +462,7 @@ class InlineErrorBanner extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: onDismiss,
-              child: Icon(FLucideIcons.x, size: 14, color: tokens.dangerText),
+              child: Icon(LucideIcons.x, size: 14, color: tokens.dangerText),
             ),
           ],
         ],

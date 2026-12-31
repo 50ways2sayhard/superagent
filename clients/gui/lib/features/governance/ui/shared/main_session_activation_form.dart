@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/config/model_presets.dart';
@@ -477,7 +480,7 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
         child: Padding(
           padding: const EdgeInsets.all(4),
           child: Icon(
-            _obscureApiKey ? FLucideIcons.eye : FLucideIcons.eyeOff,
+            _obscureApiKey ? LucideIcons.eye : LucideIcons.eyeOff,
             size: 16,
             color: tokens.textSecondary,
           ),

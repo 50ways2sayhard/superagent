@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -507,7 +510,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                       ),
                     ),
                     child: Icon(
-                      FLucideIcons.webhook,
+                      LucideIcons.webhook,
                       size: 16,
                       color: tokens.textPrimary,
                     ),
@@ -582,7 +585,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -825,7 +828,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             Padding(
                               padding: const EdgeInsets.only(top: 1.5),
                               child: Icon(
-                                FLucideIcons.info,
+                                LucideIcons.info,
                                 size: 12,
                                 color: tokens.textTertiary,
                               ),
@@ -1054,7 +1057,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           Padding(
                             padding: const EdgeInsets.only(top: 1),
                             child: Icon(
-                              FLucideIcons.circleAlert,
+                              LucideIcons.circleAlert,
                               size: 14,
                               color: tokens.dangerText,
                             ),
@@ -1092,7 +1095,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                         size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
                         onPressed: (isTesting || isSaving) ? null : _runTest,
-                        leading: const Icon(FLucideIcons.play, size: 13),
+                        leading: const Icon(LucideIcons.play, size: 13),
                         child: Text(isTesting ? '测试中…' : '测试$hookTabLabel'),
                       ),
                       const Spacer(),

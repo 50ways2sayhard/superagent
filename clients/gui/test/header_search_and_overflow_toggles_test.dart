@@ -1,9 +1,10 @@
+import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -89,8 +90,8 @@ Future<ShellLayoutCubit> _pumpStandaloneHeader(
           brightness: Brightness.light,
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
-          data: FTheme.neutral.light.desktop,
+        home: AppTheme(
+          data: systemCjkLightDesktopTheme,
           child: Scaffold(
             body: Align(
               alignment: Alignment.topCenter,

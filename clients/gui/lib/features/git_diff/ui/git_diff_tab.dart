@@ -3,7 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -814,7 +817,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                FLucideIcons.gitBranch,
+                LucideIcons.gitBranch,
                 size: 12,
                 color: tokens.textSecondary,
               ),
@@ -835,7 +838,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               ),
               const SizedBox(width: 3),
               Icon(
-                FLucideIcons.chevronDown,
+                LucideIcons.chevronDown,
                 size: 12,
                 color: tokens.textSecondary,
               ),
@@ -884,7 +887,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               unawaited(_cubit.updateActiveCompare(targetRef: ref));
             },
           ),
-          Icon(FLucideIcons.arrowLeft, size: 13, color: tokens.textTertiary),
+          Icon(LucideIcons.arrowLeft, size: 13, color: tokens.textTertiary),
           _buildRefPickerButton(
             context,
             buttonKey: const Key('shell.gitDiff.sourceRefButton'),
@@ -906,7 +909,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               _resetFileEditStateIfNeeded();
               unawaited(_cubit.swapCompareRefs());
             },
-            child: const Icon(FLucideIcons.arrowLeftRight, size: 13),
+            child: const Icon(LucideIcons.arrowLeftRight, size: 13),
           ),
           Container(
             key: const Key('shell.gitDiff.compareModeToggle'),
@@ -1185,7 +1188,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     entries.add(
                       SaMenuItem(
                         key: const Key('shell.gitDiff.preset.all'),
-                        icon: const Icon(FLucideIcons.layers, size: 14),
+                        icon: const Icon(LucideIcons.layers, size: 14),
                         label: '全部变更 (${presets.length} 个仓库)',
                         onSelected: () {
                           _resetFileEditStateIfNeeded();
@@ -1198,7 +1201,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     entries.add(
                       SaMenuItem(
                         key: Key('shell.gitDiff.preset.$i'),
-                        icon: const Icon(FLucideIcons.fileDiff, size: 14),
+                        icon: const Icon(LucideIcons.fileDiff, size: 14),
                         label: presets[i].displayName,
                         subtitle:
                             presets[i].branchSpecLabel ?? presets[i].repoPath,
@@ -1216,7 +1219,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     entries.add(
                       SaMenuItem(
                         key: Key('shell.gitDiff.planTarget.${t.key}'),
-                        icon: const Icon(FLucideIcons.folderGit2, size: 14),
+                        icon: const Icon(LucideIcons.folderGit2, size: 14),
                         label: t.key,
                         subtitle: t.path,
                         onSelected: () {
@@ -1235,8 +1238,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         key: Key('shell.gitDiff.project.${p.name}'),
                         icon: Icon(
                           state.rootPath == p.path?.trim()
-                              ? FLucideIcons.check
-                              : FLucideIcons.folder,
+                              ? LucideIcons.check
+                              : LucideIcons.folder,
                           size: 14,
                         ),
                         label: p.name,
@@ -1256,7 +1259,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   entries.add(
                     SaMenuItem(
                       key: const Key('shell.gitDiff.pickRepoDir'),
-                      icon: const Icon(FLucideIcons.folderOpen, size: 14),
+                      icon: const Icon(LucideIcons.folderOpen, size: 14),
                       label: '选择其他目录…',
                       onSelected: () async {
                         final picked = await _pickHostDirectory(
@@ -1272,7 +1275,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   entries.add(
                     SaMenuItem(
                       key: const Key('shell.gitDiff.addRepoDir'),
-                      icon: const Icon(FLucideIcons.plus, size: 14),
+                      icon: const Icon(LucideIcons.plus, size: 14),
                       label: '添加对比仓库…',
                       onSelected: () async {
                         final picked = await _pickHostDirectory(
@@ -1315,7 +1318,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        FLucideIcons.folderGit2,
+                        LucideIcons.folderGit2,
                         size: 13,
                         color: tokens.textSecondary,
                       ),
@@ -1334,7 +1337,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       ),
                       const SizedBox(width: 3),
                       Icon(
-                        FLucideIcons.chevronDown,
+                        LucideIcons.chevronDown,
                         size: 12,
                         color: tokens.textSecondary,
                       ),
@@ -1356,8 +1359,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     key: Key('shell.gitDiff.scope.${scope.wireValue}'),
                     icon: Icon(
                       scope == state.scope
-                          ? FLucideIcons.check
-                          : FLucideIcons.gitBranch,
+                          ? LucideIcons.check
+                          : LucideIcons.gitBranch,
                       size: 14,
                     ),
                     label: scope.label,
@@ -1404,7 +1407,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       ),
                       const SizedBox(width: 4),
                       Icon(
-                        FLucideIcons.chevronDown,
+                        LucideIcons.chevronDown,
                         size: 13,
                         color: tokens.textSecondary,
                       ),
@@ -1450,7 +1453,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               children: [
                 _ToolbarTextButton(
                   key: const Key('shell.gitDiff.refreshButton'),
-                  icon: FLucideIcons.refreshCw,
+                  icon: LucideIcons.refreshCw,
                   label: '刷新',
                   onTap: state.statusLoading ? null : () => _cubit.refreshAll(),
                 ),
@@ -1458,7 +1461,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   const SizedBox(width: 4),
                   _ToolbarTextButton(
                     key: const Key('shell.gitDiff.openInIdeButton'),
-                    icon: FLucideIcons.externalLink,
+                    icon: LucideIcons.externalLink,
                     label: '在 IDE 中打开',
                     onTap: () => _openInIde(ideTarget),
                   ),
@@ -1471,7 +1474,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
           : [
               DockToolbarAction(
                 key: const Key('shell.gitDiff.refreshButton'),
-                icon: FLucideIcons.refreshCw,
+                icon: LucideIcons.refreshCw,
                 label: '刷新',
                 semanticLabel: '刷新 Git 变更',
                 onPress: state.statusLoading ? null : () => _cubit.refreshAll(),
@@ -1482,7 +1485,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
           : [
               DockToolbarAction(
                 key: const Key('shell.gitDiff.openInIdeButton'),
-                icon: FLucideIcons.externalLink,
+                icon: LucideIcons.externalLink,
                 label: '在 IDE 中打开',
                 semanticLabel: '在 IDE 中打开',
                 onPress: () => _openInIde(ideTarget),
@@ -1505,7 +1508,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       _clearDiffViewCachesIfEmpty(state);
       return const _DiffEmptyState(
         key: Key('shell.gitDiff.noProject'),
-        icon: FLucideIcons.folderGit2,
+        icon: LucideIcons.folderGit2,
         title: '未选择本地项目',
         subtitle: '请先配置或选择一个本地项目以查看 Git 变更。',
       );
@@ -1528,7 +1531,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         _clearDiffViewCachesIfEmpty(state);
         return _DiffEmptyState(
           key: const Key('shell.gitDiff.error'),
-          icon: FLucideIcons.triangleAlert,
+          icon: LucideIcons.triangleAlert,
           title: '无法加载 Git 状态',
           subtitle: statusError,
           actionLabel: '重试',
@@ -1546,7 +1549,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         _clearDiffViewCachesIfEmpty(state);
         return const _DiffEmptyState(
           key: Key('shell.gitDiff.notGitRepo'),
-          icon: FLucideIcons.folderGit2,
+          icon: LucideIcons.folderGit2,
           title: '非 Git 仓库',
           subtitle: '当前目录不包含 Git 仓库。',
         );
@@ -1561,7 +1564,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
             : '工作区干净，修改文件后会显示在这里。';
         return _DiffEmptyState(
           key: const Key('shell.gitDiff.noChanges'),
-          icon: FLucideIcons.checkCheck,
+          icon: LucideIcons.checkCheck,
           title: '暂无变更',
           subtitle: subtitle,
         );
@@ -1761,14 +1764,14 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 children: [
                   Icon(
                     entry.collapsed
-                        ? FLucideIcons.chevronRight
-                        : FLucideIcons.chevronDown,
+                        ? LucideIcons.chevronRight
+                        : LucideIcons.chevronDown,
                     size: 13,
                     color: tokens.textSecondary,
                   ),
                   const SizedBox(width: 4),
                   Icon(
-                    FLucideIcons.folderGit2,
+                    LucideIcons.folderGit2,
                     size: 13,
                     color: isActiveRepo
                         ? tokens.textPrimary
@@ -1855,7 +1858,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       unawaited(_cubit.removeTarget(entry.id));
                     },
                     child: Icon(
-                      FLucideIcons.x,
+                      LucideIcons.x,
                       size: 11,
                       color: tokens.textTertiary,
                     ),
@@ -1915,7 +1918,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             onPress: () => unawaited(
                               _cubit.loadStatus(targetId: entry.id),
                             ),
-                            child: const Icon(FLucideIcons.refreshCw, size: 12),
+                            child: const Icon(LucideIcons.refreshCw, size: 12),
                           ),
                         ],
                       ),
@@ -2011,7 +2014,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               semanticLabel: '返回变更文件列表',
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               onPress: () => setState(() => _narrowShowingDiff = false),
-              child: const Icon(FLucideIcons.arrowLeft, size: 14),
+              child: const Icon(LucideIcons.arrowLeft, size: 14),
             ),
             const SizedBox(width: 4),
           ],
@@ -2142,7 +2145,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         ? null
                         : () => unawaited(_handleRevertFile(file.path)),
                     child: Icon(
-                      FLucideIcons.undo2,
+                      LucideIcons.undo2,
                       size: 13,
                       color: tokens.dangerText,
                     ),
@@ -2182,7 +2185,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                FLucideIcons.quote,
+                                LucideIcons.quote,
                                 size: 13,
                                 color: tokens.textPrimary,
                               ),
@@ -2211,7 +2214,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: () => _openInIde(fullPath),
-                    child: const Icon(FLucideIcons.externalLink, size: 14),
+                    child: const Icon(LucideIcons.externalLink, size: 14),
                   ),
                 ],
               ],
@@ -2225,7 +2228,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   fullPath.isNotEmpty)
                 DockToolbarAction(
                   key: const Key('shell.gitDiff.fileOpenInIdeButton'),
-                  icon: FLucideIcons.externalLink,
+                  icon: LucideIcons.externalLink,
                   label: '在 IDE 中打开',
                   semanticLabel: '在 IDE 中打开文件',
                   onPress: () => _openInIde(fullPath),
@@ -2236,8 +2239,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 DockToolbarAction(
                   key: const Key('shell.gitDiff.stageFileButton'),
                   icon: canUnstage
-                      ? FLucideIcons.circleMinus
-                      : FLucideIcons.circleCheck,
+                      ? LucideIcons.circleMinus
+                      : LucideIcons.circleCheck,
                   label: canUnstage ? '取消暂存' : '暂存当前文件',
                   semanticLabel: canUnstage ? '取消暂存文件' : '暂存文件',
                   onPress: state.mutationBusy
@@ -2260,7 +2263,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   state.hunks.isNotEmpty)
                 DockToolbarAction(
                   key: const Key('shell.gitDiff.quoteToChatButton'),
-                  icon: FLucideIcons.quote,
+                  icon: LucideIcons.quote,
                   label: selectedCount > 0 ? '引用 ($selectedCount)' : '引用到对话',
                   semanticLabel: selectedCount > 0
                       ? '引用已选 $selectedCount 行到对话'
@@ -2272,7 +2275,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   file != null)
                 DockToolbarAction(
                   key: const Key('shell.gitDiff.revertFileButton'),
-                  icon: FLucideIcons.undo2,
+                  icon: LucideIcons.undo2,
                   label: '撤回文件修改',
                   semanticLabel: '撤回文件修改',
                   destructive: true,
@@ -2341,7 +2344,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (diffError != null) {
       _clearDiffViewCaches();
       return _DiffEmptyState(
-        icon: FLucideIcons.triangleAlert,
+        icon: LucideIcons.triangleAlert,
         title: '无法加载差异',
         subtitle: diffError,
         actionLabel: '重试',
@@ -2355,7 +2358,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (diff == null) {
       _clearDiffViewCaches();
       return const _DiffEmptyState(
-        icon: FLucideIcons.fileDiff,
+        icon: LucideIcons.fileDiff,
         title: '选择文件',
         subtitle: '从左侧列表中选择一个变更文件以查看差异。',
       );
@@ -2365,7 +2368,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       _clearDiffViewCaches();
       return const _DiffEmptyState(
         key: Key('shell.gitDiff.binaryNotice'),
-        icon: FLucideIcons.fileCode,
+        icon: LucideIcons.fileCode,
         title: '二进制文件',
         subtitle: '暂不支持预览二进制文件差异。',
       );
@@ -2374,7 +2377,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (state.hunks.isEmpty) {
       _clearDiffViewCaches();
       return const _DiffEmptyState(
-        icon: FLucideIcons.fileDiff,
+        icon: LucideIcons.fileDiff,
         title: '无文本变更',
         subtitle: '该文件没有可展示的行级文本差异。',
       );
@@ -3246,7 +3249,7 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
         child: Row(
           children: [
             Icon(
-              selected ? FLucideIcons.check : FLucideIcons.gitBranch,
+              selected ? LucideIcons.check : LucideIcons.gitBranch,
               size: 12,
               color: selected ? tokens.textPrimary : tokens.textTertiary,
             ),

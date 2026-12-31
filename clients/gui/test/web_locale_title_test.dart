@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/local_hub/local_hub_supervisor.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -179,7 +179,7 @@ void main() {
           Localizations.localeOf(connectContext),
           const Locale('zh', 'CN'),
         );
-        expect(FLocalizations.of(connectContext), isNotNull);
+        expect(Localizations.localeOf(connectContext), isNotNull);
 
         final activeTitle = tester.widget<Title>(
           find

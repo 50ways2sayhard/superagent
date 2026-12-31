@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -197,7 +200,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                 _webViewController?.goBack();
                               }
                             : null,
-                        child: const Icon(FLucideIcons.arrowLeft, size: 13),
+                        child: const Icon(LucideIcons.arrowLeft, size: 13),
                       ),
                       AppIconButton.compact(
                         key: const Key('preview.toolbar.forward'),
@@ -209,7 +212,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                 _webViewController?.goForward();
                               }
                             : null,
-                        child: const Icon(FLucideIcons.arrowRight, size: 13),
+                        child: const Icon(LucideIcons.arrowRight, size: 13),
                       ),
                       AppIconButton.compact(
                         key: const Key('preview.toolbar.reload'),
@@ -219,7 +222,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                           cubit.reload();
                           _webViewController?.reload();
                         },
-                        child: const Icon(FLucideIcons.rotateCw, size: 13),
+                        child: const Icon(LucideIcons.rotateCw, size: 13),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -274,11 +277,11 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                   child: Icon(
                                     switch (preset) {
                                       PreviewViewportPreset.desktop =>
-                                        FLucideIcons.monitor,
+                                        LucideIcons.monitor,
                                       PreviewViewportPreset.tablet =>
-                                        FLucideIcons.tablet,
+                                        LucideIcons.tablet,
                                       PreviewViewportPreset.mobile =>
-                                        FLucideIcons.smartphone,
+                                        LucideIcons.smartphone,
                                     },
                                     size: 13,
                                     color: state.viewport == preset
@@ -370,7 +373,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
-                                    FLucideIcons.circleCheck,
+                                    LucideIcons.circleCheck,
                                     size: 12,
                                     color: tokens.statusSuccess,
                                   ),
@@ -424,7 +427,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                               onPress: state.busy
                                   ? null
                                   : () => cubit.verifyNow(),
-                              child: const Icon(FLucideIcons.camera, size: 13),
+                              child: const Icon(LucideIcons.camera, size: 13),
                             ),
                             const SizedBox(width: 6),
                           ],
@@ -496,7 +499,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 child: Row(
                   children: [
                     Icon(
-                      FLucideIcons.sparkles,
+                      LucideIcons.sparkles,
                       size: 14,
                       color: tokens.statusInfo,
                     ),

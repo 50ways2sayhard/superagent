@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -148,7 +151,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             if (effectiveTarget == 'main' && widget.isAdmin)
               DockToolbarAction(
                 key: compactKey,
-                icon: FLucideIcons.minimize2,
+                icon: LucideIcons.minimize2,
                 label: '压缩上下文',
                 tooltip: '手动压缩主会话历史（保留核心定论与 L0 状态简报）',
                 semanticLabel: '压缩上下文',
@@ -160,7 +163,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
               ),
             DockToolbarAction(
               key: Key('$prefix.contextRefresh'),
-              icon: FLucideIcons.refreshCw,
+              icon: LucideIcons.refreshCw,
               label: '刷新上下文快照',
               semanticLabel: '刷新上下文快照',
               onPress: widget.loadingContext
@@ -366,7 +369,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.cpu,
+                  LucideIcons.cpu,
                   size: 11,
                   color: theme.colors.mutedForeground,
                 ),
@@ -551,7 +554,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                                         ?.showInfo('已复制「${sec.label}」');
                                   },
                                   child: Icon(
-                                    FLucideIcons.copy,
+                                    LucideIcons.copy,
                                     size: 11,
                                     color: theme.colors.mutedForeground,
                                   ),

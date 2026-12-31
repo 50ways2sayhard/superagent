@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -207,7 +209,7 @@ class _RolesSectionState extends State<RolesSection> {
         else if (gov.roles.isEmpty)
           StageEmptyCard.roleAware(
             cardKey: const Key('shell.roles.empty'),
-            icon: FLucideIcons.users,
+            icon: LucideIcons.users,
             title: '暂未配置团队角色',
             isAdmin: isAdmin,
             adminDescription: '点击右上角「新建角色」配置团队协作角色与职责分工。',
@@ -216,7 +218,7 @@ class _RolesSectionState extends State<RolesSection> {
         else if (filtered.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.roles.emptyFiltered'),
-            icon: FLucideIcons.users,
+            icon: LucideIcons.users,
             title: '没有匹配的团队角色',
             description: '当前筛选条件下未找到匹配的角色，可清除筛选条件后重试。',
             liveStatus: true,

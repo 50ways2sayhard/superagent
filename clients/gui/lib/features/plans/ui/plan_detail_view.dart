@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -448,7 +450,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
-                                          FLucideIcons.webhook,
+                                          LucideIcons.webhook,
                                           size: 12,
                                           color: hooksSupported
                                               ? tokens.textSecondary
@@ -690,7 +692,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                     ),
                     const SizedBox(width: 6),
                     Icon(
-                      FLucideIcons.webhook,
+                      LucideIcons.webhook,
                       size: 13,
                       color: hooksSupported
                           ? tokens.textSecondary
@@ -835,7 +837,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           style: theme.typography.body.xs,
                         ),
                       ),
-                      const Icon(FLucideIcons.chevronRight, size: 14),
+                      const Icon(LucideIcons.chevronRight, size: 14),
                     ],
                   ),
                 ),
@@ -937,8 +939,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 children: [
                   Icon(
                     isPendingAcceptance
-                        ? FLucideIcons.circleDashedCheck
-                        : FLucideIcons.circleCheck,
+                        ? LucideIcons.circleDashedCheck
+                        : LucideIcons.circleCheck,
                     color: bannerAccent,
                     size: 18,
                   ),
@@ -1067,7 +1069,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 Row(
                   children: [
                     Icon(
-                      FLucideIcons.brain,
+                      LucideIcons.brain,
                       size: 13,
                       color: theme.colors.primary,
                     ),
@@ -1092,7 +1094,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Icon(
-                              FLucideIcons.arrowUpRight,
+                              LucideIcons.arrowUpRight,
                               size: 12,
                               color: tokens.textTertiary,
                             ),
@@ -1158,7 +1160,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                 InsightsMemoryPromotionDismissed(m.id),
                               ),
                               child: Icon(
-                                FLucideIcons.x,
+                                LucideIcons.x,
                                 size: 13,
                                 color: tokens.textTertiary,
                               ),
@@ -1267,8 +1269,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           children: [
             Icon(
               isUpstream
-                  ? FLucideIcons.cornerUpLeft
-                  : FLucideIcons.cornerDownRight,
+                  ? LucideIcons.cornerUpLeft
+                  : LucideIcons.cornerDownRight,
               size: 11,
               color: tokens.textTertiary,
             ),
@@ -1534,7 +1536,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   )
                                 : null,
                             child: const Icon(
-                              FLucideIcons.chevronLeft,
+                              LucideIcons.chevronLeft,
                               size: 14,
                             ),
                           ),
@@ -1561,7 +1563,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   )
                                 : null,
                             child: const Icon(
-                              FLucideIcons.chevronRight,
+                              LucideIcons.chevronRight,
                               size: 14,
                             ),
                           ),
@@ -1574,7 +1576,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           size: SaButtonSize.xs,
                           onPress: () =>
                               setState(() => _selectedStepKey = null),
-                          child: const Icon(FLucideIcons.x, size: 14),
+                          child: const Icon(LucideIcons.x, size: 14),
                         ),
                       ],
                     ),
@@ -1618,7 +1620,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           child: Row(
                             children: [
                               Icon(
-                                FLucideIcons.ticket,
+                                LucideIcons.ticket,
                                 size: 14,
                                 color: tokens.textSecondary,
                               ),
@@ -1824,12 +1826,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                               children: [
                                                 Icon(
                                                   act.isThinking
-                                                      ? FLucideIcons.sparkles
+                                                      ? LucideIcons.sparkles
                                                       : (act.isTool
                                                             ? activityToolVisual(
                                                                 act.toolName,
                                                               ).icon
-                                                            : FLucideIcons.bot),
+                                                            : LucideIcons.bot),
                                                   size: 11,
                                                   color:
                                                       act.meta?.isError == true
@@ -1891,7 +1893,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           child: Row(
                             children: [
                               Icon(
-                                FLucideIcons.circleDashed,
+                                LucideIcons.circleDashed,
                                 size: 13.5,
                                 color: tokens.textTertiary,
                               ),

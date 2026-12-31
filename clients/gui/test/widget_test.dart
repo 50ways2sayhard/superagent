@@ -7,7 +7,8 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
@@ -59,7 +60,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: BlocProvider<ConnectionBloc>.value(
               value: bloc,
@@ -87,7 +88,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider<ConnectionBloc>.value(
                 value: bloc,
@@ -128,7 +129,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider<ConnectionBloc>.value(
                 value: bloc,
@@ -4726,7 +4727,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.routerStage')),
-            matching: find.byIcon(FLucideIcons.circleCheck),
+            matching: find.byIcon(LucideIcons.circleCheck),
           ),
           findsOneWidget,
         );
@@ -6564,7 +6565,7 @@ void main() {
 
           final settingsTab = find.ancestor(
             of: find.descendant(of: bottomNav, matching: find.text('设置')),
-            matching: find.byType(FBottomNavigationBarItem),
+            matching: find.byType(SaBottomNavItem),
           );
           expect(mergedSemanticsLabel(settingsTab), isNot(contains('健康告警')));
 
@@ -6972,8 +6973,8 @@ void main() {
         ];
 
         Widget wrap({required bool live}) => MaterialApp(
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: Scaffold(
               body: Padding(
                 padding: const EdgeInsets.all(16),
@@ -7843,8 +7844,8 @@ void main() {
         // 1. MainSessionProgressView: live has no inner boxed Container; settled
         //    expanded uses a left-only hairline border.
         Widget wrapProgress({required bool live}) => MaterialApp(
-          home: FTheme(
-            data: FTheme.neutral.dark.desktop,
+          home: AppTheme(
+            data: systemCjkDarkDesktopTheme,
             child: Scaffold(
               body: MainSessionProgressView(
                 key: const ValueKey<String>('flat-progress'),
@@ -7894,8 +7895,8 @@ void main() {
         // 2. TelegramReplyQuote: transparent background at rest (no filled box).
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: const Scaffold(
                 body: TelegramReplyQuote(
                   quoteKey: Key('flat.quote'),
@@ -7922,12 +7923,12 @@ void main() {
 
         // 3. LiveWorkingReplyCard: translucent working border in both dark & light themes.
         for (final fTheme in [
-          FTheme.neutral.dark.desktop,
-          FTheme.neutral.light.desktop,
+          systemCjkDarkDesktopTheme,
+          systemCjkLightDesktopTheme,
         ]) {
           await tester.pumpWidget(
             MaterialApp(
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: const Scaffold(
                   body: Padding(
@@ -7999,14 +8000,14 @@ void main() {
           expect(
             find.descendant(
               of: find.byKey(const Key('shell.conversation.workingStop.77')),
-              matching: find.byIcon(FLucideIcons.circleStop),
+              matching: find.byIcon(LucideIcons.circleStop),
             ),
             findsOneWidget,
           );
           expect(
             find.descendant(
               of: find.byKey(const Key('shell.conversation.workingClose.77')),
-              matching: find.byIcon(FLucideIcons.circleCheck),
+              matching: find.byIcon(LucideIcons.circleCheck),
             ),
             findsOneWidget,
           );
@@ -8026,8 +8027,8 @@ void main() {
         final trulyLong = List.filled(24, '检查架构边界与异步状态同步细节').join('，');
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: Scaffold(
                 body: SizedBox(
                   width: 640,
@@ -8077,8 +8078,8 @@ void main() {
             .millisecondsSinceEpoch;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: Scaffold(
                 body: Padding(
                   padding: const EdgeInsets.all(16),
@@ -8700,8 +8701,8 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SingleChildScrollView(
                   child: RoleEditorCard(
@@ -11269,13 +11270,13 @@ void main() {
           'prop_confirm_1',
           label: '待确认',
           tone: StatusTone.attention,
-          icon: FLucideIcons.circleAlert,
+          icon: LucideIcons.circleAlert,
         );
         expectProposalStatus(
           'prop_cancel_2',
           label: '待确认',
           tone: StatusTone.attention,
-          icon: FLucideIcons.triangleAlert,
+          icon: LucideIcons.triangleAlert,
         );
         // Proposal with sourceTicketId shows provenance chip; proposal without omits it.
         expect(
@@ -11307,7 +11308,7 @@ void main() {
           'prop_confirm_1',
           label: '已应用',
           tone: StatusTone.success,
-          icon: FLucideIcons.circleCheck,
+          icon: LucideIcons.circleCheck,
         );
 
         // Tap cancel on prop_cancel_2 -> calls cancelProposal & hides buttons, risk badge & updates icon.
@@ -11325,7 +11326,7 @@ void main() {
           'prop_cancel_2',
           label: '已取消',
           tone: StatusTone.muted,
-          icon: FLucideIcons.circleX,
+          icon: LucideIcons.circleX,
         );
 
         // Unauthorized open_terminal with runCommand (no proposalId) must NOT enqueue pendingCommand.
@@ -13621,7 +13622,7 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: const Scaffold(
                 body: SourceDisplayScope(
@@ -13664,7 +13665,7 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SizedBox(
@@ -13695,7 +13696,7 @@ void main() {
         String? pickedEnum;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SizedBox(

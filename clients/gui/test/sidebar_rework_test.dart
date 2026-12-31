@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -133,15 +135,15 @@ void main() {
       expect(find.byKey(const Key('shell.nav.welcome')), findsNothing);
       final routerIcon = find.descendant(
         of: find.byKey(const Key('shell.routerEntryTile')),
-        matching: find.byIcon(FLucideIcons.sparkles),
+        matching: find.byIcon(LucideIcons.sparkles),
       );
       final cronIcon = find.descendant(
         of: find.byKey(const Key('shell.nav.cron')),
-        matching: find.byIcon(FLucideIcons.clock),
+        matching: find.byIcon(LucideIcons.clock),
       );
       final workIcon = find.descendant(
         of: find.byKey(const Key('shell.nav.work')),
-        matching: find.byIcon(FLucideIcons.kanban),
+        matching: find.byIcon(LucideIcons.kanban),
       );
       final settingsRectOpen = tester.getRect(
         find.byKey(const Key('shell.openSettingsButton')),
@@ -540,7 +542,7 @@ void main() {
       expect(find.byKey(const Key('shell.boardStage')), findsOneWidget);
       expect(
         tester
-            .widget<FBottomNavigationBar>(
+            .widget<SaBottomNavBar>(
               find.byKey(const Key('shell.bottomNavigationBar')),
             )
             .index,
@@ -556,7 +558,7 @@ void main() {
       expect(find.byKey(const Key('shell.cronStage')), findsOneWidget);
       expect(
         tester
-            .widget<FBottomNavigationBar>(
+            .widget<SaBottomNavBar>(
               find.byKey(const Key('shell.bottomNavigationBar')),
             )
             .index,
@@ -725,7 +727,7 @@ void main() {
           ],
           child: MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: const Directionality(
                 textDirection: TextDirection.rtl,
@@ -751,7 +753,7 @@ void main() {
 
       final routerIcon = find.descendant(
         of: find.byKey(const Key('shell.routerEntryTile')),
-        matching: find.byIcon(FLucideIcons.sparkles),
+        matching: find.byIcon(LucideIcons.sparkles),
       );
       expect(1440.0 - tester.getCenter(routerIcon).dx, closeTo(34.0, 0.5));
 
@@ -1376,7 +1378,7 @@ void main() {
         expect(ctx.layoutCubit.state.section, NavSection.cron);
         expect(
           tester
-              .widget<FBottomNavigationBar>(
+              .widget<SaBottomNavBar>(
                 find.byKey(const Key('shell.bottomNavigationBar')),
               )
               .index,
@@ -1396,7 +1398,7 @@ void main() {
         expect(ctx.layoutCubit.state.section, NavSection.observability);
         expect(
           tester
-              .widget<FBottomNavigationBar>(
+              .widget<SaBottomNavBar>(
                 find.byKey(const Key('shell.bottomNavigationBar')),
               )
               .index,
@@ -1745,7 +1747,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: ThemeData(extensions: const [AppVisualTokens.light]),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: const Directionality(
               textDirection: TextDirection.rtl,

@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -31,11 +32,9 @@ Widget _wrapForui(Widget child) {
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
-      child: FToaster(
-        child: ActionToastHost(child: Scaffold(body: child)),
-      ),
+      child: ActionToastHost(child: Scaffold(body: child)),
     ),
   );
 }
@@ -61,7 +60,7 @@ void _expectPrimarySmallPlusButton(WidgetTester tester, Key key) {
   expect(button.variant, SaButtonVariant.primary);
   expect(button.size, SaButtonSize.sm);
   expect(
-    find.descendant(of: finder, matching: find.byIcon(FLucideIcons.plus)),
+    find.descendant(of: finder, matching: find.byIcon(LucideIcons.plus)),
     findsOneWidget,
   );
 }

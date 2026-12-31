@@ -1,7 +1,9 @@
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -66,7 +68,7 @@ class _OptionSelectorIndicator extends StatelessWidget {
           ),
         ),
         child: selected
-            ? Icon(FLucideIcons.check, size: 11.5, color: tokens.canvas)
+            ? Icon(LucideIcons.check, size: 11.5, color: tokens.canvas)
             : null,
       );
     }
@@ -646,7 +648,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                                 _error = null;
                                 _index -= 1;
                               }),
-                        child: const Icon(FLucideIcons.chevronLeft, size: 13),
+                        child: const Icon(LucideIcons.chevronLeft, size: 13),
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -671,7 +673,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                                 _error = null;
                                 _index += 1;
                               }),
-                        child: const Icon(FLucideIcons.chevronRight, size: 13),
+                        child: const Icon(LucideIcons.chevronRight, size: 13),
                       ),
                     ],
                   ),
@@ -685,7 +687,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                   size: SaButtonSize.xs,
                   onPress: _submitting ? null : _dismiss,
                   child: Icon(
-                    FLucideIcons.x,
+                    LucideIcons.x,
                     size: 13.5,
                     color: tokens.textTertiary,
                   ),
@@ -836,7 +838,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         _buildSourceChip(
           context: context,
           chipKey: Key('shell.questionCard.openPlan.${card.questionId}'),
-          icon: FLucideIcons.listChecks,
+          icon: LucideIcons.listChecks,
           label: planLabel,
           tooltip: planLabel,
           onTap: () {
@@ -857,7 +859,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           chipKey: Key(
             'shell.questionCard.openTicket.${card.questionId}.$rawOwnTicketId',
           ),
-          icon: FLucideIcons.squareArrowOutUpRight,
+          icon: LucideIcons.squareArrowOutUpRight,
           label: rawOwnTicketId,
           tooltip: tooltip,
           onTap: () => _openTicket(context, rawOwnTicketId),
@@ -877,7 +879,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             chipKey: Key(
               'shell.questionCard.relatedTicket.${card.questionId}.$tid',
             ),
-            icon: FLucideIcons.fileText,
+            icon: LucideIcons.fileText,
             label: tid,
             tooltip: tooltip,
             onTap: () => _openTicket(context, tid),
@@ -907,7 +909,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(
-            FLucideIcons.squareTerminal,
+            LucideIcons.squareTerminal,
             size: 13,
             color: tokens.textTertiary,
           ),
@@ -928,7 +930,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             const SizedBox(width: 6),
             EditorialGhostAction(
               key: Key('shell.questionCard.quote.${card.questionId}'),
-              icon: FLucideIcons.quote,
+              icon: LucideIcons.quote,
               label: '引用',
               tooltip: '引用到输入框',
               onTap: () => quoteScope.handleQuote(_quoteSummary(card)),
@@ -938,7 +940,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           if (card.isSnoozed)
             EditorialGhostAction(
               key: Key('shell.questionCard.unsnooze.${card.questionId}'),
-              icon: FLucideIcons.bellRing,
+              icon: LucideIcons.bellRing,
               label: '恢复提醒',
               foregroundColor: tokens.textPrimary,
               onTap: _submitting ? null : () => _setSnooze(null),
@@ -1118,7 +1120,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
               SizedBox(
                 width: 17,
                 child: Icon(
-                  FLucideIcons.pencil,
+                  LucideIcons.pencil,
                   size: 14.5,
                   color: tokens.textTertiary,
                 ),
@@ -1167,7 +1169,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                               selectedKeys.isEmpty))
                       ? null
                       : () => _submitSingleFreeText(q),
-                  child: const Icon(FLucideIcons.send, size: 13),
+                  child: const Icon(LucideIcons.send, size: 13),
                 ),
               ],
             ],
@@ -1356,8 +1358,8 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                     children: [
                       Icon(
                         _rememberEnabled
-                            ? FLucideIcons.bookmarkCheck
-                            : FLucideIcons.bookmark,
+                            ? LucideIcons.bookmarkCheck
+                            : LucideIcons.bookmark,
                         size: 12.5,
                         color: _rememberEnabled
                             ? tokens.textPrimary

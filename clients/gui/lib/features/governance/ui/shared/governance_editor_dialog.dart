@@ -1,6 +1,9 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/widgets/app_icon_button.dart';
@@ -282,7 +285,7 @@ class _GovernanceEditorDialogShellState
                             variant: SaButtonVariant.ghost,
                             size: SaButtonSize.xs,
                             onPress: isBusy ? null : _close,
-                            child: const Icon(FLucideIcons.x, size: 15),
+                            child: const Icon(LucideIcons.x, size: 15),
                           ),
                         ],
                       ),

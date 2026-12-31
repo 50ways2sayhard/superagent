@@ -4,7 +4,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -37,7 +37,7 @@ Widget _wrapTestApp(Widget child) {
   );
   return MaterialApp(
     theme: theme,
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: child),
     ),
@@ -160,12 +160,10 @@ void main() {
           _wrapTestApp(
             Column(
               children: [
-                FTextField(
+                SaTextField(
                   key: const Key('test.isolatedInput'),
-                  control: FTextFieldControl.managed(
-                    controller: textController,
-                  ),
-                  label: const Text('输入'),
+                  controller: textController,
+                  labelWidget: const Text('输入'),
                 ),
                 Expanded(
                   child: AccessibleInteractiveViewer(

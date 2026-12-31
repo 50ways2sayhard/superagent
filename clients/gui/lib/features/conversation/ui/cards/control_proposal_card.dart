@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -147,15 +149,15 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
       IconData? statusIconOverride,
     ) = switch (card.status) {
       'applied' => (StatusTone.success, null),
-      'rejected' => (StatusTone.muted, FLucideIcons.circleX),
+      'rejected' => (StatusTone.muted, LucideIcons.circleX),
       'expired' => (StatusTone.warning, null),
       'stale' => (StatusTone.attention, null),
       _ => (
         StatusTone.attention,
         card.isTerminalCommand
-            ? FLucideIcons.terminal
+            ? LucideIcons.terminal
             : card.isDestructive
-            ? FLucideIcons.triangleAlert
+            ? LucideIcons.triangleAlert
             : null,
       ),
     };
@@ -192,7 +194,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    FLucideIcons.ticket,
+                    LucideIcons.ticket,
                     size: 11,
                     color: tokens.textSecondary,
                   ),
@@ -356,7 +358,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
   }
 
   Widget _diffItemRow(
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     ControlProposalDiffItem item,
   ) {

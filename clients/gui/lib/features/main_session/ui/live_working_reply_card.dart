@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -126,7 +128,7 @@ class LiveWorkingReplyCard extends StatelessWidget {
                     TicketStopRequested(ticketId: ticket.id),
                   ),
                   child: Icon(
-                    FLucideIcons.circleStop,
+                    LucideIcons.circleStop,
                     size: 13,
                     color: tokens.dangerText,
                   ),
@@ -141,7 +143,7 @@ class LiveWorkingReplyCard extends StatelessWidget {
                   ticket: ticket,
                   ticketId: ticket.id,
                 ),
-                child: const Icon(FLucideIcons.circleCheck, size: 13),
+                child: const Icon(LucideIcons.circleCheck, size: 13),
               ),
               AppIconButton(
                 key: Key('shell.conversation.workingOpen.${personItem.id}'),
@@ -149,7 +151,7 @@ class LiveWorkingReplyCard extends StatelessWidget {
                 variant: SaButtonVariant.ghost,
                 size: SaButtonSize.xs,
                 onPress: () => openTicketInRightPanel(context, ticket.id),
-                child: const Icon(FLucideIcons.squareArrowOutUpRight, size: 13),
+                child: const Icon(LucideIcons.squareArrowOutUpRight, size: 13),
               ),
             ],
           ),
@@ -183,7 +185,7 @@ class _RetryNoticeRow extends StatelessWidget {
     return Row(
       key: noticeKey,
       children: [
-        Icon(FLucideIcons.clock, size: 12, color: theme.colors.mutedForeground),
+        Icon(LucideIcons.clock, size: 12, color: theme.colors.mutedForeground),
         const SizedBox(width: 6),
         Expanded(
           child: LiveStatusRegion(

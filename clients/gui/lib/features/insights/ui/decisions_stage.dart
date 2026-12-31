@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -310,7 +312,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                 Row(
                   children: [
                     Icon(
-                      FLucideIcons.brain,
+                      LucideIcons.brain,
                       size: 15,
                       color: theme.colors.primary,
                     ),
@@ -353,7 +355,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                   variant: SaBadgeVariant.outline,
                                   child: Text(m.scopeTag),
                                 ),
-                                const Icon(FLucideIcons.arrowRight, size: 12),
+                                const Icon(LucideIcons.arrowRight, size: 12),
                                 SaBadge.custom(
                                   variant: SaBadgeVariant.neutral,
                                   child: Text('${prop.targetScopeTag}（长期规则）'),
@@ -501,7 +503,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
           else if (visibleMemories.isEmpty && visibleLegacy.isEmpty)
             parsedQuery.hasActiveFilters
                 ? StageEmptyCard(
-                    icon: FLucideIcons.brain,
+                    icon: LucideIcons.brain,
                     title: '没有匹配的记忆记录',
                     description: '当前筛选条件下未找到匹配的记忆或定论，可清除筛选条件后重试。',
                     liveStatus: true,
@@ -515,7 +517,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                     ),
                   )
                 : StageEmptyCard.roleAware(
-                    icon: FLucideIcons.brain,
+                    icon: LucideIcons.brain,
                     title: '当前暂无记忆或定论',
                     isAdmin: isAdmin,
                     adminDescription:
@@ -577,7 +579,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                         'shell.memories.openPromote.${m.id}',
                                       ),
                                       icon: const Icon(
-                                        FLucideIcons.brain,
+                                        LucideIcons.brain,
                                         size: 14,
                                       ),
                                       label: '提炼为长期',
@@ -589,7 +591,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                     destructive: true,
                                     enabled: !insights.isSaving,
                                     icon: const Icon(
-                                      FLucideIcons.trash2,
+                                      LucideIcons.trash2,
                                       size: 14,
                                     ),
                                     label: '删除',
@@ -608,7 +610,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                           ? null
                                           : toggle,
                                       child: const Icon(
-                                        FLucideIcons.ellipsis,
+                                        LucideIcons.ellipsis,
                                         size: 15,
                                       ),
                                     ),
@@ -843,7 +845,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                     destructive: true,
                                     enabled: !insights.isSaving,
                                     icon: const Icon(
-                                      FLucideIcons.trash2,
+                                      LucideIcons.trash2,
                                       size: 14,
                                     ),
                                     label: '删除',
@@ -863,7 +865,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                           ? null
                                           : toggle,
                                       child: const Icon(
-                                        FLucideIcons.ellipsis,
+                                        LucideIcons.ellipsis,
                                         size: 15,
                                       ),
                                     ),

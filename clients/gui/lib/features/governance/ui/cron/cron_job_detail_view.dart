@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -356,7 +359,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         height: 14,
                         child: SaSpinner(size: SaSpinnerSize.sm),
                       )
-                    : const Icon(FLucideIcons.play, size: 14),
+                    : const Icon(LucideIcons.play, size: 14),
                 title: Text(widget.isRunning ? '执行中…' : '立即执行'),
                 onPress: widget.isRunning
                     ? null
@@ -364,7 +367,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
               ),
               GovernanceDetailMenuAction(
                 prefix: Icon(
-                  FLucideIcons.trash2,
+                  LucideIcons.trash2,
                   size: 14,
                   color: tokens.dangerText,
                 ),
@@ -379,7 +382,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
         // Header summary card
         GovernanceDetailHeroCard(
           crossAxisAlignment: CrossAxisAlignment.center,
-          icon: FLucideIcons.calendarClock,
+          icon: LucideIcons.calendarClock,
           iconSize: 20,
           active: _enabled,
           switchKey: const Key('shell.cron.enabledSwitch'),
@@ -899,7 +902,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                           height: 12,
                           child: SaSpinner(size: SaSpinnerSize.sm),
                         )
-                      : const Icon(FLucideIcons.play, size: 12),
+                      : const Icon(LucideIcons.play, size: 12),
                   onPressed: (widget.isBusy || widget.isRunning)
                       ? null
                       : () => widget.onRunNow(existingJob.job),

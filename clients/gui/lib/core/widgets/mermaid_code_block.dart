@@ -3,7 +3,10 @@ import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:mermaid_core/mermaid_core.dart' as mermaid_core;
 import 'package:mermaid_flutter/mermaid_flutter.dart';
@@ -645,7 +648,7 @@ String buildMermaidFontFamily() {
 /// UML arrows, composite state backgrounds, sequence masks, and dark-mode
 /// luminance checks.
 mermaid_core.MermaidTheme buildMermaidTheme(
-  FThemeData fTheme, {
+  AppThemeData fTheme, {
   AppVisualTokens? tokens,
 }) {
   final isDark = fTheme.colors.brightness == Brightness.dark;
@@ -860,7 +863,7 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
               Padding(
                 padding: const EdgeInsets.only(top: 1.5),
                 child: Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 13.5,
                   color: tokens.dangerText,
                 ),
@@ -1026,7 +1029,7 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        FLucideIcons.gitFork,
+                                        LucideIcons.gitFork,
                                         size: 13,
                                         color: tokens.textSecondary,
                                       ),
@@ -1090,8 +1093,8 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                                   setState(() => _showSource = !_showSource),
                               child: Icon(
                                 _showSource
-                                    ? FLucideIcons.image
-                                    : FLucideIcons.fileCode,
+                                    ? LucideIcons.image
+                                    : LucideIcons.fileCode,
                                 size: 13.5,
                                 color: tokens.textSecondary,
                               ),
@@ -1107,7 +1110,7 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                                   _openFullscreen(context, scene, diagramBg),
                                 ),
                                 child: Icon(
-                                  FLucideIcons.maximize2,
+                                  LucideIcons.maximize2,
                                   size: 13.5,
                                   color: tokens.textSecondary,
                                 ),
@@ -1122,7 +1125,7 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                             size: SaButtonSize.xs,
                             onPress: _copySource,
                             child: Icon(
-                              _copied ? FLucideIcons.check : FLucideIcons.copy,
+                              _copied ? LucideIcons.check : LucideIcons.copy,
                               size: 13.5,
                               color: _copied
                                   ? fTheme.colors.primary
@@ -1244,7 +1247,7 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
               child: Row(
                 children: [
                   Icon(
-                    FLucideIcons.gitFork,
+                    LucideIcons.gitFork,
                     size: 14,
                     color: tokens.textSecondary,
                   ),
@@ -1267,7 +1270,7 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                     size: SaButtonSize.xs,
                     onPress: () => setState(() => _showSource = !_showSource),
                     child: Icon(
-                      _showSource ? FLucideIcons.image : FLucideIcons.fileCode,
+                      _showSource ? LucideIcons.image : LucideIcons.fileCode,
                       size: 14,
                       color: tokens.textSecondary,
                     ),
@@ -1280,7 +1283,7 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                     size: SaButtonSize.xs,
                     onPress: _copySource,
                     child: Icon(
-                      _copied ? FLucideIcons.check : FLucideIcons.copy,
+                      _copied ? LucideIcons.check : LucideIcons.copy,
                       size: 14,
                       color: _copied
                           ? fTheme.colors.primary
@@ -1295,7 +1298,7 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                     size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
                     child: Icon(
-                      FLucideIcons.x,
+                      LucideIcons.x,
                       size: 14,
                       color: tokens.textSecondary,
                     ),

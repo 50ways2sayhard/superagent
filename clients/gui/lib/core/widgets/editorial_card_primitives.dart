@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -327,19 +327,19 @@ class EditorialSnoozeMenu extends StatelessWidget {
         entries: <SaMenuEntry>[
           SaMenuItem(
             key: key4h,
-            icon: const Icon(FLucideIcons.clock, size: 14),
+            icon: const Icon(LucideIcons.clock, size: 14),
             label: '4 小时',
             onSelected: () => onSnooze(const Duration(hours: 4)),
           ),
           SaMenuItem(
             key: key1d,
-            icon: const Icon(FLucideIcons.clock, size: 14),
+            icon: const Icon(LucideIcons.clock, size: 14),
             label: '1 天',
             onSelected: () => onSnooze(const Duration(days: 1)),
           ),
           SaMenuItem(
             key: key3d,
-            icon: const Icon(FLucideIcons.clock, size: 14),
+            icon: const Icon(LucideIcons.clock, size: 14),
             label: '3 天',
             onSelected: () => onSnooze(const Duration(days: 3)),
           ),
@@ -347,7 +347,7 @@ class EditorialSnoozeMenu extends StatelessWidget {
         triggerBuilder: (ctx, _, toggle) => EditorialGhostAction(
           key: triggerKey,
           label: label,
-          trailingIcon: FLucideIcons.chevronDown,
+          trailingIcon: LucideIcons.chevronDown,
           compact: compact,
           tooltip: '暂缓提醒',
           onTap: disabled ? null : toggle,

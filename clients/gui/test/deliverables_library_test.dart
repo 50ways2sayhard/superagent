@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -511,7 +511,7 @@ void main() {
           theme: ThemeData.light().copyWith(
             extensions: const [AppVisualTokens.light],
           ),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: Builder(
               builder: (context) => Center(
@@ -571,7 +571,7 @@ void main() {
           theme: ThemeData.light().copyWith(
             extensions: const [AppVisualTokens.light],
           ),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: Builder(
               builder: (context) {

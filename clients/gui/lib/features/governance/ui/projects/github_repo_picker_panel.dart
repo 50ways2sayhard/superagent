@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -131,7 +134,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
 
   Widget _buildStatusBar(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens, {
     required bool hasWarning,
     required bool hasError,
@@ -172,13 +175,13 @@ class GithubRepoPickerPanel extends StatelessWidget {
             )
           else if (hasWarning)
             Icon(
-              FLucideIcons.triangleAlert,
+              LucideIcons.triangleAlert,
               size: 15,
               color: tokens.statusWarning,
             )
           else
             Icon(
-              FLucideIcons.circleCheck,
+              LucideIcons.circleCheck,
               size: 15,
               color: tokens.statusSuccess,
             ),
@@ -199,7 +202,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
             variant: SaButtonVariant.outline,
             size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            leading: const Icon(FLucideIcons.refreshCw, size: 12),
+            leading: const Icon(LucideIcons.refreshCw, size: 12),
             onPressed: isLoading ? null : onRefresh,
             child: const Text('刷新'),
           ),
@@ -210,7 +213,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
 
   Widget _buildNoticeBanner(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     GithubRepoListView? res,
   ) {
@@ -247,7 +250,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 1),
                 child: Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 16,
                   color: tokens.statusWarning,
                 ),
@@ -290,7 +293,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
                 variant: SaButtonVariant.outline,
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.refreshCw, size: 12),
+                leading: const Icon(LucideIcons.refreshCw, size: 12),
                 onPressed: isLoading ? null : onRefresh,
                 child: Text(isLoading ? '刷新中…' : '重试'),
               ),
@@ -299,7 +302,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
                 variant: SaButtonVariant.primary,
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.gitBranch, size: 12),
+                leading: const Icon(LucideIcons.gitBranch, size: 12),
                 onPressed: onSwitchToManualGit,
                 child: const Text('手动输入 Git URL'),
               ),
@@ -312,7 +315,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
 
   Widget _buildRepoListBody(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     List<GithubRepoView> repos,
   ) {
@@ -426,7 +429,7 @@ class _GithubRepoRow extends StatelessWidget {
                     width: 16,
                     child: isSelected
                         ? Icon(
-                            FLucideIcons.check,
+                            LucideIcons.check,
                             size: 14,
                             color: tokens.statusInfo,
                           )
@@ -485,7 +488,7 @@ class _GithubRepoRow extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          FLucideIcons.gitBranch,
+                          LucideIcons.gitBranch,
                           size: 12,
                           color: tokens.textTertiary,
                         ),

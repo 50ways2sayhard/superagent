@@ -4,7 +4,10 @@ import 'package:flutter/services.dart' show HardwareKeyboard, KeyEvent;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -294,7 +297,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                     height: rowHeight,
                                     child: Center(
                                       child: Icon(
-                                        FLucideIcons.bot,
+                                        LucideIcons.bot,
                                         size: _kIconSize,
                                         color: tokens.textPrimary,
                                       ),
@@ -379,7 +382,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                         .closeMobileDrawer())(),
                                 builder: (context, hovered, focused) => Center(
                                   child: Icon(
-                                    FLucideIcons.x,
+                                    LucideIcons.x,
                                     size: _kIconSize,
                                     color: hovered
                                         ? tokens.textPrimary
@@ -422,8 +425,8 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                         Center(
                                           child: Icon(
                                             isVisuallyOpen
-                                                ? FLucideIcons.panelLeftClose
-                                                : FLucideIcons.panelLeftOpen,
+                                                ? LucideIcons.panelLeftClose
+                                                : LucideIcons.panelLeftOpen,
                                             size: _kIconSize,
                                             color: hovered
                                                 ? tokens.textPrimary
@@ -495,7 +498,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
             children: [
               _SidebarNavEntryTile(
                 tileKey: const Key('shell.routerEntryTile'),
-                icon: FLucideIcons.sparkles,
+                icon: LucideIcons.sparkles,
                 label: '主会话',
                 shortcutHint: isCompact ? null : '${shortcutPrefix}1',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
@@ -536,7 +539,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
               _SidebarGroupHeader(label: '自动化', labelOpacity: labelOpacity),
               _SidebarNavEntryTile(
                 tileKey: const Key('shell.nav.cron'),
-                icon: FLucideIcons.clock,
+                icon: LucideIcons.clock,
                 label: '定时任务',
                 count: cronActiveCount,
                 shortcutHint: isCompact ? null : '${shortcutPrefix}3',
@@ -559,7 +562,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
               _SidebarGroupHeader(label: '运行与记忆', labelOpacity: labelOpacity),
               _SidebarNavEntryTile(
                 tileKey: const Key('shell.nav.decisions'),
-                icon: FLucideIcons.brain,
+                icon: LucideIcons.brain,
                 label: '记忆',
                 badgeCount: pendingPromotionCount,
                 badgeKey: const Key('shell.nav.decisionsBadge'),
@@ -584,7 +587,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
               const SizedBox(height: 2),
               _SidebarNavEntryTile(
                 tileKey: const Key('shell.nav.observability'),
-                icon: FLucideIcons.activity,
+                icon: LucideIcons.activity,
                 label: '健康与用量',
                 badgeCount: healthAlertCount,
                 badgeIsAlert: true,
@@ -727,6 +730,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontSize: 13,
+                                          height: 1.35,
                                           fontWeight: FontWeight.w500,
                                           color: tokens.textPrimary,
                                         ),
@@ -737,7 +741,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                         end: 10,
                                       ),
                                       child: Icon(
-                                        FLucideIcons.settings,
+                                        LucideIcons.settings,
                                         size: 16,
                                         color: tokens.textTertiary,
                                       ),
@@ -810,7 +814,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
         entriesBuilder: (_) => <SaMenuEntry>[
           SaMenuItem(
             key: const Key('shell.nav.work.flyout.board'),
-            icon: const Icon(FLucideIcons.kanban, size: 15),
+            icon: const Icon(LucideIcons.kanban, size: 15),
             label: '打开工作看板',
             onSelected: () => _navigateGuarded(
               context,
@@ -824,7 +828,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
           ),
           SaMenuItem(
             key: const Key('shell.nav.plans.flyout.all'),
-            icon: const Icon(FLucideIcons.listChecks, size: 15),
+            icon: const Icon(LucideIcons.listChecks, size: 15),
             label: '查看全部计划',
             onSelected: () => _navigateGuarded(
               context,
@@ -862,7 +866,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
         ],
         triggerBuilder: (ctx, _, toggle) => _SidebarNavEntryTile(
           tileKey: const Key('shell.nav.work'),
-          icon: FLucideIcons.kanban,
+          icon: LucideIcons.kanban,
           label: '工作',
           count: scopedTicketCount,
           shortcutHint: shortcutHint,
@@ -886,7 +890,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
       children: [
         _SidebarNavEntryTile(
           tileKey: const Key('shell.nav.work'),
-          icon: FLucideIcons.kanban,
+          icon: LucideIcons.kanban,
           label: '工作',
           count: scopedTicketCount,
           shortcutHint: shortcutHint,

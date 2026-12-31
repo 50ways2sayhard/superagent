@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/composer_reply_target.dart';
@@ -80,12 +83,12 @@ class InlineTaskCard extends StatelessWidget {
 
   IconData _linkIconFor(String link) {
     final trimmed = link.trim();
-    if (trimmed.startsWith('@plan:')) return FLucideIcons.listChecks;
+    if (trimmed.startsWith('@plan:')) return LucideIcons.listChecks;
     final uri = Uri.tryParse(trimmed);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      return FLucideIcons.externalLink;
+      return LucideIcons.externalLink;
     }
-    return FLucideIcons.link;
+    return LucideIcons.link;
   }
 
   Widget _buildCard(BuildContext context, TicketSummary? live) {
@@ -266,7 +269,7 @@ class InlineTaskCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  FLucideIcons.squareTerminal,
+                  LucideIcons.squareTerminal,
                   size: 12.5,
                   color: tokens.textTertiary,
                 ),

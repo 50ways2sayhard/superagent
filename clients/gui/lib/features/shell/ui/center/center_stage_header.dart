@@ -1,6 +1,9 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -81,7 +84,7 @@ class CenterStageHeader extends StatelessWidget {
           key: const Key('shell.overflow.filterNeedsAttention'),
           selected: layout.mainSessionNeedsAttentionOnly,
           icon: Icon(
-            FLucideIcons.listFilter,
+            LucideIcons.listFilter,
             size: 15,
             color: layout.mainSessionNeedsAttentionOnly
                 ? tokens.textPrimary
@@ -89,7 +92,7 @@ class CenterStageHeader extends StatelessWidget {
           ),
           label: '仅看待我处理',
           trailing: layout.mainSessionNeedsAttentionOnly
-              ? Icon(FLucideIcons.check, size: 14, color: tokens.textPrimary)
+              ? Icon(LucideIcons.check, size: 14, color: tokens.textPrimary)
               : const SizedBox(width: 14),
           onSelected: () => layoutCubit.setMainSessionNeedsAttentionOnly(
             !layout.mainSessionNeedsAttentionOnly,
@@ -100,9 +103,7 @@ class CenterStageHeader extends StatelessWidget {
           key: const Key('shell.overflow.quietMode'),
           selected: layout.mainSessionQuietMode,
           icon: Icon(
-            layout.mainSessionQuietMode
-                ? FLucideIcons.eyeOff
-                : FLucideIcons.eye,
+            layout.mainSessionQuietMode ? LucideIcons.eyeOff : LucideIcons.eye,
             size: 15,
             color: layout.mainSessionQuietMode
                 ? tokens.textPrimary
@@ -110,7 +111,7 @@ class CenterStageHeader extends StatelessWidget {
           ),
           label: '安静模式',
           trailing: layout.mainSessionQuietMode
-              ? Icon(FLucideIcons.check, size: 14, color: tokens.textPrimary)
+              ? Icon(LucideIcons.check, size: 14, color: tokens.textPrimary)
               : const SizedBox(width: 14),
           onSelected: () => layoutCubit.toggleMainSessionQuietMode(),
         ),
@@ -254,7 +255,7 @@ class CenterStageHeader extends StatelessWidget {
                             _HeaderIconButton(
                               key: const Key('shell.openMobileDrawerButton'),
                               focusNode: mobileDrawerButtonFocusNode,
-                              icon: FLucideIcons.menu,
+                              icon: LucideIcons.menu,
                               size: 18,
                               hitSize: 44,
                               semanticLabel: drawerSemanticLabel,
@@ -297,7 +298,7 @@ class CenterStageHeader extends StatelessWidget {
                             size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
                             leading: const Icon(
-                              FLucideIcons.arrowLeft,
+                              LucideIcons.arrowLeft,
                               size: 14,
                             ),
                             onPressed: () async {
@@ -353,7 +354,7 @@ class CenterStageHeader extends StatelessWidget {
                                         .read<PlansBloc>()
                                         .add(const PlanCleared()),
                                     child: const Icon(
-                                      FLucideIcons.arrowLeft,
+                                      LucideIcons.arrowLeft,
                                       size: 16,
                                     ),
                                   )
@@ -483,7 +484,7 @@ class CenterStageHeader extends StatelessWidget {
                                   children: [
                                     if (layout.section == NavSection.work) ...[
                                       Icon(
-                                        FLucideIcons.layoutGrid,
+                                        LucideIcons.layoutGrid,
                                         size: 15,
                                         color: tokens.textTertiary,
                                       ),
@@ -669,7 +670,7 @@ class CenterStageHeader extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(FLucideIcons.bellRing, size: 12),
+                            const Icon(LucideIcons.bellRing, size: 12),
                             const SizedBox(width: 5),
                             Text(
                               compactNarrowPill
@@ -684,7 +685,7 @@ class CenterStageHeader extends StatelessWidget {
                     if (onOpenQuickSearch != null) ...[
                       _HeaderIconButton(
                         key: const Key('shell.header.quickSearchButton'),
-                        icon: FLucideIcons.search,
+                        icon: LucideIcons.search,
                         size: isCompact ? 18 : 16,
                         hitSize: isCompact ? 44 : 28,
                         semanticLabel: searchSemanticLabel,
@@ -696,7 +697,7 @@ class CenterStageHeader extends StatelessWidget {
                     if (sizeClass != WindowSizeClass.compact)
                       _HeaderIconButton(
                         key: const Key('shell.toggleRightInspectorButton'),
-                        icon: FLucideIcons.panelRight,
+                        icon: LucideIcons.panelRight,
                         size: 16,
                         semanticLabel: inspectorOpen ? '收起右侧面板' : '打开右侧面板',
                         active: inspectorOpen,
@@ -787,26 +788,22 @@ class CenterStageHeader extends StatelessWidget {
                             item(
                               'inspect',
                               '工具面板',
-                              icon: FLucideIcons.panelRight,
+                              icon: LucideIcons.panelRight,
                             ),
                             if (conn.user?.admin == true)
                               item(
                                 conn.isPaused ? 'resume' : 'pause',
                                 conn.isPaused ? '恢复运行 Hub' : '暂停 Hub',
                                 icon: conn.isPaused
-                                    ? FLucideIcons.play
-                                    : FLucideIcons.pause,
+                                    ? LucideIcons.play
+                                    : LucideIcons.pause,
                                 destructive: !conn.isPaused,
                               ),
-                            item(
-                              'theme',
-                              '切换深浅色主题',
-                              icon: FLucideIcons.sunMoon,
-                            ),
+                            item('theme', '切换深浅色主题', icon: LucideIcons.sunMoon),
                             item(
                               'disconnect',
                               '断开连接',
-                              icon: FLucideIcons.logOut,
+                              icon: LucideIcons.logOut,
                               destructive: true,
                             ),
                           ];
@@ -921,7 +918,7 @@ class _OverflowTriggerButton extends StatelessWidget {
       children: [
         _HeaderIconButton(
           key: buttonKey,
-          icon: FLucideIcons.ellipsis,
+          icon: LucideIcons.ellipsis,
           size: iconSize,
           hitSize: hitSize,
           semanticLabel: semanticLabel,
@@ -1113,7 +1110,7 @@ class _MainSessionQuietToggle extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                quietMode ? FLucideIcons.eyeOff : FLucideIcons.eye,
+                quietMode ? LucideIcons.eyeOff : LucideIcons.eye,
                 size: 11.5,
                 color: quietMode ? tokens.textPrimary : tokens.textTertiary,
               ),

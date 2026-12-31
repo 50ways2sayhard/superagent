@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -105,7 +107,7 @@ class PlanMetadataStrip extends StatelessWidget {
                           ),
                           const SizedBox(width: 4),
                           Icon(
-                            FLucideIcons.copy,
+                            LucideIcons.copy,
                             size: 11,
                             color: tokens.textTertiary,
                           ),
@@ -139,7 +141,7 @@ class PlanMetadataStrip extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        FLucideIcons.folderGit2,
+                        LucideIcons.folderGit2,
                         size: 11,
                         color: tokens.textTertiary,
                       ),
@@ -223,7 +225,7 @@ class PlanMetadataStrip extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              FLucideIcons.ticket,
+                              LucideIcons.ticket,
                               size: 11,
                               color: tokens.link,
                             ),
@@ -248,7 +250,7 @@ class PlanMetadataStrip extends StatelessWidget {
                             ),
                             const SizedBox(width: 3),
                             Icon(
-                              FLucideIcons.arrowUpRight,
+                              LucideIcons.arrowUpRight,
                               size: 11,
                               color: tokens.link,
                             ),
@@ -347,7 +349,7 @@ class PlanMetadataStrip extends StatelessWidget {
     );
   }
 
-  Widget _smallTag(FThemeData theme, String label) {
+  Widget _smallTag(AppThemeData theme, String label) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(

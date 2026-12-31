@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/ui/shared/governance_unsaved_guard.dart';
@@ -391,7 +393,7 @@ class ErrorNotificationBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.errorBanner'),
       severity: ShellBannerSeverity.danger,
-      icon: FLucideIcons.triangleAlert,
+      icon: LucideIcons.triangleAlert,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
       liveStatusLabel: message,
@@ -408,7 +410,7 @@ class ErrorNotificationBanner extends StatelessWidget {
             onActionTriggered?.call();
             context.read<ConnectionBloc>().add(const ConnectionErrorCleared());
           },
-          child: Icon(FLucideIcons.x, size: 14, color: tokens.dangerText),
+          child: Icon(LucideIcons.x, size: 14, color: tokens.dangerText),
         ),
       ],
     );
@@ -439,7 +441,7 @@ class HubUnreachableBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.hubOfflineBanner'),
       severity: ShellBannerSeverity.danger,
-      icon: FLucideIcons.wifiOff,
+      icon: LucideIcons.wifiOff,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
       liveStatusLabel: message,
@@ -526,7 +528,7 @@ class RealtimeDegradedBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.realtimeDegradedBanner'),
       severity: ShellBannerSeverity.warning,
-      icon: FLucideIcons.wifiOff,
+      icon: LucideIcons.wifiOff,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
       liveStatusLabel: message,
@@ -580,7 +582,7 @@ class PauseBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.pauseBanner'),
       severity: ShellBannerSeverity.warning,
-      icon: FLucideIcons.circlePause,
+      icon: LucideIcons.circlePause,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.status : null,
       liveStatusLabel: message,
@@ -632,7 +634,7 @@ class MainSessionDegradedBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.mainSessionDegradedBanner'),
       severity: ShellBannerSeverity.warning,
-      icon: FLucideIcons.triangleAlert,
+      icon: LucideIcons.triangleAlert,
       message: '主会话未启用$reasonSuffix：对话路由、角色协作与 /plan 已停用。请在主会话配置中填写模型凭证以立即启用。',
       showBottomBorder: showBottomBorder,
       padding: padding,
@@ -706,7 +708,7 @@ class WorkspaceReadinessBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.workspaceReadinessBanner'),
       severity: ShellBannerSeverity.info,
-      icon: FLucideIcons.sparkles,
+      icon: LucideIcons.sparkles,
       message: message,
       actions: [
         if (isAdmin)
@@ -724,7 +726,7 @@ class WorkspaceReadinessBanner extends StatelessWidget {
           variant: SaButtonVariant.ghost,
           size: SaButtonSize.xs,
           onPress: onDismiss,
-          child: Icon(FLucideIcons.x, size: 14, color: tokens.statusInfo),
+          child: Icon(LucideIcons.x, size: 14, color: tokens.statusInfo),
         ),
       ],
     );

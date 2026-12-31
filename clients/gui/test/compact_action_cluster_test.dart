@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -28,7 +29,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 
 Widget _wrapTestApp(Widget child) {
   return MaterialApp(
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: ActionToastHost(child: Scaffold(body: child)),
     ),
@@ -69,19 +70,19 @@ void main() {
                     CompactActionItem(
                       key: const Key('test.cluster.toggle'),
                       label: '停用',
-                      icon: FLucideIcons.circlePause,
+                      icon: LucideIcons.circlePause,
                       onPress: () => toggleTaps++,
                     ),
                     CompactActionItem(
                       key: const Key('test.cluster.disabled'),
                       label: '已禁用项',
-                      icon: FLucideIcons.pencil,
+                      icon: LucideIcons.pencil,
                       onPress: null,
                     ),
                     CompactActionItem(
                       key: const Key('test.cluster.delete'),
                       label: '删除',
-                      icon: FLucideIcons.trash2,
+                      icon: LucideIcons.trash2,
                       destructive: true,
                       onPress: () => deleteTaps++,
                     ),
@@ -205,13 +206,13 @@ void main() {
                     CompactActionItem(
                       key: const Key('test.noPrimary.edit'),
                       label: '编辑',
-                      icon: FLucideIcons.pencil,
+                      icon: LucideIcons.pencil,
                       onPress: () => actionTaps++,
                     ),
                     const CompactActionItem(
                       key: Key('test.noPrimary.disabledDelete'),
                       label: '禁用删除',
-                      icon: FLucideIcons.trash2,
+                      icon: LucideIcons.trash2,
                       destructive: true,
                       onPress: null,
                     ),

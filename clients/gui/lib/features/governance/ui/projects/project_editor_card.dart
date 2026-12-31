@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -417,8 +419,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           children: [
             Icon(
               _editingOriginalName == null
-                  ? FLucideIcons.folderPlus
-                  : FLucideIcons.pencil,
+                  ? LucideIcons.folderPlus
+                  : LucideIcons.pencil,
               size: 16,
               color: theme.colors.primary,
             ),
@@ -453,7 +455,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: widget.gov.isSaving ? null : _handleCancel,
-              child: const Icon(FLucideIcons.x, size: 15),
+              child: const Icon(LucideIcons.x, size: 15),
             ),
           ],
         ),
@@ -482,7 +484,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                     : SaButtonVariant.ghost,
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.folder, size: 14),
+                leading: const Icon(LucideIcons.folder, size: 14),
                 onPressed: () => _selectSourceMode(_ProjectSourceMode.local),
                 child: const Text('本地目录'),
               ),
@@ -493,7 +495,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                     : SaButtonVariant.ghost,
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.folderGit2, size: 14),
+                leading: const Icon(LucideIcons.folderGit2, size: 14),
                 onPressed: () => _selectSourceMode(_ProjectSourceMode.github),
                 child: const Text('GitHub 仓库'),
               ),
@@ -504,7 +506,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                     : SaButtonVariant.ghost,
                 size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.gitBranch, size: 14),
+                leading: const Icon(LucideIcons.gitBranch, size: 14),
                 onPressed: () => _selectSourceMode(_ProjectSourceMode.git),
                 child: const Text('远程 Git 仓库'),
               ),
@@ -580,7 +582,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                 variant: SaButtonVariant.outline,
                 size: SaButtonSize.md,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.folderOpen, size: 15),
+                leading: const Icon(LucideIcons.folderOpen, size: 15),
                 onPressed: _pickingDir ? null : _pickDirectory,
                 child: Text(_pickingDir ? '选择中…' : '选择目录'),
               ),
@@ -612,7 +614,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                       : SaButtonVariant.ghost,
                   size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  leading: const Icon(FLucideIcons.gitBranch, size: 14),
+                  leading: const Icon(LucideIcons.gitBranch, size: 14),
                   onPressed: () => setState(() {
                     _isolation = 'worktree';
                     _formError = null;
@@ -627,7 +629,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                       : SaButtonVariant.ghost,
                   size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  leading: const Icon(FLucideIcons.folder, size: 14),
+                  leading: const Icon(LucideIcons.folder, size: 14),
                   onPressed: () => setState(() {
                     _isolation = 'direct';
                     _formError = null;
@@ -800,7 +802,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                       height: 12,
                       child: SaSpinner(size: SaSpinnerSize.sm),
                     )
-                  : const Icon(FLucideIcons.check, size: 14),
+                  : const Icon(LucideIcons.check, size: 14),
               onPressed: widget.gov.isSaving ? null : _save,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存项目'),
             ),

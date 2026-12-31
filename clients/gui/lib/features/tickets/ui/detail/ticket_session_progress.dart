@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -141,7 +143,7 @@ class TicketSessionSummaryRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
           children: [
-            Icon(FLucideIcons.listChecks, size: 13, color: tokens.textTertiary),
+            Icon(LucideIcons.listChecks, size: 13, color: tokens.textTertiary),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
@@ -286,7 +288,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
     final hasThinkingText = meta?.hasThinkingText == true;
     final row = Row(
       children: [
-        Icon(FLucideIcons.sparkles, size: 12, color: tokens.textTertiary),
+        Icon(LucideIcons.sparkles, size: 12, color: tokens.textTertiary),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
@@ -360,7 +362,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
     final tokens = context.visualTokens;
     return Row(
       children: [
-        Icon(FLucideIcons.listChecks, size: 12, color: tokens.textTertiary),
+        Icon(LucideIcons.listChecks, size: 12, color: tokens.textTertiary),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
@@ -458,7 +460,7 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
         ],
         if (isError) ...[
           const SizedBox(width: 4),
-          Icon(FLucideIcons.circleAlert, size: 12, color: errorColor),
+          Icon(LucideIcons.circleAlert, size: 12, color: errorColor),
         ],
       ],
     );

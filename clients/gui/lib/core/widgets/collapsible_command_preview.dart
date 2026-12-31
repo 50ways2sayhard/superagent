@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
@@ -82,7 +85,7 @@ class _CollapsibleCommandPreviewState extends State<CollapsibleCommandPreview> {
             size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
             leading: Icon(
-              _expanded ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
+              _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
               size: 12,
             ),
             onPressed: () => setState(() => _expanded = !_expanded),

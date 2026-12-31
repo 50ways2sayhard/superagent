@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -522,7 +524,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Icon(
-                  FLucideIcons.circleCheck,
+                  LucideIcons.circleCheck,
                   size: 28,
                   color: context.visualTokens.textTertiary,
                 ),
@@ -816,7 +818,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                 child: Row(
                   children: [
                     Icon(
-                      FLucideIcons.layers,
+                      LucideIcons.layers,
                       size: 13,
                       color: tokens.textTertiary,
                     ),
@@ -849,8 +851,8 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                         const SizedBox(width: 3),
                         Icon(
                           isExpanded
-                              ? FLucideIcons.chevronUp
-                              : FLucideIcons.chevronDown,
+                              ? LucideIcons.chevronUp
+                              : LucideIcons.chevronDown,
                           size: 13,
                           color: theme.colors.primary,
                         ),
@@ -899,7 +901,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      FLucideIcons.chevronUp,
+                      LucideIcons.chevronUp,
                       size: 13,
                       color: tokens.textSecondary,
                     ),
@@ -1435,11 +1437,7 @@ class _ReadinessStepRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (completed)
-            Icon(
-              FLucideIcons.circleCheck,
-              size: 20,
-              color: tokens.statusSuccess,
-            )
+            Icon(LucideIcons.circleCheck, size: 20, color: tokens.statusSuccess)
           else
             Container(
               width: 20,

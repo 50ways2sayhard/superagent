@@ -1,4 +1,4 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -166,7 +166,7 @@ class WatchCancelChipButton extends StatelessWidget {
                   child: SaSpinner(size: SaSpinnerSize.sm),
                 ),
               )
-            : Icon(FLucideIcons.x, size: 12, color: tokens.textTertiary),
+            : Icon(LucideIcons.x, size: 12, color: tokens.textTertiary),
       ),
     );
   }

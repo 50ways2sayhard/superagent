@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -263,7 +265,7 @@ class _McpStageState extends State<McpStage> {
                 ? StageHeaderAction(
                     key: const Key('shell.mcps.importJsonButton'),
                     label: '导入 JSON',
-                    icon: FLucideIcons.braces,
+                    icon: LucideIcons.braces,
                     onPress: () => _openImportJsonDialog(context),
                   )
                 : null,
@@ -281,7 +283,7 @@ class _McpStageState extends State<McpStage> {
                     entriesBuilder: (_) => <SaMenuEntry>[
                       SaMenuItem(
                         key: const Key('shell.mcps.menu.sync'),
-                        icon: const Icon(FLucideIcons.refreshCw, size: 14),
+                        icon: const Icon(LucideIcons.refreshCw, size: 14),
                         label: '同步全部',
                         onSelected: () {
                           _feedback.trackPendingAction(
@@ -296,7 +298,7 @@ class _McpStageState extends State<McpStage> {
                       if (hasAnyEnabled)
                         SaMenuItem(
                           key: const Key('shell.mcps.menu.disableAll'),
-                          icon: const Icon(FLucideIcons.power, size: 14),
+                          icon: const Icon(LucideIcons.power, size: 14),
                           label: '全部停用',
                           onSelected: () => _handleDisableAll(context, mcps),
                         ),
@@ -307,7 +309,7 @@ class _McpStageState extends State<McpStage> {
                       variant: SaButtonVariant.ghost,
                       size: SaButtonSize.xs,
                       onPress: toggle,
-                      child: const Icon(FLucideIcons.ellipsis, size: 16),
+                      child: const Icon(LucideIcons.ellipsis, size: 16),
                     ),
                   )
                 : null,
@@ -390,7 +392,7 @@ class _McpStageState extends State<McpStage> {
             skeletonKey: const Key('shell.mcps.loading'),
             emptyBuilder: (_) => StageEmptyCard.roleAware(
               cardKey: const Key('shell.mcps.empty'),
-              icon: FLucideIcons.globe,
+              icon: LucideIcons.globe,
               title: '暂无 MCP 服务',
               isAdmin: isAdmin,
               adminDescription: '点击右上角「添加服务」手动配置，或点击「导入 JSON」批量导入来自 Claude Code / Cursor 的配置。',
@@ -400,7 +402,7 @@ class _McpStageState extends State<McpStage> {
                 variant: SaButtonVariant.outline,
                 size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                leading: const Icon(FLucideIcons.braces, size: 14),
+                leading: const Icon(LucideIcons.braces, size: 14),
                 onPressed: () => _openImportJsonDialog(context),
                 child: const Text('导入 JSON'),
               ),
@@ -592,7 +594,7 @@ class _McpRow extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Icon(
-                FLucideIcons.chevronRight,
+                LucideIcons.chevronRight,
                 size: 15,
                 color: tokens.textTertiary,
               ),

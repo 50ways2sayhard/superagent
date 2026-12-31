@@ -9,7 +9,8 @@ import 'package:flutter/services.dart' show MethodChannel, SystemChannels;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +19,7 @@ import 'package:superagent_gui/core/platform/directory_picker.dart';
 import 'package:superagent_gui/core/platform/image_picker.dart';
 import 'package:superagent_gui/core/platform/macos_window_chrome.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
 import 'package:superagent_gui/core/platform/text_selection_colors.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/ui_labels.dart';
@@ -1259,7 +1261,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SizedBox(
@@ -2222,8 +2224,8 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: RoleCard(
                   role: const RoleView(
@@ -2315,8 +2317,8 @@ void main() {
         );
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SingleChildScrollView(
                   child: ExecutorEditorCard(
@@ -2364,8 +2366,8 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2458,8 +2460,8 @@ void main() {
             BlocProvider.value(value: layout),
           ],
           child: MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2560,8 +2562,8 @@ void main() {
         var ticketTaps = 0;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2695,8 +2697,8 @@ void main() {
           theme: ThemeData.light().copyWith(
             extensions: const [AppVisualTokens.light],
           ),
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: Scaffold(
               body: BlocProvider.value(
                 value: detail,
@@ -2765,8 +2767,8 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2905,8 +2907,8 @@ void main() {
               BlocProvider.value(value: layout),
             ],
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Center(
                     child: SizedBox(
@@ -3008,8 +3010,8 @@ void main() {
           MultiBlocProvider(
             providers: [BlocProvider.value(value: plansBloc)],
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Center(
                     child: SizedBox(
@@ -3104,8 +3106,8 @@ void main() {
           MultiBlocProvider(
             providers: [BlocProvider.value(value: plansBloc)],
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Center(
                     child: SizedBox(
@@ -3186,8 +3188,8 @@ void main() {
         BlocProvider.value(
           value: layout,
           child: MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: BoardStage(
                   board: const TicketBoardState(tickets: [ran, notYet]),
@@ -3242,9 +3244,14 @@ void main() {
       expect(systemCjkDarkDesktopTheme.colors.brightness, Brightness.dark);
       expect(textSelectionHighlight(Brightness.light), const Color(0x59539AF8));
       expect(textSelectionHighlight(Brightness.dark), const Color(0x6663A8F8));
-      expect(theme.textFieldStyles.md.cursorColor, const Color(0xFF539AF8));
       expect(
-        buildSystemCjkTheme(dark: true).textFieldStyles.md.cursorColor,
+        buildAppMaterialTheme(theme).textSelectionTheme.cursorColor,
+        const Color(0xFF539AF8),
+      );
+      expect(
+        buildAppMaterialTheme(buildSystemCjkTheme(dark: true))
+            .textSelectionTheme
+            .cursorColor,
         const Color(0xFF63A8F8),
       );
 
@@ -3284,8 +3291,8 @@ void main() {
     ) async {
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: const Scaffold(
               body: SizedBox(
                 width: 400,
@@ -3321,12 +3328,12 @@ void main() {
       'adapts GptMarkdownTheme and Material Theme to Forui light and dark themes',
       (tester) async {
         for (final fTheme in [
-          FTheme.neutral.light.desktop,
-          FTheme.neutral.dark.desktop,
+          systemCjkLightDesktopTheme,
+          systemCjkDarkDesktopTheme,
         ]) {
           await tester.pumpWidget(
             MaterialApp(
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: const Scaffold(
                   body: MarkdownMessageBody(data: '# Title\n\nBody text'),
@@ -3412,12 +3419,12 @@ void main() => print('hi');
 ''';
 
         for (final fTheme in [
-          FTheme.neutral.light.desktop,
-          FTheme.neutral.dark.desktop,
+          systemCjkLightDesktopTheme,
+          systemCjkDarkDesktopTheme,
         ]) {
           await tester.pumpWidget(
             MaterialApp(
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: const Scaffold(
                   body: SingleChildScrollView(
@@ -3452,8 +3459,8 @@ void main() => print('hi');
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: const Scaffold(
                 body: SingleChildScrollView(
                   child: SizedBox(
@@ -3487,8 +3494,8 @@ third_line
 ```''';
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: const Scaffold(
               body: SizedBox(
                 width: 620,
@@ -3530,8 +3537,8 @@ third_line
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: const Scaffold(
                 body: MarkdownMessageBody(data: '删除`foo`、`bar`'),
               ),
@@ -3571,8 +3578,8 @@ third_line
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: const Scaffold(
                 body: MarkdownMessageBody(
                   data: '见下图\n![Image](img_v3_0218m_deadbeef)',
@@ -3585,7 +3592,7 @@ third_line
 
         expect(tester.takeException(), isNull);
         expect(find.text('图片暂不可用'), findsOneWidget);
-        expect(find.byIcon(FLucideIcons.imageOff), findsOneWidget);
+        expect(find.byIcon(LucideIcons.imageOff), findsOneWidget);
         expect(find.byType(Image), findsNothing);
       },
     );
@@ -3597,8 +3604,8 @@ third_line
             'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: const Scaffold(
                 body: MarkdownMessageBody(data: '![ok]($pngDataUrl)'),
               ),
@@ -3616,16 +3623,16 @@ third_line
 
   group('personSourceIcon', () {
     test('maps each source family to a distinct glyph', () {
-      expect(personSourceIcon('gui'), FLucideIcons.user);
-      expect(personSourceIcon('cli'), FLucideIcons.terminal);
-      expect(personSourceIcon('github'), FLucideIcons.circleDot);
-      expect(personSourceIcon('cron'), FLucideIcons.clock);
-      expect(personSourceIcon('internal'), FLucideIcons.bot);
-      expect(personSourceIcon('superagent'), FLucideIcons.bot);
-      expect(personSourceIcon('decision_log'), FLucideIcons.bot);
-      expect(personSourceIcon('webhook'), FLucideIcons.webhook);
-      expect(personSourceIcon(null), FLucideIcons.user);
-      expect(personSourceIcon('something-new'), FLucideIcons.user);
+      expect(personSourceIcon('gui'), LucideIcons.user);
+      expect(personSourceIcon('cli'), LucideIcons.terminal);
+      expect(personSourceIcon('github'), LucideIcons.circleDot);
+      expect(personSourceIcon('cron'), LucideIcons.clock);
+      expect(personSourceIcon('internal'), LucideIcons.bot);
+      expect(personSourceIcon('superagent'), LucideIcons.bot);
+      expect(personSourceIcon('decision_log'), LucideIcons.bot);
+      expect(personSourceIcon('webhook'), LucideIcons.webhook);
+      expect(personSourceIcon(null), LucideIcons.user);
+      expect(personSourceIcon('something-new'), LucideIcons.user);
     });
 
     test('only interactive human channels get the person accent', () {
@@ -3959,8 +3966,8 @@ third_line
         FleetProfileView? saved;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SingleChildScrollView(
                   child: ExecutorEditorCard(
@@ -4050,8 +4057,8 @@ third_line
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Column(
                   children: [
@@ -4648,8 +4655,8 @@ third_line
         );
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(body: ConversationBubble(item: item)),
             ),
           ),
@@ -5187,14 +5194,14 @@ third_line
 
     test('fileTypeIconFor lucide fallback covers what the SVG set does not', () {
       // Languages without a themed icon still read as code, not generic files.
-      expect(fileTypeIconFor('schema.proto'), FLucideIcons.fileCode2);
-      expect(fileTypeIconFor('main.zig'), FLucideIcons.fileCode2);
-      expect(fileTypeIconFor('app.scala'), FLucideIcons.fileCode2);
+      expect(fileTypeIconFor('schema.proto'), LucideIcons.fileCode2);
+      expect(fileTypeIconFor('main.zig'), LucideIcons.fileCode2);
+      expect(fileTypeIconFor('app.scala'), LucideIcons.fileCode2);
       // Hidden dotfiles read as config; unknown and extensionless stay generic.
-      expect(fileTypeIconFor('.env'), FLucideIcons.fileCog);
-      expect(fileTypeIconFor('.gitignore'), FLucideIcons.fileCog);
-      expect(fileTypeIconFor('CHANGELOG'), FLucideIcons.file);
-      expect(fileTypeIconFor('data.xyz'), FLucideIcons.file);
+      expect(fileTypeIconFor('.env'), LucideIcons.fileCog);
+      expect(fileTypeIconFor('.gitignore'), LucideIcons.fileCog);
+      expect(fileTypeIconFor('CHANGELOG'), LucideIcons.file);
+      expect(fileTypeIconFor('data.xyz'), LucideIcons.file);
     });
 
     test('keywords, strings, comments and numbers get distinct colors', () {
@@ -5657,8 +5664,8 @@ third_line
           BlocProvider<ShellLayoutCubit>.value(
             value: layoutCubit,
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
                     builder: (context, layout) => CenterStageHeader(
@@ -5748,8 +5755,8 @@ third_line
           BlocProvider<ShellLayoutCubit>.value(
             value: layoutCubit,
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
                     builder: (context, layout) => CenterStageHeader(
@@ -5840,8 +5847,8 @@ third_line
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(extensions: const [AppVisualTokens.light]),
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: const Scaffold(
               body: AttentionDecisionBar(ticket: pendingApproval),
             ),
@@ -5964,8 +5971,8 @@ third_line
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: const Scaffold(
                   body: AttentionDecisionBar(ticket: pendingApproval),
                 ),
@@ -6001,8 +6008,8 @@ third_line
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: const Scaffold(
                   body: AttentionDecisionBar(ticket: unmatchedTicket),
                 ),
@@ -6033,8 +6040,8 @@ third_line
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: const Scaffold(
                 body: AttentionDecisionBar(ticket: normalReview),
               ),
@@ -6094,8 +6101,8 @@ third_line
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: const Scaffold(
                   body: AttentionDecisionBar(ticket: pendingApproval),
                 ),
@@ -6331,7 +6338,7 @@ third_line
                     isDark ? AppVisualTokens.dark : AppVisualTokens.light,
                   ],
                 ),
-                home: FTheme(
+                home: AppTheme(
                   data: buildSystemCjkTheme(dark: isDark),
                   child: Scaffold(
                     body: SizedBox(
@@ -7212,8 +7219,8 @@ third_line
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -7449,7 +7456,7 @@ third_line
               child: MaterialApp(
                 theme: ThemeData(extensions: const [AppVisualTokens.light]),
                 builder: (context, child) =>
-                    FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                    AppTheme(data: systemCjkLightDesktopTheme, child: child!),
                 home: const Scaffold(
                   body: SingleChildScrollView(
                     child: ExecutorsSection(conn: connState, gov: govState),
@@ -7573,7 +7580,7 @@ third_line
               child: MaterialApp(
                 theme: ThemeData(extensions: const [AppVisualTokens.light]),
                 builder: (context, child) =>
-                    FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                    AppTheme(data: systemCjkLightDesktopTheme, child: child!),
                 home: const Scaffold(
                   body: SingleChildScrollView(
                     child: ExecutorsSection(conn: connState, gov: govState),

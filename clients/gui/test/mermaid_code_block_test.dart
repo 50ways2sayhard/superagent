@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:gpt_markdown/custom_widgets/code_field.dart';
 import 'package:mermaid_core/mermaid_core.dart' as mermaid_core;
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -9,9 +9,9 @@ import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/markdown_message_body.dart';
 import 'package:superagent_gui/core/widgets/mermaid_code_block.dart';
 
-Widget _wrapWithTheme({required FThemeData fTheme, required Widget child}) {
+Widget _wrapWithTheme({required AppThemeData fTheme, required Widget child}) {
   return MaterialApp(
-    home: FTheme(
+    home: AppTheme(
       data: fTheme,
       child: Scaffold(body: SingleChildScrollView(child: child)),
     ),

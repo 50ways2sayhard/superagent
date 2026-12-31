@@ -1,6 +1,9 @@
 import 'dart:async';
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
@@ -102,7 +105,7 @@ class DockStatusBanner extends StatelessWidget {
   const DockStatusBanner.error({
     super.key,
     required this.message,
-    this.icon = FLucideIcons.triangleAlert,
+    this.icon = LucideIcons.triangleAlert,
     this.actionLabel,
     this.onAction,
     this.actionBusy = false,
@@ -115,7 +118,7 @@ class DockStatusBanner extends StatelessWidget {
   const DockStatusBanner.info({
     super.key,
     required this.message,
-    this.icon = FLucideIcons.terminal,
+    this.icon = LucideIcons.terminal,
     this.actionLabel,
     this.onAction,
     this.actionBusy = false,

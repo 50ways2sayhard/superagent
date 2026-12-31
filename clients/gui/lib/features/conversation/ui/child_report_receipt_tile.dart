@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -256,7 +258,7 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                         padding: const EdgeInsets.all(3),
                         onPress: widget.onOpenTicket,
                         child: Icon(
-                          FLucideIcons.squareArrowOutUpRight,
+                          LucideIcons.squareArrowOutUpRight,
                           size: 12.5,
                           color: tokens.textTertiary,
                         ),
@@ -320,7 +322,7 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                                 size: SaButtonSize.xs,
                                 onPress: widget.onReply,
                                 child: const Icon(
-                                  FLucideIcons.messageCircleReply,
+                                  LucideIcons.messageCircleReply,
                                   size: 13,
                                 ),
                               ),

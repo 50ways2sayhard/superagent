@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 
@@ -67,7 +69,7 @@ class ExecutorCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            FLucideIcons.shieldAlert,
+            LucideIcons.shieldAlert,
             key: Key('shell.executors.permissionWarning.${profile.id}'),
             size: 12,
             color: tokens.dangerText,

@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
@@ -229,21 +229,21 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
               return <SaMenuEntry>[
                 menuItem(
                   _PlanHeaderMenuAction.cite,
-                  FLucideIcons.atSign,
+                  LucideIcons.atSign,
                   '在主会话中引用',
                   key: const Key('plans.detail.citeButton'),
                   enabled: widget.onCitePlanInMainSession != null,
                 ),
                 menuItem(
                   _PlanHeaderMenuAction.edit,
-                  FLucideIcons.pencil,
+                  LucideIcons.pencil,
                   '编辑',
                   key: const Key('plans.detail.editButton'),
                   enabled: !mutating,
                 ),
                 menuItem(
                   _PlanHeaderMenuAction.export,
-                  FLucideIcons.download,
+                  LucideIcons.download,
                   '导出 Markdown',
                   key: const Key('plans.detail.exportButton'),
                   enabled: !mutating,
@@ -253,7 +253,7 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                   if (plan.status.isActive)
                     menuItem(
                       _PlanHeaderMenuAction.cancel,
-                      FLucideIcons.circleX,
+                      LucideIcons.circleX,
                       '取消',
                       key: const Key('plans.detail.cancelButton'),
                       destructive: true,
@@ -262,7 +262,7 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                   if (plan.status == PlanStatus.archived)
                     menuItem(
                       _PlanHeaderMenuAction.unarchive,
-                      FLucideIcons.archiveRestore,
+                      LucideIcons.archiveRestore,
                       '取消归档',
                       key: const Key('plans.detail.unarchiveButton'),
                       enabled: !mutating,
@@ -271,7 +271,7 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                       plan.status == PlanStatus.cancelled)
                     menuItem(
                       _PlanHeaderMenuAction.archive,
-                      FLucideIcons.archive,
+                      LucideIcons.archive,
                       '归档',
                       key: const Key('plans.detail.archiveButton'),
                       enabled: !mutating,
@@ -279,7 +279,7 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                   if (canDelete)
                     menuItem(
                       _PlanHeaderMenuAction.delete,
-                      FLucideIcons.trash2,
+                      LucideIcons.trash2,
                       '删除计划',
                       key: const Key('plans.detail.deleteButton'),
                       destructive: true,
@@ -294,7 +294,7 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: toggle,
-              child: const Icon(FLucideIcons.ellipsis, size: 15),
+              child: const Icon(LucideIcons.ellipsis, size: 15),
             ),
           ),
         ],

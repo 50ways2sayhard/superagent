@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/composer_reply_target.dart';
 import '../../../core/models/hub_models.dart';
@@ -226,7 +228,7 @@ class RouterHistoryCard extends StatelessWidget {
                   key: Key('shell.routerRetryNotice.${item.requestId}'),
                   children: [
                     Icon(
-                      FLucideIcons.clock,
+                      LucideIcons.clock,
                       size: 12,
                       color: tokens.textTertiary,
                     ),
@@ -261,7 +263,7 @@ class RouterHistoryCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Icon(
-                        FLucideIcons.triangleAlert,
+                        LucideIcons.triangleAlert,
                         size: 14,
                         color: tokens.dangerText,
                       ),
@@ -427,7 +429,7 @@ class RouterHistoryCard extends StatelessWidget {
                 child: Row(
                   children: [
                     Icon(
-                      FLucideIcons.triangleAlert,
+                      LucideIcons.triangleAlert,
                       size: 14,
                       color: tokens.dangerText,
                     ),
@@ -461,7 +463,7 @@ class RouterHistoryCard extends StatelessWidget {
                       variant: SaButtonVariant.outline,
                       size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      leading: const Icon(FLucideIcons.rotateCw, size: 12),
+                      leading: const Icon(LucideIcons.rotateCw, size: 12),
                       onPressed: () => context.read<TicketDetailBloc>().add(
                         TicketRetryRequested(ticketId: matchedTicket.id),
                       ),

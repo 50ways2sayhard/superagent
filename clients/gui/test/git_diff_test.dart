@@ -2,7 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -409,10 +410,9 @@ void main() {
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: darkTheme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.dark],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(darkTheme)
+                  .copyWith(extensions: const [AppVisualTokens.dark]),
+              home: AppTheme(
                 data: darkTheme,
                 child: Scaffold(
                   body: SizedBox(
@@ -734,10 +734,9 @@ index 3333333..4444444 100644
         BlocProvider<ConnectionBloc>.value(
           value: conn,
           child: MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: Scaffold(
                 body: SizedBox(
@@ -1157,10 +1156,9 @@ index 3333333..4444444 100644
         final theme = buildSystemCjkTheme(dark: false);
         await tester.pumpWidget(
           MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: Scaffold(
                 body: Builder(
@@ -1339,12 +1337,12 @@ index 3333333..4444444 100644
         final theme = buildSystemCjkTheme(dark: false);
         await tester.pumpWidget(
           MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
-              child: FScaffold(
+              child: ColoredBox(
+                color: AppVisualTokens.light.canvas,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1930,10 +1928,9 @@ index 3333333..4444444 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -2190,10 +2187,9 @@ index 3333333..4444444 100644
 
         Widget buildBar(GitStatusView status) {
           return MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: Scaffold(
                 body: GitPrActionBar(
@@ -2580,10 +2576,9 @@ index 3333333..4444444 100644
         Widget buildHost(String rootPath) => BlocProvider<ConnectionBloc>.value(
           value: conn,
           child: MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: ActionToastHost(
                 child: Scaffold(
@@ -3045,10 +3040,9 @@ index 3333333..4444444 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3189,10 +3183,9 @@ index 1111111..2222222 100644
           return BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3276,10 +3269,9 @@ index 1111111..2222222 100644
               BlocProvider<TicketDetailBloc>.value(value: ticketDetail),
             ],
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3368,10 +3360,9 @@ index 1111111..2222222 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3690,10 +3681,9 @@ index 1111111..2222222 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3856,10 +3846,9 @@ index 1111111..2222222 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3934,15 +3923,14 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
               home: MediaQuery(
                 data: const MediaQueryData(
                   size: Size(1280, 800),
                   textScaler: TextScaler.linear(1.5),
                 ),
-                child: FTheme(
+                child: AppTheme(
                   data: theme,
                   child: Scaffold(
                     body: SizedBox(
@@ -4024,10 +4012,9 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -4133,10 +4120,9 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -4424,10 +4410,9 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           return BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(

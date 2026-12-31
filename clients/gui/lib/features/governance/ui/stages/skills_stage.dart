@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -148,7 +150,7 @@ class _SkillsStageState extends State<SkillsStage> {
               ? StageHeaderAction(
                   key: const Key('shell.skills.reloadButton'),
                   label: '刷新',
-                  icon: FLucideIcons.refreshCw,
+                  icon: LucideIcons.refreshCw,
                   onPress: widget.gov.isLoading
                       ? null
                       : () => context.read<GovernanceBloc>().add(
@@ -162,7 +164,7 @@ class _SkillsStageState extends State<SkillsStage> {
         const SizedBox(height: 12),
         if (!widget.gov.isLoading && widget.gov.skills.isEmpty)
           const StageEmptyCard(
-            icon: FLucideIcons.sparkles,
+            icon: LucideIcons.sparkles,
             title: '当前未配置本地 Skills',
             description: '可在 workers.yaml 的 skills.local 中添加技能目录。',
           )
@@ -215,7 +217,10 @@ class _SkillsStageState extends State<SkillsStage> {
     );
   }
 
-  Widget _buildListPane(FThemeData theme, List<LocalSkillSummaryView> skills) {
+  Widget _buildListPane(
+    AppThemeData theme,
+    List<LocalSkillSummaryView> skills,
+  ) {
     return SaCard(
       padding: EdgeInsets.zero,
       child: Padding(
@@ -260,7 +265,7 @@ class _SkillsStageState extends State<SkillsStage> {
     );
   }
 
-  Widget _buildSkillTile(FThemeData theme, LocalSkillSummaryView s) {
+  Widget _buildSkillTile(AppThemeData theme, LocalSkillSummaryView s) {
     final tokens = context.visualTokens;
     final selected = s.name == _selectedSkillName;
     final shortHash = s.version.length > 12
@@ -332,7 +337,7 @@ class _SkillsStageState extends State<SkillsStage> {
 
   Widget _buildViewerPane(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     LocalSkillSummaryView? skill,
   ) {
     final tokens = context.visualTokens;
@@ -366,7 +371,7 @@ class _SkillsStageState extends State<SkillsStage> {
           children: [
             Row(
               children: [
-                const Icon(FLucideIcons.fileText, size: 14),
+                const Icon(LucideIcons.fileText, size: 14),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(

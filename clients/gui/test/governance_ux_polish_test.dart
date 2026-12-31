@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -69,7 +69,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
@@ -182,7 +182,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -287,7 +287,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: Scaffold(
               body: CronStage(
@@ -373,7 +373,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider.value(
                 value: plansBloc,
@@ -465,7 +465,7 @@ void main() {
         late BuildContext innerCtx;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: Column(
@@ -528,7 +528,7 @@ void main() {
                 size: Size(1280, 800),
                 viewPadding: EdgeInsets.only(bottom: 20),
               ),
-              child: FTheme(
+              child: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: ActionToastHost(
                   bottomInset: 64,
@@ -561,7 +561,7 @@ void main() {
           MaterialApp(
             home: Directionality(
               textDirection: TextDirection.rtl,
-              child: FTheme(
+              child: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: ActionToastHost(
                   startInset: 240,
@@ -596,7 +596,7 @@ void main() {
         late BuildContext innerCtx;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: Builder(

@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -248,7 +251,7 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       border: Border.all(color: tokens.borderSubtle),
                     ),
                     child: Icon(
-                      FLucideIcons.terminal,
+                      LucideIcons.terminal,
                       size: 16,
                       color: tokens.textPrimary,
                     ),
@@ -284,7 +287,7 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -663,7 +666,7 @@ class _ImportAlertBanner extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 1),
             child: Icon(
-              FLucideIcons.circleAlert,
+              LucideIcons.circleAlert,
               size: 14,
               color: tokens.dangerText,
             ),

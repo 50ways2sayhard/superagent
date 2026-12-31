@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -95,7 +98,7 @@ class WorkAttentionPlanCard extends StatelessWidget {
                   tone: StatusTone.attention,
                   size: 13,
                   slotSize: 13,
-                  iconOverride: FLucideIcons.listChecks,
+                  iconOverride: LucideIcons.listChecks,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -162,7 +165,7 @@ class WorkAttentionPlanCard extends StatelessWidget {
                   tone: StatusTone.attention,
                   size: 13,
                   slotSize: 13,
-                  iconOverride: FLucideIcons.listChecks,
+                  iconOverride: LucideIcons.listChecks,
                 ),
                 statusLabel: statusLabel,
                 elapsed: elapsed,
@@ -412,7 +415,7 @@ class WorkAttentionOverflowBanners extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        FLucideIcons.bellRing,
+                        LucideIcons.bellRing,
                         size: 13,
                         color: tokens.dangerText,
                       ),
@@ -467,7 +470,7 @@ class WorkAttentionOverflowBanners extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        FLucideIcons.bellRing,
+                        LucideIcons.bellRing,
                         size: 13,
                         color: tokens.dangerText,
                       ),

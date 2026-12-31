@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -230,7 +232,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                       ),
                     ),
                     child: Icon(
-                      isStdio ? FLucideIcons.terminal : FLucideIcons.globe,
+                      isStdio ? LucideIcons.terminal : LucideIcons.globe,
                       size: 16,
                       color: tokens.textPrimary,
                     ),
@@ -288,7 +290,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -500,7 +502,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                     KeyedSubtree(
                       key: const Key('shell.integrations.editor.error'),
                       child: _StatusBanner(
-                        icon: FLucideIcons.circleAlert,
+                        icon: LucideIcons.circleAlert,
                         text: errorText,
                         color: tokens.dangerText,
                         bg: tokens.dangerSurface,
@@ -510,8 +512,8 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   ] else if (testRes != null) ...[
                     _StatusBanner(
                       icon: testRes.ok
-                          ? FLucideIcons.circleCheck
-                          : FLucideIcons.circleAlert,
+                          ? LucideIcons.circleCheck
+                          : LucideIcons.circleAlert,
                       text: testRes.summary,
                       color: testRes.ok
                           ? tokens.statusSuccess
@@ -545,7 +547,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                                   ),
                                 );
                               },
-                        leading: const Icon(FLucideIcons.plug, size: 13),
+                        leading: const Icon(LucideIcons.plug, size: 13),
                         child: Text(isTesting ? '测试中…' : '测试连接'),
                       ),
                       const Spacer(),

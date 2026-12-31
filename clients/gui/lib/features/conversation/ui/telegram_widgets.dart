@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/role_avatar.dart';

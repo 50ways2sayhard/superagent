@@ -7,7 +7,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -2454,26 +2457,26 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     return <SaMenuEntry>[
       SaMenuItem(
         key: const Key('shell.composer.attachImage'),
-        icon: const Icon(FLucideIcons.image, size: 15),
+        icon: const Icon(LucideIcons.image, size: 15),
         label: '插入图片',
         onSelected: () => _handleAttachMenuSelected('image'),
       ),
       if (canAttachLocalFile)
         SaMenuItem(
           key: const Key('shell.composer.attachLocalFile'),
-          icon: const Icon(FLucideIcons.paperclip, size: 15),
+          icon: const Icon(LucideIcons.paperclip, size: 15),
           label: '添加本地文件',
           onSelected: () => _handleAttachMenuSelected('file'),
         ),
       SaMenuItem(
         key: const Key('shell.composer.attachWorkspaceFile'),
-        icon: const Icon(FLucideIcons.fileText, size: 15),
+        icon: const Icon(LucideIcons.fileText, size: 15),
         label: '搜索工作区文件 (@file:)',
         onSelected: () => _handleAttachMenuSelected('workspace_file'),
       ),
       SaMenuItem(
         key: const Key('shell.composer.mentionAction'),
-        icon: const Icon(FLucideIcons.atSign, size: 15),
+        icon: const Icon(LucideIcons.atSign, size: 15),
         label: '提及项目或角色 (@)',
         onSelected: () => _handleAttachMenuSelected('mention'),
       ),
@@ -2842,7 +2845,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                           : _attachPopoverController
                                                                 .toggle,
                                                       child: Icon(
-                                                        FLucideIcons.plus,
+                                                        LucideIcons.plus,
                                                         size: 18,
                                                         color: sending
                                                             ? tokens
@@ -2973,7 +2976,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                       ),
                                                     )
                                                   : Icon(
-                                                      FLucideIcons.arrowUp,
+                                                      LucideIcons.arrowUp,
                                                       size: 16,
                                                       color: hasText
                                                           ? tokens.actionFg
@@ -3058,7 +3061,7 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      FLucideIcons.folderGit2,
+                      LucideIcons.folderGit2,
                       size: 12,
                       color: tokens.textSecondary,
                     ),
@@ -3084,7 +3087,7 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
               shape: BoxShape.circle,
               child: MinTargetBox(
                 child: Icon(
-                  FLucideIcons.x,
+                  LucideIcons.x,
                   size: 11,
                   color: tokens.textTertiary,
                 ),
@@ -3147,7 +3150,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
         child: Row(
           children: [
             Icon(
-              FLucideIcons.cornerUpLeft,
+              LucideIcons.cornerUpLeft,
               size: 13,
               color: activeHover
                   ? theme.colors.primary
@@ -3248,10 +3251,10 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                 mainAxisSize: MainAxisSize.min,
                 leading: Icon(
                   target.isFork
-                      ? FLucideIcons.gitFork
+                      ? LucideIcons.gitFork
                       : (widget.targetTicketInactive
-                            ? FLucideIcons.rotateCcw
-                            : FLucideIcons.cornerDownRight),
+                            ? LucideIcons.rotateCcw
+                            : LucideIcons.cornerDownRight),
                   size: 12,
                 ),
                 onPressed: widget.onToggleReplyMode,
@@ -3273,7 +3276,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
             variant: SaButtonVariant.ghost,
             size: SaButtonSize.xs,
             onPress: widget.onClearReplyTarget,
-            child: const Icon(FLucideIcons.x, size: 13),
+            child: const Icon(LucideIcons.x, size: 13),
           ),
         ],
       ),
@@ -3314,7 +3317,7 @@ class _ComposerImageStaging extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    FLucideIcons.triangleAlert,
+                    LucideIcons.triangleAlert,
                     size: 12,
                     color: theme.colors.destructive,
                   ),
@@ -3334,7 +3337,7 @@ class _ComposerImageStaging extends StatelessWidget {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: onDismissError,
-                    child: const Icon(FLucideIcons.x, size: 11),
+                    child: const Icon(LucideIcons.x, size: 11),
                   ),
                 ],
               ),
@@ -3372,7 +3375,7 @@ class _ComposerImageStaging extends StatelessWidget {
                                 gaplessPlayback: true,
                                 errorBuilder: (_, _, _) => Center(
                                   child: Icon(
-                                    FLucideIcons.image,
+                                    LucideIcons.image,
                                     size: 20,
                                     color: theme.colors.mutedForeground,
                                   ),
@@ -3402,7 +3405,7 @@ class _ComposerImageStaging extends StatelessWidget {
                                 ),
                                 child: Center(
                                   child: Icon(
-                                    FLucideIcons.x,
+                                    LucideIcons.x,
                                     size: 11,
                                     color: theme.colors.foreground,
                                   ),
@@ -3455,7 +3458,7 @@ class _ComposerDropOverlay extends StatelessWidget {
                     color: AppVisualTokens.accentSurface(tokens.statusInfo),
                   ),
                   child: Icon(
-                    FLucideIcons.fileUp,
+                    LucideIcons.fileUp,
                     size: 18,
                     color: tokens.statusInfo,
                   ),
@@ -3515,7 +3518,7 @@ class _ComposerSlashNotice extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              isError ? FLucideIcons.circleAlert : FLucideIcons.circleCheck,
+              isError ? LucideIcons.circleAlert : LucideIcons.circleCheck,
               size: 14,
               color: fg,
             ),
@@ -3542,7 +3545,7 @@ class _ComposerSlashNotice extends StatelessWidget {
               variant: SaButtonVariant.ghost,
               size: SaButtonSize.xs,
               onPress: onDismiss,
-              child: Icon(FLucideIcons.x, size: 12, color: fg),
+              child: Icon(LucideIcons.x, size: 12, color: fg),
             ),
           ],
         ),

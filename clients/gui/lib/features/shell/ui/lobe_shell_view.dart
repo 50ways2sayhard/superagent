@@ -5,7 +5,10 @@ import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/platform/macos_window_chrome.dart';
@@ -773,13 +776,8 @@ class _LobeShellViewState extends State<LobeShellView> {
                                       );
                                     },
                                   ),
-                                  child: FScaffold(
-                                    childPad: false,
-                                    footer: sizeClass == WindowSizeClass.compact
-                                        ? _CompactBottomNav(
-                                            section: layout.section,
-                                          )
-                                        : null,
+                                  child: ColoredBox(
+                                    color: context.visualTokens.canvas,
                                     child: Column(
                                       children: [
                                         const _ScopedShellBannerHost(),
@@ -806,6 +804,11 @@ class _LobeShellViewState extends State<LobeShellView> {
                                             },
                                           ),
                                         ),
+                                        if (sizeClass ==
+                                            WindowSizeClass.compact)
+                                          _CompactBottomNav(
+                                            section: layout.section,
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -1583,7 +1586,7 @@ class _CompactBottomNav extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       label: '底部导航',
-      child: FBottomNavigationBar(
+      child: SaBottomNavBar(
         key: const Key('shell.bottomNavigationBar'),
         index: currentIndex,
         onChange: (idx) {
@@ -1604,12 +1607,12 @@ class _CompactBottomNav extends StatelessWidget {
             }
           }());
         },
-        children: [
-          FBottomNavigationBarItem(
+        items: [
+          SaBottomNavItem(
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
-                const Icon(FLucideIcons.bot),
+                const Icon(LucideIcons.bot),
                 if (needsPersonCount > 0)
                   Positioned(
                     right: -6,
@@ -1643,12 +1646,12 @@ class _CompactBottomNav extends StatelessWidget {
             ),
             label: Text(NavSection.workbench.label),
           ),
-          FBottomNavigationBarItem(
-            icon: const Icon(FLucideIcons.kanban),
+          SaBottomNavItem(
+            icon: const Icon(LucideIcons.kanban),
             label: Text(NavSection.work.label),
           ),
-          const FBottomNavigationBarItem(
-            icon: Icon(FLucideIcons.settings),
+          const SaBottomNavItem(
+            icon: Icon(LucideIcons.settings),
             label: Text('设置'),
           ),
         ],
@@ -1918,21 +1921,21 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
           SaMenuItem(
             key: Key('${widget.menuKeyPrefix}.narrower'),
             enabled: canNarrow,
-            icon: const Icon(FLucideIcons.minus, size: 14),
+            icon: const Icon(LucideIcons.minus, size: 14),
             label: '收窄 (-${step.round()}px)',
             onSelected: () => widget.onStepWidth(-step),
           ),
           SaMenuItem(
             key: Key('${widget.menuKeyPrefix}.wider'),
             enabled: canWiden,
-            icon: const Icon(FLucideIcons.plus, size: 14),
+            icon: const Icon(LucideIcons.plus, size: 14),
             label: '加宽 (+${step.round()}px)',
             onSelected: () => widget.onStepWidth(step),
           ),
           SaMenuItem(
             key: Key('${widget.menuKeyPrefix}.reset'),
             enabled: canReset,
-            icon: const Icon(FLucideIcons.rotateCcw, size: 14),
+            icon: const Icon(LucideIcons.rotateCcw, size: 14),
             label: '恢复默认 (${widget.defaultWidth.round()}px)',
             onSelected: widget.onResetWidth,
           ),

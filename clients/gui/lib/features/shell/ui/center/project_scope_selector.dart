@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -115,7 +115,7 @@ class ProjectScopeSelector extends StatelessWidget {
           key: const Key('shell.header.projectScope.all'),
           selected: !hasScope,
           icon: Icon(
-            FLucideIcons.layers,
+            LucideIcons.layers,
             size: 14,
             color: !hasScope ? tokens.textPrimary : tokens.textSecondary,
           ),
@@ -130,11 +130,7 @@ class ProjectScopeSelector extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               !hasScope
-                  ? Icon(
-                      FLucideIcons.check,
-                      size: 14,
-                      color: tokens.textPrimary,
-                    )
+                  ? Icon(LucideIcons.check, size: 14, color: tokens.textPrimary)
                   : const SizedBox(width: 14),
             ],
           ),
@@ -164,7 +160,7 @@ class ProjectScopeSelector extends StatelessWidget {
                 key: Key('shell.header.projectScope.${p.name}'),
                 selected: isSelected,
                 icon: Icon(
-                  isGit ? FLucideIcons.folderGit2 : FLucideIcons.folder,
+                  isGit ? LucideIcons.folderGit2 : LucideIcons.folder,
                   size: 14,
                   color: isSelected ? tokens.textPrimary : tokens.textSecondary,
                 ),
@@ -183,7 +179,7 @@ class ProjectScopeSelector extends StatelessWidget {
                     const SizedBox(width: 6),
                     isSelected
                         ? Icon(
-                            FLucideIcons.check,
+                            LucideIcons.check,
                             size: 14,
                             color: tokens.textPrimary,
                           )
@@ -196,7 +192,7 @@ class ProjectScopeSelector extends StatelessWidget {
         const SaMenuDivider(),
         SaMenuItem(
           key: const Key('shell.header.projectScope.manageProjects'),
-          icon: Icon(FLucideIcons.plus, size: 14, color: tokens.textSecondary),
+          icon: Icon(LucideIcons.plus, size: 14, color: tokens.textSecondary),
           label: '管理 / 新建项目',
           onSelected: onOpenProjectsSettings,
         ),
@@ -272,7 +268,7 @@ class ProjectScopeSelector extends StatelessWidget {
                     ] else ...[
                       const SizedBox(width: 4),
                       Icon(
-                        FLucideIcons.chevronDown,
+                        LucideIcons.chevronDown,
                         size: 13,
                         color: tokens.textTertiary,
                       ),
@@ -314,7 +310,7 @@ class _ScopeClearButton extends StatelessWidget {
             ),
             alignment: Alignment.center,
             child: Icon(
-              FLucideIcons.x,
+              LucideIcons.x,
               size: 12,
               color: hovered ? tokens.textPrimary : tokens.textTertiary,
             ),

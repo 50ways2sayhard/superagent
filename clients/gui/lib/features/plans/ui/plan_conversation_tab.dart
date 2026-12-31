@@ -1,7 +1,9 @@
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -342,7 +344,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              FLucideIcons.messagesSquare,
+              LucideIcons.messagesSquare,
               size: 28,
               color: tokens.textTertiary,
             ),
@@ -637,7 +639,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                       width: 16,
                       child: Center(
                         child: Icon(
-                          FLucideIcons.gitCommitHorizontal,
+                          LucideIcons.gitCommitHorizontal,
                           size: 13.5,
                           color: receipt.reapprovalRequired
                               ? tokens.dangerText
@@ -798,7 +800,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      FLucideIcons.ticket,
+                      LucideIcons.ticket,
                       size: 11.5,
                       color: tokens.textTertiary,
                     ),
@@ -818,7 +820,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                     ),
                     const SizedBox(width: 2),
                     Icon(
-                      FLucideIcons.chevronRight,
+                      LucideIcons.chevronRight,
                       size: 11.5,
                       color: tokens.textTertiary,
                     ),
@@ -970,7 +972,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                         child: Row(
                           children: [
                             Icon(
-                              FLucideIcons.triangleAlert,
+                              LucideIcons.triangleAlert,
                               size: 15,
                               color: tokens.dangerText,
                             ),
@@ -1221,7 +1223,7 @@ class _PlanTurnSummaryBlock extends StatelessWidget {
   }
 
   Widget _buildStepLine(
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     PlanActivityEntry entry,
   ) {
@@ -1235,10 +1237,10 @@ class _PlanTurnSummaryBlock extends StatelessWidget {
         ? trimmed.substring(spaceIdx).trim()
         : '';
     final icon = switch (_planToolFamily(trimmed)) {
-      _PlanToolFamily.command => FLucideIcons.terminal,
-      _PlanToolFamily.read => FLucideIcons.fileText,
-      _PlanToolFamily.edit => FLucideIcons.filePenLine,
-      _PlanToolFamily.tool => FLucideIcons.wrench,
+      _PlanToolFamily.command => LucideIcons.terminal,
+      _PlanToolFamily.read => LucideIcons.fileText,
+      _PlanToolFamily.edit => LucideIcons.filePenLine,
+      _PlanToolFamily.tool => LucideIcons.wrench,
     };
     return Row(
       children: [

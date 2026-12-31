@@ -1,6 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_material_theme.dart';
@@ -21,7 +21,7 @@ Widget _wrapWithTheme({required bool dark, required Widget child}) {
   final fTheme = dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme;
   return MaterialApp(
     theme: buildAppMaterialTheme(fTheme),
-    home: FTheme(
+    home: AppTheme(
       data: fTheme,
       child: Scaffold(body: child),
     ),
@@ -30,14 +30,14 @@ Widget _wrapWithTheme({required bool dark, required Widget child}) {
 
 void main() {
   group(
-    'buildSystemCjkTheme derives FColors directly from AppVisualTokens',
+    'buildSystemCjkTheme derives AppColors directly from AppVisualTokens',
     () {
       for (final entry in <(String, bool, AppVisualTokens)>[
         ('light', false, AppVisualTokens.light),
         ('dark', true, AppVisualTokens.dark),
       ]) {
         final (label, dark, tokens) = entry;
-        test('[$label] FColors matches AppVisualTokens.$label', () {
+        test('[$label] AppColors matches AppVisualTokens.$label', () {
           final theme = buildSystemCjkTheme(dark: dark);
           final colors = theme.colors;
 
@@ -50,29 +50,14 @@ void main() {
           expect(colors.primary, tokens.actionBg);
           expect(colors.primaryForeground, tokens.actionFg);
 
+          expect(theme.switchColors.offTrack, tokens.borderFocus);
+          expect(theme.switchColors.offTrackDisabled, tokens.actionDisabledBg);
+          expect(theme.switchColors.onTrack, tokens.statusSuccess);
           expect(
-            theme.switchStyle.trackColor.resolve(const {}),
-            tokens.borderFocus,
-          );
-          expect(
-            theme.switchStyle.trackColor.resolve({FSwitchVariant.disabled}),
-            tokens.actionDisabledBg,
-          );
-          expect(
-            theme.switchStyle.trackColor.resolve({FSwitchVariant.selected}),
-            tokens.statusSuccess,
-          );
-          expect(
-            theme.switchStyle.trackColor.resolve({
-              FSwitchVariant.selected,
-              FSwitchVariant.disabled,
-            }),
+            theme.switchColors.onTrackDisabled,
             AppVisualTokens.disabledOf(tokens.statusSuccess),
           );
-          expect(
-            theme.switchStyle.thumbColor.resolve(const {}),
-            tokens.actionFg,
-          );
+          expect(theme.switchColors.thumbColor, tokens.actionFg);
         });
       }
     },

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -285,7 +287,7 @@ class _HooksStageState extends State<HooksStage> {
                     onPress: () => context.read<GovernanceBloc>().add(
                       const GovernanceHookRunsRequested(),
                     ),
-                    child: const Icon(FLucideIcons.refreshCw, size: 14),
+                    child: const Icon(LucideIcons.refreshCw, size: 14),
                   )
                 else
                   SaButton.custom(
@@ -293,7 +295,7 @@ class _HooksStageState extends State<HooksStage> {
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(FLucideIcons.refreshCw, size: 13),
+                    leading: const Icon(LucideIcons.refreshCw, size: 13),
                     onPressed: () => context.read<GovernanceBloc>().add(
                       const GovernanceHookRunsRequested(),
                     ),
@@ -324,14 +326,14 @@ class _HooksStageState extends State<HooksStage> {
           emptyBuilder: (_) => !hooksSupported
               ? StageEmptyCard(
                   cardKey: const Key('shell.hooks.unsupportedEmpty'),
-                  icon: FLucideIcons.triangleAlert,
+                  icon: LucideIcons.triangleAlert,
                   title: '当前 Hub 暂不支持$lifecycleHooksLabel',
                   description:
                       '请升级并重启 Hub（superagent daemon restart）后，即可在此配置全局或项目级$lifecycleHooksLabel。',
                 )
               : StageEmptyCard.roleAware(
                   cardKey: const Key('shell.hooks.empty'),
-                  icon: FLucideIcons.webhook,
+                  icon: LucideIcons.webhook,
                   title: '暂未配置$hookTabLabel',
                   isAdmin: isAdmin,
                   adminDescription:
@@ -341,7 +343,7 @@ class _HooksStageState extends State<HooksStage> {
           contentBuilder: (_) => filtered.isEmpty
               ? StageEmptyCard(
                   cardKey: const Key('shell.hooks.emptyFiltered'),
-                  icon: FLucideIcons.webhook,
+                  icon: LucideIcons.webhook,
                   title: '没有匹配的$hookTabLabel配置',
                   description: '当前筛选条件下未找到匹配的$hookTabLabel规则，可清除筛选条件后重试。',
                   liveStatus: true,
@@ -444,8 +446,8 @@ class _HooksStageState extends State<HooksStage> {
                                           ),
                                           label: hook.enabled ? '停用' : '启用',
                                           icon: hook.enabled
-                                              ? FLucideIcons.circlePause
-                                              : FLucideIcons.circlePlay,
+                                              ? LucideIcons.circlePause
+                                              : LucideIcons.circlePlay,
                                           onPress: isSaving
                                               ? null
                                               : () => context
@@ -464,7 +466,7 @@ class _HooksStageState extends State<HooksStage> {
                                             'shell.hooks.card.${hook.id}.edit',
                                           ),
                                           label: '编辑',
-                                          icon: FLucideIcons.pencil,
+                                          icon: LucideIcons.pencil,
                                           onPress: isSaving
                                               ? null
                                               : () => _openEditor(hook),
@@ -474,7 +476,7 @@ class _HooksStageState extends State<HooksStage> {
                                             'shell.hooks.card.${hook.id}.delete',
                                           ),
                                           label: '删除',
-                                          icon: FLucideIcons.trash2,
+                                          icon: LucideIcons.trash2,
                                           destructive: true,
                                           onPress: isSaving
                                               ? null
@@ -533,7 +535,7 @@ class _HooksStageState extends State<HooksStage> {
         else if (filteredRuns.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.hooks.runs.emptyFiltered'),
-            icon: FLucideIcons.webhook,
+            icon: LucideIcons.webhook,
             title: '没有匹配的执行记录',
             description: '当前筛选条件下未找到匹配的$hookTabLabel执行记录，可清除筛选条件后重试。',
             liveStatus: true,
@@ -565,7 +567,7 @@ class _HooksStageState extends State<HooksStage> {
     required HookRunView run,
     required bool isAdmin,
     required bool isSaving,
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
   }) {
     final runActions = <CompactActionItem>[
@@ -573,14 +575,14 @@ class _HooksStageState extends State<HooksStage> {
         CompactActionItem(
           key: Key('shell.hooks.run.${run.id}.log'),
           label: '日志',
-          icon: FLucideIcons.fileText,
+          icon: LucideIcons.fileText,
           onPress: () => _showLog(run),
         ),
       if (run.canRetry && isAdmin)
         CompactActionItem(
           key: Key('shell.hooks.run.${run.id}.retry'),
           label: '重试',
-          icon: FLucideIcons.rotateCcw,
+          icon: LucideIcons.rotateCcw,
           onPress: isSaving
               ? null
               : () => context.read<GovernanceBloc>().add(

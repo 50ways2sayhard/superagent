@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -658,7 +660,7 @@ class _PluginsStageState extends State<PluginsStage> {
                     entriesBuilder: (_) => <SaMenuEntry>[
                       SaMenuItem(
                         key: const Key('shell.plugins.menu.sync'),
-                        icon: const Icon(FLucideIcons.refreshCw, size: 14),
+                        icon: const Icon(LucideIcons.refreshCw, size: 14),
                         label: '同步全部',
                         onSelected: () {
                           _feedback.trackPendingAction(
@@ -673,7 +675,7 @@ class _PluginsStageState extends State<PluginsStage> {
                       if (hasAnyEnabled)
                         SaMenuItem(
                           key: const Key('shell.plugins.menu.disableAll'),
-                          icon: const Icon(FLucideIcons.power, size: 14),
+                          icon: const Icon(LucideIcons.power, size: 14),
                           label: '全部停用',
                           onSelected: () => _handleDisableAll(context, entries),
                         ),
@@ -684,7 +686,7 @@ class _PluginsStageState extends State<PluginsStage> {
                       variant: SaButtonVariant.ghost,
                       size: SaButtonSize.xs,
                       onPress: toggle,
-                      child: const Icon(FLucideIcons.ellipsis, size: 16),
+                      child: const Icon(LucideIcons.ellipsis, size: 16),
                     ),
                   )
                 : null,
@@ -767,7 +769,7 @@ class _PluginsStageState extends State<PluginsStage> {
             skeletonKey: const Key('shell.plugins.loading'),
             emptyBuilder: (_) => StageEmptyCard.roleAware(
               cardKey: const Key('shell.plugins.empty'),
-              icon: FLucideIcons.plug,
+              icon: LucideIcons.plug,
               title: '暂无已安装插件',
               isAdmin: isAdmin,
               adminDescription: '点击右上角「从来源安装」安装插件。',
@@ -957,7 +959,7 @@ class _PluginRow extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Icon(
-                FLucideIcons.chevronRight,
+                LucideIcons.chevronRight,
                 size: 15,
                 color: tokens.textTertiary,
               ),

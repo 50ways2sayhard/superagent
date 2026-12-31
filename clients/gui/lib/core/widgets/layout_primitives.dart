@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -518,7 +521,7 @@ class CompactActionCluster extends StatelessWidget {
         variant: SaButtonVariant.ghost,
         size: SaButtonSize.xs,
         onPress: toggle,
-        child: const Icon(FLucideIcons.ellipsis, size: 16),
+        child: const Icon(LucideIcons.ellipsis, size: 16),
       ),
     );
   }

@@ -6,7 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -2187,13 +2187,11 @@ void main() {
     });
 
     test('switchStyle maintains clear track and thumb contrast in dark and light themes', () {
-      final darkSwitch = systemCjkDarkDesktopTheme.switchStyle;
-      final darkOff = darkSwitch.trackColor.resolve({});
-      final darkOn = darkSwitch.trackColor.resolve({FSwitchVariant.selected});
-      final darkThumbOff = darkSwitch.thumbColor.resolve({});
-      final darkThumbOn = darkSwitch.thumbColor.resolve({
-        FSwitchVariant.selected,
-      });
+      final darkSwitch = systemCjkDarkDesktopTheme.switchColors;
+      final darkOff = darkSwitch.offTrack;
+      final darkOn = darkSwitch.onTrack;
+      final darkThumbOff = darkSwitch.thumbColor;
+      final darkThumbOn = darkSwitch.thumbColor;
 
       expect(darkOff, isNot(equals(AppVisualTokens.dark.elevated)));
       expect(darkOff, isNot(equals(AppVisualTokens.dark.card)));
@@ -2202,13 +2200,11 @@ void main() {
       expect(darkOn, isNot(equals(darkThumbOn)));
       expect(darkOn, isNot(equals(darkOff)));
 
-      final lightSwitch = systemCjkLightDesktopTheme.switchStyle;
-      final lightOff = lightSwitch.trackColor.resolve({});
-      final lightOn = lightSwitch.trackColor.resolve({FSwitchVariant.selected});
-      final lightThumbOff = lightSwitch.thumbColor.resolve({});
-      final lightThumbOn = lightSwitch.thumbColor.resolve({
-        FSwitchVariant.selected,
-      });
+      final lightSwitch = systemCjkLightDesktopTheme.switchColors;
+      final lightOff = lightSwitch.offTrack;
+      final lightOn = lightSwitch.onTrack;
+      final lightThumbOff = lightSwitch.thumbColor;
+      final lightThumbOn = lightSwitch.thumbColor;
 
       expect(lightOff, isNot(equals(AppVisualTokens.light.elevated)));
       expect(lightOff, isNot(equals(lightThumbOff)));

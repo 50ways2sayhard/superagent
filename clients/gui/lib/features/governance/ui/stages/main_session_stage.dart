@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
@@ -339,7 +341,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                             Row(
                               children: [
                                 Icon(
-                                  FLucideIcons.triangleAlert,
+                                  LucideIcons.triangleAlert,
                                   size: 16,
                                   color: tokens.dangerText,
                                 ),
@@ -422,7 +424,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
             else
               const StageEmptyCard(
                 cardKey: Key('shell.mainSession.unconfigured'),
-                icon: FLucideIcons.sparkles,
+                icon: LucideIcons.sparkles,
                 title: '等待管理员启用主会话模型',
                 description: '当前账号为只读成员，需由 Hub 管理员完成主会话凭据与模型配置。',
               ),

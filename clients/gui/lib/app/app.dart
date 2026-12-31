@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -268,20 +271,16 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
             theme: buildAppMaterialTheme(fTheme),
             locale: const Locale('zh', 'CN'),
             localizationsDelegates: const [
-              ...FLocalizations.localizationsDelegates,
               GlobalMaterialLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,
               GlobalWidgetsLocalizations.delegate,
             ],
-            supportedLocales: const [
-              Locale('zh', 'CN'),
-              ...FLocalizations.supportedLocales,
-            ],
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
             builder: (context, child) => SaTheme(
               data: saTokens,
               child: DefaultTextHeightBehavior(
                 textHeightBehavior: SaTypography.textHeightBehavior,
-                child: FTheme(
+                child: AppTheme(
                   data: fTheme,
                   child:
                       BlocSelector<
@@ -454,8 +453,8 @@ class _AutoConnectingView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return FScaffold(
-      childPad: false,
+    return ColoredBox(
+      color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
         child: Stack(
@@ -588,8 +587,8 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
     final isPortConflict =
         conn.localFailureKind == LocalHubFailureKind.portConflict;
 
-    return FScaffold(
-      childPad: false,
+    return ColoredBox(
+      color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
         child: Stack(
@@ -627,10 +626,10 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                           Row(
                             children: [
                               if (isNeedsInit)
-                                const Icon(FLucideIcons.sparkles, size: 22)
+                                const Icon(LucideIcons.sparkles, size: 22)
                               else if (isFailed)
                                 Icon(
-                                  FLucideIcons.triangleAlert,
+                                  LucideIcons.triangleAlert,
                                   size: 22,
                                   color: theme.colors.destructive,
                                 )
@@ -666,7 +665,7 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                   onPress: () => context
                                       .read<ConnectionBloc>()
                                       .add(const ConnectionSwitchCancelled()),
-                                  child: const Icon(FLucideIcons.x, size: 16),
+                                  child: const Icon(LucideIcons.x, size: 16),
                                 ),
                             ],
                           ),

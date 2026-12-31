@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -155,7 +158,7 @@ class _ImageThumb extends StatelessWidget {
           child: bytes.isEmpty
               ? Center(
                   child: Icon(
-                    FLucideIcons.imageOff,
+                    LucideIcons.imageOff,
                     size: 20,
                     color: borderColor,
                   ),
@@ -169,7 +172,7 @@ class _ImageThumb extends StatelessWidget {
                   gaplessPlayback: true,
                   errorBuilder: (_, _, _) => Center(
                     child: Icon(
-                      FLucideIcons.image,
+                      LucideIcons.image,
                       size: 20,
                       color: borderColor,
                     ),

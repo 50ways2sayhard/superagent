@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 
@@ -53,7 +55,7 @@ class ProjectCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  project.isGit ? FLucideIcons.gitBranch : FLucideIcons.folder,
+                  project.isGit ? LucideIcons.gitBranch : LucideIcons.folder,
                   size: 16,
                   color: theme.colors.primary,
                 ),
@@ -138,8 +140,8 @@ class ProjectCard extends StatelessWidget {
                 children: [
                   Icon(
                     project.isGit
-                        ? FLucideIcons.gitBranch
-                        : FLucideIcons.folderOpen,
+                        ? LucideIcons.gitBranch
+                        : LucideIcons.folderOpen,
                     size: 13,
                     color: theme.colors.mutedForeground,
                   ),
@@ -189,7 +191,7 @@ class ProjectCard extends StatelessWidget {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.webhook,
+                    LucideIcons.webhook,
                     size: 13,
                     color: theme.colors.mutedForeground,
                   ),

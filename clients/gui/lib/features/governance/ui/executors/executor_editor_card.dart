@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/config/model_presets.dart';
 import '../../../../core/models/hub_models.dart';
@@ -1136,7 +1138,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                       Padding(
                         padding: const EdgeInsets.only(top: 1),
                         child: Icon(
-                          FLucideIcons.shieldAlert,
+                          LucideIcons.shieldAlert,
                           size: 15,
                           color: context.visualTokens.dangerText,
                         ),
@@ -1413,7 +1415,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                           variant: SaButtonVariant.outline,
                           size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(FLucideIcons.plus, size: 13),
+                          leading: const Icon(LucideIcons.plus, size: 13),
                           onPressed: _addEnvRow,
                           child: const Text('添加变量'),
                         ),
@@ -1479,8 +1481,8 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                                   : null,
                               child: Icon(
                                 _envRows[i].obscure
-                                    ? FLucideIcons.eye
-                                    : FLucideIcons.eyeOff,
+                                    ? LucideIcons.eye
+                                    : LucideIcons.eyeOff,
                                 size: 15,
                                 color: _envRows[i].canReveal
                                     ? theme.colors.mutedForeground
@@ -1496,7 +1498,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                               tooltip: '删除环境变量',
                               onPress: () => _removeEnvRow(i),
                               child: Icon(
-                                FLucideIcons.trash2,
+                                LucideIcons.trash2,
                                 size: 15,
                                 color: theme.colors.destructive,
                               ),

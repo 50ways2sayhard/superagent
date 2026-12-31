@@ -1,10 +1,10 @@
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
-/// Opens a [SaDialog] route while preserving the opener's [FTheme] (including
-/// `FAccessibilityScope`) and [SaTheme] across the [Navigator] boundary during
-/// the incremental migration away from `forui`.
+import '../theme/app_theme.dart';
+
+/// Opens a [SaDialog] route while preserving the opener's [AppTheme],
+/// [SaTheme], and [MediaQuery] across the [Navigator] boundary.
 Future<T?> showAppDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -13,8 +13,7 @@ Future<T?> showAppDialog<T>({
   String barrierLabel = '关闭弹窗',
   bool? reducedMotionOverride,
 }) {
-  final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
-  final capturedFTheme = FTheme.capture(from: context, to: navigator.context);
+  final appTheme = AppTheme.of(context);
   final saTokens = SaTheme.of(context);
   final mediaQuery = MediaQuery.maybeOf(context);
   return showSaDialog<T>(
@@ -24,8 +23,9 @@ Future<T?> showAppDialog<T>({
     barrierLabel: barrierLabel,
     reducedMotionOverride: reducedMotionOverride,
     builder: (dialogContext) {
-      Widget content = capturedFTheme.wrap(
-        SaTheme(data: saTokens, child: builder(dialogContext)),
+      Widget content = AppTheme(
+        data: appTheme,
+        child: SaTheme(data: saTokens, child: builder(dialogContext)),
       );
       if (mediaQuery != null) {
         content = MediaQuery(data: mediaQuery, child: content);

@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -317,7 +319,7 @@ class TicketQualityFeedbackBar extends StatelessWidget {
                   size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
                   leading: submitted
-                      ? const Icon(FLucideIcons.check, size: 12)
+                      ? const Icon(LucideIcons.check, size: 12)
                       : null,
                   onPressed: () {
                     context.read<TicketDetailBloc>().add(
@@ -337,7 +339,7 @@ class TicketQualityFeedbackBar extends StatelessWidget {
             key: const Key('shell.feedback.confirmation'),
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(FLucideIcons.check, size: 12, color: theme.colors.primary),
+              Icon(LucideIcons.check, size: 12, color: theme.colors.primary),
               const SizedBox(width: 4),
               Text(
                 '已记录反馈',
