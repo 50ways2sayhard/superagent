@@ -122,14 +122,15 @@ class AppBodyTypography {
       fontSize: size + scaleDelta,
       height: height,
       color: foreground,
+      decoration: TextDecoration.none,
       leadingDistribution: TextLeadingDistribution.even,
     );
     return AppBodyTypography(
       fontFamily: fontFamily,
       fontFamilyFallback: fontFamilyFallback,
       xs: make(12, 1.35),
-      sm: make(14, 1.43),
-      md: make(15, 1.5),
+      sm: make(13.5, 1.45),
+      md: make(14.5, 1.5),
       lg: make(16, 1.45),
     );
   }

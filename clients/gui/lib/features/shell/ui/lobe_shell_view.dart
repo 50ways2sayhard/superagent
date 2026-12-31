@@ -776,7 +776,8 @@ class _LobeShellViewState extends State<LobeShellView> {
                                       );
                                     },
                                   ),
-                                  child: ColoredBox(
+                                  child: Material(
+                                    type: MaterialType.canvas,
                                     color: context.visualTokens.canvas,
                                     child: Column(
                                       children: [

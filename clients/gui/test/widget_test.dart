@@ -1749,6 +1749,16 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('person/review'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('shell.rightPanel.conversation.2')),
+          120,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('shell.rightPanel.taskDetail')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
         expect(
           find.byKey(const Key('shell.rightPanel.conversation.2')),
           findsOneWidget,

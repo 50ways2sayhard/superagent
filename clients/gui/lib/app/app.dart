@@ -453,7 +453,8 @@ class _AutoConnectingView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return ColoredBox(
+    return Material(
+      type: MaterialType.canvas,
       color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
@@ -587,7 +588,8 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
     final isPortConflict =
         conn.localFailureKind == LocalHubFailureKind.portConflict;
 
-    return ColoredBox(
+    return Material(
+      type: MaterialType.canvas,
       color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),

@@ -25,7 +25,16 @@ Future<T?> showAppDialog<T>({
     builder: (dialogContext) {
       Widget content = AppTheme(
         data: appTheme,
-        child: SaTheme(data: saTokens, child: builder(dialogContext)),
+        child: SaTheme(
+          data: saTokens,
+          child: DefaultTextStyle(
+            style: appTheme.typography.body.sm,
+            child: IconTheme(
+              data: IconThemeData(color: appTheme.colors.foreground),
+              child: builder(dialogContext),
+            ),
+          ),
+        ),
       );
       if (mediaQuery != null) {
         content = MediaQuery(data: mediaQuery, child: content);

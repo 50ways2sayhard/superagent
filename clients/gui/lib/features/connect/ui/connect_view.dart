@@ -113,7 +113,8 @@ class _ConnectViewState extends State<ConnectView> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return ColoredBox(
+    return Material(
+      type: MaterialType.canvas,
       color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
