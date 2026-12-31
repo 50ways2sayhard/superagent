@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -259,42 +260,42 @@ void main() {
               builder: (context) => FButton(
                 key: const Key('open.dialog'),
                 onPress: () {
-                  showFDialog<void>(
+                  showSaDialog<void>(
                     context: context,
-                    builder: (ctx, style, animation) => FDialog(
-                      style: style,
-                      animation: animation,
-                      builder: (_, _) {
-                        var hovered = false;
-                        var focused = false;
-                        return StatefulBuilder(
-                          builder: (context, setState) =>
-                              AccessibleHoverFocusPopover(
-                                triggerHovered: hovered,
-                                triggerFocused: focused,
-                                overlayBuilder: (_) => Container(
-                                  key: const Key('dialog.popoverCard'),
-                                  padding: const EdgeInsets.all(12),
-                                  child: const Text('Popover Detail'),
-                                ),
-                                child: FocusableInteractiveControl(
-                                  key: const Key('dialog.popoverTrigger'),
-                                  enabled: true,
-                                  focusableWhenReadOnly: true,
-                                  button: false,
-                                  onTap: null,
-                                  onHoverChanged: (v) =>
-                                      setState(() => hovered = v),
-                                  onFocusChanged: (v) =>
-                                      setState(() => focused = v),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(12),
-                                    child: Text('Trigger'),
+                    builder: (ctx) => SaDialog.custom(
+                      child: Builder(
+                        builder: (ctx) {
+                          var hovered = false;
+                          var focused = false;
+                          return StatefulBuilder(
+                            builder: (context, setState) =>
+                                AccessibleHoverFocusPopover(
+                                  triggerHovered: hovered,
+                                  triggerFocused: focused,
+                                  overlayBuilder: (_) => Container(
+                                    key: const Key('dialog.popoverCard'),
+                                    padding: const EdgeInsets.all(12),
+                                    child: const Text('Popover Detail'),
+                                  ),
+                                  child: FocusableInteractiveControl(
+                                    key: const Key('dialog.popoverTrigger'),
+                                    enabled: true,
+                                    focusableWhenReadOnly: true,
+                                    button: false,
+                                    onTap: null,
+                                    onHoverChanged: (v) =>
+                                        setState(() => hovered = v),
+                                    onFocusChanged: (v) =>
+                                        setState(() => focused = v),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: Text('Trigger'),
+                                    ),
                                   ),
                                 ),
-                              ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   );
                 },

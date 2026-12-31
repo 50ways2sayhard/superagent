@@ -24,6 +24,8 @@ import 'package:superagent_gui/features/tickets/ui/board/board_stage.dart';
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _wrapTestApp(Widget child) {
   return MaterialApp(
     home: FTheme(
@@ -881,7 +883,7 @@ void main() {
           find.byKey(const Key('plans.hooks.run.hr_drawer_1.log')),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(FDialog), findsOneWidget);
+        expect(find.byType(SaDialog), findsOneWidget);
         await tester.tap(find.text('关闭'));
         await tester.pumpAndSettle();
 

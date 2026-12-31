@@ -2,17 +2,17 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/semantics.dart' show SemanticsRole;
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'app_dialog.dart';
 import 'app_icon_button.dart';
 import 'layout_primitives.dart';
 import 'live_status_region.dart';
-import 'semantic_heading.dart';
 
-/// Opens a Forui confirmation modal for destructive or high-impact actions.
+/// Opens a SuperAgent confirmation modal for destructive or high-impact actions.
 /// Returns `true` only when the user explicitly clicks the confirm button.
 Future<bool> showConfirmActionDialog(
   BuildContext context, {
@@ -23,132 +23,41 @@ Future<bool> showConfirmActionDialog(
   bool destructive = false,
   Key? confirmButtonKey,
 }) async {
-  final result = await showFDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogContext, _, animation) => FDialog(
-      animation: animation,
-      constraints: responsiveDialogConstraints(
-        dialogContext,
-        minWidth: 320,
-        maxWidth: 460,
-        maxHeight: 520,
-      ),
-      builder: (_, _) => _ConfirmActionDialogBody(
-        title: title,
-        description: description,
-        confirmLabel: confirmLabel,
-        cancelLabel: cancelLabel,
-        destructive: destructive,
-        confirmButtonKey: confirmButtonKey,
-      ),
-    ),
+    builder: (dialogContext) {
+      final t = SaTheme.of(dialogContext);
+      return KeyedSubtree(
+        key: const Key('shell.confirmDialog'),
+        child: SaDialog(
+          title: title,
+          description: description,
+          confirmLabel: confirmLabel,
+          cancelLabel: cancelLabel,
+          destructive: destructive,
+          icon: SaIcon(
+            destructive ? SaIconKind.warning : SaIconKind.help,
+            size: 18,
+            color: destructive ? t.error : t.primary,
+          ),
+          cancelKey: const Key('shell.confirmDialog.cancel'),
+          confirmKey:
+              confirmButtonKey ?? const Key('shell.confirmDialog.confirm'),
+          constraints: responsiveDialogConstraints(
+            dialogContext,
+            minWidth: 320,
+            maxWidth: 460,
+            maxHeight: 520,
+          ),
+          onCancel: () => Navigator.of(dialogContext).pop(false),
+          onConfirm: () => Navigator.of(dialogContext).pop(true),
+          onClose: () => Navigator.of(dialogContext).pop(false),
+        ),
+      );
+    },
   );
   return result == true;
-}
-
-class _ConfirmActionDialogBody extends StatelessWidget {
-  final String title;
-  final String description;
-  final String confirmLabel;
-  final String cancelLabel;
-  final bool destructive;
-  final Key? confirmButtonKey;
-
-  const _ConfirmActionDialogBody({
-    required this.title,
-    required this.description,
-    required this.confirmLabel,
-    required this.cancelLabel,
-    required this.destructive,
-    this.confirmButtonKey,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    return Semantics(
-      role: SemanticsRole.dialog,
-      container: true,
-      explicitChildNodes: true,
-      scopesRoute: true,
-      namesRoute: true,
-      label: title,
-      child: KeyedSubtree(
-        key: const Key('shell.confirmDialog'),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    destructive
-                        ? FLucideIcons.triangleAlert
-                        : FLucideIcons.circleHelp,
-                    size: 18,
-                    color: destructive
-                        ? theme.colors.destructive
-                        : theme.colors.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: SemanticHeading(
-                      level: 2,
-                      child: Text(
-                        title,
-                        style: theme.typography.body.md.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                description,
-                style: theme.typography.body.sm.copyWith(
-                  color: theme.colors.mutedForeground,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FButton(
-                    key: const Key('shell.confirmDialog.cancel'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(false),
-                    child: Text(cancelLabel),
-                  ),
-                  FButton(
-                    key:
-                        confirmButtonKey ??
-                        const Key('shell.confirmDialog.confirm'),
-                    variant: destructive
-                        ? FButtonVariant.destructive
-                        : FButtonVariant.primary,
-                    size: FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(true),
-                    child: Text(confirmLabel),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// Visual severity of an [ActionToastHost] notification.
@@ -353,10 +262,13 @@ class _ActionToastHostState extends State<ActionToastHost> {
 
   @override
   Widget build(BuildContext context) {
+    final t = context.saTokens;
     final theme = context.theme;
     final tokens = context.visualTokens;
     final toast = _toast;
     final isError = toast?.severity == ActionToastSeverity.error;
+    final outerRadius = BorderRadius.circular(SaTokens.radiusDefault);
+    final innerRadius = BorderRadius.circular(SaTokens.radiusDefault);
     return ActionToastScope(
       controller: _controller,
       child: Stack(
@@ -374,33 +286,29 @@ class _ActionToastHostState extends State<ActionToastHost> {
                 alignment: Alignment.bottomCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
-                  child: isError
-                      ? Container(
-                          key: const Key('shell.actionToast'),
-                          decoration: BoxDecoration(
-                            color: tokens.dangerSurface,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusLg,
-                            ),
-                            border: Border.all(color: tokens.alertBorder),
-                            boxShadow: tokens.floatingShadow,
-                          ),
-                          child: _buildToastContent(
-                            theme: theme,
-                            tokens: tokens,
-                            toast: toast,
-                            isError: true,
-                          ),
-                        )
-                      : FCard(
-                          key: const Key('shell.actionToast'),
-                          child: _buildToastContent(
-                            theme: theme,
-                            tokens: tokens,
-                            toast: toast,
-                            isError: false,
-                          ),
-                        ),
+                  child: Container(
+                    key: const Key('shell.actionToast'),
+                    decoration: BoxDecoration(
+                      color: isError ? tokens.dangerSurface : t.overlayBg,
+                      borderRadius: outerRadius,
+                      boxShadow: t.overlayShadow,
+                    ),
+                    foregroundDecoration: BoxDecoration(
+                      borderRadius: outerRadius,
+                      border: Border.all(
+                        color: isError ? tokens.alertBorder : t.overlayBorder,
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: innerRadius,
+                      child: _buildToastContent(
+                        theme: theme,
+                        tokens: tokens,
+                        toast: toast,
+                        isError: isError,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),

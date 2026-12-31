@@ -19,6 +19,10 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../state/ticket_detail_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 String artifactFileBasename(String path) {
   final trimmed = path.trim();
   final idx = trimmed.lastIndexOf('/');
@@ -438,25 +442,23 @@ Future<void> showArtifactDetailDialog(
           project: deliverable.project,
         );
       };
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => Semantics(
+    builder: (dialogCtx) => Semantics(
       role: SemanticsRole.dialog,
       container: true,
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
       label: deliverable.title ?? '产物 #${deliverable.reportId}',
-      child: FDialog(
-        style: style,
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: 480,
           maxWidth: 680,
         ),
-        builder: (_, _) => _ArtifactDetailDialogBody(
+        child: _ArtifactDetailDialogBody(
           deliverable: deliverable,
           planId: planId,
           detailBloc: detailBloc,

@@ -19,6 +19,8 @@ import '../roles/role_card.dart';
 import '../shared/main_session_activation_form.dart';
 import '../shared/thinking_level_options.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// 主会话模型配置管理面板（`hub.yaml` `main_session.model`）
 class MainSessionStage extends StatelessWidget {
   const MainSessionStage({
@@ -564,9 +566,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                             ? const SizedBox(
                                 width: 12,
                                 height: 12,
-                                child: FCircularProgress(
-                                  size: FCircularProgressSizeVariant.xs,
-                                ),
+                                child: SaSpinner(size: SaSpinnerSize.sm),
                               )
                             : null,
                         onPress: (gov.isSaving || !_hasChanges) ? null : _save,

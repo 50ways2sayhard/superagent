@@ -34,6 +34,8 @@ import 'package:superagent_gui/features/tickets/ui/detail/worker_stream_tab.dart
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _ControllableLocalHubSupervisor extends UnsupportedLocalHubSupervisor {
   Completer<LocalHubInspection>? inspectCompleter;
   int initAndStartCalls = 0;
@@ -215,7 +217,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('connect.localPanel')),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );
@@ -266,19 +268,13 @@ void main() {
         final localPanel = find.byKey(const Key('connect.localPanel'));
         final localButton = find.byKey(const Key('connect.localConnectButton'));
         expect(
-          find.descendant(
-            of: localButton,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: localButton, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         // Simultaneous localInspection == null && connecting == true aligns
         // status copy and avoids rendering a second competing spinner.
         expect(
-          find.descendant(
-            of: localPanel,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: localPanel, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(find.text('正在检测本机服务状态…'), findsNothing);
@@ -331,10 +327,7 @@ void main() {
 
         final submitButton = find.byKey(const Key('connect.submitButton'));
         expect(
-          find.descendant(
-            of: submitButton,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: submitButton, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(
@@ -1037,10 +1030,7 @@ void main() {
         await tester.pump();
 
         expect(
-          find.descendant(
-            of: buttonFinder,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: buttonFinder, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(
@@ -1141,10 +1131,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(
-            of: progressRow,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: progressRow, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(find.byType(CircularProgressIndicator), findsNothing);

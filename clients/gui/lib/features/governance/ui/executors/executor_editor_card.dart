@@ -17,6 +17,8 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import '../shared/thinking_level_options.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Extracts the `--permission-mode` value from a Claude Code CLI argument list.
 String? extractClaudePermissionModeArg(List<String> args) {
   for (var i = 0; i < args.length; i++) {
@@ -1527,9 +1529,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                   ? const SizedBox(
                       width: 12,
                       height: 12,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
+                      child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : null,
               onPress: _canSave ? _save : null,

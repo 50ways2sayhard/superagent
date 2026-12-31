@@ -12,6 +12,8 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Semantic severity levels for shell and workspace readiness banners.
 enum ShellBannerSeverity { danger, warning, info }
 
@@ -483,9 +485,7 @@ class HubUnreachableBanner extends StatelessWidget {
               ? const SizedBox(
                   width: 12,
                   height: 12,
-                  child: FCircularProgress(
-                    size: FCircularProgressSizeVariant.xs,
-                  ),
+                  child: SaSpinner(size: SaSpinnerSize.sm),
                 )
               : null,
           onPress: conn.checkingHealth

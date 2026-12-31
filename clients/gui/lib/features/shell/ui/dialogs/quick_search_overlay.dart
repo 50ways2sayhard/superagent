@@ -24,6 +24,8 @@ import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../state/quick_search_results.dart';
 import '../../state/shell_layout_cubit.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Non-destructive modal quick-search overlay aggregating executable commands,
 /// tickets, plans, and deliverables across the shell without resetting active
 /// view state.
@@ -728,7 +730,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                                 width: 10,
                                                 height: 10,
                                                 child: ExcludeSemantics(
-                                                  child: FCircularProgress(),
+                                                  child: SaSpinner(
+                                                    size: SaSpinnerSize.sm,
+                                                  ),
                                                 ),
                                               ),
                                             ],

@@ -18,6 +18,8 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../state/ticket_detail_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// L3 on-demand incremental raw run stream viewer (`stream.jsonl` + `stderr.log`).
 /// Only pulls bytes when this tab is mounted; periodic tailing runs strictly when
 /// [TicketDetailBloc.pollInterval] is non-null (production), keeping tests timer-free.
@@ -488,7 +490,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     child: streamState?.loading == true
                         ? AsyncLoadingIndicator(
                             label: '正在加载 stderr…',
-                            size: FCircularProgressSizeVariant.xs,
+                            size: SaSpinnerSize.sm,
                             showLabel: true,
                             labelStyle: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
@@ -523,7 +525,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     child: streamState?.loading == true
                         ? AsyncLoadingIndicator(
                             label: '正在加载原始输出流…',
-                            size: FCircularProgressSizeVariant.xs,
+                            size: SaSpinnerSize.sm,
                             showLabel: true,
                             labelStyle: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,

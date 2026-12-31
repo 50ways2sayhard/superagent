@@ -25,6 +25,10 @@ import 'plugin_logs_dialog.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 /// Paseo-inspired single-instance Plugins stage:
 /// unified list with clean on/off switches, overflow menu for install/sync/disable-all,
 /// and drill-down detail view for settings, auth, webhook URL, and maintenance actions.
@@ -156,19 +160,17 @@ class _PluginsStageState extends State<PluginsStage> {
         )
         .toList();
     var runPrerequisites = false;
-    final confirmed = await showFDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       barrierDismissible: true,
-      builder: (dialogCtx, style, animation) => FDialog(
-        style: style,
-        animation: animation,
+      builder: (dialogCtx) => SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: 380,
           maxWidth: 480,
           maxHeight: 600,
         ),
-        builder: (_, _) => StatefulBuilder(
+        child: StatefulBuilder(
           builder: (ctx, setLocal) {
             final theme = ctx.theme;
             final tokens = ctx.visualTokens;

@@ -25,6 +25,10 @@ import '../../../core/widgets/structured_search_bar.dart';
 import 'memory_editor_dialog.dart';
 import '../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+
 /// Unified 记忆 (Layered Memory + legacy Decision Log) management stage.
 class DecisionsStage extends StatefulWidget {
   const DecisionsStage({
@@ -113,10 +117,10 @@ class _DecisionsStageState extends State<DecisionsStage> {
   Future<void> _openPromoteDialog(MemoryEntryView m) async {
     final bloc = context.read<InsightsBloc>();
     bloc.add(const InsightsMemorySaveErrorCleared());
-    await showFDialog<void>(
+    await showAppDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext, style, animation) => BlocProvider.value(
+      builder: (dialogContext) => BlocProvider.value(
         value: bloc,
         child: Semantics(
           role: SemanticsRole.dialog,
@@ -125,16 +129,14 @@ class _DecisionsStageState extends State<DecisionsStage> {
           scopesRoute: true,
           namesRoute: true,
           label: '提炼为长期确认记忆',
-          child: FDialog(
-            style: style,
-            animation: animation,
+          child: SaDialog.custom(
             constraints: responsiveDialogConstraints(
               dialogContext,
               minWidth: 340,
               maxWidth: 500,
               maxHeight: 640,
             ),
-            builder: (_, _) => _PromoteMemoryDialogShell(
+            child: _PromoteMemoryDialogShell(
               memory: m,
               projects: widget.gov.projects,
               roles: widget.gov.roles,
@@ -157,10 +159,10 @@ class _DecisionsStageState extends State<DecisionsStage> {
         entry.scope!.trim(),
     }.toList()..sort();
 
-    await showFDialog<void>(
+    await showAppDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogCtx, style, animation) => BlocProvider.value(
+      builder: (dialogCtx) => BlocProvider.value(
         value: insightsBloc,
         child: Semantics(
           role: SemanticsRole.dialog,
@@ -169,15 +171,13 @@ class _DecisionsStageState extends State<DecisionsStage> {
           scopesRoute: true,
           namesRoute: true,
           label: '编辑历史定论 #${entry.id}',
-          child: FDialog(
-            style: style,
-            animation: animation,
+          child: SaDialog.custom(
             constraints: responsiveDialogConstraints(
               dialogCtx,
               minWidth: 420,
               maxWidth: 560,
             ),
-            builder: (_, _) => _LegacyDecisionEditorDialogShell(
+            child: _LegacyDecisionEditorDialogShell(
               entry: entry,
               availableScopes: availableScopes,
             ),

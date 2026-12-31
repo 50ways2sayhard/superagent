@@ -1,9 +1,10 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -31,6 +32,7 @@ import '../../../preview/ui/preview_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
 import 'active_context_dock_tab.dart';
+import '../../../../core/widgets/app_dialog.dart';
 
 /// Unified single Right Dock multi-tab container: a 52px tab bar (contextual
 /// `计划产出与任务` / `工单详情` plus on-demand `当前上下文`, files, diff, and
@@ -327,13 +329,10 @@ class _DockTabChipState extends State<_DockTabChip> {
 
   Future<void> _renameTerminal(BuildContext context) async {
     final cubit = context.read<RightDockCubit>();
-    final saved = await showFDialog<String>(
+    final saved = await showAppDialog<String>(
       context: context,
-      builder: (dialogCtx, style, animation) => _RenameTerminalDialog(
-        initialTitle: tab.customTitle ?? '',
-        style: style,
-        animation: animation,
-      ),
+      builder: (dialogCtx) =>
+          _RenameTerminalDialog(initialTitle: tab.customTitle ?? ''),
     );
     if (saved != null) {
       cubit.renameTab(tab.id, saved);
@@ -994,14 +993,8 @@ class _AddTabButton extends StatelessWidget {
 
 class _RenameTerminalDialog extends StatefulWidget {
   final String initialTitle;
-  final FDialogStyle style;
-  final Animation<double> animation;
 
-  const _RenameTerminalDialog({
-    required this.initialTitle,
-    required this.style,
-    required this.animation,
-  });
+  const _RenameTerminalDialog({required this.initialTitle});
 
   @override
   State<_RenameTerminalDialog> createState() => _RenameTerminalDialogState();
@@ -1024,59 +1017,51 @@ class _RenameTerminalDialogState extends State<_RenameTerminalDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return FDialog(
-      style: widget.style,
-      animation: widget.animation,
-      builder: (_, _) => Semantics(
-        role: SemanticsRole.dialog,
-        container: true,
-        explicitChildNodes: true,
-        scopesRoute: true,
-        namesRoute: true,
-        label: '重命名终端标签',
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SemanticHeading(
-                level: 2,
-                child: Text(
-                  '重命名终端标签',
-                  style: context.theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+    return SaDialog.custom(
+      semanticLabel: '重命名终端标签',
+      namesRoute: true,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                '重命名终端标签',
+                style: context.theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(height: 10),
-              FTextField(
-                control: FTextFieldControl.managed(controller: _controller),
-                label: const Text('自定义名称'),
-                hint: '留空恢复自动命名',
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  FButton(
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 8),
-                  FButton(
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(_controller.text),
-                    child: const Text('保存'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 10),
+            FTextField(
+              control: FTextFieldControl.managed(controller: _controller),
+              label: const Text('自定义名称'),
+              hint: '留空恢复自动命名',
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                FButton(
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                FButton(
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(_controller.text),
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

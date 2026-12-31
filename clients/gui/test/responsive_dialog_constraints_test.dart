@@ -46,6 +46,8 @@ import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dia
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _buildProbeApp({
   required Size size,
   EdgeInsets viewInsets = EdgeInsets.zero,
@@ -369,7 +371,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'IntegrationEditorDialog',
         );
@@ -405,7 +407,7 @@ void main() {
           expect(tester.takeException(), isNull);
           _expectWithinViewport(
             tester,
-            find.byType(FDialog),
+            find.byType(SaDialog),
             viewport,
             label: 'PlanEditorDialog',
           );
@@ -470,7 +472,7 @@ void main() {
           expect(tester.takeException(), isNull);
           _expectWithinViewport(
             tester,
-            find.byType(FDialog),
+            find.byType(SaDialog),
             viewport,
             label: 'BoardCreateTaskDialog',
           );
@@ -615,7 +617,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'DirectoryPickerDialog',
       );
@@ -662,7 +664,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'ConfirmActionDialog',
       );
@@ -740,7 +742,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'HooksStage log dialog',
       );
@@ -834,7 +836,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'PluginsStage setup dialog',
       );
@@ -1546,7 +1548,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showCommitAndPushDialog',
         );
@@ -1567,7 +1569,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showCreatePrDialog',
         );
@@ -1586,7 +1588,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showMergePrConfirmDialog',
         );
@@ -1702,7 +1704,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showCheckpointRewindDialog',
         );
@@ -1718,7 +1720,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'PlanHooksPanel._addCustomHook',
         );
@@ -1737,7 +1739,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'PlanHooksPanel._addTarget',
         );
@@ -1758,7 +1760,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'PlanHooksPanel._showLog',
         );
@@ -1781,7 +1783,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'DecisionsStage._openPromoteDialog',
         );
@@ -1792,9 +1794,9 @@ void main() {
       'all eight dialogs preserve desktop min/max widths on 1280x900',
       (tester) async {
         void expectDesktopWidths(double minWidth, double maxWidth) {
-          final dialog = tester.widget<FDialog>(find.byType(FDialog));
-          expect(dialog.constraints.minWidth, minWidth);
-          expect(dialog.constraints.maxWidth, maxWidth);
+          final dialog = tester.widget<SaDialog>(find.byType(SaDialog));
+          expect(dialog.constraints!.minWidth, minWidth);
+          expect(dialog.constraints!.maxWidth, maxWidth);
         }
 
         await _pumpDialogHost(

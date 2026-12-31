@@ -19,6 +19,10 @@ import 'hook_editor_dialog.dart';
 import 'hook_test_result_panel.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 /// Settings → Hooks management stage: configure global & project lifecycle Hooks
 /// and inspect recent execution runs with log viewing and manual retry.
 class HooksStage extends StatefulWidget {
@@ -85,17 +89,16 @@ class _HooksStageState extends State<HooksStage> {
     try {
       final log = await bloc.readHookRunLog(run.id);
       if (!mounted) return;
-      await showFDialog<void>(
+      await showAppDialog<void>(
         context: context,
-        builder: (dialogCtx, style, animation) => FDialog(
-          animation: animation,
+        builder: (dialogCtx) => SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 380,
             maxWidth: 680,
             maxHeight: 540,
           ),
-          builder: (innerCtx, _) => SingleChildScrollView(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -103,7 +106,7 @@ class _HooksStageState extends State<HooksStage> {
               children: [
                 Text(
                   '$hookTabLabel日志 · ${run.hookName}',
-                  style: innerCtx.theme.typography.body.md.copyWith(
+                  style: dialogCtx.theme.typography.body.md.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -111,7 +114,7 @@ class _HooksStageState extends State<HooksStage> {
                 ConstrainedBox(
                   constraints: BoxConstraints(
                     maxHeight: responsiveDialogMaxHeight(
-                      innerCtx,
+                      dialogCtx,
                       maxHeight: 360,
                       reservedHeight: 140,
                     ),
@@ -122,7 +125,7 @@ class _HooksStageState extends State<HooksStage> {
                           ? log!.content
                           : '（无日志输出）',
                       style: buildMonoTextStyle(
-                        base: innerCtx.theme.typography.body.xs,
+                        base: dialogCtx.theme.typography.body.xs,
                       ),
                     ),
                   ),

@@ -1,5 +1,6 @@
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_icon_button.dart';
@@ -180,7 +181,13 @@ class DockToolbar extends StatelessWidget {
     final Widget iconChild =
         action.iconWidget ??
         (action.loading
-            ? const SizedBox(width: 12, height: 12, child: FCircularProgress())
+            ? const SizedBox(
+                width: 12,
+                height: 12,
+                child: ExcludeSemantics(
+                  child: SaSpinner(size: SaSpinnerSize.sm),
+                ),
+              )
             : Icon(action.icon, size: 13.5, color: iconColor));
 
     if (!isCompact && action.showLabelInRegular) {
@@ -238,7 +245,9 @@ class DockToolbar extends StatelessWidget {
               ? const SizedBox(
                   width: 14,
                   height: 14,
-                  child: FCircularProgress(),
+                  child: ExcludeSemantics(
+                    child: SaSpinner(size: SaSpinnerSize.sm),
+                  ),
                 )
               : Icon(action.icon, size: 14, color: iconColor));
       final String? itemTooltip =

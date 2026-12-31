@@ -18,6 +18,8 @@ import 'package:superagent_gui/features/plans/ui/plan_header_actions.dart';
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _CancelInvocation {
   final Object planRef;
   final bool stopRunningTickets;
@@ -604,7 +606,7 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(tester.takeException(), isNull);
-          final dialogRect = tester.getRect(find.byType(FDialog));
+          final dialogRect = tester.getRect(find.byType(SaDialog));
           expect(dialogRect.left, greaterThanOrEqualTo(0.0));
           expect(dialogRect.right, lessThanOrEqualTo(viewport.width + 0.01));
           expect(dialogRect.top, greaterThanOrEqualTo(0.0));

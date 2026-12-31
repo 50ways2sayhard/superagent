@@ -16,6 +16,8 @@ import 'package:superagent_gui/features/governance/ui/integrations/watches_summa
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _wrapApp(Widget child) {
   return MaterialApp(
     theme: ThemeData.light().copyWith(
@@ -327,10 +329,7 @@ void main() {
         final busyBtn = find.byKey(const Key('shell.cron.watch.cancel.w-busy'));
         expect(busyBtn, findsOneWidget);
         expect(
-          find.descendant(
-            of: busyBtn,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: busyBtn, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         await tester.tap(busyBtn, warnIfMissed: false);
@@ -452,10 +451,7 @@ void main() {
           const Key('shell.integrations.watch.cancel.w-busy'),
         );
         expect(
-          find.descendant(
-            of: busyBtn,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: busyBtn, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
 
@@ -567,10 +563,7 @@ void main() {
         final busyChipCancel = find.byKey(const Key('test.chip.watch.w-busy'));
         expect(busyChipCancel, findsOneWidget);
         expect(
-          find.descendant(
-            of: busyChipCancel,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: busyChipCancel, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         await tester.tap(busyChipCancel, warnIfMissed: false);

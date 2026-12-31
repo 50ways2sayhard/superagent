@@ -24,6 +24,8 @@ import 'package:superagent_gui/features/insights/ui/decisions_stage.dart';
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _DecisionUpdateTransport extends FakeTransport {
   bool failNextDecisionUpdate = false;
   final Map<int, Completer<void>> pendingDecisionUpdates = {};
@@ -656,7 +658,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.decisions.edit.1')));
         await tester.pumpAndSettle();
 
-        expect(find.byType(FDialog), findsOneWidget);
+        expect(find.byType(SaDialog), findsOneWidget);
         expect(
           find.byKey(const Key('shell.decisions.legacyEditorDialog')),
           findsOneWidget,

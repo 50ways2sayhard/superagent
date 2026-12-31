@@ -1,11 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'live_status_region.dart';
 import 'motion_preferences.dart';
 
-/// Shared inline async loading indicator backed by [FCircularProgress] and
+/// Shared inline async loading indicator backed by [SaSpinner] and
 /// [LiveStatusRegion] (`LiveStatusKind.status`) so screen readers announce
 /// loading states programmatically without shifting keyboard focus (WCAG 2.2
 /// SC 4.1.3).
@@ -17,8 +18,8 @@ class AsyncLoadingIndicator extends StatelessWidget {
   /// visually when [showLabel] is `true`).
   final String label;
 
-  /// Optional [FCircularProgress] size variant.
-  final FCircularProgressSizeVariant? size;
+  /// Optional [SaSpinnerSize] variant.
+  final SaSpinnerSize? size;
 
   /// Optional fixed square dimension wrapping the progress indicator.
   final double? dimension;
@@ -49,9 +50,9 @@ class AsyncLoadingIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final Widget progress = size == null
-        ? const FCircularProgress()
-        : FCircularProgress(size: size!);
+    final Widget progress = ExcludeSemantics(
+      child: SaSpinner(size: size ?? SaSpinnerSize.md),
+    );
     final Widget spinner = dimension == null
         ? progress
         : SizedBox(width: dimension, height: dimension, child: progress);
@@ -101,7 +102,7 @@ class ButtonLoadingSpinner extends StatelessWidget {
       child: SizedBox(
         width: dimension,
         height: dimension,
-        child: const FCircularProgress(size: FCircularProgressSizeVariant.xs),
+        child: const SaSpinner(size: SaSpinnerSize.sm),
       ),
     );
   }

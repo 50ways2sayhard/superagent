@@ -15,6 +15,8 @@ import '../shared/governance_unsaved_guard.dart';
 import 'role_card.dart';
 import '../shared/thinking_level_options.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Validates role editor fields and returns a localized error message, or `null` when valid.
 String? validateRoleForm({
   required String name,
@@ -898,9 +900,7 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
                   ? const SizedBox(
                       width: 12,
                       height: 12,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
+                      child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : null,
               onPress: widget.gov.isSaving ? null : _save,

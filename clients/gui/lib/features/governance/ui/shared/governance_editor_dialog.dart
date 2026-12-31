@@ -10,6 +10,10 @@ import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import 'governance_unsaved_guard.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 /// Callback passed to governance editor dialog builders to arm the dialog's
 /// save listener for a specific BLoC action and optional target ID. Returns
 /// `false` if a save is already in flight (preventing rapid double-submits).
@@ -45,23 +49,21 @@ Future<void> showGovernanceEditorDialog(
   final govBloc = context.read<GovernanceBloc>();
   govBloc.add(const GovernanceSaveErrorCleared());
 
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (dialogCtx, style, animation) => MultiBlocProvider(
+    builder: (dialogCtx) => MultiBlocProvider(
       providers: [
         BlocProvider.value(value: connBloc),
         BlocProvider.value(value: govBloc),
       ],
-      child: FDialog(
-        style: style,
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: minWidth,
           maxWidth: maxWidth,
         ),
-        builder: (_, _) => _GovernanceEditorDialogShell(
+        child: _GovernanceEditorDialogShell(
           dialogKey: dialogKey,
           title: title,
           closeButtonKey: closeButtonKey,

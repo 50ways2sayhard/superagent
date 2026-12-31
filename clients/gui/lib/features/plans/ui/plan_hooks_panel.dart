@@ -20,6 +20,10 @@ import '../../shell/ui/ui_action_coordinator.dart';
 import '../state/plans_bloc.dart';
 import '../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+
 /// Plan-scoped panel for a Plan's effective Hooks, registered external
 /// target workspaces (for orchestrator projects), and Hook execution history.
 class PlanHooksPanel extends StatelessWidget {
@@ -368,24 +372,23 @@ class PlanHooksPanel extends StatelessWidget {
     try {
       final log = await bloc.readHookRunLog(run.id);
       if (!context.mounted) return;
-      await showFDialog<void>(
+      await showAppDialog<void>(
         context: context,
-        builder: (dialogCtx, style, animation) => Semantics(
+        builder: (dialogCtx) => Semantics(
           role: SemanticsRole.dialog,
           container: true,
           explicitChildNodes: true,
           scopesRoute: true,
           namesRoute: true,
           label: '日志 · ${run.hookName}',
-          child: FDialog(
-            animation: animation,
+          child: SaDialog.custom(
             constraints: responsiveDialogConstraints(
               dialogCtx,
               minWidth: 340,
               maxWidth: 640,
               maxHeight: 540,
             ),
-            builder: (innerCtx, _) => SingleChildScrollView(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -395,7 +398,7 @@ class PlanHooksPanel extends StatelessWidget {
                     level: 2,
                     child: Text(
                       '日志 · ${run.hookName}',
-                      style: innerCtx.theme.typography.body.md.copyWith(
+                      style: dialogCtx.theme.typography.body.md.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -404,7 +407,7 @@ class PlanHooksPanel extends StatelessWidget {
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxHeight: responsiveDialogMaxHeight(
-                        innerCtx,
+                        dialogCtx,
                         maxHeight: 320,
                         reservedHeight: 140,
                       ),
@@ -415,7 +418,7 @@ class PlanHooksPanel extends StatelessWidget {
                             ? log!.content
                             : '（无日志输出）',
                         style: buildMonoTextStyle(
-                          base: innerCtx.theme.typography.body.xs,
+                          base: dialogCtx.theme.typography.body.xs,
                         ),
                       ),
                     ),

@@ -16,6 +16,10 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../git_diff/state/diff_parser.dart';
 import '../../state/ticket_detail_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 /// Opens a Forui two-pane modal listing automatic private Git ref checkpoints
 /// for [ticket], previewing the file diff against the current working tree, and
 /// allowing the user to restore any checkpoint (with an automatic pre-rewind
@@ -27,34 +31,32 @@ Future<void> showCheckpointRewindDialog(
 }) async {
   final bloc = context.read<TicketDetailBloc>();
   bloc.add(TicketCheckpointsRequested(ticketId: ticket.id));
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogContext, _, animation) =>
-        BlocProvider<TicketDetailBloc>.value(
-          value: bloc,
-          child: Semantics(
-            role: SemanticsRole.dialog,
-            container: true,
-            explicitChildNodes: true,
-            scopesRoute: true,
-            namesRoute: true,
-            label: '检查点回退 · ${ticket.id}',
-            child: FDialog(
-              animation: animation,
-              constraints: responsiveDialogConstraints(
-                dialogContext,
-                minWidth: 280,
-                maxWidth: 840,
-                maxHeight: 740,
-              ),
-              builder: (_, _) => _CheckpointRewindDialogBody(
-                ticket: ticket,
-                initialCheckpointId: initialCheckpointId,
-              ),
-            ),
+    builder: (dialogContext) => BlocProvider<TicketDetailBloc>.value(
+      value: bloc,
+      child: Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label: '检查点回退 · ${ticket.id}',
+        child: SaDialog.custom(
+          constraints: responsiveDialogConstraints(
+            dialogContext,
+            minWidth: 280,
+            maxWidth: 840,
+            maxHeight: 740,
+          ),
+          child: _CheckpointRewindDialogBody(
+            ticket: ticket,
+            initialCheckpointId: initialCheckpointId,
           ),
         ),
+      ),
+    ),
   );
 }
 

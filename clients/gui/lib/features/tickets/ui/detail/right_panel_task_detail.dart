@@ -29,6 +29,8 @@ import '../../../../core/widgets/status_indicators.dart';
 import 'checkpoint_rewind_dialog.dart';
 import 'ticket_session_progress.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Right-panel Task Detail view: conclusive conversation, status actions,
 /// live worker preview linking to the `执行过程` tab, and task composer.
 class RightPanelTaskDetail extends StatefulWidget {
@@ -766,9 +768,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           ? const SizedBox(
                               width: 12,
                               height: 12,
-                              child: FCircularProgress(
-                                size: FCircularProgressSizeVariant.xs,
-                              ),
+                              child: SaSpinner(size: SaSpinnerSize.sm),
                             )
                           : const Icon(FLucideIcons.rotateCw, size: 12),
                       onPress: retrying

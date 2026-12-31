@@ -11,6 +11,10 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import 'terminal_adapter.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+
 const bool kTerminalNativeSupported = true;
 
 TerminalEmulatorAdapter createTerminalEmulatorAdapter() =>
@@ -196,19 +200,17 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
             : Brightness.light,
         onUnsafePaste: (text) async {
           final lines = text.split('\n').length;
-          final confirmed = await showFDialog<bool>(
+          final confirmed = await showAppDialog<bool>(
             context: context,
-            builder: (dialogContext, style, animation) => Semantics(
+            builder: (dialogContext) => Semantics(
               role: SemanticsRole.dialog,
               container: true,
               explicitChildNodes: true,
               scopesRoute: true,
               namesRoute: true,
               label: '粘贴多行内容？',
-              child: FDialog(
-                style: style,
-                animation: animation,
-                builder: (_, _) => Padding(
+              child: SaDialog.custom(
+                child: Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

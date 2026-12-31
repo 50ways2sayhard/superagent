@@ -1,7 +1,7 @@
-import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -9,19 +9,17 @@ import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/shortcut_keycap.dart';
+import '../../../../core/widgets/app_dialog.dart';
 
 /// Opens the keyboard shortcuts cheat sheet dialog (`Cmd/Ctrl+/`).
 Future<void> showKeyboardShortcutsDialog(
   BuildContext context, {
   bool canCreateTerminal = true,
 }) async {
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
-    builder: (dialogCtx, style, animation) => KeyboardShortcutsDialog(
-      style: style,
-      animation: animation,
-      canCreateTerminal: canCreateTerminal,
-    ),
+    builder: (dialogCtx) =>
+        KeyboardShortcutsDialog(canCreateTerminal: canCreateTerminal),
   );
 }
 
@@ -42,16 +40,9 @@ class _ShortcutSection {
 /// Modal cheat sheet listing global shell, command palette, and board triage
 /// keyboard shortcuts.
 class KeyboardShortcutsDialog extends StatefulWidget {
-  final FDialogStyle style;
-  final Animation<double> animation;
   final bool canCreateTerminal;
 
-  const KeyboardShortcutsDialog({
-    super.key,
-    required this.style,
-    required this.animation,
-    this.canCreateTerminal = true,
-  });
+  const KeyboardShortcutsDialog({super.key, this.canCreateTerminal = true});
 
   @override
   State<KeyboardShortcutsDialog> createState() =>
@@ -249,21 +240,13 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
       ),
     );
 
-    return Semantics(
-      role: SemanticsRole.dialog,
-      container: true,
-      explicitChildNodes: true,
-      scopesRoute: true,
+    return SaDialog.custom(
+      constraints: dialogConstraints,
+      semanticLabel: '快捷键速查',
       namesRoute: true,
-      label: '快捷键速查',
-      child: FDialog(
-        style: widget.style,
-        animation: widget.animation,
-        constraints: dialogConstraints,
-        builder: (ctx, _) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-          child: body,
-        ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+        child: body,
       ),
     );
   }

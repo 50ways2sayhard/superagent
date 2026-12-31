@@ -12,6 +12,8 @@ import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/chat_scroll_constants.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Computes virtual scrollbar geometry for a reverse-anchored (`reverse: true`)
 /// conversation list, remaining invariant as older pages append above
 /// [maxScrollExtent] by counting [remainingOlderCount] unloaded items.
@@ -1027,7 +1029,7 @@ class _OlderHistoryBanner extends StatelessWidget {
             ? AsyncLoadingIndicator(
                 key: const Key('shell.conversation.loadingOlder'),
                 label: '正在加载更早会话…',
-                size: FCircularProgressSizeVariant.xs,
+                size: SaSpinnerSize.sm,
                 dimension: 14,
                 showLabel: true,
                 labelStyle: theme.typography.body.xs.copyWith(

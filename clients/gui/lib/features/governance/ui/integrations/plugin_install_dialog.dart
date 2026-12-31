@@ -16,12 +16,16 @@ import '../../state/governance_bloc.dart';
 import 'plugin_logs_dialog.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 Future<PluginInstallResultView?> showPluginInstallDialog(BuildContext context) {
   final govBloc = context.read<GovernanceBloc>();
-  return showFDialog<PluginInstallResultView>(
+  return showAppDialog<PluginInstallResultView>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
+    builder: (dialogCtx) => BlocProvider.value(
       value: govBloc,
       child: Semantics(
         role: SemanticsRole.dialog,
@@ -30,15 +34,13 @@ Future<PluginInstallResultView?> showPluginInstallDialog(BuildContext context) {
         scopesRoute: true,
         namesRoute: true,
         label: '安装插件',
-        child: FDialog(
-          style: style,
-          animation: animation,
+        child: SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 480,
             maxWidth: 680,
           ),
-          builder: (_, _) => const _PluginInstallDialogBody(),
+          child: const _PluginInstallDialogBody(),
         ),
       ),
     ),

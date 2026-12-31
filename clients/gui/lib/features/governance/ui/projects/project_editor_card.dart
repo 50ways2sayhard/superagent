@@ -19,6 +19,8 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'github_repo_picker_panel.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 enum _ProjectSourceMode { local, github, git }
 
 /// Validates project editor fields and returns a localized error message, or `null` when valid.
@@ -805,9 +807,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                   ? const SizedBox(
                       width: 12,
                       height: 12,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
+                      child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : const Icon(FLucideIcons.check, size: 14),
               onPress: widget.gov.isSaving ? null : _save,

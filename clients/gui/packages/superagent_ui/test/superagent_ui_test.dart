@@ -989,5 +989,79 @@ void main() {
       );
       expect(btnRect.width, lessThan(cardRect.width * 0.5));
     });
+
+    testWidgets('showSaDialog supports SaDialog.custom, keys, and Escape', (
+      tester,
+    ) async {
+      bool? confirmed;
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: SaTokens.dark.surface,
+          pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(
+            settings: settings,
+            pageBuilder: (ctx, _, _) => builder(ctx),
+          ),
+          builder: (context, child) => SaTheme.fromBrightness(
+            brightness: Brightness.dark,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Builder(
+            builder: (ctx) => Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SaButton(
+                    label: '打开确认框',
+                    onPressed: () async {
+                      confirmed = await showSaDialog<bool>(
+                        context: ctx,
+                        reducedMotionOverride: true,
+                        builder: (dialogCtx) => SaDialog(
+                          title: '删除条目',
+                          description: '确定删除？',
+                          destructive: true,
+                          confirmKey: const Key('test.confirm'),
+                          cancelKey: const Key('test.cancel'),
+                          onConfirm: () => Navigator.of(dialogCtx).pop(true),
+                          onCancel: () => Navigator.of(dialogCtx).pop(false),
+                        ),
+                      );
+                    },
+                  ),
+                  SaButton(
+                    label: '打开自定义弹窗',
+                    onPressed: () => showSaDialog<void>(
+                      context: ctx,
+                      reducedMotionOverride: true,
+                      builder: (_) => const SaDialog.custom(
+                        semanticLabel: '自定义弹窗',
+                        child: Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text('自定义内容'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开确认框'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SaDialog), findsOneWidget);
+      await tester.tap(find.byKey(const Key('test.confirm')));
+      await tester.pumpAndSettle();
+      expect(confirmed, isTrue);
+
+      await tester.tap(find.text('打开自定义弹窗'));
+      await tester.pumpAndSettle();
+      expect(find.text('自定义内容'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('自定义内容'), findsNothing);
+    });
   });
 }

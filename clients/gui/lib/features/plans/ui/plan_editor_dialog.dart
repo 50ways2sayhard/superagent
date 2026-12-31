@@ -12,6 +12,10 @@ import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+
 class _EditableStep {
   final TextEditingController keyCtrl;
   final TextEditingController titleCtrl;
@@ -55,10 +59,10 @@ Future<void> showPlanEditorDialog(
   final plansBloc = context.read<PlansBloc>();
   plansBloc.add(const PlanSaveErrorCleared());
 
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
+    builder: (dialogCtx) => BlocProvider.value(
       value: plansBloc,
       child: Semantics(
         role: SemanticsRole.dialog,
@@ -67,15 +71,13 @@ Future<void> showPlanEditorDialog(
         scopesRoute: true,
         namesRoute: true,
         label: existing != null ? '编辑计划' : '新建计划',
-        child: FDialog(
-          style: style,
-          animation: animation,
+        child: SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 520,
             maxWidth: 740,
           ),
-          builder: (_, _) => _PlanEditorDialog(
+          child: _PlanEditorDialog(
             existing: existing,
             projects: projects,
             roles: roles,

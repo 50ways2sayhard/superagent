@@ -22,6 +22,8 @@ import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart'
 import 'support/dart_source_utils.dart';
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 final Directory _libDir = Directory('lib');
 
 const List<String> _migratedFeatureFiles = [
@@ -727,7 +729,7 @@ final c = Colors.red;
         await tester.tap(find.byKey(const Key('open.custom')));
         await tester.pumpAndSettle();
 
-        expect(find.byType(FDialog), findsOneWidget);
+        expect(find.byType(SaDialog), findsOneWidget);
         expect(find.byType(AlertDialog), findsNothing);
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         expect(find.byKey(const Key('shell.custom.confirm')), findsOneWidget);
@@ -839,7 +841,7 @@ final c = Colors.red;
         await tester.tap(find.byKey(const Key('shell.mcps.detail.delete')));
         await tester.pumpAndSettle();
 
-        expect(find.byType(FDialog), findsOneWidget);
+        expect(find.byType(SaDialog), findsOneWidget);
         expect(find.byType(AlertDialog), findsNothing);
         expect(
           find.byKey(const Key('shell.mcps.delete.confirm.fs-mcp')),

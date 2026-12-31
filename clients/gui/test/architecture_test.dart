@@ -735,8 +735,8 @@ void main() {
     );
   });
 
-  test('FDialog( calls in lib/ never pass a raw BoxConstraints(minWidth: ...) (use responsiveDialogConstraints)', () {
-    final fDialogRe = RegExp(r'\bFDialog\s*\(');
+  test('FDialog( and SaDialog( calls in lib/ never pass a raw BoxConstraints(minWidth: ...) (use responsiveDialogConstraints)', () {
+    final fDialogRe = RegExp(r'\b(?:FDialog|SaDialog(?:\.custom)?)\s*\(');
     final rawConstraintsRe = RegExp(
       r'\bconstraints\s*:\s*(?:const\s+)?BoxConstraints\s*\(',
     );

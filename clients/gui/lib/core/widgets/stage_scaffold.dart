@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'async_state_widgets.dart';
@@ -163,7 +164,7 @@ class StageSavingIndicator extends StatelessWidget {
           child: SizedBox(
             width: 12,
             height: 12,
-            child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+            child: SaSpinner(size: SaSpinnerSize.sm),
           ),
         ),
         const SizedBox(width: 6),

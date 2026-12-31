@@ -30,6 +30,8 @@ import '../../conversation/state/conversation_timeline.dart';
 import '../../tickets/ui/detail/ticket_session_progress.dart';
 import '../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 enum _PlanToolFamily { command, read, edit, tool }
 
 _PlanToolFamily _planToolFamily(String rawText) {
@@ -551,9 +553,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                     const SizedBox(
                       width: 11,
                       height: 11,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
+                      child: SaSpinner(size: SaSpinnerSize.sm),
                     ),
                     const SizedBox(width: 6),
                     Flexible(

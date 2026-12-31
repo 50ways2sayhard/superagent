@@ -17,16 +17,20 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 Future<bool?> showPluginAuthDialog(
   BuildContext context, {
   required IntegrationView integration,
   InstalledPluginView? plugin,
 }) {
   final govBloc = context.read<GovernanceBloc>();
-  return showFDialog<bool>(
+  return showAppDialog<bool>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
+    builder: (dialogCtx) => BlocProvider.value(
       value: govBloc,
       child: Semantics(
         role: SemanticsRole.dialog,
@@ -36,16 +40,16 @@ Future<bool?> showPluginAuthDialog(
         namesRoute: true,
         label:
             '登录授权 · ${integration.name.isEmpty ? integration.id : integration.name}',
-        child: FDialog(
-          style: style,
-          animation: animation,
+        child: SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 440,
             maxWidth: 600,
           ),
-          builder: (_, _) =>
-              _PluginAuthDialogBody(integration: integration, plugin: plugin),
+          child: _PluginAuthDialogBody(
+            integration: integration,
+            plugin: plugin,
+          ),
         ),
       ),
     ),

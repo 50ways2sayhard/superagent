@@ -13,15 +13,19 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 Future<void> showPluginLogsDialog(
   BuildContext context, {
   required String pluginId,
 }) async {
   final govBloc = context.read<GovernanceBloc>();
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
+    builder: (dialogCtx) => BlocProvider.value(
       value: govBloc,
       child: Semantics(
         role: SemanticsRole.dialog,
@@ -30,15 +34,13 @@ Future<void> showPluginLogsDialog(
         scopesRoute: true,
         namesRoute: true,
         label: '安装日志 · $pluginId',
-        child: FDialog(
-          style: style,
-          animation: animation,
+        child: SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 460,
             maxWidth: 680,
           ),
-          builder: (_, _) => _PluginLogsDialogBody(pluginId: pluginId),
+          child: _PluginLogsDialogBody(pluginId: pluginId),
         ),
       ),
     ),

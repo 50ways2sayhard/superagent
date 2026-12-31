@@ -1,5 +1,6 @@
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'action_feedback.dart';
@@ -38,7 +39,7 @@ Future<bool> confirmWatchCancellation(
 ///
 /// Renders nothing when [canCancel] is `false` or [onConfirmed] is `null`.
 /// While [isCancelling] is `true`, renders a disabled button with a compact
-/// `FCircularProgress` indicator. Otherwise prompts with
+/// `SaSpinner` indicator. Otherwise prompts with
 /// [confirmWatchCancellation] before invoking [onConfirmed].
 class WatchCancelButton extends StatelessWidget {
   final Key? buttonKey;
@@ -96,9 +97,7 @@ class WatchCancelButton extends StatelessWidget {
                   child: SizedBox(
                     width: 12,
                     height: 12,
-                    child: FCircularProgress(
-                      size: FCircularProgressSizeVariant.xs,
-                    ),
+                    child: SaSpinner(size: SaSpinnerSize.sm),
                   ),
                 ),
                 SizedBox(width: 6),
@@ -164,9 +163,7 @@ class WatchCancelChipButton extends StatelessWidget {
                 child: SizedBox(
                   width: 12,
                   height: 12,
-                  child: FCircularProgress(
-                    size: FCircularProgressSizeVariant.xs,
-                  ),
+                  child: SaSpinner(size: SaSpinnerSize.sm),
                 ),
               )
             : Icon(FLucideIcons.x, size: 12, color: tokens.textTertiary),

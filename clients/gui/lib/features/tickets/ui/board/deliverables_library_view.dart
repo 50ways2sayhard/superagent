@@ -15,6 +15,8 @@ import '../../state/ticket_detail_bloc.dart';
 import '../inspector/artifact_detail_dialog.dart';
 import '../inspector/artifact_search_bar.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Cross-ticket Deliverables Library (`P8b`) hosted inside the unified Work
 /// stage (`boardViewMode == 'artifacts'`).
 ///
@@ -352,7 +354,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                           key: Key('shell.rightPanel.artifactsSearching'),
                           width: 10,
                           height: 10,
-                          child: ExcludeSemantics(child: FCircularProgress()),
+                          child: ExcludeSemantics(
+                            child: SaSpinner(size: SaSpinnerSize.sm),
+                          ),
                         ),
                         const SizedBox(width: 6),
                       ],

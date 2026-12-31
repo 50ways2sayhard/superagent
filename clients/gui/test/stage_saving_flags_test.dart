@@ -24,6 +24,8 @@ import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class _GatedMutationTransport extends FakeTransport {
   Completer<void>? saveHookGate;
   Completer<void>? retryHookRunGate;
@@ -641,7 +643,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(indicatorKey),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );
@@ -823,7 +825,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(headerIndicator),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );
@@ -1043,7 +1045,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(resumeKey),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsNothing,
         );
@@ -1059,7 +1061,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(resumeKey),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );
@@ -1078,7 +1080,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(resumeKey),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsNothing,
         );
@@ -1106,7 +1108,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(resumeKey),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsNothing,
         );
@@ -1204,7 +1206,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(resumeKey),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );
@@ -1232,7 +1234,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(healthIndicator),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );
@@ -1342,7 +1344,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(indicatorKey),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );

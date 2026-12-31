@@ -2,12 +2,14 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'action_feedback.dart';
 import 'app_icon_button.dart';
 import 'layout_primitives.dart';
 import 'semantic_heading.dart';
+import 'app_dialog.dart';
 
 /// Default confirmation copy for discarding unsaved edits across all guarded
 /// authoring dialogs and inline governance editors.
@@ -88,7 +90,7 @@ class GuardedDialogController extends ChangeNotifier {
   }
 }
 
-/// Opens a guarded modal authoring dialog using [showFDialog] with
+/// Opens a guarded modal authoring dialog using [showAppDialog] with
 /// `barrierDismissible: false`, responsive viewport constraints, Escape /
 /// system-back dismissal interception, active-save close locking, and unsaved
 /// draft confirmation.
@@ -120,21 +122,20 @@ Future<T?> showGuardedAuthoringDialog<T>(
   )
   builder,
 }) {
-  return showFDialog<T>(
+  return showAppDialog<T>(
     context: context,
     barrierDismissible: false,
-    builder: (dialogCtx, style, animation) {
+    builder: (dialogCtx) {
       onRouteCreated?.call(dialogCtx);
-      final dialog = FDialog(
-        style: style,
-        animation: animation,
+      final dialog = SaDialog.custom(
+        interceptEscape: false,
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: minWidth,
           maxWidth: maxWidth,
           maxHeight: maxHeight,
         ),
-        builder: (_, _) => GuardedDialogShell<T>(
+        child: GuardedDialogShell<T>(
           dialogKey: dialogKey,
           title: title,
           closeButtonKey: closeButtonKey,

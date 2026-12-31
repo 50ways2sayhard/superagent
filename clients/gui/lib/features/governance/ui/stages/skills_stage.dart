@@ -19,6 +19,8 @@ import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Visual browser for machine-local Skills (`workers.yaml` `skills.local`, E8).
 class SkillsStage extends StatefulWidget {
   final HubConnectionState conn;
@@ -407,7 +409,7 @@ class _SkillsStageState extends State<SkillsStage> {
                 child: Center(
                   child: AsyncLoadingIndicator(
                     label: '正在加载技能文件…',
-                    size: FCircularProgressSizeVariant.xs,
+                    size: SaSpinnerSize.sm,
                     dimension: 18,
                   ),
                 ),

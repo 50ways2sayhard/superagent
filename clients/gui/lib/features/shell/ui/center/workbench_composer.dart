@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -3013,18 +3014,14 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                   ? null
                                                   : _sendMessage,
                                               child: sending
-                                                  ? SizedBox(
+                                                  ? const SizedBox(
                                                       width: 14,
                                                       height: 14,
-                                                      child: FCircularProgress(
-                                                        size:
-                                                            FCircularProgressSizeVariant
-                                                                .xs,
-                                                        style: .delta(
-                                                          iconStyle: .delta(
-                                                            color:
-                                                                tokens.actionFg,
-                                                          ),
+                                                      child: ExcludeSemantics(
+                                                        child: SaSpinner(
+                                                          size:
+                                                              SaSpinnerSize.sm,
+                                                          inverted: true,
                                                         ),
                                                       ),
                                                     )

@@ -14,6 +14,10 @@ import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/semantic_heading.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+
 /// Contextual PR & Checks action bar rendered inside `GitDiffTab` below the
 /// main toolbar, matching the approved Stitch review panel layout.
 class GitPrActionBar extends StatelessWidget {
@@ -948,9 +952,9 @@ Future<MergePrInput?> showMergePrConfirmDialog(
 }) async {
   var method = 'squash';
   var deleteBranch = false;
-  return showFDialog<MergePrInput>(
+  return showAppDialog<MergePrInput>(
     context: context,
-    builder: (dialogCtx, style, animation) => StatefulBuilder(
+    builder: (dialogCtx) => StatefulBuilder(
       builder: (ctx, setDialogState) {
         final tokens = ctx.visualTokens;
         final theme = ctx.theme;
@@ -961,16 +965,14 @@ Future<MergePrInput?> showMergePrConfirmDialog(
           scopesRoute: true,
           namesRoute: true,
           label: '确认合并 PR #${pr.number}？',
-          child: FDialog(
-            style: style,
-            animation: animation,
+          child: SaDialog.custom(
             constraints: responsiveDialogConstraints(
               dialogCtx,
               minWidth: 360,
               maxWidth: 440,
               maxHeight: 620,
             ),
-            builder: (_, _) => SingleChildScrollView(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,

@@ -7,6 +7,8 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Shared inline loading indicator for an active hook dry-run in both
 /// `HooksStage` cards and `HookEditorDialog`.
 AsyncLoadingIndicator buildHookTestingIndicator(
@@ -19,7 +21,7 @@ AsyncLoadingIndicator buildHookTestingIndicator(
   return AsyncLoadingIndicator(
     key: key,
     label: '正在试运行$hookTabLabel…',
-    size: FCircularProgressSizeVariant.xs,
+    size: SaSpinnerSize.sm,
     dimension: dimension,
     showLabel: true,
     labelStyle: theme.typography.body.xs.copyWith(color: tokens.textSecondary),

@@ -34,6 +34,8 @@ import 'support/fake_repositories.dart';
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 const String _sampleDiff = '''
 diff --git a/lib/git_diff_tab.dart b/lib/git_diff_tab.dart
 index 1111111..2222222 100644
@@ -364,10 +366,7 @@ void main() {
         final loadingFinder = find.byKey(const Key('test.overflow.loading'));
         expect(loadingFinder, findsOneWidget);
         expect(
-          find.descendant(
-            of: loadingFinder,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: loadingFinder, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         await tester.tap(loadingFinder);

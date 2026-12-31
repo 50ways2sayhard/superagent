@@ -16,6 +16,8 @@ import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/connection_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 class ConnectView extends StatefulWidget {
   /// This GUI's own build identity; injectable so tests can exercise the
   /// mismatch branch without a `--dart-define` build.
@@ -287,7 +289,7 @@ class _ConnectViewState extends State<ConnectView> {
               if (inspecting && !connecting)
                 AsyncLoadingIndicator(
                   label: statusLabel,
-                  size: FCircularProgressSizeVariant.xs,
+                  size: SaSpinnerSize.sm,
                   dimension: 12,
                   showLabel: true,
                   labelStyle: theme.typography.body.sm.copyWith(

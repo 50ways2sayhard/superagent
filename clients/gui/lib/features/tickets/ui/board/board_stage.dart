@@ -47,6 +47,8 @@ import 'board_create_task_dialog.dart';
 import 'deliverables_library_view.dart';
 import 'work_attention_widgets.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Unified Work stage (`看板` / `列表` / `计划` / `依赖拓扑`) with shared project
 /// scope filters, shared search, Token & Cost visibility toggle, and `+ 新建任务`
 /// modal; ticket details open in the unified Right Dock.
@@ -2125,7 +2127,7 @@ class _BulkTriageActionBar extends StatelessWidget {
                   const SizedBox(
                     width: 14,
                     height: 14,
-                    child: FCircularProgress(),
+                    child: SaSpinner(size: SaSpinnerSize.sm),
                   ),
               ],
             ),

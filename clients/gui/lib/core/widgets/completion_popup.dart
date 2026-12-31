@@ -1,18 +1,11 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:forui/forui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 
 /// Surface, selection, hover, and divider colors tuned for completion popups
-/// rendered on top of [AppVisualTokens.elevated].
-///
-/// In dark mode, [AppVisualTokens.active] (`#2E2E2E`) and [AppVisualTokens.hairline]
-/// (`#2E2E2E`) sit only 1 RGB step below [AppVisualTokens.elevated] (`#2F2F2F`)
-/// (contrast 1.017), and [AppVisualTokens.hover] (`#262626`) is darker than the
-/// popup surface. This palette derives dark interactive fills from `elevated`
-/// toward `textPrimary` and upgrades dividers to `borderSubtle` so selection,
-/// hover, and separators remain crisp in both themes.
+/// rendered on top of [SaTokens.overlayBg].
 class CompletionPopupColors {
   final Color surface;
   final Color selectedFill;
@@ -31,26 +24,20 @@ class CompletionPopupColors {
   });
 
   factory CompletionPopupColors.of(BuildContext context) {
-    final tokens = context.visualTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final t = context.saTokens;
     return CompletionPopupColors(
-      surface: tokens.elevated,
-      selectedFill: isDark
-          ? Color.lerp(tokens.elevated, tokens.textPrimary, 0.07)!
-          : tokens.active,
-      selectedBorder: tokens.borderFocus,
-      hoverFill: isDark
-          ? Color.lerp(tokens.elevated, tokens.textPrimary, 0.04)!
-          : tokens.hover,
-      divider: isDark ? tokens.borderSubtle : tokens.hairline,
-      border: tokens.borderSubtle,
+      surface: t.overlayBg,
+      selectedFill: t.overlaySelectedBg,
+      selectedBorder: t.overlaySelectedBorder,
+      hoverFill: t.overlayHoverBg,
+      divider: t.outlineVariant,
+      border: t.overlayBorder,
     );
   }
 }
 
 /// Shared elevated popup shell used by autocomplete menus (`ComposerMentionPopup`
-/// and `StructuredSearchBar`) so surface elevation, borders, and dividers stay
-/// consistent across Light and Dark themes.
+/// and `StructuredSearchBar`) aligned with `superagent_ui` overlay tokens.
 class CompletionPopupSurface extends StatelessWidget {
   final Key? containerKey;
   final EdgeInsetsGeometry? margin;
@@ -73,26 +60,30 @@ class CompletionPopupSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final t = context.saTokens;
     final colors = CompletionPopupColors.of(context);
     final headerWidget = header;
     final footerWidget = footer;
+    final outerRadius = BorderRadius.circular(borderRadius);
+    final innerRadius = outerRadius;
 
-    return Material(
-      type: MaterialType.transparency,
-      child: Container(
-        key: containerKey,
-        margin: margin,
-        constraints: maxHeight != null
-            ? BoxConstraints(maxHeight: maxHeight!)
-            : null,
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(borderRadius),
-          border: Border.all(color: colors.border),
-          boxShadow: tokens.popoverShadow,
-        ),
-        clipBehavior: Clip.antiAlias,
+    return Container(
+      key: containerKey,
+      margin: margin,
+      constraints: maxHeight != null
+          ? BoxConstraints(maxHeight: maxHeight!)
+          : null,
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: outerRadius,
+        boxShadow: t.overlayShadow,
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: outerRadius,
+        border: Border.all(color: colors.border),
+      ),
+      child: ClipRRect(
+        borderRadius: innerRadius,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -126,8 +117,7 @@ class CompletionPopupSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
+    final t = context.saTokens;
     final colors = CompletionPopupColors.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -142,10 +132,11 @@ class CompletionPopupSectionHeader extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(8, showTopDivider ? 1 : 3, 8, 2),
           child: Text(
             label,
-            style: theme.typography.body.xs.copyWith(
+            textHeightBehavior: SaTypography.textHeightBehavior,
+            style: SaTypography.labelSm.copyWith(
               fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              color: tokens.textTertiary,
+              fontWeight: SaTypography.weightSemibold,
+              color: t.onSurfaceVariant,
             ),
           ),
         ),
@@ -157,7 +148,7 @@ class CompletionPopupSectionHeader extends StatelessWidget {
 /// Clickable row inside a [CompletionPopupSurface] with accessible Light/Dark
 /// selected fill, focus border, hover fill, and a transparent unselected border
 /// to prevent 1px vertical jitter during keyboard navigation.
-class CompletionPopupRow extends StatelessWidget {
+class CompletionPopupRow extends StatefulWidget {
   final Key? itemKey;
   final bool selected;
   final VoidCallback onTap;
@@ -176,26 +167,38 @@ class CompletionPopupRow extends StatelessWidget {
   });
 
   @override
+  State<CompletionPopupRow> createState() => _CompletionPopupRowState();
+}
+
+class _CompletionPopupRowState extends State<CompletionPopupRow> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = CompletionPopupColors.of(context);
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: itemKey,
-        borderRadius: BorderRadius.circular(borderRadius),
-        hoverColor: colors.hoverFill,
-        onTap: onTap,
+    final fill = widget.selected
+        ? colors.selectedFill
+        : (_hovered ? colors.hoverFill : const Color(0x00000000));
+    final borderColor = widget.selected
+        ? colors.selectedBorder
+        : const Color(0x00000000);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        key: widget.itemKey,
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
         child: Container(
-          padding: padding,
+          padding: widget.padding,
           decoration: BoxDecoration(
-            color: selected ? colors.selectedFill : Colors.transparent,
-            borderRadius: BorderRadius.circular(borderRadius),
-            border: Border.all(
-              color: selected ? colors.selectedBorder : Colors.transparent,
-              width: 1,
-            ),
+            color: fill,
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+            border: Border.all(color: borderColor, width: 1),
           ),
-          child: child,
+          child: widget.child,
         ),
       ),
     );

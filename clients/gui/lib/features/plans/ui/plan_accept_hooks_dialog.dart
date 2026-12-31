@@ -11,6 +11,10 @@ import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+
 /// Computes `skipHookIds` and `approvedPlanHookIds` from user checkbox state
 /// for a list of active plan hooks.
 ///
@@ -186,25 +190,23 @@ Future<void> confirmAndAcceptPlan(
     for (final h in activeHooks) h.id: !h.requiresApproval,
   };
 
-  final confirmed = await showFDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (dialogCtx, style, animation) => Semantics(
+    builder: (dialogCtx) => Semantics(
       role: SemanticsRole.dialog,
       container: true,
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
       label: '验收通过「${plan.title}」',
-      child: FDialog(
-        style: style,
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: 360,
           maxWidth: 520,
           maxHeight: 640,
         ),
-        builder: (innerCtx, _) => StatefulBuilder(
+        child: StatefulBuilder(
           builder: (ctx, setState) {
             final theme = ctx.theme;
             return Padding(

@@ -12,6 +12,8 @@ import '../shared/governance_detail_lifecycle.dart';
 import '../shared/plan_selector_field.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
 /// Paseo-inspired drill-down create/edit view for a single [CronJobView],
@@ -352,9 +354,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                     ? const SizedBox(
                         width: 14,
                         height: 14,
-                        child: FCircularProgress(
-                          size: FCircularProgressSizeVariant.xs,
-                        ),
+                        child: SaSpinner(size: SaSpinnerSize.sm),
                       )
                     : const Icon(FLucideIcons.play, size: 14),
                 title: Text(widget.isRunning ? '执行中…' : '立即执行'),
@@ -891,9 +891,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                       ? const SizedBox(
                           width: 12,
                           height: 12,
-                          child: FCircularProgress(
-                            size: FCircularProgressSizeVariant.xs,
-                          ),
+                          child: SaSpinner(size: SaSpinnerSize.sm),
                         )
                       : const Icon(FLucideIcons.play, size: 12),
                   onPress: (widget.isBusy || widget.isRunning)

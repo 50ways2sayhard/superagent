@@ -20,6 +20,8 @@ import '../cron/cron_job_detail_view.dart';
 import '../cron/cron_watches_tab.dart';
 import '../shared/plan_selector_field.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Top-level sub-tabs within [CronStage] (Option A: separate recurring Cron jobs
 /// from transient runtime wakeups and active external watches).
 enum CronStageTab { jobs, watches }
@@ -931,9 +933,7 @@ class _CronJobRow extends StatelessWidget {
                       ? const SizedBox(
                           width: 12,
                           height: 12,
-                          child: FCircularProgress(
-                            size: FCircularProgressSizeVariant.xs,
-                          ),
+                          child: SaSpinner(size: SaSpinnerSize.sm),
                         )
                       : const Icon(FLucideIcons.play, size: 13),
                 ),

@@ -58,6 +58,8 @@ import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart'
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 const String _kTinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
@@ -2325,7 +2327,7 @@ index 1111111..2222222 100644
         await tester.tap(find.byKey(const Key('test.openConfirm')));
         await tester.pumpAndSettle();
 
-        final dialogRect = tester.getRect(find.byType(FDialog));
+        final dialogRect = tester.getRect(find.byType(SaDialog));
         final titleRect = tester.getRect(find.text('删除项目？'));
         final confirmRect = tester.getRect(
           find.byKey(const Key('shell.confirmDialog.confirm')),

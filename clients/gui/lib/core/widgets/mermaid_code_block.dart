@@ -2,17 +2,19 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mermaid_core/mermaid_core.dart' as mermaid_core;
 import 'package:mermaid_flutter/mermaid_flutter.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../platform/system_fonts.dart';
 import '../theme/app_visual_tokens.dart';
 import 'accessible_interactive_viewer.dart';
 import 'app_icon_button.dart';
 import 'focusable_interactive_control.dart';
+import 'app_dialog.dart';
 
 /// Result of parsing and laying out a Mermaid diagram into a [mermaid_core.RenderScene].
 typedef MermaidRenderResult = ({
@@ -786,21 +788,19 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
     mermaid_core.RenderScene scene,
     Color diagramBg,
   ) {
-    return showFDialog<void>(
+    return showAppDialog<void>(
       context: context,
-      builder: (ctx, style, animation) {
+      builder: (ctx) {
         final media = MediaQuery.sizeOf(ctx);
         final dialogWidth = math.min(media.width * 0.9, 1200.0);
         final dialogHeight = math.min(media.height * 0.85, 860.0);
-        return FDialog(
-          style: style,
-          animation: animation,
+        return SaDialog.custom(
           clipBehavior: Clip.antiAlias,
           constraints: BoxConstraints(
             maxWidth: dialogWidth,
             maxHeight: dialogHeight,
           ),
-          builder: (_, _) => SizedBox(
+          child: SizedBox(
             width: dialogWidth,
             height: dialogHeight,
             child: _MermaidFullscreenDialog(

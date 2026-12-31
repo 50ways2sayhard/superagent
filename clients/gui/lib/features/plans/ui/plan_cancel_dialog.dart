@@ -11,6 +11,10 @@ import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 import 'plan_accept_hooks_dialog.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+
 typedef _PlanCancelResult = ({
   bool stopRunningTickets,
   String? reason,
@@ -36,26 +40,24 @@ Future<void> confirmAndCancelPlan(
       .where((h) => h.enabled && h.on.contains('plan.cancelled'))
       .toList();
 
-  final result = await showFDialog<_PlanCancelResult>(
+  final result = await showAppDialog<_PlanCancelResult>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => Semantics(
+    builder: (dialogCtx) => Semantics(
       role: SemanticsRole.dialog,
       container: true,
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
       label: '取消计划「${plan.title}」？',
-      child: FDialog(
-        style: style,
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: 360,
           maxWidth: 520,
           maxHeight: 640,
         ),
-        builder: (_, _) => _PlanCancelDialogBody(
+        child: _PlanCancelDialogBody(
           plan: plan,
           liveTicketCount: liveTicketCount,
           activeHooks: activeHooks,

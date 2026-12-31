@@ -15,6 +15,10 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 typedef DirectoryListLoader = Future<DirectoryListingView> Function({
   String? path,
   bool showHidden,
@@ -26,24 +30,23 @@ Future<String?> showDirectoryPickerDialog({
   required DirectoryListLoader listDirectories,
   String? initialPath,
 }) {
-  return showFDialog<String>(
+  return showAppDialog<String>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogContext, _, animation) => Semantics(
+    builder: (dialogContext) => Semantics(
       role: SemanticsRole.dialog,
       container: true,
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
       label: '选择项目目录',
-      child: FDialog(
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogContext,
           minWidth: 340,
           maxWidth: 620,
         ),
-        builder: (_, _) => _FsPickerDialogBody(
+        child: _FsPickerDialogBody(
           listDirectories: listDirectories,
           initialPath: initialPath,
         ),
@@ -522,7 +525,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
       return const Center(
         child: AsyncLoadingIndicator(
           label: '正在加载目录…',
-          size: FCircularProgressSizeVariant.xs,
+          size: SaSpinnerSize.sm,
           dimension: 22,
         ),
       );
