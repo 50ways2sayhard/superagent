@@ -994,6 +994,16 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   int _runArchiveEpoch = 0;
   int _nextRunArchiveSeq = 0;
   final Map<String, int> _runArchiveSeq = <String, int>{};
+  final Map<String, int> _inFlightRunArchiveCursor = <String, int>{};
+  final Map<
+    String,
+    ({TicketRepository client, Future<List<TraceEntryView>> future})
+  >
+  _inFlightTraceFetches =
+      <
+        String,
+        ({TicketRepository client, Future<List<TraceEntryView>> future})
+      >{};
   int _deliverableBodyEpoch = 0;
   int _nextDeliverableBodySeq = 0;
   final Map<int, int> _deliverableBodySeq = <int, int>{};
@@ -1033,6 +1043,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   void _invalidateRunArchiveFetches() {
     _runArchiveEpoch++;
     _runArchiveSeq.clear();
+    _inFlightRunArchiveCursor.clear();
   }
 
   final Map<String, int> _todosRefreshSeq = {};
@@ -1178,6 +1189,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       emit(nextState);
     });
     on<_TicketRunArchiveLoaded>((event, emit) {
+      if (event.epoch == _runArchiveEpoch &&
+          _runArchiveSeq[event.assignmentId] == event.seq) {
+        _inFlightRunArchiveCursor.remove(event.assignmentId);
+      }
       if (event.epoch != _runArchiveEpoch ||
           _runArchiveSeq[event.assignmentId] != event.seq ||
           state.openTicketId != event.ticketId) {
@@ -1352,10 +1367,17 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     String ticketId,
     String assignmentId,
   ) {
+    final traceCursor = _traceCursors[ticketId] ?? traceCursorFor(state.trace);
+    if (_inFlightRunArchiveCursor[assignmentId] == traceCursor ||
+        state.loadingRunIds.contains(assignmentId)) {
+      return;
+    }
     final epoch = _runArchiveEpoch;
     final seq = ++_nextRunArchiveSeq;
     _runArchiveSeq[assignmentId] = seq;
+    _inFlightRunArchiveCursor[assignmentId] = traceCursor;
     unawaited(() async {
+      var dispatchedLoaded = false;
       try {
         final runDetail = await client.runArchive(assignmentId);
         if (isClosed ||
@@ -1364,6 +1386,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             state.openTicketId != ticketId) {
           return;
         }
+        dispatchedLoaded = true;
         add(
           _TicketRunArchiveLoaded(
             ticketId: ticketId,
@@ -1375,6 +1398,12 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         );
       } catch (_) {
         // Run archive analysis is optional; ignore if unavailable.
+      } finally {
+        if (!dispatchedLoaded &&
+            epoch == _runArchiveEpoch &&
+            _runArchiveSeq[assignmentId] == seq) {
+          _inFlightRunArchiveCursor.remove(assignmentId);
+        }
       }
     }());
   }
@@ -2062,6 +2091,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     final epoch = _runArchiveEpoch;
     final seq = ++_nextRunArchiveSeq;
     _runArchiveSeq[id] = seq;
+    _inFlightRunArchiveCursor.remove(id);
     emit(state.copyWith(loadingRunIds: {...state.loadingRunIds, id}));
     try {
       final entry = await active.runArchive(id);
@@ -2786,49 +2816,62 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     TicketRepository client,
     String ticketId,
     Emitter<TicketDetailState> emit,
-  ) async {
-    final sinceSeq = _incrementalTraceSinceSeq(ticketId, state.trace);
-    try {
-      final fetched = await client.trace(ticketId, sinceSeq: sinceSeq);
-      if (isClosed ||
-          !identical(_client, client) ||
-          state.openTicketId != ticketId) {
-        return state.trace;
-      }
-      final nextTrace = sinceSeq != null
-          ? upsertTraceList(state.trace, fetched)
-          : upsertTraceList(const [], fetched, replace: true);
-      final nextCursor = math.max(
-        _traceCursors[ticketId] ?? 0,
-        traceCursorFor(nextTrace),
-      );
-      _traceCursors[ticketId] = nextCursor;
-      _traceLoadedTickets.add(ticketId);
-      _traceStaleTickets.remove(ticketId);
-      if (!identical(nextTrace, state.trace)) {
-        final nextState = state.copyWith(trace: nextTrace);
-        _cacheSnapshot(
-          ticketId,
-          _TicketDetailSnapshot(
-            messages: nextState.messages,
-            inputs: nextState.inputs,
-            activity: nextState.activity,
-            assignee: nextState.assignee,
-            trace: nextState.trace,
-            deliverables: nextState.deliverables,
-            why: nextState.why,
-            checkpoints: nextState.checkpoints,
-            checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
-            checkpointsHasUncommittedChanges:
-                nextState.checkpointsHasUncommittedChanges,
-          ),
-        );
-        emit(nextState);
-      }
-      return nextTrace;
-    } catch (_) {
-      return state.trace;
+  ) {
+    final existing = _inFlightTraceFetches[ticketId];
+    if (existing != null && identical(existing.client, client)) {
+      return existing.future;
     }
+    late final Future<List<TraceEntryView>> future;
+    future = () async {
+      final sinceSeq = _incrementalTraceSinceSeq(ticketId, state.trace);
+      try {
+        final fetched = await client.trace(ticketId, sinceSeq: sinceSeq);
+        if (isClosed ||
+            !identical(_client, client) ||
+            state.openTicketId != ticketId) {
+          return state.trace;
+        }
+        final nextTrace = sinceSeq != null
+            ? upsertTraceList(state.trace, fetched)
+            : upsertTraceList(const [], fetched, replace: true);
+        final nextCursor = math.max(
+          _traceCursors[ticketId] ?? 0,
+          traceCursorFor(nextTrace),
+        );
+        _traceCursors[ticketId] = nextCursor;
+        _traceLoadedTickets.add(ticketId);
+        _traceStaleTickets.remove(ticketId);
+        if (!identical(nextTrace, state.trace)) {
+          final nextState = state.copyWith(trace: nextTrace);
+          _cacheSnapshot(
+            ticketId,
+            _TicketDetailSnapshot(
+              messages: nextState.messages,
+              inputs: nextState.inputs,
+              activity: nextState.activity,
+              assignee: nextState.assignee,
+              trace: nextState.trace,
+              deliverables: nextState.deliverables,
+              why: nextState.why,
+              checkpoints: nextState.checkpoints,
+              checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
+              checkpointsHasUncommittedChanges:
+                  nextState.checkpointsHasUncommittedChanges,
+            ),
+          );
+          emit(nextState);
+        }
+        return nextTrace;
+      } catch (_) {
+        return state.trace;
+      } finally {
+        if (identical(_inFlightTraceFetches[ticketId]?.future, future)) {
+          _inFlightTraceFetches.remove(ticketId);
+        }
+      }
+    }();
+    _inFlightTraceFetches[ticketId] = (client: client, future: future);
+    return future;
   }
 
   Future<void> _onExecutionVisibilityChanged(
@@ -2845,6 +2888,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null || ticketId == null) return;
     if (!_needsTraceFetch(ticketId)) return;
     final nextTrace = await _fetchTraceNow(active, ticketId, emit);
+    if (isClosed || !identical(_client, active)) return;
     if (_diagnosticsVisible && state.openTicketId == ticketId) {
       final runArchiveAssignmentId = _findRunArchiveToFetch(
         nextTrace,
@@ -2904,6 +2948,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _traceCursors.clear();
     _traceLoadedTickets.clear();
     _traceStaleTickets.clear();
+    _inFlightTraceFetches.clear();
     emit(TicketDetailState(actionOutcomeNonce: state.actionOutcomeNonce));
   }
 

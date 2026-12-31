@@ -162,7 +162,9 @@ class RightDockPane extends StatelessWidget {
                           key: ValueKey(tab.id),
                           child: switch (tab.kind) {
                             RightPanelTabKind.plan => const _PlanDockTab(),
-                            RightPanelTabKind.ticket => const _TicketDockTab(),
+                            RightPanelTabKind.ticket => _TicketDockTab(
+                              isActive: tab.id == dock.activeTabId,
+                            ),
                             RightPanelTabKind.context =>
                               const ActiveContextDockTab(),
                             RightPanelTabKind.files => Builder(
@@ -565,7 +567,9 @@ class _PlanDockTab extends StatelessWidget {
 }
 
 class _TicketDockTab extends StatelessWidget {
-  const _TicketDockTab();
+  final bool isActive;
+
+  const _TicketDockTab({this.isActive = true});
 
   @override
   Widget build(BuildContext context) {
@@ -668,6 +672,7 @@ class _TicketDockTab extends StatelessWidget {
       gov: gov,
       detail: detail,
       isAdmin: isAdmin,
+      isActiveDockTab: isActive,
       showCloseButton: false,
       onClose: () {
         context.read<RightDockCubit?>()?.closeTicketTab();
