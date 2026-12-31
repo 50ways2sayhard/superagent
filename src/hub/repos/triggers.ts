@@ -346,9 +346,11 @@ export function listRecentQueuedTriggersForThread(
 
 export function getTriggerActorLogin(db: Db, triggerId: string): string | undefined {
   const row = db
-    .prepare("SELECT json_extract(data, '$.actor.login') AS login FROM trigger WHERE id = ?")
-    .get(triggerId) as { login: string | null } | undefined
-  return row?.login ?? undefined
+    .prepare(
+      "SELECT CASE WHEN json_valid(data) THEN json_extract(data, '$.actor.login') END AS login FROM trigger WHERE id = ?",
+    )
+    .get(triggerId) as { login: unknown } | undefined
+  return typeof row?.login === 'string' ? row.login : undefined
 }
 
 export function listTriggerActorLoginsByIds(
@@ -359,11 +361,11 @@ export function listTriggerActorLoginsByIds(
   forEachStringIdChunk(triggerIds, (chunk, placeholders) => {
     const rows = db
       .prepare(
-        `SELECT id, json_extract(data, '$.actor.login') AS login FROM trigger WHERE id IN (${placeholders})`,
+        `SELECT id, CASE WHEN json_valid(data) THEN json_extract(data, '$.actor.login') END AS login FROM trigger WHERE id IN (${placeholders})`,
       )
-      .all(...chunk) as unknown as { id: string; login: string | null }[]
+      .all(...chunk) as unknown as { id: string; login: unknown }[]
     for (const r of rows) {
-      if (r.login !== null) out.set(r.id, r.login)
+      if (typeof r.login === 'string') out.set(r.id, r.login)
     }
   })
   return out

@@ -12,6 +12,7 @@ import {
   listUserFacingMainConversationTextsSince,
 } from '../../src/hub/repos/conversations.ts'
 import { insertProposal, listProposalActorsByIds } from '../../src/hub/repos/control-proposals.ts'
+import { getTriggerActorLogin, listTriggerActorLoginsByIds } from '../../src/hub/repos/triggers.ts'
 import { metrics } from '../../src/hub/inspect/usage.ts'
 import {
   appendConversation,
@@ -1452,6 +1453,378 @@ test('readConversationPage with ownerLogin batch-prefetches entity owners across
       false,
       'conversationItemByIdForOwner must not execute SELECT * on plan, control_proposal, or trigger',
     )
+  } finally {
+    db.close()
+  }
+})
+
+test('trigger actor login helpers and owner prefetch handle malformed trigger JSON without throwing', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 1_700_000_000_000
+    const insTrigger = db.prepare(
+      `INSERT INTO trigger (id, thread_id, data, disposition, received_at)
+       VALUES (?, 'gui:main', ?, 'accepted', ?)`,
+    )
+    insTrigger.run('tr-valid-bob', JSON.stringify({ actor: { login: 'bob' } }), now)
+    insTrigger.run('tr-malformed', '{not-valid-json', now + 1)
+    insTrigger.run('tr-non-string', JSON.stringify({ actor: { login: 12345 } }), now + 2)
+
+    assert.equal(getTriggerActorLogin(db, 'tr-valid-bob'), 'bob')
+    assert.equal(getTriggerActorLogin(db, 'tr-malformed'), undefined)
+    assert.equal(getTriggerActorLogin(db, 'tr-non-string'), undefined)
+
+    const logins = listTriggerActorLoginsByIds(db, [
+      'tr-valid-bob',
+      'tr-malformed',
+      'tr-non-string',
+      'tr-missing',
+    ])
+    assert.equal(logins.size, 1)
+    assert.equal(logins.get('tr-valid-bob'), 'bob')
+    assert.equal(logins.has('tr-malformed'), false)
+    assert.equal(logins.has('tr-non-string'), false)
+
+    const validId = appendConversation(db, () => now + 10, {
+      speaker: 'router',
+      author: 'router',
+      text: 'valid trigger msg',
+      to: 'main',
+      triggerId: 'tr-valid-bob',
+    })!
+    appendConversation(db, () => now + 11, {
+      speaker: 'router',
+      author: 'router',
+      text: 'malformed trigger msg',
+      to: 'main',
+      triggerId: 'tr-malformed',
+    })
+
+    const page = readConversationPage(db, { to: 'main', limit: 20, ownerLogin: 'bob', now })
+    assert.deepEqual(
+      page.items.map((it) => it.id),
+      [validId],
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('owner prefetch chunks >400 unique IDs per batch cleanly across listProposalActorsByIds and readConversationPage', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 1_700_000_000_000
+    const totalIds = 450
+
+    db.exec('BEGIN')
+    const insTicket = db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, mandate, follows, placement, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    for (let i = 1; i <= totalIds; i++) {
+      // Put an alice-owned entity in the >400 tail (id 449) to verify tail chunk authorization.
+      const owner = i === 449 ? 'alice' : 'bob'
+      insTicket.run(
+        `T-CHUNK-${i}`,
+        `t-chunk-${i}`,
+        `gui:${owner}`,
+        JSON.stringify({ title: `Ticket ${i}` }),
+        '[]',
+        JSON.stringify({ initiator: owner }),
+        now + i,
+      )
+      insertProposal(db, {
+        id: `prop-chunk-${i}`,
+        triggerId: `tr-chunk-${i}`,
+        actor: owner,
+        domain: 'roles',
+        action: 'save',
+        riskLevel: 'L1',
+        summary: `Proposal ${i}`,
+        diff: { items: [] },
+        payload: {},
+        createdAt: now + i,
+        expiresAt: now + 600_000,
+      })
+    }
+
+    // 10 conversation rows in a single owner-scan batch, each carrying 45 unique taskCards + 45 unique proposalCards (450 total each).
+    const expectedOwnedIds: number[] = []
+    for (let rowIdx = 0; rowIdx < 10; rowIdx++) {
+      const start = rowIdx * 45 + 1
+      const end = start + 44
+      const taskCards = []
+      const proposalCards = []
+      for (let i = start; i <= end; i++) {
+        taskCards.push({
+          ticketId: `T-CHUNK-${i}`,
+          title: `Ticket ${i}`,
+          phase: 'working',
+          event: 'dispatched' as const,
+          summary: `summary ${i}`,
+        })
+        proposalCards.push({
+          proposalId: `prop-chunk-${i}`,
+          domain: 'roles',
+          action: 'save',
+          riskLevel: 'L1' as const,
+          summary: `Proposal ${i}`,
+          diff: { items: [] },
+          status: 'pending' as const,
+          createdAt: now + i,
+          expiresAt: now + 600_000,
+        })
+      }
+      const id = appendConversation(db, () => now + 10_000 + rowIdx, {
+        speaker: 'router',
+        author: 'router',
+        text: `chunk row ${rowIdx}`,
+        to: 'main',
+        taskCards,
+        proposalCards,
+      })!
+      // Row 9 contains entity 449 (alice) in the >400 tail -> must fail closed.
+      if (rowIdx !== 9) {
+        expectedOwnedIds.push(id)
+      }
+    }
+    db.exec('COMMIT')
+
+    // 1. Direct unit check on listProposalActorsByIds with 450 IDs (400 + 50 chunks).
+    const propChunkCounts: number[] = []
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql)
+      if (/SELECT id, actor FROM control_proposal WHERE id IN \(/i.test(sql)) {
+        const origAll = stmt.all.bind(stmt)
+        stmt.all = ((...args: unknown[]) => {
+          propChunkCounts.push(args.length)
+          return origAll(...(args as []))
+        }) as typeof stmt.all
+      }
+      return stmt
+    }) as typeof db.prepare
+
+    try {
+      const allIds = Array.from({ length: totalIds }, (_, i) => `prop-chunk-${i + 1}`)
+      const actors = listProposalActorsByIds(db, allIds)
+      assert.equal(actors.size, totalIds)
+      assert.equal(actors.get('prop-chunk-1'), 'bob')
+      assert.equal(actors.get('prop-chunk-449'), 'alice')
+      assert.equal(actors.get('prop-chunk-450'), 'bob')
+    } finally {
+      db.prepare = origPrepare
+    }
+    assert.deepEqual(propChunkCounts, [400, 50])
+
+    // 2. End-to-end readConversationPage with >400 unique tickets & proposals in a single scan batch.
+    const ticketPrefetchChunks: number[] = []
+    const proposalPrefetchChunks: number[] = []
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql)
+      const isTicketOwner =
+        /FROM ticket WHERE id IN \(/i.test(sql) &&
+        /placement/i.test(sql) &&
+        !/short_name/i.test(sql)
+      const isPropActor = /SELECT id, actor FROM control_proposal WHERE id IN \(/i.test(sql)
+      if (isTicketOwner || isPropActor) {
+        const origAll = stmt.all.bind(stmt)
+        stmt.all = ((...args: unknown[]) => {
+          if (isTicketOwner) ticketPrefetchChunks.push(args.length)
+          if (isPropActor) proposalPrefetchChunks.push(args.length)
+          return origAll(...(args as []))
+        }) as typeof stmt.all
+      }
+      return stmt
+    }) as typeof db.prepare
+
+    let page: ReturnType<typeof readConversationPage>
+    try {
+      page = readConversationPage(db, { to: 'main', limit: 20, ownerLogin: 'bob', now })
+    } finally {
+      db.prepare = origPrepare
+    }
+
+    assert.deepEqual(ticketPrefetchChunks, [400, 50])
+    assert.deepEqual(proposalPrefetchChunks, [400, 50])
+    assert.equal(page.items.length, 9)
+    assert.deepEqual(
+      page.items.map((it) => it.id),
+      expectedOwnedIds,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('readConversationPage negative-caches missing entity IDs across multiple scan batches and remainingOlder', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 1_700_000_000_000
+    const missingTicket = 'T-MISSING-CROSS-BATCH'
+    const missingPlan = 999_999
+    const missingTrigger = 'tr-missing-cross-batch'
+    const missingProposal = 'prop-missing-cross-batch'
+    const missingQuestion = 'q-missing-cross-batch'
+
+    db.exec('BEGIN')
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, mandate, follows, placement, created_at)
+       VALUES ('T-BOB-CROSS', 't-bob-cross', 'gui:bob', '{"title":"Bob"}', '[]', '{"initiator":"bob"}', ?),
+              ('T-ALICE-CROSS', 't-alice-cross', 'gui:alice', '{"title":"Alice"}', '[]', '{"initiator":"alice"}', ?)`,
+    ).run(now, now)
+
+    // With limit=20, owner scan batchSize is max(64, 20*2) = 64.
+    // Seed 4 batches of 64 rows each (256 rows total):
+    // - Each batch repeats all 5 missing IDs plus alice-owned filler rows and 8 bob-owned rows (32 bob rows total).
+    // - Backward scan needs 3 batches to collect 20 bob rows + hasMore, and remainingOlder scans the remaining batch(es).
+    const expectedOwnedIds: number[] = []
+    let ts = now
+    for (let batchIdx = 0; batchIdx < 4; batchIdx++) {
+      appendConversation(db, () => ++ts, {
+        speaker: 'role',
+        author: 'coder',
+        text: `missing ticket b${batchIdx}`,
+        to: 'main',
+        ticketId: missingTicket,
+      })
+      appendConversation(db, () => ++ts, {
+        speaker: 'router',
+        author: 'router',
+        text: `missing plan b${batchIdx}`,
+        to: 'main',
+        planNotice: {
+          planId: missingPlan,
+          slug: 'missing',
+          title: 'Missing',
+          status: 'drafting',
+          noticeKind: 'info',
+          summary: 'missing',
+          completedTaskCount: 0,
+          totalTaskCount: 0,
+        },
+      })
+      appendConversation(db, () => ++ts, {
+        speaker: 'router',
+        author: 'router',
+        text: `missing trigger b${batchIdx}`,
+        to: 'main',
+        triggerId: missingTrigger,
+      })
+      appendConversation(db, () => ++ts, {
+        speaker: 'router',
+        author: 'router',
+        text: `missing proposal b${batchIdx}`,
+        to: 'main',
+        proposalCard: {
+          proposalId: missingProposal,
+          domain: 'roles',
+          action: 'save',
+          riskLevel: 'L1',
+          summary: 'missing',
+          diff: { items: [] },
+          status: 'pending',
+          createdAt: now,
+          expiresAt: now + 600_000,
+        },
+      })
+      appendConversation(db, () => ++ts, {
+        speaker: 'router',
+        author: 'router',
+        text: `missing question b${batchIdx}`,
+        to: 'main',
+        questionCard: {
+          questionId: missingQuestion,
+          callerKind: 'role',
+          targetKind: 'human',
+          questions: [{ id: 'q1', prompt: 'Pick' }],
+          status: 'pending',
+          createdAt: now,
+        },
+      })
+      for (let j = 0; j < 8; j++) {
+        const id = appendConversation(db, () => ++ts, {
+          speaker: 'role',
+          author: 'coder',
+          text: `bob b${batchIdx}-${j}`,
+          to: 'main',
+          ticketId: 'T-BOB-CROSS',
+        })!
+        expectedOwnedIds.push(id)
+      }
+      for (let j = 0; j < 51; j++) {
+        appendConversation(db, () => ++ts, {
+          speaker: 'role',
+          author: 'coder',
+          text: `alice b${batchIdx}-${j}`,
+          to: 'main',
+          ticketId: 'T-ALICE-CROSS',
+        })
+      }
+    }
+    db.exec('COMMIT')
+
+    const queriedMissingCounts = new Map<string | number, number>([
+      [missingTicket, 0],
+      [missingPlan, 0],
+      [missingTrigger, 0],
+      [missingProposal, 0],
+      [missingQuestion, 0],
+    ])
+    let ownerScanBatches = 0
+
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql)
+      const isScanBatch =
+        /FROM conversation WHERE\b/i.test(sql) && /ORDER BY id DESC LIMIT/i.test(sql)
+      const isOwnerLookup =
+        /FROM (ticket|plan|trigger|control_proposal|user_question) WHERE id IN \(/i.test(sql)
+      if (isScanBatch || isOwnerLookup) {
+        const origAll = stmt.all.bind(stmt)
+        stmt.all = ((...args: unknown[]) => {
+          if (isScanBatch) ownerScanBatches++
+          if (isOwnerLookup) {
+            for (const arg of args) {
+              if (
+                (typeof arg === 'string' || typeof arg === 'number') &&
+                queriedMissingCounts.has(arg)
+              ) {
+                queriedMissingCounts.set(arg, (queriedMissingCounts.get(arg) ?? 0) + 1)
+              }
+            }
+          }
+          return origAll(...(args as []))
+        }) as typeof stmt.all
+      }
+      return stmt
+    }) as typeof db.prepare
+
+    let page: ReturnType<typeof readConversationPage>
+    try {
+      page = readConversationPage(db, { to: 'main', limit: 20, ownerLogin: 'bob', now })
+    } finally {
+      db.prepare = origPrepare
+    }
+
+    assert.equal(page.items.length, 20)
+    assert.equal(page.hasMore, true)
+    assert.equal(page.remainingOlder, expectedOwnedIds.length - 20)
+    assert.deepEqual(
+      page.items.map((it) => it.id),
+      expectedOwnedIds.slice(-20),
+    )
+    assert.ok(
+      ownerScanBatches >= 4,
+      `expected >= 4 owner scan batches (3 page-fill + remainingOlder), got ${ownerScanBatches}`,
+    )
+    for (const [missingId, count] of queriedMissingCounts) {
+      assert.equal(
+        count,
+        1,
+        `expected missing ID ${String(missingId)} to be queried exactly once across all batches, got ${count}`,
+      )
+    }
   } finally {
     db.close()
   }
