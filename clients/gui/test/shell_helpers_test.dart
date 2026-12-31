@@ -5541,15 +5541,15 @@ third_line
 
   group('AppVisualTokens', () {
     test('light and dark palettes expose the DESIGN.md surfaces', () {
-      expect(AppVisualTokens.light.sidebar, const Color(0xFFF9F9F9));
+      expect(AppVisualTokens.light.sidebar, const Color(0xFFF9F9F8));
       expect(AppVisualTokens.light.canvas, const Color(0xFFFFFFFF));
-      expect(AppVisualTokens.dark.canvas, const Color(0xFF212121));
-      expect(AppVisualTokens.dark.userBubble, const Color(0xFF2F2F2F));
-      expect(AppVisualTokens.light.userBubble, const Color(0xFFF4F4F4));
-      expect(AppVisualTokens.light.actionBg, const Color(0xFF0D0D0D));
+      expect(AppVisualTokens.dark.canvas, const Color(0xFF0D0D0D));
+      expect(AppVisualTokens.dark.userBubble, const Color(0xFF1C1C1F));
+      expect(AppVisualTokens.light.userBubble, const Color(0xFFF4F4F5));
+      expect(AppVisualTokens.light.actionBg, const Color(0xFF18181B));
       expect(AppVisualTokens.dark.actionBg, const Color(0xFFFFFFFF));
-      expect(AppVisualTokens.light.hairline, const Color(0xFFECECEC));
-      expect(AppVisualTokens.dark.hairline, const Color(0xFF2E2E2E));
+      expect(AppVisualTokens.light.hairline, const Color(0xFFE4E4E7));
+      expect(AppVisualTokens.dark.hairline, const Color(0xFF27272A));
       expect(AppVisualTokens.readingMaxWidth, 768.0);
       expect(AppVisualTokens.headerHeight, 52.0);
       expect(AppVisualTokens.macOsTrafficLightsInset, 76.0);
@@ -5559,11 +5559,11 @@ third_line
       final mid = AppVisualTokens.light.lerp(AppVisualTokens.dark, 0.5);
       expect(
         mid.canvas,
-        Color.lerp(const Color(0xFFFFFFFF), const Color(0xFF212121), 0.5),
+        Color.lerp(const Color(0xFFFFFFFF), const Color(0xFF0D0D0D), 0.5),
       );
       expect(
         mid.userBubble,
-        Color.lerp(const Color(0xFFF4F4F4), const Color(0xFF2F2F2F), 0.5),
+        Color.lerp(const Color(0xFFF4F4F5), const Color(0xFF1C1C1F), 0.5),
       );
       final atZero = AppVisualTokens.light.lerp(AppVisualTokens.dark, 0);
       expect(atZero.canvas, const Color(0xFFFFFFFF));
@@ -5585,7 +5585,7 @@ third_line
         );
         // Default light MaterialApp brightness falls back to the light palette.
         expect(resolved.canvas, const Color(0xFFFFFFFF));
-        expect(resolved.sidebar, const Color(0xFFF9F9F9));
+        expect(resolved.sidebar, const Color(0xFFF9F9F8));
       },
     );
   });

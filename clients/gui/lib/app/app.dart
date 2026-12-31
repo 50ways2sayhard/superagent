@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../core/config/app_defaults.dart';
 import '../core/local_hub/local_hub_models.dart';
@@ -256,9 +257,11 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
           final platformBrightness =
               MediaQuery.maybePlatformBrightnessOf(context) ??
               WidgetsBinding.instance.platformDispatcher.platformBrightness;
-          final fTheme = layout.isDarkFor(platformBrightness)
+          final isDark = layout.isDarkFor(platformBrightness);
+          final fTheme = isDark
               ? systemCjkDarkDesktopTheme
               : systemCjkLightDesktopTheme;
+          final saTokens = isDark ? SaTokens.dark : SaTokens.light;
           return MaterialApp(
             title: _appTitle,
             debugShowCheckedModeBanner: false,
@@ -274,20 +277,26 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
               Locale('zh', 'CN'),
               ...FLocalizations.supportedLocales,
             ],
-            builder: (context, child) => FTheme(
-              data: fTheme,
-              child:
-                  BlocSelector<
-                    GovernanceBloc,
-                    GovernanceState,
-                    _SourceDisplaySnapshot
-                  >(
-                    selector: _selectSourceDisplaySnapshot,
-                    builder: (context, snapshot) => SourceDisplayScope(
-                      sources: snapshot.sources,
-                      child: child ?? const SizedBox.shrink(),
-                    ),
-                  ),
+            builder: (context, child) => SaTheme(
+              data: saTokens,
+              child: DefaultTextHeightBehavior(
+                textHeightBehavior: SaTypography.textHeightBehavior,
+                child: FTheme(
+                  data: fTheme,
+                  child:
+                      BlocSelector<
+                        GovernanceBloc,
+                        GovernanceState,
+                        _SourceDisplaySnapshot
+                      >(
+                        selector: _selectSourceDisplaySnapshot,
+                        builder: (context, snapshot) => SourceDisplayScope(
+                          sources: snapshot.sources,
+                          child: child ?? const SizedBox.shrink(),
+                        ),
+                      ),
+                ),
+              ),
             ),
             home: BlocBuilder<ConnectionBloc, HubConnectionState>(
               buildWhen: _shouldRebuildRootHome,
@@ -481,8 +490,8 @@ class _AutoConnectingView extends StatelessWidget {
                         const SizedBox(
                           width: 24,
                           height: 24,
-                          child: FCircularProgress(
-                            size: FCircularProgressSizeVariant.sm,
+                          child: Center(
+                            child: SaSpinner(size: SaSpinnerSize.md),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -629,8 +638,8 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 const SizedBox(
                                   width: 20,
                                   height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
+                                  child: Center(
+                                    child: SaSpinner(size: SaSpinnerSize.md),
                                   ),
                                 ),
                               const SizedBox(width: 10),
