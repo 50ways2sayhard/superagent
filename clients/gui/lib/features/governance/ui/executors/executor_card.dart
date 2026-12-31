@@ -8,6 +8,8 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../shared/thinking_level_options.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Formats a USD budget cap with at least 2 decimal places while preserving
 /// significant sub-cent precision (e.g. `5.0 -> 5.00`, `0.001 -> 0.001`).
 String _formatBudgetUsd(double value) {
@@ -134,8 +136,8 @@ class ExecutorCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      FBadge(
-                        variant: FBadgeVariant.secondary,
+                      SaBadge.custom(
+                        variant: SaBadgeVariant.neutral,
                         child: Text(executorAgentLabel(profile.agent)),
                       ),
                     ],

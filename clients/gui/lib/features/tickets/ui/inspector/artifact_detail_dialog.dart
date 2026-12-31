@@ -156,11 +156,11 @@ String? _deliverableKindLabel(String? kind) => switch (kind) {
   _ => null,
 };
 
-(String, FBadgeVariant)? _statusBadgeInfo(String status) => switch (status) {
-  'waiting' => ('等待确认', FBadgeVariant.outline),
-  'blocked' => ('阻塞', FBadgeVariant.outline),
-  'failed' => ('失败', FBadgeVariant.destructive),
-  'dropped' => ('已丢弃', FBadgeVariant.outline),
+(String, SaBadgeVariant)? _statusBadgeInfo(String status) => switch (status) {
+  'waiting' => ('等待确认', SaBadgeVariant.outline),
+  'blocked' => ('阻塞', SaBadgeVariant.outline),
+  'failed' => ('失败', SaBadgeVariant.error),
+  'dropped' => ('已丢弃', SaBadgeVariant.outline),
   _ => null,
 };
 
@@ -214,8 +214,8 @@ class ArtifactListRow extends StatelessWidget {
     } else if (files.isNotEmpty) {
       trailLabelText = '${files.length} 文件';
     } else if (d.curated) {
-      trailBadge = FBadge(
-        variant: FBadgeVariant.secondary,
+      trailBadge = SaBadge.custom(
+        variant: SaBadgeVariant.neutral,
         child: const Text('精选'),
       );
     } else if (kindLabel != null &&
@@ -223,8 +223,8 @@ class ArtifactListRow extends StatelessWidget {
             d.kind == 'plan_doc' ||
             d.kind == 'document' ||
             d.kind == 'report')) {
-      trailBadge = FBadge(
-        variant: FBadgeVariant.outline,
+      trailBadge = SaBadge.custom(
+        variant: SaBadgeVariant.outline,
         child: Text(kindLabel),
       );
     }
@@ -324,7 +324,10 @@ class ArtifactListRow extends StatelessWidget {
               ),
               if (statusBadge != null) ...[
                 const SizedBox(width: 6),
-                FBadge(variant: statusBadge.$2, child: Text(statusBadge.$1)),
+                SaBadge.custom(
+                  variant: statusBadge.$2,
+                  child: Text(statusBadge.$1),
+                ),
               ],
               if (trailLabelText != null) ...[
                 const SizedBox(width: 8),
@@ -655,32 +658,32 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (d.curated)
-                              FBadge(
-                                variant: FBadgeVariant.secondary,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.neutral,
                                 child: const Text('精选产物'),
                               ),
                             if (kindLabel != null)
-                              FBadge(
-                                variant: FBadgeVariant.outline,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.outline,
                                 child: Text(kindLabel),
                               ),
                             if (statusBadge != null)
-                              FBadge(
+                              SaBadge.custom(
                                 variant: statusBadge.$2,
                                 child: Text(statusBadge.$1),
                               ),
                             if (d.role != null && d.role!.isNotEmpty)
-                              FBadge(
-                                variant: FBadgeVariant.secondary,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.neutral,
                                 child: Text(d.role!),
                               ),
                             if (d.project != null && d.project!.isNotEmpty)
-                              FBadge(
-                                variant: FBadgeVariant.outline,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.outline,
                                 child: Text(d.project!),
                               ),
-                            FBadge(
-                              variant: FBadgeVariant.outline,
+                            SaBadge.custom(
+                              variant: SaBadgeVariant.outline,
                               child: Text(d.ticketTitle ?? d.ticketId),
                             ),
                             if (formatMessageTime(d.at) case final time?)

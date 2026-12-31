@@ -216,7 +216,8 @@ class _SkillsStageState extends State<SkillsStage> {
   }
 
   Widget _buildListPane(FThemeData theme, List<LocalSkillSummaryView> skills) {
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -293,10 +294,10 @@ class _SkillsStageState extends State<SkillsStage> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  FBadge(
+                  SaBadge.custom(
                     variant: s.bind == 'always'
-                        ? FBadgeVariant.secondary
-                        : FBadgeVariant.outline,
+                        ? SaBadgeVariant.neutral
+                        : SaBadgeVariant.outline,
                     child: Text(s.bind == 'always' ? '始终' : '匹配'),
                   ),
                 ],
@@ -336,7 +337,8 @@ class _SkillsStageState extends State<SkillsStage> {
   ) {
     final tokens = context.visualTokens;
     if (skill == null) {
-      return FCard(
+      return SaCard(
+        padding: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Text(
@@ -355,7 +357,8 @@ class _SkillsStageState extends State<SkillsStage> {
         ? SkillFileView.splitFrontmatter(file.content)
         : null;
 
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -376,8 +379,8 @@ class _SkillsStageState extends State<SkillsStage> {
                   ),
                 ),
                 if (skill.whenCapability != null)
-                  FBadge(
-                    variant: FBadgeVariant.outline,
+                  SaBadge.custom(
+                    variant: SaBadgeVariant.outline,
                     child: Text(skill.whenCapability!),
                   ),
               ],

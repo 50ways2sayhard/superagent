@@ -585,18 +585,18 @@ class PlanHooksPanel extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        FBadge(
-                          variant: FBadgeVariant.secondary,
+                        SaBadge.custom(
+                          variant: SaBadgeVariant.neutral,
                           child: Text(h.sourceScopeLabel),
                         ),
                         if (h.overridden)
-                          FBadge(
-                            variant: FBadgeVariant.outline,
+                          SaBadge.custom(
+                            variant: SaBadgeVariant.outline,
                             child: const Text('已覆写'),
                           ),
                         if (h.requiresApproval)
-                          FBadge(
-                            variant: FBadgeVariant.destructive,
+                          SaBadge.custom(
+                            variant: SaBadgeVariant.error,
                             child: const Text('待审批'),
                           ),
                       ],
@@ -780,13 +780,13 @@ class PlanHooksPanel extends StatelessWidget {
                 overflowButtonKey: Key('plans.hooks.run.${run.id}.moreMenu'),
                 leading: Row(
                   children: [
-                    FBadge(
+                    SaBadge.custom(
                       variant:
                           run.status == 'failed' || run.status == 'timed_out'
-                          ? FBadgeVariant.destructive
+                          ? SaBadgeVariant.error
                           : run.status == 'succeeded'
-                          ? FBadgeVariant.secondary
-                          : FBadgeVariant.outline,
+                          ? SaBadgeVariant.neutral
+                          : SaBadgeVariant.outline,
                       child: Text(run.statusLabel),
                     ),
                     const SizedBox(width: 6),

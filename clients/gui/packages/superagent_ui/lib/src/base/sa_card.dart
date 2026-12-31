@@ -9,6 +9,9 @@ class SaCard extends StatefulWidget {
     required this.child,
     this.padding = const EdgeInsets.all(SaTokens.spaceLg),
     this.low = false,
+    this.backgroundColor,
+    this.borderColor,
+    this.borderRadius,
     this.onTap,
     super.key,
   });
@@ -16,6 +19,9 @@ class SaCard extends StatefulWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final bool low;
+  final Color? backgroundColor;
+  final Color? borderColor;
+  final BorderRadius? borderRadius;
   final VoidCallback? onTap;
 
   @override
@@ -29,10 +35,14 @@ class _SaCardState extends State<SaCard> {
   Widget build(BuildContext context) {
     final t = context.saTokens;
     final interactive = widget.onTap != null;
-    final bg = interactive && _hovered
-        ? t.surfaceContainerLow
-        : (widget.low ? t.surfaceContainerLow : t.surface);
-    final border = interactive && _hovered ? t.outline : t.outlineVariant;
+    final bg =
+        widget.backgroundColor ??
+        (interactive && _hovered
+            ? t.surfaceContainerLow
+            : (widget.low ? t.surfaceContainerLow : t.surface));
+    final border =
+        widget.borderColor ??
+        (interactive && _hovered ? t.outline : t.outlineVariant);
 
     final body = AnimatedContainer(
       duration: SaMotion.navRow,
@@ -40,7 +50,9 @@ class _SaCardState extends State<SaCard> {
       padding: widget.padding,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        borderRadius:
+            widget.borderRadius ??
+            BorderRadius.circular(SaTokens.radiusDefault),
         border: Border.all(color: border),
       ),
       child: widget.child,

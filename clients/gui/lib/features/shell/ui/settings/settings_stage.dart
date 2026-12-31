@@ -1132,18 +1132,18 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                         ),
                         if (conn.user != null) ...[
                           const SizedBox(width: 8),
-                          FBadge(
+                          SaBadge.custom(
                             variant: isAdmin
-                                ? FBadgeVariant.secondary
-                                : FBadgeVariant.outline,
+                                ? SaBadgeVariant.neutral
+                                : SaBadgeVariant.outline,
                             child: Text(isAdmin ? '管理员' : '成员'),
                           ),
                         ],
                         if (conn.localHubSupported) ...[
                           const SizedBox(width: 6),
-                          FBadge(
+                          SaBadge.custom(
                             key: const Key('shell.settings.modeBadge'),
-                            variant: FBadgeVariant.outline,
+                            variant: SaBadgeVariant.outline,
                             child: Text(
                               conn.isLocalMode
                                   ? (conn.localOwnership ==
@@ -1507,9 +1507,9 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     ),
                   )
                 else
-                  FBadge(
+                  SaBadge.custom(
                     key: const Key('shell.settings.autoArchiveBadge'),
-                    variant: FBadgeVariant.outline,
+                    variant: SaBadgeVariant.outline,
                     child: Text(
                       _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
                     ),
@@ -1577,9 +1577,9 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     ),
                   )
                 else
-                  FBadge(
+                  SaBadge.custom(
                     key: const Key('shell.settings.confirmModeBadge'),
-                    variant: FBadgeVariant.outline,
+                    variant: SaBadgeVariant.outline,
                     child: Text(
                       _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
                     ),

@@ -1222,9 +1222,9 @@ class _BoardStageState extends State<BoardStage> {
                         SearchResultStatus(
                           message:
                               '匹配 ${filtered.length} / ${board.tickets.length}',
-                          child: FBadge(
+                          child: SaBadge.custom(
                             key: const Key('shell.board.searchChip'),
-                            variant: FBadgeVariant.secondary,
+                            variant: SaBadgeVariant.neutral,
                             child: Text(
                               '匹配 ${filtered.length} / ${board.tickets.length}',
                             ),

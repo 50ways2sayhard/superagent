@@ -427,7 +427,8 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                 description: '当前账号为只读成员，需由 Hub 管理员完成主会话凭据与模型配置。',
               ),
           ] else
-            FCard(
+            SaCard(
+              padding: EdgeInsets.zero,
               key: const Key('shell.mainSession.card'),
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -447,10 +448,10 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                             ),
                           ),
                         ),
-                        FBadge(
+                        SaBadge.custom(
                           variant: gov.mainSessionConfigurable
-                              ? FBadgeVariant.secondary
-                              : FBadgeVariant.outline,
+                              ? SaBadgeVariant.neutral
+                              : SaBadgeVariant.outline,
                           child: Text(
                             gov.mainSessionConfigurable ? '支持热切换' : '只读',
                           ),

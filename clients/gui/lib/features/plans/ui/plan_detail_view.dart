@@ -37,6 +37,8 @@ import 'plan_steps_graph.dart';
 import 'plan_timeline_view.dart';
 import '../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 enum _PlanDetailMode { execute, blueprint }
 
 class PlanDetailPane extends StatefulWidget {
@@ -1230,12 +1232,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     return widget.board.byId(tid);
   }
 
-  FBadgeVariant _stepPhaseBadgeVariant(TicketPhase? phase) {
-    if (phase == null) return FBadgeVariant.outline;
-    if (phase.needsPerson) return FBadgeVariant.destructive;
-    if (phase.isWorking) return FBadgeVariant.primary;
-    if (phase.isEnded || phase.isArchived) return FBadgeVariant.secondary;
-    return FBadgeVariant.outline;
+  SaBadgeVariant _stepPhaseBadgeVariant(TicketPhase? phase) {
+    if (phase == null) return SaBadgeVariant.outline;
+    if (phase.needsPerson) return SaBadgeVariant.error;
+    if (phase.isWorking) return SaBadgeVariant.primary;
+    if (phase.isEnded || phase.isArchived) return SaBadgeVariant.neutral;
+    return SaBadgeVariant.outline;
   }
 
   Widget _buildStepJumpChip(
@@ -1510,7 +1512,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           ),
                         ],
                         const SizedBox(width: 6),
-                        FBadge(
+                        SaBadge.custom(
                           variant: _stepPhaseBadgeVariant(effectivePhase),
                           child: Text(
                             boundTicket?.displayPhaseLabel ??

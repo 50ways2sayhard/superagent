@@ -706,7 +706,8 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 4),
-      child: FCard(
+      child: SaCard(
+        padding: EdgeInsets.zero,
         key: const Key('shell.ticket.statusActionCard'),
         child: Padding(
           padding: const EdgeInsets.all(12),

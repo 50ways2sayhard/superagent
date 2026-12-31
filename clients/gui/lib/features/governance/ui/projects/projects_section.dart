@@ -16,6 +16,8 @@ import '../shared/governance_editor_dialog.dart';
 import 'project_card.dart';
 import 'project_editor_card.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Manages viewing, creating, editing, and deleting `projects.yaml` entries.
 class ProjectsSection extends StatefulWidget {
   final HubConnectionState conn;
@@ -171,7 +173,8 @@ class _ProjectsSectionState extends State<ProjectsSection> {
             child: Center(child: AsyncLoadingIndicator(label: '正在加载项目列表…')),
           )
         else if (gov.projects.isEmpty)
-          FCard(
+          SaCard(
+            padding: EdgeInsets.zero,
             key: const Key('shell.projects.emptyCard'),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),

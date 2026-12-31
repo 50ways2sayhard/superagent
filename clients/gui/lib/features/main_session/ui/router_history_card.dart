@@ -19,6 +19,8 @@ import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/main_session_bloc.dart';
 import '../state/service_notice.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// A card showing one routed ask and its outcome, mapped onto the shared
 /// [ConversationBubble] renderer so live and settled turns share identical
 /// reading width, Markdown rendering, and 32px turn spacing.
@@ -319,7 +321,10 @@ class RouterHistoryCard extends StatelessWidget {
       quotePreview: userQuotePreview,
       onQuoteTap: onUserQuoteTap,
       personLeadingBadge: item.scope != null
-          ? FBadge(variant: FBadgeVariant.outline, child: Text(item.scope!))
+          ? SaBadge.custom(
+              variant: SaBadgeVariant.outline,
+              child: Text(item.scope!),
+            )
           : null,
       quoteTarget: quoteTarget,
     );

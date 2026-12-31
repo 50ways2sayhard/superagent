@@ -994,8 +994,8 @@ class _QuickSearchResultRow extends StatelessWidget {
                 if (item.kind == QuickSearchResultKind.command)
                   ShortcutKeycap(label: item.badge!, active: selected)
                 else
-                  FBadge(
-                    variant: FBadgeVariant.secondary,
+                  SaBadge.custom(
+                    variant: SaBadgeVariant.neutral,
                     child: Text(item.badge!),
                   ),
               ],

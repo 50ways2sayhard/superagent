@@ -131,13 +131,13 @@ class PlanHookPreviewChecklist extends StatelessWidget {
                           spacing: 6,
                           runSpacing: 4,
                           children: [
-                            FBadge(
-                              variant: FBadgeVariant.secondary,
+                            SaBadge.custom(
+                              variant: SaBadgeVariant.neutral,
                               child: Text(h.sourceScopeLabel),
                             ),
                             if (h.requiresApproval)
-                              FBadge(
-                                variant: FBadgeVariant.destructive,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.error,
                                 child: const Text('Agent 提议 · 需确认'),
                               ),
                           ],

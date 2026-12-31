@@ -16,6 +16,8 @@ import 'executor_card.dart';
 import 'executor_editor_card.dart';
 import '../shared/governance_editor_dialog.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Manages viewing, creating, editing, and deleting local executors (`workers.yaml` profiles).
 class ExecutorsSection extends StatefulWidget {
   final HubConnectionState conn;
@@ -170,7 +172,8 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
         ),
         if (isAdmin) ...[
           const SizedBox(height: 10),
-          FCard(
+          SaCard(
+            padding: EdgeInsets.zero,
             key: const Key('shell.executors.runtimeProbeBar'),
             child: Padding(
               padding: const EdgeInsets.all(10),

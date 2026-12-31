@@ -252,16 +252,11 @@ class AsyncErrorCard extends StatelessWidget {
 
     return Semantics(
       container: true,
-      child: FCard(
-        style: theme.cardStyle.copyWith(
-          decoration: DecorationDelta.value(
-            BoxDecoration(
-              color: surfaceColor,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-              border: Border.all(color: borderColor),
-            ),
-          ),
-        ),
+      child: SaCard(
+        padding: EdgeInsets.zero,
+        backgroundColor: surfaceColor,
+        borderColor: borderColor,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         child: Padding(
           padding: padding,
           child: LayoutBuilder(
@@ -685,7 +680,6 @@ class DetailLoadingSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final tokens = context.visualTokens;
 
     return Material(
@@ -718,17 +712,12 @@ class DetailLoadingSkeleton extends StatelessWidget {
                     ),
                     const SizedBox(height: 20),
                     // Summary card placeholder
-                    FCard(
-                      style: theme.cardStyle.copyWith(
-                        decoration: DecorationDelta.value(
-                          BoxDecoration(
-                            color: tokens.card,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusMd,
-                            ),
-                            border: Border.all(color: tokens.hairline),
-                          ),
-                        ),
+                    SaCard(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: tokens.card,
+                      borderColor: tokens.hairline,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusMd,
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -750,17 +739,12 @@ class DetailLoadingSkeleton extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
                     // Steps / conversation placeholder
-                    FCard(
-                      style: theme.cardStyle.copyWith(
-                        decoration: DecorationDelta.value(
-                          BoxDecoration(
-                            color: tokens.card,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusMd,
-                            ),
-                            border: Border.all(color: tokens.hairline),
-                          ),
-                        ),
+                    SaCard(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: tokens.card,
+                      borderColor: tokens.hairline,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusMd,
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(16),

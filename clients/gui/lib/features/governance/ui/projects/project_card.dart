@@ -8,6 +8,8 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Read-only card displaying a configured project and quick actions.
 class ProjectCard extends StatelessWidget {
   final ProjectView project;
@@ -68,20 +70,20 @@ class ProjectCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      FBadge(
-                        variant: FBadgeVariant.outline,
+                      SaBadge.custom(
+                        variant: SaBadgeVariant.outline,
                         child: Text('@${project.name}'),
                       ),
-                      FBadge(
-                        variant: FBadgeVariant.secondary,
+                      SaBadge.custom(
+                        variant: SaBadgeVariant.neutral,
                         child: Text(project.isGit ? '远程 Git 仓库' : '本地目录'),
                       ),
                       if (project.isLocal)
-                        FBadge(
+                        SaBadge.custom(
                           key: Key(
                             'shell.projects.isolationBadge.${project.name}',
                           ),
-                          variant: FBadgeVariant.outline,
+                          variant: SaBadgeVariant.outline,
                           child: Text(
                             project.isolation == 'direct'
                                 ? '直接编辑'

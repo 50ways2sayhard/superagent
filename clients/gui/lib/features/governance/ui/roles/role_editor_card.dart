@@ -935,7 +935,8 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         child: formContent,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.roles.editorCard'),
       child: Padding(padding: const EdgeInsets.all(14), child: formContent),
     );

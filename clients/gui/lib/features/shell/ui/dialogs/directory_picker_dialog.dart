@@ -467,8 +467,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (listing?.isGit == true) ...[
-                        FBadge(
-                          variant: FBadgeVariant.secondary,
+                        SaBadge.custom(
+                          variant: SaBadgeVariant.neutral,
                           child: const Text('Git 仓库'),
                         ),
                         const SizedBox(width: 6),
@@ -606,8 +606,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                 ),
                 if (entry.isGit) ...[
                   const SizedBox(width: 6),
-                  FBadge(
-                    variant: FBadgeVariant.secondary,
+                  SaBadge.custom(
+                    variant: SaBadgeVariant.neutral,
                     child: const Text('Git'),
                   ),
                 ],

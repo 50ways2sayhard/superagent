@@ -12,6 +12,8 @@ import '../../state/ticket_detail_bloc.dart';
 import '../shared/ticket_diagnostics_helpers.dart';
 import '../shared/ticket_diagnostics_widgets.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Inline diagnostics view (Run Analysis for both running and ended runs,
 /// Trace timeline with raw JSON toggle, Why routing summary, and Feedback).
 class TaskDiagnosticsTab extends StatefulWidget {
@@ -317,7 +319,8 @@ class _TaskDiagnosticsTabState extends State<TaskDiagnosticsTab> {
     final summary = item.summary;
     final aid = run.assignmentId;
 
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: Key('shell.execution.run.${run.seq}'),
       child: Padding(
         padding: const EdgeInsets.all(10),

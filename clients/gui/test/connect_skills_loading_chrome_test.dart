@@ -463,7 +463,7 @@ void main() {
         expect(
           find.ancestor(
             of: find.byType(StageEmptyCard),
-            matching: find.byType(FCard),
+            matching: find.byType(SaCard),
           ),
           findsNothing,
         );
@@ -542,7 +542,7 @@ void main() {
           find.byKey(const Key('shell.skills.reloadButton')),
           findsNothing,
         );
-        final narrowCards = find.byType(FCard);
+        final narrowCards = find.byType(SaCard);
         expect(narrowCards, findsNWidgets(2));
         final narrowListRect = tester.getRect(narrowCards.at(0));
         final narrowViewerRect = tester.getRect(narrowCards.at(1));
@@ -556,7 +556,7 @@ void main() {
         await tester.pumpWidget(buildAtWidth(900));
         await tester.pumpAndSettle();
 
-        final wideCards = find.byType(FCard);
+        final wideCards = find.byType(SaCard);
         expect(wideCards, findsNWidgets(2));
         final wideListRect = tester.getRect(wideCards.at(0));
         final wideViewerRect = tester.getRect(wideCards.at(1));

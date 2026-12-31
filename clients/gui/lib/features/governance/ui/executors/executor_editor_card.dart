@@ -1579,7 +1579,8 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         child: formContent,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.executors.editorCard'),
       child: Padding(padding: const EdgeInsets.all(14), child: formContent),
     );

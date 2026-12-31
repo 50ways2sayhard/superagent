@@ -390,8 +390,8 @@ class _HooksStageState extends State<HooksStage> {
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
-                                    FBadge(
-                                      variant: FBadgeVariant.secondary,
+                                    SaBadge.custom(
+                                      variant: SaBadgeVariant.neutral,
                                       child: Text(
                                         hook.scope == 'global'
                                             ? '全局'
@@ -399,13 +399,13 @@ class _HooksStageState extends State<HooksStage> {
                                       ),
                                     ),
                                     if (!hook.enabled)
-                                      FBadge(
-                                        variant: FBadgeVariant.outline,
+                                      SaBadge.custom(
+                                        variant: SaBadgeVariant.outline,
                                         child: const Text('已停用'),
                                       ),
                                     for (final ev in hook.on)
-                                      FBadge(
-                                        variant: FBadgeVariant.outline,
+                                      SaBadge.custom(
+                                        variant: SaBadgeVariant.outline,
                                         child: Text(hookEventLabel(ev)),
                                       ),
                                   ],
@@ -603,12 +603,12 @@ class _HooksStageState extends State<HooksStage> {
           overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
           leading: Row(
             children: [
-              FBadge(
+              SaBadge.custom(
                 variant: run.status == 'failed' || run.status == 'timed_out'
-                    ? FBadgeVariant.destructive
+                    ? SaBadgeVariant.error
                     : run.status == 'succeeded'
-                    ? FBadgeVariant.secondary
-                    : FBadgeVariant.outline,
+                    ? SaBadgeVariant.neutral
+                    : SaBadgeVariant.outline,
                 child: Text(run.statusLabel),
               ),
               const SizedBox(width: 8),

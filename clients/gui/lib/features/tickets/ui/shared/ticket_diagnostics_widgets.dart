@@ -13,6 +13,8 @@ import '../../../../core/widgets/run_timing_bar.dart';
 import '../../state/ticket_detail_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Shared routing explanation card rendering outcome, reason, and note.
 class TicketRoutingWhyCard extends StatelessWidget {
   final WhyExplanation why;
@@ -22,7 +24,8 @@ class TicketRoutingWhyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(

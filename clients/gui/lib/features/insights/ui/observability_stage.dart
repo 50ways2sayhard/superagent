@@ -20,6 +20,8 @@ import '../../connect/state/connection_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/insights_bloc.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 export '../state/insights_bloc.dart' show ObservabilitySubTab;
 
 const _journalFilterOptions = <(String label, String prefix)>[
@@ -491,7 +493,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         for (final t in visibleTickets)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: FCard(
+            child: SaCard(
+              padding: EdgeInsets.zero,
               key: Key('shell.observability.ticketUsage.${t.ticketId}'),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -611,7 +614,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           ),
         )
       else if (statusItems.isEmpty)
-        FCard(
+        SaCard(
+          padding: EdgeInsets.zero,
           key: const Key('shell.observability.healthyCard'),
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -784,7 +788,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: FCard(
+      child: SaCard(
+        padding: EdgeInsets.zero,
         key: Key('shell.health.item.${item.id ?? item.kind}'),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -993,7 +998,8 @@ class _DoctorCard extends StatelessWidget {
         onRetry: onRefresh,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.observability.doctorCard'),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -1473,7 +1479,8 @@ class _QueuesCard extends StatelessWidget {
     final displayTotal = math.max(matchingTotal, activeItems.length);
     final hasMore = data != null && matchingTotal > activeItems.length;
 
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.observability.queuesCard'),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -1840,7 +1847,8 @@ class _JournalSectionState extends State<_JournalSection> {
         ),
         const SizedBox(height: 10),
         if (widget.isLoading && journal == null)
-          FCard(
+          SaCard(
+            padding: EdgeInsets.zero,
             key: const Key('shell.observability.journalSection.loading'),
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -1884,7 +1892,8 @@ class _JournalSectionState extends State<_JournalSection> {
             onRetry: widget.onRetry,
           )
         else if (entries.isEmpty)
-          FCard(
+          SaCard(
+            padding: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Text(
@@ -1928,7 +1937,8 @@ class _JournalSectionState extends State<_JournalSection> {
     TraceEntryView e,
   ) {
     final isExpanded = _expandedSeqs.contains(e.seq);
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: Key('shell.observability.journalEntry.${e.seq}'),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -2048,7 +2058,8 @@ class _KpiCard extends StatelessWidget {
     final theme = context.theme;
     return SizedBox(
       width: 210,
-      child: FCard(
+      child: SaCard(
+        padding: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(

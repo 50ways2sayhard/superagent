@@ -16,6 +16,8 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/search_result_status.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Removable chips for the contextual @project / @file mentions in the composer.
 /// Role mentions are intentionally represented by the routing selector in the
 /// composer's bottom toolbar instead of duplicating them here.
@@ -471,8 +473,8 @@ class _MentionRow extends StatelessWidget {
             ? p.description!.trim()
             : p.location;
         if (owner != null && owner.isNotEmpty) {
-          trailing = FBadge(
-            variant: FBadgeVariant.outline,
+          trailing = SaBadge.custom(
+            variant: SaBadgeVariant.outline,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -483,8 +485,8 @@ class _MentionRow extends StatelessWidget {
             ),
           );
         } else {
-          trailing = FBadge(
-            variant: FBadgeVariant.outline,
+          trailing = SaBadge.custom(
+            variant: SaBadgeVariant.outline,
             child: const Text('项目'),
           );
         }
@@ -493,8 +495,8 @@ class _MentionRow extends StatelessWidget {
         leading = RoleAvatar(roleName: r.name, avatar: r.avatar, size: 16);
         title = formatRoleMentionToken(r.name, allProjects: gov.projects);
         subtitle = r.prompt.trim();
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: const Text('角色'),
         );
       case ComposerMentionKind.plan:
@@ -506,8 +508,8 @@ class _MentionRow extends StatelessWidget {
         );
         title = '@plan:${pl.slug}';
         subtitle = pl.title;
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: Text(pl.status.label),
         );
       case ComposerMentionKind.slashCommand:
@@ -519,8 +521,8 @@ class _MentionRow extends StatelessWidget {
         );
         title = cmd.token;
         subtitle = cmd.description;
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: const Text('内置'),
         );
       case ComposerMentionKind.skill:
@@ -534,10 +536,10 @@ class _MentionRow extends StatelessWidget {
         subtitle = s.description?.trim().isNotEmpty == true
             ? s.description!.trim()
             : (s.files.isNotEmpty ? '${s.files.length} 个文件' : '本地技能');
-        trailing = FBadge(
+        trailing = SaBadge.custom(
           variant: s.bind == 'always'
-              ? FBadgeVariant.secondary
-              : FBadgeVariant.outline,
+              ? SaBadgeVariant.neutral
+              : SaBadgeVariant.outline,
           child: Text(s.bind == 'always' ? '技能 · 始终' : '技能 · 匹配'),
         );
       case ComposerMentionKind.file:
@@ -550,8 +552,8 @@ class _MentionRow extends StatelessWidget {
         title = f.relativePath.isNotEmpty ? f.relativePath : f.name;
         subtitle = f.path;
         if (f.project != null && f.project!.isNotEmpty) {
-          trailing = FBadge(
-            variant: FBadgeVariant.outline,
+          trailing = SaBadge.custom(
+            variant: SaBadgeVariant.outline,
             child: Text(f.project!),
           );
         }
@@ -563,8 +565,8 @@ class _MentionRow extends StatelessWidget {
         );
         title = '附加文件… (@file)';
         subtitle = '输入文件名搜索工作区，或输入路径（~/、/、./）逐层浏览';
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: const Text('文件'),
         );
       case ComposerMentionKind.fsEntry:
@@ -576,8 +578,8 @@ class _MentionRow extends StatelessWidget {
         );
         title = e.name;
         subtitle = e.path;
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: Text(e.isDir ? '目录' : '文件'),
         );
     }

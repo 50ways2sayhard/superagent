@@ -834,7 +834,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         child: formContent,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.projects.editorCard'),
       child: Padding(padding: const EdgeInsets.all(16), child: formContent),
     );

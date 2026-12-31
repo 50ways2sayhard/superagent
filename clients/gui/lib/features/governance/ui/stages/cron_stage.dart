@@ -939,10 +939,10 @@ class _CronJobRow extends StatelessWidget {
                   ),
                 ),
               ] else
-                FBadge(
+                SaBadge.custom(
                   variant: job.enabled
-                      ? FBadgeVariant.secondary
-                      : FBadgeVariant.outline,
+                      ? SaBadgeVariant.neutral
+                      : SaBadgeVariant.outline,
                   child: Text(job.enabled ? '启用' : '已停用'),
                 ),
               const SizedBox(width: 6),

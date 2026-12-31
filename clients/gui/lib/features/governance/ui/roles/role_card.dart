@@ -8,6 +8,8 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../shared/thinking_level_options.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Display labels for role collaboration modes.
 const Map<String, String> kRoleCollabLabels = <String, String>{
   'solo': '独立完成',
@@ -94,8 +96,8 @@ class RoleCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                FBadge(
-                  variant: FBadgeVariant.secondary,
+                SaBadge.custom(
+                  variant: SaBadgeVariant.neutral,
                   child: Text(roleCollaborationLabel(role.collaboration)),
                 ),
                 if (isAdmin) ...[

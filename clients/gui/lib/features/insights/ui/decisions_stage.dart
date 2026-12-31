@@ -349,13 +349,13 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                FBadge(
-                                  variant: FBadgeVariant.outline,
+                                SaBadge.custom(
+                                  variant: SaBadgeVariant.outline,
                                   child: Text(m.scopeTag),
                                 ),
                                 const Icon(FLucideIcons.arrowRight, size: 12),
-                                FBadge(
-                                  variant: FBadgeVariant.secondary,
+                                SaBadge.custom(
+                                  variant: SaBadgeVariant.neutral,
                                   child: Text('${prop.targetScopeTag}（长期规则）'),
                                 ),
                                 Text(
@@ -534,7 +534,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
             for (final m in visibleMemories)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: FCard(
+                child: SaCard(
+                  padding: EdgeInsets.zero,
                   key: Key('shell.memories.item.${m.id}'),
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -727,21 +728,21 @@ class _DecisionsStageState extends State<DecisionsStage> {
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            FBadge(
-                              variant: FBadgeVariant.secondary,
+                            SaBadge.custom(
+                              variant: SaBadgeVariant.neutral,
                               child: Text(
                                 '${_scopeLabel(m.scopeKind, m.scopeId)} · ${m.isShort ? "短期" : "长期"}',
                               ),
                             ),
-                            FBadge(
+                            SaBadge.custom(
                               variant: m.isConfirmed
-                                  ? FBadgeVariant.secondary
-                                  : FBadgeVariant.outline,
+                                  ? SaBadgeVariant.neutral
+                                  : SaBadgeVariant.outline,
                               child: Text(m.isConfirmed ? '人工确认' : 'Agent 笔记'),
                             ),
                             if (m.status != 'active')
-                              FBadge(
-                                variant: FBadgeVariant.outline,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.outline,
                                 child: Text(switch (m.status) {
                                   'archived' => '已归档',
                                   'promoted' => '已提炼',
@@ -767,7 +768,8 @@ class _DecisionsStageState extends State<DecisionsStage> {
             for (final entry in visibleLegacy)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: FCard(
+                child: SaCard(
+                  padding: EdgeInsets.zero,
                   key: Key('shell.decisions.item.${entry.id}'),
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -776,22 +778,22 @@ class _DecisionsStageState extends State<DecisionsStage> {
                       children: [
                         Row(
                           children: [
-                            FBadge(
+                            SaBadge.custom(
                               variant: entry.kind == 'wont_do'
-                                  ? FBadgeVariant.destructive
-                                  : FBadgeVariant.secondary,
+                                  ? SaBadgeVariant.error
+                                  : SaBadgeVariant.neutral,
                               child: Text(decisionKindLabel(entry.kind)),
                             ),
                             const SizedBox(width: 6),
-                            FBadge(
-                              variant: FBadgeVariant.outline,
+                            SaBadge.custom(
+                              variant: SaBadgeVariant.outline,
                               child: const Text('历史定论'),
                             ),
                             if (entry.scope != null &&
                                 entry.scope!.trim().isNotEmpty) ...[
                               const SizedBox(width: 6),
-                              FBadge(
-                                variant: FBadgeVariant.outline,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.outline,
                                 child: Text(entry.scope!.trim()),
                               ),
                             ],
