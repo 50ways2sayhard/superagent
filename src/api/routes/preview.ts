@@ -1,5 +1,4 @@
 // Preview & managed `.superagent/launch.json` dev-server lifecycle routes (`/api/v1/preview/*`).
-import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { validateLaunchConfig } from '../../config/launch.ts'
@@ -48,9 +47,6 @@ async function resolveWorkspaceRoot(
 
   if (!candidate) {
     return { ok: false, status: 400, error: 'workspaceRoot or local project is required' }
-  }
-  if (!existsSync(candidate)) {
-    return { ok: false, status: 404, error: `workspace directory not found: ${candidate}` }
   }
   let realCandidate: string
   try {
