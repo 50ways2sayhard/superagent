@@ -396,6 +396,11 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusMd,
                         ),
+                      ),
+                      foregroundDecoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMd,
+                        ),
                         border: Border.all(color: tokens.borderSubtle),
                       ),
                       clipBehavior: Clip.antiAlias,

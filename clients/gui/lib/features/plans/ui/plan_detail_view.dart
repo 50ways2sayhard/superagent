@@ -657,6 +657,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           decoration: BoxDecoration(
             color: tokens.panel,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+          ),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             border: Border.all(color: tokens.borderSubtle),
           ),
           clipBehavior: Clip.antiAlias,

@@ -123,6 +123,9 @@ class GithubRepoPickerPanel extends StatelessWidget {
           decoration: BoxDecoration(
             color: tokens.card,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          ),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
             border: Border.all(color: tokens.borderSubtle),
           ),
           clipBehavior: Clip.antiAlias,

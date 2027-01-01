@@ -247,8 +247,13 @@ void main() {
           final cardCtx = tester.element(cardFinder);
           final popupColors = CompletionPopupColors.of(cardCtx);
           final decoration = card.decoration! as BoxDecoration;
+          final foregroundDecoration =
+              card.foregroundDecoration! as BoxDecoration;
           expect(decoration.color, popupColors.surface);
-          expect((decoration.border! as Border).top.color, popupColors.border);
+          expect(
+            (foregroundDecoration.border! as Border).top.color,
+            popupColors.border,
+          );
           expect(decoration.boxShadow, tokens.popoverShadow);
 
           // Verify selected row uses CompletionPopupColors.selectedFill & selectedBorder

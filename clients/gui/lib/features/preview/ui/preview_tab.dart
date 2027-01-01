@@ -548,8 +548,13 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                           borderRadius: BorderRadius.circular(
                             AppVisualTokens.radiusMd,
                           ),
-                          border: Border.all(color: tokens.borderSubtle),
                           boxShadow: tokens.cardShadow,
+                        ),
+                        foregroundDecoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusMd,
+                          ),
+                          border: Border.all(color: tokens.borderSubtle),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: buildPreviewWebView(

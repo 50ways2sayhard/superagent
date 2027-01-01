@@ -259,6 +259,9 @@ class _QuestionContextBlockState extends State<QuestionContextBlock>
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.hairline),
       ),
       clipBehavior: Clip.antiAlias,

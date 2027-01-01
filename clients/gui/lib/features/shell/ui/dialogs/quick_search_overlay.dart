@@ -490,8 +490,13 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusLg,
                       ),
-                      border: Border.all(color: popupColors.border),
                       boxShadow: tokens.popoverShadow,
+                    ),
+                    foregroundDecoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: popupColors.border),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: SingleChildScrollView(
