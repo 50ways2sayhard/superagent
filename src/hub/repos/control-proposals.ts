@@ -350,3 +350,19 @@ export function listProposalStatusSnapshotsByIds(
   })
   return out
 }
+
+export function listProposalActorsByIds(
+  db: Db,
+  proposalIds: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  forEachStringIdChunk(proposalIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id, actor FROM control_proposal WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: string; actor: string | null }[]
+    for (const row of rows) {
+      if (row.actor !== null) out.set(row.id, row.actor)
+    }
+  })
+  return out
+}

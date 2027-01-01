@@ -1,5 +1,6 @@
 import type { ChannelAddress } from '../../domain/trigger.ts'
 import type { ContextItem, ProjectWorkspace } from '../../protocol/assignment.ts'
+import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { Db } from '../store/db.ts'
 import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
 
@@ -15,6 +16,8 @@ export interface TicketPlacement {
   projectId?: string
   project?: string
   workspace?: ProjectWorkspace
+  // Optional external issue link (GitHub / Linear) persisted for triage dedup & badges.
+  externalIssue?: ExternalIssueRef
   // Plan mode metadata: 'plan' tickets run in strict read-only mode to draft/revise a Plan.
   mode?: 'work' | 'plan'
   planId?: number
@@ -23,6 +26,9 @@ export interface TicketPlacement {
   portable?: boolean
   // Trigger.inPlace: reviews must run on the Node that holds the workspace.
   inPlace?: boolean
+  // Lineage when this ticket was branched from a parent ticket (and optional checkpoint).
+  parentTicketId?: string
+  branchedFromCheckpointId?: string
 }
 
 // A thread the Ticket's work lives on (e.g. its PR); when all of them close, the Ticket ends.
@@ -547,6 +553,21 @@ export function insertTicketInput(
     db
       .prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)')
       .run(ticketId, triggerId, JSON.stringify(item)).lastInsertRowid,
+  )
+}
+
+export function insertClonedTicketInput(
+  db: Db,
+  ticketId: string,
+  item: ContextItem,
+  assignmentId: string,
+): number {
+  return Number(
+    db
+      .prepare(
+        'INSERT INTO input (ticket_id, trigger_id, item, assignment_id) VALUES (?, NULL, ?, ?)',
+      )
+      .run(ticketId, JSON.stringify(item), assignmentId).lastInsertRowid,
   )
 }
 

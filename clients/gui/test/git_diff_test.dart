@@ -20,7 +20,6 @@ import 'package:superagent_gui/features/git_diff/state/review_comment.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
 import 'package:superagent_gui/features/git_diff/ui/inline_review_widgets.dart';
-import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/ui_action_coordinator.dart';
@@ -35,6 +34,7 @@ import 'support/fake_transport.dart';
 class _FakeExternalEditor implements ExternalEditorPort {
   final bool supported;
   final List<String> openedPaths = [];
+  final List<String> revealedPaths = [];
 
   _FakeExternalEditor({this.supported = true});
 
@@ -44,6 +44,12 @@ class _FakeExternalEditor implements ExternalEditorPort {
   @override
   Future<bool> openInIde(String path) async {
     openedPaths.add(path);
+    return true;
+  }
+
+  @override
+  Future<bool> revealInFileManager(String path) async {
+    revealedPaths.add(path);
     return true;
   }
 }
@@ -436,8 +442,7 @@ void main() {
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                       externalEditor: fakeEditor,
                       onQuoteFromFile:
                           (text, {required filePath, projectName}) {
@@ -765,8 +770,7 @@ index 3333333..4444444 100644
                       projectName: 'superagent',
                       ordinal: 1,
                     ),
-                    layout: const ShellLayoutState(),
-                    gov: const GovernanceState(projects: [projView]),
+                    projects: const [projView],
                     onSendReviewBatch: onSendReviewBatch,
                     onLaunchUrl: onLaunchUrl,
                   ),
@@ -1993,8 +1997,7 @@ index 3333333..4444444 100644
                           ),
                         ],
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                       onLaunchUrl: (uri) async {
                         launched.add(uri);
                         return true;
@@ -2664,10 +2667,7 @@ index 3333333..4444444 100644
                             : 'other-repo',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(
-                        projects: [projView, otherProjView],
-                      ),
+                      projects: const [projView, otherProjView],
                     ),
                   ),
                 ),
@@ -3129,8 +3129,7 @@ index 3333333..4444444 100644
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                       onDiffLineBuilt: () => unifiedLinesBuilt++,
                     ),
                   ),
@@ -3276,8 +3275,8 @@ index 1111111..2222222 100644
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: ShellLayoutState(monoFontSize: fontSize),
-                      gov: const GovernanceState(projects: [projView]),
+                      monoFontSize: fontSize,
+                      projects: const [projView],
                     ),
                   ),
                 ),
@@ -3362,8 +3361,7 @@ index 1111111..2222222 100644
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                       onDiffLineBuilt: () => diffLineBuilds++,
                     ),
                   ),
@@ -3453,8 +3451,7 @@ index 1111111..2222222 100644
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                       highlightLine: countingHighlight,
                     ),
                   ),
@@ -3778,8 +3775,7 @@ index 1111111..2222222 100644
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                     ),
                   ),
                 ),
@@ -3959,8 +3955,7 @@ index 1111111..2222222 100644
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                     ),
                   ),
                 ),
@@ -4041,8 +4036,8 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
                           projectName: 'superagent',
                           ordinal: 1,
                         ),
-                        layout: const ShellLayoutState(monoFontSize: 22),
-                        gov: const GovernanceState(projects: [projView]),
+                        monoFontSize: 22,
+                        projects: const [projView],
                       ),
                     ),
                   ),
@@ -4129,8 +4124,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                       highlightLine: countingHighlight,
                       onDiffLineBuilt: () => linesBuilt++,
                     ),
@@ -4237,8 +4231,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
                         projectName: 'superagent',
                         ordinal: 1,
                       ),
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(projects: [projView]),
+                      projects: const [projView],
                     ),
                   ),
                 ),
@@ -4533,10 +4526,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
                     height: 700,
                     child: GitDiffTab(
                       tab: tab,
-                      layout: const ShellLayoutState(),
-                      gov: const GovernanceState(
-                        projects: [repoAView, repoBView],
-                      ),
+                      projects: const [repoAView, repoBView],
                     ),
                   ),
                 ),

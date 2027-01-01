@@ -575,13 +575,11 @@ async function waitForCandidate(
   },
   registerActivity?: (touch: () => void) => () => void,
 ): Promise<Route> {
-  const immediate = engine.decisionFor(triggerId)
-  if (immediate) return toRoute(triggerId, immediate)
-
   const { context: waitCtx, cancel } = withCancel(ctx)
   let poll: ReturnType<typeof setInterval> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let unregisterActivity: (() => void) | undefined
+  let unsubscribeDecision: (() => void) | undefined
   let settled = false
   const hardDeadline = Date.now() + waitMs * 3
 
@@ -599,6 +597,14 @@ async function waitForCandidate(
         return true
       }
 
+      if (engine.onDecision) {
+        unsubscribeDecision = engine.onDecision(triggerId, (d) => {
+          finish(() => resolve(toRoute(triggerId, d)))
+        })
+      }
+
+      if (checkDecision()) return
+
       const armTimer = (delayMs: number) => {
         if (timer) clearTimeout(timer)
         timer = setTimeout(() => {
@@ -614,7 +620,9 @@ async function waitForCandidate(
         }, delayMs)
       }
 
-      poll = setInterval(checkDecision, 50)
+      if (!engine.onDecision) {
+        poll = setInterval(checkDecision, 50)
+      }
       armTimer(waitMs)
       unregisterActivity = registerActivity?.(() => {
         if (settled) return
@@ -675,6 +683,7 @@ async function waitForCandidate(
     })
   } finally {
     settled = true
+    unsubscribeDecision?.()
     unregisterActivity?.()
     if (poll) clearInterval(poll)
     if (timer) clearTimeout(timer)

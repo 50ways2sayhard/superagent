@@ -1799,11 +1799,7 @@ void main() {
                 const SizedBox(
                   width: 900,
                   height: 600,
-                  child: GitDiffTab(
-                    tab: tab,
-                    layout: ShellLayoutState(),
-                    gov: GovernanceState(),
-                  ),
+                  child: GitDiffTab(tab: tab),
                 ),
               ),
             ),

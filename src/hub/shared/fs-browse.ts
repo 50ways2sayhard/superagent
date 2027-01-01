@@ -1,5 +1,17 @@
-// Read-only directory/file listing and project file search for Hub pickers and `@file` autocomplete.
-import { access, open, readdir, realpath, stat } from 'node:fs/promises'
+// Directory/file listing, project file search, file preview, and guarded file writing for Hub.
+import { randomBytes } from 'node:crypto'
+import type { Stats } from 'node:fs'
+import {
+  access,
+  chmod,
+  lstat,
+  open,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  unlink,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
@@ -9,11 +21,16 @@ export type FsBrowseErrorCode =
   | 'SENSITIVE_FILE_BLOCKED'
   | 'CUSTOM_PATH_FORBIDDEN'
   | 'PERMISSION_DENIED'
+  | 'FILE_CONFLICT'
+  | 'FILE_TOO_LARGE'
+  | 'UNFINISHED_TODOS'
 
 export interface FsBrowseError {
   status: number
   error: string
   code?: FsBrowseErrorCode
+  currentMtimeMs?: number
+  currentSizeBytes?: number
 }
 
 export interface DirectoryEntry {
@@ -388,6 +405,30 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.gif': 'image/gif',
 }
 
+function resolveRequiredTarget(rawPath: string | undefined, home: string): string | FsBrowseError {
+  const raw = rawPath?.trim() ?? ''
+  if (!raw) return { status: 400, error: 'path is required' }
+  const target = resolveTarget(raw, home)
+  if (!target) return { status: 400, error: 'unsupported tilde path; use ~ or ~/...' }
+  return target
+}
+
+async function inspectCanonicalFile(
+  target: string,
+): Promise<{ st: Stats; realTarget: string } | FsBrowseError> {
+  try {
+    const realTarget = await realpath(target)
+    const st = await lstat(realTarget)
+    return { st, realTarget }
+  } catch (e) {
+    const code = errorCode(e)
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 400, error: 'file not found' }
+    if (code === 'EACCES' || code === 'EPERM')
+      return { status: 403, error: 'permission denied', code: 'PERMISSION_DENIED' }
+    return { status: 400, error: 'unable to inspect file' }
+  }
+}
+
 export async function readFilePreview(input: {
   path?: string
   maxBytes?: number
@@ -395,10 +436,8 @@ export async function readFilePreview(input: {
   allowHostPaths?: boolean
 }): Promise<FsFilePreview | FsBrowseError> {
   const home = homedir()
-  const raw = input.path?.trim() ?? ''
-  if (!raw) return { status: 400, error: 'path is required' }
-  const target = resolveTarget(raw, home)
-  if (!target) return { status: 400, error: 'unsupported tilde path; use ~ or ~/...' }
+  const target = resolveRequiredTarget(input.path, home)
+  if (typeof target !== 'string') return target
 
   const allowHostPaths = input.allowHostPaths ?? true
   let owning: ProjectRoot | undefined
@@ -419,18 +458,9 @@ export async function readFilePreview(input: {
     }
   }
 
-  let st
-  let realTarget: string
-  try {
-    st = await stat(target)
-    realTarget = await realpath(target)
-  } catch (e) {
-    const code = errorCode(e)
-    if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 400, error: 'file not found' }
-    if (code === 'EACCES' || code === 'EPERM')
-      return { status: 403, error: 'permission denied', code: 'PERMISSION_DENIED' }
-    return { status: 400, error: 'unable to inspect file' }
-  }
+  const inspected = await inspectCanonicalFile(target)
+  if ('error' in inspected) return inspected
+  const { st, realTarget } = inspected
 
   if (!allowHostPaths) {
     if (!owning || !isPathInside(realTarget, owning.dir)) {
@@ -514,6 +544,175 @@ export async function readFilePreview(input: {
     }
   } finally {
     await handle.close()
+  }
+}
+
+export interface FsFileWriteResult {
+  path: string
+  name: string
+  sizeBytes: number
+  mtimeMs: number
+}
+
+export async function writeFileContent(input: {
+  path?: string
+  content?: unknown
+  expectedMtimeMs?: number
+  force?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+}): Promise<FsFileWriteResult | FsBrowseError> {
+  const home = homedir()
+  const target = resolveRequiredTarget(input.path, home)
+  if (typeof target !== 'string') return target
+
+  if (typeof input.content !== 'string') {
+    return { status: 400, error: 'content must be a string' }
+  }
+  const force = input.force === true
+  const expectedMtimeMs = input.expectedMtimeMs
+  if (!force && (typeof expectedMtimeMs !== 'number' || !Number.isFinite(expectedMtimeMs))) {
+    return { status: 400, error: 'expectedMtimeMs is required' }
+  }
+
+  const buf = Buffer.from(input.content, 'utf8')
+  if (buf.byteLength > MAX_TEXT_BYTES) {
+    return {
+      status: 413,
+      error: `file content exceeds ${MAX_TEXT_BYTES} byte limit`,
+      code: 'FILE_TOO_LARGE',
+    }
+  }
+
+  const allowHostPaths = input.allowHostPaths ?? true
+  const roots = await resolveProjectRoots(input.projects ?? [], home)
+  const realProbe = await realpathLoose(target)
+  const parentReal = await realpathLoose(dirname(target))
+  const rawOwning = findOwningProject(target, roots) ?? findOwningProject(parentReal, roots)
+  const probeOwning = findOwningProject(realProbe, roots)
+  const owning = rawOwning ?? probeOwning
+
+  // Permission gate runs BEFORE touching the filesystem so non-admins cannot
+  // probe host path existence through error shapes.
+  if (!allowHostPaths && !probeOwning) {
+    return {
+      status: 403,
+      error: 'admin permission required to write custom paths',
+      code: 'CUSTOM_PATH_FORBIDDEN',
+    }
+  }
+
+  // Symlinks resolving outside the owning project root are always forbidden.
+  if (rawOwning && !isPathInside(realProbe, rawOwning.dir)) {
+    return {
+      status: 403,
+      error: 'symlink resolves outside owning project root',
+      code: 'CUSTOM_PATH_FORBIDDEN',
+    }
+  }
+
+  // Sensitive files remain non-writable even for admin users.
+  const targetBase = owning ? selectGuardBase(target, owning.dir, owning.rawDir) : undefined
+  if (isSensitiveFilePath(target, targetBase) || isSensitiveFilePath(realProbe, owning?.dir)) {
+    return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
+  }
+
+  const inspected = await inspectCanonicalFile(target)
+  if ('error' in inspected) return inspected
+  const { st, realTarget } = inspected
+
+  if (rawOwning && !isPathInside(realTarget, rawOwning.dir)) {
+    return {
+      status: 403,
+      error: 'symlink resolves outside owning project root',
+      code: 'CUSTOM_PATH_FORBIDDEN',
+    }
+  }
+  if (!allowHostPaths && (!owning || !isPathInside(realTarget, owning.dir))) {
+    return {
+      status: 403,
+      error: 'admin permission required to write custom paths',
+      code: 'CUSTOM_PATH_FORBIDDEN',
+    }
+  }
+
+  const realOwning = findOwningProject(realTarget, roots) ?? owning
+  if (isSensitiveFilePath(realTarget, realOwning?.dir)) {
+    return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
+  }
+
+  if (!st.isFile()) return { status: 400, error: 'path is not a regular file' }
+
+  const currentMtimeMs = Math.round(st.mtimeMs)
+  if (!force && expectedMtimeMs !== undefined && Math.round(expectedMtimeMs) !== currentMtimeMs) {
+    return {
+      status: 409,
+      error: 'file has been modified on disk since last read',
+      code: 'FILE_CONFLICT',
+      currentMtimeMs,
+      currentSizeBytes: st.size,
+    }
+  }
+
+  const name = realTarget.split(sep).pop() ?? realTarget
+  const mode = st.mode & 0o777
+  const tempPath = join(
+    dirname(realTarget),
+    `.${name}.superagent-tmp-${process.pid}-${randomBytes(6).toString('hex')}`,
+  )
+  let tempCreated = false
+
+  try {
+    const handle = await open(tempPath, 'wx', mode)
+    tempCreated = true
+    try {
+      await handle.writeFile(buf)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await chmod(tempPath, mode).catch(() => {})
+
+    // Re-verify canonical target and mtime immediately before atomic rename to tighten TOCTOU window.
+    const currentReal = await realpath(target)
+    const preRenameSt = await lstat(realTarget)
+    if (currentReal !== realTarget || !preRenameSt.isFile()) {
+      return { status: 400, error: 'file changed unexpectedly during write' }
+    }
+    const preRenameMtimeMs = Math.round(preRenameSt.mtimeMs)
+    if (
+      !force &&
+      expectedMtimeMs !== undefined &&
+      Math.round(expectedMtimeMs) !== preRenameMtimeMs
+    ) {
+      return {
+        status: 409,
+        error: 'file has been modified on disk since last read',
+        code: 'FILE_CONFLICT',
+        currentMtimeMs: preRenameMtimeMs,
+        currentSizeBytes: preRenameSt.size,
+      }
+    }
+
+    await rename(tempPath, realTarget)
+    tempCreated = false
+    const nextSt = await lstat(realTarget)
+    return {
+      path: realTarget,
+      name,
+      sizeBytes: nextSt.size,
+      mtimeMs: Math.round(nextSt.mtimeMs),
+    }
+  } catch (e) {
+    const code = errorCode(e)
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+      return { status: 403, error: 'permission denied', code: 'PERMISSION_DENIED' }
+    }
+    return { status: 400, error: 'unable to write file' }
+  } finally {
+    if (tempCreated) {
+      await unlink(tempPath).catch(() => {})
+    }
   }
 }
 

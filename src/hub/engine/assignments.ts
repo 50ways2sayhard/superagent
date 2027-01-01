@@ -36,6 +36,7 @@ import {
   updateCheckpointFilesChanged,
   type CheckpointRow,
 } from '../repos/checkpoints.ts'
+import { reconcileAgentTodos } from '../repos/todos.ts'
 import { schedulePrunedRefCleanup } from './checkpoints.ts'
 import {
   cancelPendingEffectsForTicket,
@@ -80,6 +81,7 @@ import {
   type AssignmentCause,
 } from './assignment-ops.ts'
 import {
+  BRANCH_SEED_KEY_PREFIX,
   archiveTicketRecord,
   assignmentTicket,
   enqueueEffect,
@@ -91,6 +93,7 @@ import {
   ticketChannel,
   ticketPlacement,
   type Ctx,
+  type TicketBranchSeed,
 } from './context.ts'
 import { clearDeferredStart, tryStartDeferredTicket } from './dependencies.ts'
 import { getLatestCumulativeSessionCostUsd } from '../repos/journal.ts'
@@ -332,6 +335,10 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     c.db,
     `${PROFILE_OVERRIDE_PREFIX}${a.ticketId}`,
   )?.profile
+  const branchSeed =
+    a.role === 'work' && !a.sessionRef
+      ? getStateJson<TicketBranchSeed>(c.db, `${BRANCH_SEED_KEY_PREFIX}${a.ticketId}`)
+      : undefined
   if (c.executor.profiles?.length) {
     // When a user explicitly overrides the profile on manual retry, intentionally allow
     // selecting any configured profile (bypassing roleCfg.workers) as long as placement rules pass.
@@ -344,7 +351,9 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       capability,
       dataClass: p?.dataClass ?? c.settings.placement.dataClasses.levels[0],
       affinity:
-        profileOverride ?? getLastLaunchedProfile(c.db, { ticketId: a.ticketId, role: a.role }),
+        profileOverride ??
+        getLastLaunchedProfile(c.db, { ticketId: a.ticketId, role: a.role }) ??
+        branchSeed?.forkFromProfile,
       pinned:
         profileOverride ??
         (a.sessionRef
@@ -426,8 +435,20 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
   )
   const context = [
     ...workerMemories,
+    ...(branchSeed?.historyContext ?? []),
     ...a.context.filter((i) => i.source !== 'memory_confirmed' && i.source !== 'memory_note'),
   ]
+  const chosenProfileInfo = profileId
+    ? c.executor.profiles?.find((prof) => prof.id === profileId)
+    : undefined
+  const shouldForkSession = Boolean(
+    branchSeed?.forkFromSessionRef &&
+    !a.sessionRef &&
+    (!chosenProfileInfo || chosenProfileInfo.agent === 'claude_code'),
+  )
+  const effectiveResumeRef = shouldForkSession
+    ? branchSeed!.forkFromSessionRef
+    : (a.sessionRef ?? undefined)
   const debugMcp = resolveTicketDebugMcp(c, a.ticketId, roleCfg?.debugTools === true)
   const externalMcps = resolveTicketExternalMcps(c, a.ticketId, roleCfg?.mcpServers)
   tx(c.db, () => {
@@ -451,8 +472,8 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       },
     )
   })
-  const priorSessionCostUsd = a.sessionRef
-    ? getLatestCumulativeSessionCostUsd(c.db, a.sessionRef)
+  const priorSessionCostUsd = effectiveResumeRef
+    ? getLatestCumulativeSessionCostUsd(c.db, effectiveResumeRef)
     : undefined
   c.executor.launch({
     assignmentId: a.id,
@@ -460,7 +481,8 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     shortName: a.shortName,
     prompt: a.prompt,
     context,
-    resumeRef: a.sessionRef ?? undefined,
+    resumeRef: effectiveResumeRef,
+    ...(shouldForkSession ? { forkSession: true } : {}),
     ...(priorSessionCostUsd !== undefined ? { priorSessionCostUsd } : {}),
     ...(profileId ? { profileId } : {}),
     capability,
@@ -586,8 +608,13 @@ export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEve
     accepted(assignmentId) {
       tx(c.db, () => {
         markAssignmentAccepted(c.db, assignmentId)
+        const a = getAssignmentStatusAndRole(c.db, assignmentId)
+        const ticketId = a?.ticketId ?? assignmentTicket(c, assignmentId)
+        if (!a || a.role === 'work') {
+          deleteState(c.db, `${BRANCH_SEED_KEY_PREFIX}${ticketId}`)
+        }
         journal(c, 'assignment.accepted', {
-          ticketId: assignmentTicket(c, assignmentId),
+          ticketId,
           assignmentId,
         })
       })
@@ -630,6 +657,18 @@ export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEve
         })
         for (const row of rows) {
           c.notifyChange?.({ kind: 'ticket.activity', ticketId: a.ticketId, activity: row })
+        }
+        if (item.meta?.todos?.length) {
+          const reconciled = reconcileAgentTodos(c.db, a.ticketId, item.meta.todos, c.now())
+          if (reconciled.changed) {
+            journal(
+              c,
+              'ticket.todo.reconciled',
+              { ticketId: a.ticketId, assignmentId },
+              { count: reconciled.items.length, source: 'agent' },
+            )
+            c.notifyChange?.({ kind: 'ticket.todos', ticketId: a.ticketId })
+          }
         }
       })
     },

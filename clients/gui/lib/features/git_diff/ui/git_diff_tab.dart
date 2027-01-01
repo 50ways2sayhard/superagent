@@ -28,11 +28,11 @@ import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../file_browser/ui/code_syntax_highlighter.dart';
-import '../../governance/state/governance_bloc.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../shell/state/right_dock_cubit.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/dialogs/directory_picker_dialog.dart';
+import '../../tickets/state/ticket_board_cubit.dart';
 import '../../tickets/state/ticket_detail_bloc.dart';
 import '../state/diff_parser.dart';
 import '../state/git_diff_cubit.dart';
@@ -58,8 +58,9 @@ typedef DiffLineHighlighter = List<TextSpan> Function(
 /// Built-in Git Diff & PR Review tab hosted inside the Right Dock `IndexedStack`.
 class GitDiffTab extends StatefulWidget {
   final RightPanelTab tab;
-  final ShellLayoutState layout;
-  final GovernanceState gov;
+  final String? monoFontFamily;
+  final double monoFontSize;
+  final List<ProjectView> projects;
   final void Function(
     String selectedText, {
     required String filePath,
@@ -77,8 +78,9 @@ class GitDiffTab extends StatefulWidget {
   const GitDiffTab({
     super.key,
     required this.tab,
-    required this.layout,
-    required this.gov,
+    this.monoFontFamily,
+    this.monoFontSize = defaultMonoFontSize,
+    this.projects = const [],
     this.onQuoteFromFile,
     this.onSendReviewBatch,
     this.onLaunchUrl,
@@ -257,6 +259,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   final DiffHighlightCache _highlightCache = DiffHighlightCache();
   bool _narrowShowingDiff = false;
   String? _repoFilterId;
+  bool _aiReviewBusy = false;
   _ActiveCommentAnchor? _editingAnchor;
   String _editorDraftText = '';
   final Map<String, String> _editingCardDrafts = {};
@@ -361,7 +364,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
-  List<ProjectView> get _localProjects => widget.gov.projects
+  List<ProjectView> get _localProjects => widget.projects
       .where((p) => p.isLocal && (p.path?.trim().isNotEmpty ?? false))
       .toList();
 
@@ -369,44 +372,128 @@ class _GitDiffTabState extends State<GitDiffTab> {
   void initState() {
     super.initState();
     _cubit = GitDiffCubit(sessionPort: context.read<ConnectionBloc>());
-    unawaited(
-      _cubit.initialize(
-        initialRoot: widget.tab.rootPath,
-        initialTargets: widget.tab.diffTargets.isNotEmpty
-            ? widget.tab.diffTargets
-            : null,
-        planId: widget.tab.diffPlanId,
-        ticketId: widget.tab.diffTicketId,
-        localProjects: _localProjects,
-      ),
+    unawaited(_initializeAndFocusIfNeeded());
+  }
+
+  Future<void> _initializeAndFocusIfNeeded() async {
+    await _cubit.initialize(
+      initialRoot: widget.tab.rootPath,
+      initialTargets: widget.tab.diffTargets.isNotEmpty
+          ? widget.tab.diffTargets
+          : null,
+      planId: widget.tab.diffPlanId,
+      ticketId: widget.tab.diffTicketId,
+      localProjects: _localProjects,
     );
+    if (!mounted || _cubit.isClosed) return;
+    await _focusTabFileAndLines();
+  }
+
+  Future<void> _focusTabFileAndLines() async {
+    final filePath = widget.tab.previewFilePath?.trim();
+    if (filePath == null || filePath.isEmpty) return;
+    if (mounted && !_narrowShowingDiff) {
+      setState(() => _narrowShowingDiff = true);
+    }
+    await _cubit.focusFileAndLines(
+      filePath: filePath,
+      startLine: widget.tab.highlightStartLine,
+      endLine: widget.tab.highlightEndLine,
+    );
+    if (!mounted || _cubit.isClosed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _cubit.isClosed) return;
+      _scrollToHighlightedLine();
+    });
+  }
+
+  void _scrollToHighlightedLine() {
+    if (!_diffVerticalScrollController.hasClients) return;
+    final state = _cubit.state;
+    if (state.highlightedStartLine == null) return;
+    int? matchIndex;
+    if (_cachedUnifiedItems.isNotEmpty &&
+        state.viewMode == GitDiffViewMode.unified) {
+      for (var i = 0; i < _cachedUnifiedItems.length; i++) {
+        final item = _cachedUnifiedItems[i];
+        if (item is _UnifiedDiffLineItem &&
+            state.isLineHighlighted(item.line)) {
+          matchIndex = i;
+          break;
+        }
+      }
+    } else if (_cachedSplitItems.isNotEmpty) {
+      for (var i = 0; i < _cachedSplitItems.length; i++) {
+        final item = _cachedSplitItems[i];
+        if (item is _SplitDiffPairItem) {
+          final left = item.pair.left;
+          final right = item.pair.right;
+          if ((left != null && state.isLineHighlighted(left)) ||
+              (right != null && state.isLineHighlighted(right))) {
+            matchIndex = i;
+            break;
+          }
+        }
+      }
+    }
+    if (matchIndex == null) return;
+    final rowHeight = state.viewMode == GitDiffViewMode.unified
+        ? AppVisualTokens.minTargetSize
+        : math.max(AppVisualTokens.minTargetSize, _cachedSplitRowHeight);
+    final rawOffset = math.max(0.0, (matchIndex - 3) * rowHeight);
+    final maxExtent = _diffVerticalScrollController.position.maxScrollExtent;
+    _diffVerticalScrollController.jumpTo(rawOffset.clamp(0.0, maxExtent));
   }
 
   @override
   void didUpdateWidget(covariant GitDiffTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     final seqChanged = widget.tab.openSeq != oldWidget.tab.openSeq;
+    final focusChanged =
+        widget.tab.previewFilePath != oldWidget.tab.previewFilePath ||
+        widget.tab.highlightStartLine != oldWidget.tab.highlightStartLine ||
+        widget.tab.highlightEndLine != oldWidget.tab.highlightEndLine;
+    final hasFocusTarget =
+        widget.tab.previewFilePath?.trim().isNotEmpty == true;
     final nextTargets = widget.tab.diffTargets;
     final prevTargets = oldWidget.tab.diffTargets;
     final targetsChanged = nextTargets != prevTargets;
-    if (nextTargets.isNotEmpty && (targetsChanged || seqChanged)) {
+    if (nextTargets.isNotEmpty &&
+        (targetsChanged || (seqChanged && !hasFocusTarget))) {
       _clearFileEditState();
       unawaited(
-        _cubit.applyTargets(
-          nextTargets,
-          planId: widget.tab.diffPlanId,
-          ticketId: widget.tab.diffTicketId,
-        ),
+        _cubit
+            .applyTargets(
+              nextTargets,
+              planId: widget.tab.diffPlanId,
+              ticketId: widget.tab.diffTicketId,
+            )
+            .then((_) {
+              if (mounted && !_cubit.isClosed && hasFocusTarget) {
+                return _focusTabFileAndLines();
+              }
+            }),
       );
       return;
     }
     final nextRoot = widget.tab.rootPath?.trim();
     if (nextRoot != null &&
         nextRoot.isNotEmpty &&
-        (nextRoot != oldWidget.tab.rootPath?.trim() || seqChanged) &&
+        (nextRoot != oldWidget.tab.rootPath?.trim() ||
+            (seqChanged && !hasFocusTarget)) &&
         nextRoot != _cubit.state.rootPath) {
       _clearFileEditState();
-      unawaited(_cubit.setRootPath(nextRoot));
+      unawaited(
+        _cubit.setRootPath(nextRoot).then((_) {
+          if (mounted && !_cubit.isClosed && hasFocusTarget) {
+            return _focusTabFileAndLines();
+          }
+        }),
+      );
+      return;
+    }
+    if (hasFocusTarget && (focusChanged || seqChanged)) {
+      unawaited(_focusTabFileAndLines());
     }
   }
 
@@ -598,6 +685,55 @@ class _GitDiffTabState extends State<GitDiffTab> {
     );
   }
 
+  String? _resolveActiveTicketId(GitDiffState state) {
+    final targetTicketId = (state.ticketId ?? widget.tab.diffTicketId)?.trim();
+    if (targetTicketId != null && targetTicketId.isNotEmpty) {
+      return targetTicketId;
+    }
+    try {
+      final openId = context
+          .read<TicketDetailBloc>()
+          .state
+          .openTicketId
+          ?.trim();
+      if (openId != null && openId.isNotEmpty) return openId;
+    } catch (_) {
+      // Isolated widget tests may not mount TicketDetailBloc.
+    }
+    return null;
+  }
+
+  int _resolveOpenTodoCount(BuildContext context, String? ticketId) {
+    if (ticketId == null || ticketId.isEmpty) return 0;
+    TicketDetailState? detailState;
+    try {
+      detailState = context.watch<TicketDetailBloc>().state;
+    } catch (_) {
+      detailState = null;
+    }
+    if (detailState != null &&
+        detailState.openTicketId == ticketId &&
+        detailState.todosLoaded) {
+      return detailState.openTodoCount;
+    }
+    TicketBoardState? boardState;
+    try {
+      boardState = context.watch<TicketBoardCubit>().state;
+    } catch (_) {
+      boardState = null;
+    }
+    return boardState?.byId(ticketId)?.openTodoCount ?? 0;
+  }
+
+  void _handleOpenTodos(String ticketId) {
+    try {
+      context.read<TicketDetailBloc>().add(TicketPanelOpened(ticketId));
+    } catch (_) {}
+    try {
+      context.read<RightDockCubit>().openTicketTab(ticketId, activate: true);
+    } catch (_) {}
+  }
+
   Future<void> _handleMergePr(GitDiffState state) async {
     final pr = state.prStatus?.pr;
     if (pr == null) return;
@@ -607,6 +743,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       prNumber: pr.number,
       method: input.method,
       deleteBranch: input.deleteBranch,
+      ticketId: _resolveActiveTicketId(state),
     );
   }
 
@@ -636,6 +773,82 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final prompt =
         'Please investigate and fix the failing CI checks on PR #${pr.number} (${pr.url}):\n$lines';
     widget.onSendReviewBatch?.call(prompt, kind: DiffPromptKind.ciFixRequest);
+  }
+
+  Future<void> _handleAiReview(GitDiffState state) async {
+    if (_aiReviewBusy) return;
+    final onSend = widget.onSendReviewBatch;
+    final activeEntry = state.activeEntry;
+    if (onSend == null || activeEntry == null) return;
+    final activeEntryId = activeEntry.id;
+    final repoPath = activeEntry.effectiveRepoPath.trim();
+    if (repoPath.isEmpty) return;
+
+    final scope = switch (activeEntry.scope) {
+      GitDiffScope.working => 'working',
+      GitDiffScope.base => 'base',
+      GitDiffScope.compare => 'compare',
+    };
+    final status = activeEntry.status;
+    final baseRef = status?.baseRef;
+    final sourceRef = status?.sourceRef ?? activeEntry.target.sourceRef;
+    final targetRef = status?.targetRef ?? activeEntry.target.targetRef;
+    final compareMode = status?.compareMode ?? activeEntry.target.compareMode;
+    final changedFiles =
+        status?.files.map((f) => f.path).toList() ?? const <String>[];
+
+    String? reviewMdPath;
+    String? reviewMdContent;
+    final fs = context
+        .read<ConnectionBloc?>()
+        ?.currentSession
+        .repositories
+        ?.workspaceFs;
+    setState(() => _aiReviewBusy = true);
+    try {
+      if (fs != null) {
+        try {
+          final normalizedRoot = repoPath.endsWith('/')
+              ? repoPath.substring(0, repoPath.length - 1)
+              : repoPath;
+          final candidatePath = '$normalizedRoot/REVIEW.md';
+          final doc = await fs.readFile(path: candidatePath, maxBytes: 16384);
+          final trimmed = doc.content?.trim() ?? '';
+          if (trimmed.isNotEmpty) {
+            reviewMdPath = candidatePath;
+            reviewMdContent = trimmed;
+          }
+        } catch (_) {
+          // REVIEW.md is optional; ignore if absent or unreadable.
+        }
+      }
+      if (!mounted || _cubit.isClosed) return;
+      final currentEntry = _cubit.state.activeEntry;
+      if (currentEntry == null ||
+          currentEntry.id != activeEntryId ||
+          currentEntry.effectiveRepoPath.trim() != repoPath) {
+        return;
+      }
+
+      final prompt = formatAiCodeReviewPrompt(
+        repoPath: repoPath,
+        repoLabel: currentEntry.target.label ?? _projectNameForPath(repoPath),
+        scope: scope,
+        baseRef: baseRef,
+        sourceRef: sourceRef,
+        targetRef: targetRef,
+        compareMode: compareMode,
+        changedFiles: changedFiles,
+        autoFix: false,
+        reviewMdPath: reviewMdPath,
+        reviewMdContent: reviewMdContent,
+      );
+      onSend(prompt, kind: DiffPromptKind.aiReviewRequest);
+    } finally {
+      if (mounted) {
+        setState(() => _aiReviewBusy = false);
+      }
+    }
   }
 
   Future<void> _handleClearReviewComments(GitDiffState state) async {
@@ -719,8 +932,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
   TextStyle _monoStyle(BuildContext context, {double? fontSize, Color? color}) {
     final tokens = context.visualTokens;
     return buildMonoTextStyle(
-      fontFamilyOverride: widget.layout.monoFontFamily,
-      fontSize: fontSize ?? widget.layout.monoFontSize,
+      fontFamilyOverride: widget.monoFontFamily,
+      fontSize: fontSize ?? widget.monoFontSize,
       height: 1.45,
       color: color ?? tokens.textPrimary,
     ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
@@ -1030,7 +1243,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
             !identical(prev.reviewComments, curr.reviewComments) ||
             prev.mutationBusy != curr.mutationBusy ||
             prev.mutationError != curr.mutationError ||
-            prev.mutationNotice != curr.mutationNotice,
+            prev.mutationNotice != curr.mutationNotice ||
+            prev.highlightedFilePath != curr.highlightedFilePath ||
+            prev.highlightedStartLine != curr.highlightedStartLine ||
+            prev.highlightedEndLine != curr.highlightedEndLine,
         builder: (context, state) {
           final reviewTarget = resolveDiffReviewTarget(
             diffPlanId: state.planId ?? widget.tab.diffPlanId,
@@ -1085,42 +1301,66 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           _buildCompareBar(context, state, activeEntry),
                         if (state.status?.isGitRepo == true &&
                             activeEntry != null)
-                          GitPrActionBar(
-                            status: state.status!,
-                            prStatus: state.prStatus,
-                            prLoading: state.prLoading,
-                            prError: state.prError,
-                            mutationBusy: state.mutationBusy,
-                            mutationError: state.mutationError,
-                            mutationNotice: state.mutationNotice,
-                            canMutate: isAdmin,
-                            isDetachedHead: state.isDetachedHead,
-                            isCrossBranchReadOnly:
-                                activeEntry.isCrossBranchReadOnly,
-                            compareSpecLabel: activeEntry.diffContextLabel,
-                            externalPrUrl: activeEntry.target.prUrl,
-                            workingTreeDirty:
-                                state.status?.workingTreeDirty == true,
-                            onCommitOrPush: () =>
-                                unawaited(_handleCommitOrPush(state)),
-                            onCreatePr: () => unawaited(_handleCreatePr(state)),
-                            onOpenPr: () {
-                              final url = state.prStatus?.pr?.url;
-                              if (url != null && url.isNotEmpty) {
-                                unawaited(_openExternalUrl(url));
-                              }
+                          Builder(
+                            builder: (ctx) {
+                              final activeTicketId = _resolveActiveTicketId(
+                                state,
+                              );
+                              final openTodoCount = _resolveOpenTodoCount(
+                                ctx,
+                                activeTicketId,
+                              );
+                              return GitPrActionBar(
+                                status: state.status!,
+                                prStatus: state.prStatus,
+                                prLoading: state.prLoading,
+                                prError: state.prError,
+                                mutationBusy: state.mutationBusy,
+                                mutationError: state.mutationError,
+                                mutationNotice: state.mutationNotice,
+                                canMutate: isAdmin,
+                                isDetachedHead: state.isDetachedHead,
+                                isCrossBranchReadOnly:
+                                    activeEntry.isCrossBranchReadOnly,
+                                compareSpecLabel: activeEntry.diffContextLabel,
+                                externalPrUrl: activeEntry.target.prUrl,
+                                workingTreeDirty:
+                                    state.status?.workingTreeDirty == true,
+                                openTodoCount: openTodoCount,
+                                onCommitOrPush: () =>
+                                    unawaited(_handleCommitOrPush(state)),
+                                onCreatePr: () =>
+                                    unawaited(_handleCreatePr(state)),
+                                onOpenPr: () {
+                                  final url = state.prStatus?.pr?.url;
+                                  if (url != null && url.isNotEmpty) {
+                                    unawaited(_openExternalUrl(url));
+                                  }
+                                },
+                                onOpenExternalPr:
+                                    activeEntry.target.prUrl != null &&
+                                        activeEntry.target.prUrl!.isNotEmpty
+                                    ? () => unawaited(
+                                        _openExternalUrl(
+                                          activeEntry.target.prUrl!,
+                                        ),
+                                      )
+                                    : null,
+                                onOpenTodos: activeTicketId != null
+                                    ? () => _handleOpenTodos(activeTicketId)
+                                    : null,
+                                onFixChecks: () =>
+                                    unawaited(_handleFixChecks(state)),
+                                onMergePr: () =>
+                                    unawaited(_handleMergePr(state)),
+                                onAiReview: widget.onSendReviewBatch != null
+                                    ? () => unawaited(_handleAiReview(state))
+                                    : null,
+                                aiReviewDisabled: _aiReviewBusy,
+                                onDismissFeedback:
+                                    _cubit.dismissMutationFeedback,
+                              );
                             },
-                            onOpenExternalPr:
-                                activeEntry.target.prUrl != null &&
-                                    activeEntry.target.prUrl!.isNotEmpty
-                                ? () => unawaited(
-                                    _openExternalUrl(activeEntry.target.prUrl!),
-                                  )
-                                : null,
-                            onFixChecks: () =>
-                                unawaited(_handleFixChecks(state)),
-                            onMergePr: () => unawaited(_handleMergePr(state)),
-                            onDismissFeedback: _cubit.dismissMutationFeedback,
                           ),
                         Expanded(
                           child: _buildBody(
@@ -3698,6 +3938,9 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
       (c) => c.state.isLineSelected(line.flatIndex),
     );
     final sa = context.saTokens;
+    final highlighted = context.select<GitDiffCubit, bool>(
+      (c) => c.state.isLineHighlighted(line),
+    );
     final tokens = widget.tokens;
     final baseStyle = widget.baseStyle;
     final bgColor = switch (line.kind) {
@@ -3707,6 +3950,8 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
     };
     final effectiveBg = selected
         ? Color.alphaBlend(tokens.diffActiveOverlay, bgColor)
+        : highlighted
+        ? Color.alphaBlend(tokens.statusInfoSurface, bgColor)
         : bgColor;
     final markerColor = switch (line.kind) {
       DiffLineKind.added => tokens.diffAddedMarker,
@@ -3740,13 +3985,15 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
             color: effectiveBg,
             border: selected
                 ? Border(left: BorderSide(color: tokens.textPrimary, width: 2))
+                : highlighted
+                ? Border(left: BorderSide(color: tokens.statusInfo, width: 2))
                 : null,
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               SizedBox(
-                width: selected ? 44 : 46,
+                width: (selected || highlighted) ? 44 : 46,
                 height: widget.dividerHeight,
                 child: Stack(
                   alignment: Alignment.centerRight,
@@ -3879,6 +4126,9 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
     final selected = context.select<GitDiffCubit, bool>(
       (c) => current != null && c.state.isLineSelected(current.flatIndex),
     );
+    final highlighted = context.select<GitDiffCubit, bool>(
+      (c) => current != null && c.state.isLineHighlighted(current),
+    );
     if (current == null) {
       return ColoredBox(color: sa.surfaceContainerLow);
     }
@@ -3890,6 +4140,8 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
     };
     final effectiveBg = selected
         ? Color.alphaBlend(tokens.diffActiveOverlay, bgColor)
+        : highlighted
+        ? Color.alphaBlend(tokens.statusInfoSurface, bgColor)
         : bgColor;
     final lineNumber = widget.showOldNumber ? current.oldLine : current.newLine;
     final numColor = switch (current.kind) {
@@ -3912,6 +4164,8 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
             color: effectiveBg,
             border: selected
                 ? Border(left: BorderSide(color: tokens.textPrimary, width: 2))
+                : highlighted
+                ? Border(left: BorderSide(color: tokens.statusInfo, width: 2))
                 : null,
           ),
           child: Row(

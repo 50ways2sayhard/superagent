@@ -15,6 +15,7 @@ import '../../../core/widgets/status_indicators.dart';
 /// composer displaying up to [maxVisiblePlans] active plans (`.active-plans-strip`).
 class ActivePlansComposerStrip extends StatelessWidget {
   static const int maxVisiblePlans = 3;
+  static const double narrowPopoverBreakpoint = 480.0;
 
   final PlansState plans;
   final ValueChanged<String> onCitePlan;
@@ -23,6 +24,9 @@ class ActivePlansComposerStrip extends StatelessWidget {
   final ValueChanged<int> onAcceptPlan;
   final ValueChanged<int> onExecutePlan;
   final ValueChanged<int> onStartBacklog;
+
+  /// Optional external signal retained for caller compatibility.
+  final Listenable? dismissPopoverSignal;
 
   const ActivePlansComposerStrip({
     super.key,
@@ -33,6 +37,7 @@ class ActivePlansComposerStrip extends StatelessWidget {
     required this.onAcceptPlan,
     required this.onExecutePlan,
     required this.onStartBacklog,
+    this.dismissPopoverSignal,
   });
 
   @override

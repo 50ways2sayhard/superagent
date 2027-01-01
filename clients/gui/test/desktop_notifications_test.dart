@@ -22,12 +22,27 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
   @override
   bool isSupported;
 
+  final bool? _systemSettingsOverride;
+  final bool? _dockBadgeOverride;
+  final bool? _autoPermissionRequestOverride;
+
+  @override
+  bool get supportsSystemSettings => _systemSettingsOverride ?? isSupported;
+
+  @override
+  bool get supportsDockBadge => _dockBadgeOverride ?? isSupported;
+
+  @override
+  bool get supportsAutoPermissionRequest =>
+      _autoPermissionRequestOverride ?? isSupported;
+
   NotificationPermissionStatus permissionStatus;
   bool showNotificationResult;
 
   final List<DesktopNotificationPayload> shownNotifications = [];
   final List<int> dockBadges = [];
   final List<List<String>> removedDeliveredIds = [];
+  int getPermissionStatusCalls = 0;
   int openSystemSettingsCalls = 0;
   int requestPermissionCalls = 0;
   int checkPendingClickCalls = 0;
@@ -37,9 +52,14 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
 
   _FakeDesktopNotificationsPort({
     this.isSupported = true,
+    bool? supportsSystemSettings,
+    bool? supportsDockBadge,
+    bool? supportsAutoPermissionRequest,
     this.permissionStatus = NotificationPermissionStatus.authorized,
     this.showNotificationResult = true,
-  });
+  }) : _systemSettingsOverride = supportsSystemSettings,
+       _dockBadgeOverride = supportsDockBadge,
+       _autoPermissionRequestOverride = supportsAutoPermissionRequest;
 
   @override
   Stream<DesktopNotificationClick> get clicks => _clicksController.stream;
@@ -49,8 +69,10 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
   }
 
   @override
-  Future<NotificationPermissionStatus> getPermissionStatus() async =>
-      permissionStatus;
+  Future<NotificationPermissionStatus> getPermissionStatus() async {
+    getPermissionStatusCalls++;
+    return permissionStatus;
+  }
 
   @override
   Future<NotificationPermissionStatus> requestPermission() async {
@@ -89,6 +111,24 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
   @override
   void dispose() {
     unawaited(_clicksController.close());
+  }
+}
+
+class _DelayedPermissionWebPort extends _FakeDesktopNotificationsPort {
+  final Future<NotificationPermissionStatus> _permissionFuture;
+
+  _DelayedPermissionWebPort(this._permissionFuture)
+    : super(
+        isSupported: true,
+        supportsSystemSettings: false,
+        supportsDockBadge: false,
+        supportsAutoPermissionRequest: false,
+      );
+
+  @override
+  Future<NotificationPermissionStatus> getPermissionStatus() {
+    getPermissionStatusCalls++;
+    return _permissionFuture;
   }
 }
 
@@ -425,6 +465,24 @@ void main() {
       expect(recordedCalls.last.arguments, {
         'ids': ['ticket:t-9'],
       });
+    });
+
+    test('capability getters mirror isSupported on MethodChannelDesktopNotificationsPort', () {
+      debugDesktopNotificationsSupportedOverride = true;
+      final supportedPort = MethodChannelDesktopNotificationsPort();
+      addTearDown(supportedPort.dispose);
+      expect(supportedPort.isSupported, isTrue);
+      expect(supportedPort.supportsSystemSettings, isTrue);
+      expect(supportedPort.supportsDockBadge, isTrue);
+      expect(supportedPort.supportsAutoPermissionRequest, isTrue);
+
+      debugDesktopNotificationsSupportedOverride = false;
+      final unsupportedPort = MethodChannelDesktopNotificationsPort();
+      addTearDown(unsupportedPort.dispose);
+      expect(unsupportedPort.isSupported, isFalse);
+      expect(unsupportedPort.supportsSystemSettings, isFalse);
+      expect(unsupportedPort.supportsDockBadge, isFalse);
+      expect(unsupportedPort.supportsAutoPermissionRequest, isFalse);
     });
 
     test('buffers clicks when no listener is attached and replays on checkPendingClick()', () async {
@@ -1201,7 +1259,7 @@ void main() {
         expect(portDenied.requestPermissionCalls, 1);
         expect(find.text('已授权'), findsOneWidget);
 
-        // 3. Unsupported state: shows 仅限 macOS 桌面端.
+        // 3. Unsupported state: shows platform-accurate unsupported badge.
         portDenied.isSupported = false;
         portDenied.permissionStatus = NotificationPermissionStatus.unsupported;
         tester.binding.handleAppLifecycleStateChanged(
@@ -1211,7 +1269,565 @@ void main() {
           AppLifecycleState.resumed,
         );
         await tester.pumpAndSettle();
-        expect(find.text('仅限 macOS 桌面端'), findsOneWidget);
+        expect(find.text('当前平台不支持'), findsOneWidget);
+      },
+    );
+
+    test('Web permission mapping and notification body formatting', () {
+      expect(
+        NotificationPermissionStatus.fromWebPermission('granted'),
+        NotificationPermissionStatus.authorized,
+      );
+      expect(
+        NotificationPermissionStatus.fromWebPermission('denied'),
+        NotificationPermissionStatus.denied,
+      );
+      expect(
+        NotificationPermissionStatus.fromWebPermission('default'),
+        NotificationPermissionStatus.notDetermined,
+      );
+      expect(
+        NotificationPermissionStatus.fromWebPermission('  granted  '),
+        NotificationPermissionStatus.authorized,
+      );
+      expect(
+        NotificationPermissionStatus.fromWebPermission('unknown'),
+        NotificationPermissionStatus.unsupported,
+      );
+      expect(
+        NotificationPermissionStatus.fromWebPermission(null),
+        NotificationPermissionStatus.unsupported,
+      );
+
+      expect(
+        formatWebNotificationBody(
+          const DesktopNotificationPayload(
+            id: 'ticket:1',
+            title: 'SuperAgent · 待你决定',
+            subtitle: 'backend',
+            body: 'Review PR #42',
+          ),
+        ),
+        'backend · Review PR #42',
+      );
+      expect(
+        formatWebNotificationBody(
+          const DesktopNotificationPayload(
+            id: 'ticket:2',
+            title: 'SuperAgent · 待你决定',
+            body: 'Review PR #42',
+          ),
+        ),
+        'Review PR #42',
+      );
+      expect(
+        formatWebNotificationBody(
+          const DesktopNotificationPayload(
+            id: 'ticket:3',
+            title: 'SuperAgent · 待你决定',
+            subtitle: 'backend',
+            body: '   ',
+          ),
+        ),
+        'backend',
+      );
+
+      const noop = NoopDesktopNotificationsPort();
+      expect(noop.isSupported, isFalse);
+      expect(noop.supportsSystemSettings, isFalse);
+      expect(noop.supportsDockBadge, isFalse);
+      expect(noop.supportsAutoPermissionRequest, isFalse);
+    });
+
+    test('WebDesktopNotificationsPort lifecycle: capabilities, token overwrite safety, onerror/onclose/onclick handler cleanup, buffering, remove, and dispose', () async {
+      var supported = true;
+      String? permission = 'default';
+      Future<String?> Function() requestPermissionHandler = () async {
+        permission = 'granted';
+        return permission;
+      };
+      var focusCount = 0;
+      final created =
+          <
+            ({
+              String title,
+              String body,
+              String tag,
+              void Function() onClick,
+              void Function() onClose,
+              void Function() onError,
+              List<String> events,
+            })
+          >[];
+
+      final port = WebDesktopNotificationsPort(
+        driver: WebNotificationsDriver(
+          isSupported: () => supported,
+          getPermission: () => permission,
+          requestPermission: () => requestPermissionHandler(),
+          focusWindow: () => focusCount++,
+          createNotification:
+              ({
+                required title,
+                required body,
+                required tag,
+                required onClick,
+                required onClose,
+                required onError,
+              }) {
+                final events = <String>[];
+                created.add((
+                  title: title,
+                  body: body,
+                  tag: tag,
+                  onClick: onClick,
+                  onClose: onClose,
+                  onError: onError,
+                  events: events,
+                ));
+                return (
+                  clearHandlers: () => events.add('clearHandlers'),
+                  close: () {
+                    events.add('clearHandlers');
+                    events.add('close');
+                  },
+                );
+              },
+        ),
+      );
+      addTearDown(port.dispose);
+
+      // Capabilities are always false on Web.
+      expect(port.isSupported, isTrue);
+      expect(port.supportsSystemSettings, isFalse);
+      expect(port.supportsDockBadge, isFalse);
+      expect(port.supportsAutoPermissionRequest, isFalse);
+      expect(await port.openSystemSettings(), isFalse);
+      await port.setDockBadge(5);
+
+      // Permission status + requestPermission + error fallback.
+      expect(
+        await port.getPermissionStatus(),
+        NotificationPermissionStatus.notDetermined,
+      );
+      expect(
+        await port.showNotification(
+          const DesktopNotificationPayload(
+            id: 't-ungranted',
+            title: 'Title',
+            body: 'Body',
+          ),
+        ),
+        isFalse,
+      );
+      expect(created, isEmpty);
+
+      requestPermissionHandler = () async => throw StateError('blocked');
+      expect(
+        await port.requestPermission(),
+        NotificationPermissionStatus.notDetermined,
+      );
+
+      requestPermissionHandler = () async {
+        permission = 'granted';
+        return permission;
+      };
+      expect(
+        await port.requestPermission(),
+        NotificationPermissionStatus.authorized,
+      );
+
+      // Show notification #1 then overwrite with same ID -> old closed & handlers cleared.
+      expect(
+        await port.showNotification(
+          const DesktopNotificationPayload(
+            id: 'ticket:1',
+            title: 'SuperAgent',
+            subtitle: 'api',
+            body: 'First',
+            targetKey: 'ticket:1',
+            targetKind: 'ticket',
+            targetId: '1',
+          ),
+        ),
+        isTrue,
+      );
+      expect(created, hasLength(1));
+      expect(created[0].body, 'api · First');
+      expect(created[0].tag, 'ticket:1');
+      expect(port.debugActiveNotificationCount, 1);
+
+      expect(
+        await port.showNotification(
+          const DesktopNotificationPayload(
+            id: 'ticket:1',
+            title: 'SuperAgent',
+            body: 'Second',
+            targetKey: 'ticket:1',
+            targetKind: 'ticket',
+            targetId: '1',
+          ),
+        ),
+        isTrue,
+      );
+      expect(created, hasLength(2));
+      expect(created[0].events, ['clearHandlers', 'close']);
+      expect(port.debugActiveNotificationCount, 1);
+
+      // Stale onClose / onError from superseded notification #1 must NOT remove #2.
+      created[0].onClose();
+      created[0].onError();
+      expect(port.debugActiveNotificationCount, 1);
+
+      // onError on active notification #2 clears handlers and removes entry.
+      created[1].onError();
+      expect(created[1].events, ['clearHandlers']);
+      expect(port.debugActiveNotificationCount, 0);
+
+      // Show notification #3, click while no listener is attached -> buffers click,
+      // focuses window, clears handlers & closes, removes entry, replays on checkPendingClick.
+      expect(
+        await port.showNotification(
+          const DesktopNotificationPayload(
+            id: 'ticket:3',
+            title: 'SuperAgent',
+            body: 'Click me',
+            targetKey: 'ticket:3',
+            targetKind: 'ticket',
+            targetId: '3',
+          ),
+        ),
+        isTrue,
+      );
+      expect(port.debugActiveNotificationCount, 1);
+      created[2].onClick();
+      expect(focusCount, 1);
+      expect(created[2].events, ['clearHandlers', 'close']);
+      expect(port.debugActiveNotificationCount, 0);
+
+      final receivedClicks = <DesktopNotificationClick>[];
+      final sub = port.clicks.listen(receivedClicks.add);
+      addTearDown(sub.cancel);
+      await port.checkPendingClick();
+      await Future<void>.delayed(Duration.zero);
+      expect(receivedClicks, const [
+        DesktopNotificationClick(
+          targetKey: 'ticket:3',
+          targetKind: 'ticket',
+          targetId: '3',
+        ),
+      ]);
+
+      // Show notifications #4 and #5: onClose cleans up #4, removeDeliveredNotifications cleans up #5.
+      await port.showNotification(
+        const DesktopNotificationPayload(id: 'n-4', title: 'T', body: '4'),
+      );
+      await port.showNotification(
+        const DesktopNotificationPayload(id: 'n-5', title: 'T', body: '5'),
+      );
+      await port.showNotification(
+        const DesktopNotificationPayload(id: 'n-6', title: 'T', body: '6'),
+      );
+      expect(port.debugActiveNotificationCount, 3);
+
+      created[3].onClose();
+      expect(created[3].events, ['clearHandlers']);
+      expect(port.debugActiveNotificationCount, 2);
+
+      await port.removeDeliveredNotifications(const ['n-5']);
+      expect(created[4].events, ['clearHandlers', 'close']);
+      expect(port.debugActiveNotificationCount, 1);
+
+      // Unsupported state returns unsupported/false.
+      supported = false;
+      expect(
+        await port.getPermissionStatus(),
+        NotificationPermissionStatus.unsupported,
+      );
+      expect(
+        await port.requestPermission(),
+        NotificationPermissionStatus.unsupported,
+      );
+      expect(
+        await port.showNotification(
+          const DesktopNotificationPayload(id: 'n-7', title: 'T', body: '7'),
+        ),
+        isFalse,
+      );
+
+      // dispose() clears handlers & closes remaining active notification (#6).
+      port.dispose();
+      expect(created[5].events, ['clearHandlers', 'close']);
+      expect(port.debugActiveNotificationCount, 0);
+    });
+
+    testWidgets(
+      'Web Settings UI preserves synchronous requestPermission on test send, avoids loading hint flash, and renders authorized & unsupported hints',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // 1. Loading state must NOT flash the unauthorized hint while awaiting permission.
+        final permissionGate = Completer<NotificationPermissionStatus>();
+        final delayedPort = _DelayedPermissionWebPort(permissionGate.future);
+        final transport1 = FakeTransport();
+        final conn1 = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport1,
+        );
+        final layout1 = ShellLayoutCubit();
+        addTearDown(() {
+          if (!permissionGate.isCompleted) {
+            permissionGate.complete(NotificationPermissionStatus.authorized);
+          }
+          conn1.close();
+          layout1.close();
+          delayedPort.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn1,
+            layoutCubit: layout1,
+            desktopNotifications: delayedPort,
+          ),
+        );
+        conn1.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+        layout1.openSettings(NavSection.notifications);
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('检测中'), findsOneWidget);
+        expect(find.text('授予浏览器通知权限后，切换标签页也能收到提醒。'), findsNothing);
+        expect(
+          find.byKey(const Key('shell.settings.notificationPermissionHint')),
+          findsNothing,
+        );
+
+        // Once permission resolves to authorized, show authorized hint copy.
+        permissionGate.complete(NotificationPermissionStatus.authorized);
+        await tester.pumpAndSettle();
+        expect(find.text('已授权'), findsOneWidget);
+        expect(find.text('已授予浏览器通知权限，切换标签页也能收到提醒。'), findsOneWidget);
+
+        // 2. When notDetermined on Web, tapping "发送测试通知" must call
+        //    requestPermission() directly without awaiting getPermissionStatus() first.
+        final webPortNotDetermined = _FakeDesktopNotificationsPort(
+          isSupported: true,
+          supportsSystemSettings: false,
+          supportsDockBadge: false,
+          supportsAutoPermissionRequest: false,
+          permissionStatus: NotificationPermissionStatus.notDetermined,
+        );
+        final transport2 = FakeTransport();
+        final conn2 = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport2,
+        );
+        final layout2 = ShellLayoutCubit();
+        addTearDown(() {
+          conn2.close();
+          layout2.close();
+          webPortNotDetermined.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn2,
+            layoutCubit: layout2,
+            desktopNotifications: webPortNotDetermined,
+          ),
+        );
+        conn2.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+        layout2.openSettings(NavSection.notifications);
+        await tester.pumpAndSettle();
+
+        final getStatusCallsBeforeTestSend =
+            webPortNotDetermined.getPermissionStatusCalls;
+        await tester.tap(
+          find.byKey(const Key('shell.settings.sendTestNotificationButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          webPortNotDetermined.getPermissionStatusCalls,
+          getStatusCallsBeforeTestSend,
+          reason: 'Web test notification must call requestPermission() synchronously without awaiting getPermissionStatus() first',
+        );
+        expect(webPortNotDetermined.requestPermissionCalls, 1);
+        expect(webPortNotDetermined.shownNotifications, hasLength(1));
+        expect(
+          webPortNotDetermined.shownNotifications.single.body,
+          contains('浏览器通知投递正常'),
+        );
+
+        // 3. Unsupported Web context renders browser-specific unsupported badge and hint.
+        final unsupportedWebPort = WebDesktopNotificationsPort(
+          driver: WebNotificationsDriver(isSupported: () => false),
+        );
+        final transport3 = FakeTransport();
+        final conn3 = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport3,
+        );
+        final layout3 = ShellLayoutCubit();
+        addTearDown(() {
+          conn3.close();
+          layout3.close();
+          unsupportedWebPort.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn3,
+            layoutCubit: layout3,
+            desktopNotifications: unsupportedWebPort,
+          ),
+        );
+        conn3.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+        layout3.openSettings(NavSection.notifications);
+        await tester.pumpAndSettle();
+
+        expect(find.text('浏览器通知权限'), findsOneWidget);
+        expect(find.text('当前浏览器不支持'), findsOneWidget);
+        expect(
+          find.text('需要 HTTPS 或 localhost 安全上下文且浏览器支持通知 API。'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Web-capability port skips auto-request & dock badge, renders browser Settings UI, handles denied refresh hint, and dispatches test notification',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final transport = FakeTransport()
+          ..currentTickets = [
+            _makeTicket('t-web-1', phase: TicketPhase.personReview),
+          ];
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final webPort = _FakeDesktopNotificationsPort(
+          isSupported: true,
+          supportsSystemSettings: false,
+          supportsDockBadge: false,
+          supportsAutoPermissionRequest: false,
+          permissionStatus: NotificationPermissionStatus.notDetermined,
+        );
+
+        addTearDown(() {
+          conn.close();
+          layoutCubit.close();
+          webPort.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn,
+            layoutCubit: layoutCubit,
+            desktopNotifications: webPort,
+          ),
+        );
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Coordinator must NOT auto-request permission or set dock badges on Web.
+        expect(webPort.requestPermissionCalls, 0);
+        expect(webPort.dockBadges, isEmpty);
+
+        layoutCubit.openSettings(NavSection.notifications);
+        await tester.pumpAndSettle();
+
+        // Browser labels rendered; macOS dock badge row hidden.
+        expect(find.text('浏览器通知权限'), findsOneWidget);
+        expect(find.text('macOS 通知权限'), findsNothing);
+        expect(find.text('未授权'), findsOneWidget);
+        expect(find.text('请求权限'), findsOneWidget);
+        expect(find.text('授予浏览器通知权限后，切换标签页也能收到提醒。'), findsOneWidget);
+        expect(
+          find.text('当任务或计划需要你输入时发送浏览器通知，点击通知将聚焦当前标签页与对应条目。'),
+          findsOneWidget,
+        );
+        expect(find.text('发送一条示例浏览器通知，确认通知横幅正常显示。'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.settings.dockBadgeSwitch')),
+          findsNothing,
+        );
+        expect(find.text('程序坞图标角标计数'), findsNothing);
+
+        // Request permission button is enabled and requests browser permission.
+        await tester.tap(
+          find.byKey(const Key('shell.settings.notificationPermissionAction')),
+        );
+        await tester.pumpAndSettle();
+        expect(webPort.requestPermissionCalls, 1);
+        expect(find.text('已授权'), findsOneWidget);
+        expect(find.text('刷新状态'), findsOneWidget);
+
+        // Test notification button is enabled and dispatches test notification.
+        await tester.tap(
+          find.byKey(const Key('shell.settings.sendTestNotificationButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(webPort.shownNotifications, hasLength(1));
+        expect(webPort.shownNotifications.single.isTest, isTrue);
+
+        // Denied state shows browser site-settings guidance and refresh button.
+        webPort.permissionStatus = NotificationPermissionStatus.denied;
+        final callsBeforeRefresh = webPort.getPermissionStatusCalls;
+        await tester.tap(
+          find.byKey(const Key('shell.settings.notificationPermissionAction')),
+        );
+        await tester.pumpAndSettle();
+        expect(webPort.openSystemSettingsCalls, 0);
+        expect(
+          webPort.getPermissionStatusCalls,
+          greaterThan(callsBeforeRefresh),
+        );
+        expect(find.text('已拒绝'), findsOneWidget);
+        expect(find.text('刷新状态'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.settings.notificationPermissionHint')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('站点设置'), findsOneWidget);
+
+        // Narrow viewport check (390x600) — must render without overflow.
+        tester.view.physicalSize = const Size(390, 600);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.notificationsSettingsStage')),
+          findsOneWidget,
+        );
       },
     );
 

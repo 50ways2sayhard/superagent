@@ -62,10 +62,12 @@ import {
   insertEndedDirectAssignmentWithDepth,
   insertReport,
   listAssignmentsDetailedForTicket,
+  listNonProgressReportsForTicket,
   recordAssignmentActivity,
   settleRunningActivities,
 } from '../repos/assignments.ts'
 import { hasPendingRoleCardEffect } from '../repos/effects.ts'
+import { reconcileAgentTodos } from '../repos/todos.ts'
 import {
   deleteState,
   getState,
@@ -106,6 +108,7 @@ import {
   type RoleConfig,
 } from '../../config/defaults.ts'
 import {
+  BRANCH_SEED_KEY_PREFIX,
   archiveTicketRecord,
   endTicket,
   enqueueEffect,
@@ -118,6 +121,7 @@ import {
   ticketFollows,
   ticketPlacement,
   type Ctx,
+  type TicketBranchSeed,
   type TicketPlacement,
 } from '../engine/context.ts'
 import { journal } from '../store/journal.ts'
@@ -257,6 +261,8 @@ export interface RoleTicketContext {
   inPlace?: boolean
   mode?: 'work' | 'plan'
   planId?: number
+  parentTicketId?: string
+  branchedFromCheckpointId?: string
   availableMcps?: McpSessionServerSummary[]
   follows: { url: string; closed: boolean }[]
   prompt: string
@@ -1506,6 +1512,65 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         })
         if (row.triggerId) collectFiles(loadTrigger(c, row.triggerId))
       }
+      if (p.parentTicketId) {
+        const branchSeed = getStateJson<TicketBranchSeed>(
+          c.db,
+          `${BRANCH_SEED_KEY_PREFIX}${ticketId}`,
+        )
+        const branchHistoryReports: ContextItem[] = branchSeed
+          ? branchSeed.historyContext.filter((item) => item.source === 'branch_history')
+          : listNonProgressReportsForTicket(c.db, ticketId)
+              .filter((rep) => rep.assignmentId === 'branch-seed')
+              .map((rep) => {
+                let text = `[${rep.status}]`
+                try {
+                  const parsed = JSON.parse(rep.data) as {
+                    summary?: unknown
+                    deliverable?: { title?: unknown; body?: unknown }
+                    pr?: unknown
+                  }
+                  const parts: string[] = []
+                  if (typeof parsed.summary === 'string' && parsed.summary.trim()) {
+                    parts.push(parsed.summary.trim())
+                  }
+                  if (parsed.deliverable && typeof parsed.deliverable === 'object') {
+                    const title =
+                      typeof parsed.deliverable.title === 'string'
+                        ? parsed.deliverable.title.trim()
+                        : ''
+                    const body =
+                      typeof parsed.deliverable.body === 'string'
+                        ? parsed.deliverable.body.trim()
+                        : ''
+                    if (title || body) {
+                      parts.push([title ? `## ${title}` : '', body].filter(Boolean).join('\n\n'))
+                    }
+                  }
+                  if (typeof parsed.pr === 'string' && parsed.pr.trim()) {
+                    parts.push(`PR: ${parsed.pr.trim()}`)
+                  }
+                  if (parts.length > 0) text = `[${rep.status}] ${parts.join('\n\n')}`
+                } catch {
+                  // leave status-only summary
+                }
+                return {
+                  source: 'branch_history',
+                  author: 'assistant',
+                  url: `ticket://${p.parentTicketId}/report/${rep.id}`,
+                  text,
+                }
+              })
+        for (const item of branchHistoryReports) {
+          inputs.push({
+            id: -2,
+            source: item.source,
+            author: item.author,
+            url: item.url,
+            ...(item.title ? { title: item.title } : {}),
+            text: item.text,
+          })
+        }
+      }
       if (p.mode !== 'plan' && typeof p.planId === 'number') {
         for (const item of planContextItemsForTicket(c, ticketId)) {
           inputs.push({
@@ -1594,6 +1659,10 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         ...(p.inPlace ? { inPlace: true } : {}),
         ...(p.mode ? { mode: p.mode } : {}),
         ...(typeof p.planId === 'number' ? { planId: p.planId } : {}),
+        ...(p.parentTicketId ? { parentTicketId: p.parentTicketId } : {}),
+        ...(p.branchedFromCheckpointId
+          ? { branchedFromCheckpointId: p.branchedFromCheckpointId }
+          : {}),
         ...(availableMcps?.length ? { availableMcps } : {}),
         follows: ticketFollows(c, ticketId).map(({ url, closed }) => ({ url, closed })),
         prompt: rolePromptFor(ticketId, trigger, roleCfg, p.initiator, project),
@@ -2853,6 +2922,18 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         })
         for (const row of rows) {
           c.notifyChange?.({ kind: 'ticket.activity', ticketId, activity: row })
+        }
+        if (item.meta?.todos?.length) {
+          const reconciled = reconcileAgentTodos(c.db, ticketId, item.meta.todos, c.now())
+          if (reconciled.changed) {
+            journal(
+              c,
+              'ticket.todo.reconciled',
+              { ticketId, ref: role },
+              { count: reconciled.items.length, source: 'agent' },
+            )
+            c.notifyChange?.({ kind: 'ticket.todos', ticketId })
+          }
         }
       })
     },

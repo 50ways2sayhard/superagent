@@ -44,16 +44,19 @@ Widget buildPreviewWebView({
   required String? url,
   required int reloadSeq,
   String? screenshotDataUrl,
+  PreviewMountMode mountMode = PreviewMountMode.fallback,
   bool isRunning = false,
   void Function(PreviewWebViewController controller)? onControllerCreated,
   void Function(String url)? onUrlChanged,
 }) {
-  if (!isLoopbackPreviewUrl(url) || !isRunning) {
+  final shouldMountLive = mountMode != PreviewMountMode.fallback || isRunning;
+  if (!isLoopbackPreviewUrl(url) || !shouldMountLive) {
     return PreviewFallbackCanvas(
       key: key,
       url: url,
       reloadSeq: reloadSeq,
       screenshotDataUrl: screenshotDataUrl,
+      mountMode: mountMode,
       isRunning: isRunning,
       onControllerCreated: onControllerCreated,
     );

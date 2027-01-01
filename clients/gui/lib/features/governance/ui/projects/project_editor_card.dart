@@ -94,6 +94,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   final _gitUrlController = TextEditingController();
   final _branchController = TextEditingController();
   final _descriptionController = TextEditingController();
+  final _githubRepoController = TextEditingController();
+  final _linearTeamKeyController = TextEditingController();
   final _githubSearchController = TextEditingController();
 
   String _kind = 'local';
@@ -140,6 +142,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       _gitUrlController.text = project.gitUrl ?? '';
       _branchController.text = project.branch ?? '';
       _descriptionController.text = project.description ?? '';
+      _githubRepoController.text = project.githubRepo ?? '';
+      _linearTeamKeyController.text = project.linearTeamKey ?? '';
       _nameManuallyEdited = true;
     }
   }
@@ -168,6 +172,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           _gitUrlController.text.trim().isNotEmpty ||
           _branchController.text.trim().isNotEmpty ||
           _descriptionController.text.trim().isNotEmpty ||
+          _githubRepoController.text.trim().isNotEmpty ||
+          _linearTeamKeyController.text.trim().isNotEmpty ||
           _ownerRole.isNotEmpty;
     }
     return _kind != p.kind ||
@@ -178,7 +184,10 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         _gitUrlController.text.trim() != (p.gitUrl ?? '') ||
         _branchController.text.trim() != (p.branch ?? '') ||
         _ownerRole.trim() != (p.ownerRole ?? '') ||
-        _descriptionController.text.trim() != (p.description ?? '');
+        _descriptionController.text.trim() != (p.description ?? '') ||
+        _githubRepoController.text.trim() != (p.githubRepo ?? '') ||
+        _linearTeamKeyController.text.trim().toUpperCase() !=
+            (p.linearTeamKey ?? '').toUpperCase();
   }
 
   Future<void> _handleCancel() async {
@@ -218,6 +227,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     _gitUrlController.dispose();
     _branchController.dispose();
     _descriptionController.dispose();
+    _githubRepoController.dispose();
+    _linearTeamKeyController.dispose();
     _githubSearchController.dispose();
     super.dispose();
   }
@@ -385,6 +396,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     final gitUrl = _gitUrlController.text.trim();
     final branch = _branchController.text.trim();
     final description = _descriptionController.text.trim();
+    final githubRepo = _githubRepoController.text.trim();
+    final linearTeamKey = _linearTeamKeyController.text.trim().toUpperCase();
 
     final project = ProjectView(
       id: widget.initialProject?.id,
@@ -397,6 +410,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       baseBranch: widget.initialProject?.baseBranch,
       ownerRole: _ownerRole.trim().isNotEmpty ? _ownerRole.trim() : null,
       description: description.isNotEmpty ? description : null,
+      githubRepo: githubRepo.isNotEmpty ? githubRepo : null,
+      linearTeamKey: linearTeamKey.isNotEmpty ? linearTeamKey : null,
     );
     setState(() => _formError = null);
     widget.onSave(project, _editingOriginalName);
@@ -779,6 +794,43 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           labelWidget: const Text('项目说明（可选）'),
           hint: '说明项目背景、技术栈或关键词，方便自然对话自动匹配…',
           maxLines: 2,
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final githubRepoField = SaTextField(
+              key: const Key('shell.projects.githubRepoField'),
+              controller: _githubRepoController,
+              onChanged: (_) => setState(() {}),
+              labelWidget: const Text('GitHub 仓库绑定（可选）'),
+              hint: '例如：owner/repo',
+            );
+            final linearTeamField = SaTextField(
+              key: const Key('shell.projects.linearTeamKeyField'),
+              controller: _linearTeamKeyController,
+              onChanged: (_) => setState(() {}),
+              labelWidget: const Text('Linear Team Key（可选）'),
+              hint: '例如：ENG',
+            );
+            if (constraints.maxWidth >= 540) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: githubRepoField),
+                  const SizedBox(width: 10),
+                  Expanded(child: linearTeamField),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                githubRepoField,
+                const SizedBox(height: 10),
+                linearTeamField,
+              ],
+            );
+          },
         ),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),

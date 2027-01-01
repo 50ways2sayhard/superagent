@@ -308,9 +308,17 @@ class _HooksStageState extends State<HooksStage> {
           ),
           const SizedBox(height: 12),
         ],
-        AsyncListSection(
-          isLoading: widget.gov.isLoading && hooks.isEmpty,
-          isEmpty: hooks.isEmpty,
+        AsyncSliceSection<List<HookConfigView>>(
+          slice: widget.gov.hooksSlice,
+          isEmpty: (items) => items.isEmpty,
+          errorTitle: '加载$hookTabLabel失败',
+          staleErrorTitle: '$hookTabLabel刷新失败',
+          errorCardKey: const Key('shell.hooks.loadError'),
+          retryButtonKey: const Key('shell.hooks.retry'),
+          staleBannerKey: const Key('shell.hooks.staleError'),
+          onRetry: () => context.read<GovernanceBloc>().add(
+            const GovernanceHooksReloadRequested(),
+          ),
           skeletonKey: const Key('shell.hooks.loading'),
           emptyBuilder: (_) => !hooksSupported
               ? StageEmptyCard(
@@ -329,7 +337,7 @@ class _HooksStageState extends State<HooksStage> {
                       '点击右上角「新建$hookTabLabel」为项目或全局添加清理脚本，验收通过或取消后将自动执行并回报结果。',
                   readOnlyDescription: '暂未配置生命周期$hookTabLabel，请联系管理员添加。',
                 ),
-          contentBuilder: (_) => filtered.isEmpty
+          contentBuilder: (_, _) => filtered.isEmpty
               ? StageEmptyCard(
                   cardKey: const Key('shell.hooks.emptyFiltered'),
                   icon: LucideIcons.webhook,

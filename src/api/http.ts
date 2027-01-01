@@ -3,6 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { upgradeRawWs, upgradeWs, type RawWsPeer } from '../protocol/ws.ts'
+import { createExternalIssuesService } from '../adapters/issues/service.ts'
 import { cliSource } from '../adapters/sources/cli.ts'
 import { guiSource } from '../adapters/sources/gui.ts'
 import { conversationRoutes } from './routes/conversation.ts'
@@ -11,7 +12,7 @@ import { governanceRoutes } from './routes/governance.ts'
 import { hooksRoutes } from './routes/hooks.ts'
 import { integrationRoutes } from './routes/integrations.ts'
 import { planRoutes } from './routes/plans.ts'
-import { previewRoutes } from './routes/preview.ts'
+import { previewRoutes, resolvePreviewWorkspaceRoot } from './routes/preview.ts'
 import { hasSnoozeMutationParams, ticketRoutes } from './routes/tickets.ts'
 import { workspaceRoutes } from './routes/workspace.ts'
 import type { HubChangeEvent } from '../hub/engine/context.ts'
@@ -44,6 +45,7 @@ const GET_ROUTES = new Set([
   'projects',
   'models',
   'tickets',
+  'tickets/todos',
   'tickets/checkpoints',
   'tickets/checkpoint-diff',
   'status',
@@ -77,6 +79,8 @@ const GET_ROUTES = new Set([
   'fs/git-refs',
   'fs/diff',
   'workspace/github-repos',
+  'issues/list',
+  'issues/detail',
   'plans',
   'plans/detail',
   'plans/activity',
@@ -102,6 +106,7 @@ export const READONLY_DEBUG_ALLOWED_ROUTES = new Set([
   'whoami',
   'status',
   'tickets',
+  'tickets/todos',
   'tickets/checkpoints',
   'why',
   'trace',
@@ -158,9 +163,15 @@ export const ROUTES: Record<string, RouteDef> = {
 export function createClientApi(deps: ClientApiDeps, opts?: ClientApiOptions): ClientApiHandlers {
   deps.ensureClientSource?.((deliver) => cliSource({ deliver }))
   deps.ensureClientSource?.((deliver) => guiSource({ deliver }))
-  const resolvedDeps: ClientApiDeps = opts?.terminal
-    ? Object.assign(Object.create(deps), { terminal: opts.terminal })
-    : deps
+  const overrides: Partial<ClientApiDeps> = {}
+  if (opts?.terminal) overrides.terminal = opts.terminal
+  if (opts?.externalIssues) {
+    overrides.externalIssues = opts.externalIssues
+  } else if (!deps.externalIssues) {
+    overrides.externalIssues = createExternalIssuesService()
+  }
+  const resolvedDeps: ClientApiDeps =
+    Object.keys(overrides).length > 0 ? Object.assign(Object.create(deps), overrides) : deps
   return {
     clientApi: clientApi(resolvedDeps),
     clientWs: clientWs(resolvedDeps),
@@ -362,6 +373,9 @@ export function clientWs(d: ClientApiDeps) {
     }
     let unsub: (() => void) | undefined
     let unsubUi: (() => void) | undefined
+    let unsubPreviewLogs: (() => void) | undefined
+    let closed = false
+    let previewSubEpoch = 0
     upgradeWs(
       req,
       socket,
@@ -369,6 +383,62 @@ export function clientWs(d: ClientApiDeps) {
       async (peer, msg) => {
         const id = msg?.id
         const op = String(msg?.op ?? '')
+        if (op === 'preview/logs/subscribe') {
+          if (user.scope === 'readonly_debug') {
+            return peer.send({
+              id,
+              ok: false,
+              status: 403,
+              error: 'readonly_debug token is restricted to read-only diagnostic endpoints',
+            })
+          }
+          if (!d.preview?.subscribeLogs) {
+            return peer.send({
+              id,
+              ok: false,
+              status: 501,
+              error: 'preview_log_stream_unavailable',
+            })
+          }
+          const epoch = ++previewSubEpoch
+          const resolved = await resolvePreviewWorkspaceRoot(d, user, msg?.body ?? {})
+          if (closed || epoch !== previewSubEpoch) {
+            if (!closed) {
+              peer.send({
+                id,
+                ok: true,
+                data: {
+                  workspaceRoot: resolved.ok ? resolved.root : '',
+                  subscribed: false,
+                },
+              })
+            }
+            return
+          }
+          if (!resolved.ok) {
+            return peer.send({ id, ok: false, status: resolved.status, error: resolved.error })
+          }
+          unsubPreviewLogs?.()
+          unsubPreviewLogs = d.preview.subscribeLogs(resolved.root, (entry) => {
+            if (closed || epoch !== previewSubEpoch) return
+            peer.send({
+              event: 'preview.log',
+              workspaceRoot: resolved.root,
+              entry,
+            })
+          })
+          return peer.send({
+            id,
+            ok: true,
+            data: { workspaceRoot: resolved.root, subscribed: true },
+          })
+        }
+        if (op === 'preview/logs/unsubscribe') {
+          previewSubEpoch++
+          unsubPreviewLogs?.()
+          unsubPreviewLogs = undefined
+          return peer.send({ id, ok: true, data: { unsubscribed: true } })
+        }
         const route = ROUTES[op]
         if (!route) return peer.send({ id, ok: false, status: 404, error: 'no such endpoint' })
         if (user.scope === 'readonly_debug' && !READONLY_DEBUG_ALLOWED_ROUTES.has(op)) {
@@ -397,8 +467,12 @@ export function clientWs(d: ClientApiDeps) {
         }
       },
       () => {
+        closed = true
+        previewSubEpoch++
         unsub?.()
         unsubUi?.()
+        unsubPreviewLogs?.()
+        unsubPreviewLogs = undefined
       },
       (peer) => {
         unsub = d.subscribeChanges?.((ev) => {

@@ -202,6 +202,19 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 CREATE INDEX IF NOT EXISTS activity_ticket ON activity (ticket_id, id);
 CREATE INDEX IF NOT EXISTS activity_assignment ON activity (assignment_id, id);
+CREATE TABLE IF NOT EXISTS ticket_todo (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  source TEXT NOT NULL DEFAULT 'user',
+  active_form TEXT,
+  user_checked INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_todo_ticket ON ticket_todo (ticket_id, sort_order, created_at, id);
 CREATE TABLE IF NOT EXISTS effect (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,
@@ -521,9 +534,11 @@ CREATE TABLE IF NOT EXISTS hook_run (
   started_at INTEGER,
   finished_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS hook_run_plan ON hook_run (plan_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS hook_run_hook ON hook_run (hook_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS hook_run_created ON hook_run (created_at DESC);
+CREATE INDEX IF NOT EXISTS hook_run_created_id ON hook_run (created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_plan_created_id ON hook_run (plan_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_hook_created_id ON hook_run (hook_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_project_created_id ON hook_run (project_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS hook_run_status_created_id ON hook_run (status, created_at DESC, id DESC);
 `
 
 function tightenDbFilePermissions(path: string): void {
@@ -709,6 +724,22 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   )
   db.exec(
     'CREATE INDEX IF NOT EXISTS conversation_by_trigger_speaker ON conversation (trigger_id, speaker, id)',
+  )
+  db.exec('DROP INDEX IF EXISTS hook_run_plan')
+  db.exec('DROP INDEX IF EXISTS hook_run_hook')
+  db.exec('DROP INDEX IF EXISTS hook_run_created')
+  db.exec('CREATE INDEX IF NOT EXISTS hook_run_created_id ON hook_run (created_at DESC, id DESC)')
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_plan_created_id ON hook_run (plan_id, created_at DESC, id DESC)',
+  )
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_hook_created_id ON hook_run (hook_id, created_at DESC, id DESC)',
+  )
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_project_created_id ON hook_run (project_id, created_at DESC, id DESC)',
+  )
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS hook_run_status_created_id ON hook_run (status, created_at DESC, id DESC)',
   )
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS conversation_sync_index_cols_after_insert
@@ -900,13 +931,39 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   return db
 }
 
+const pendingCommitHooks = new WeakMap<Db, (() => void)[]>()
+
+export function onTxCommit(db: Db, fn: () => void): void {
+  const hooks = pendingCommitHooks.get(db)
+  if (hooks) {
+    hooks.push(fn)
+  } else {
+    try {
+      fn()
+    } catch {
+      // Post-commit hooks must not fail callers.
+    }
+  }
+}
+
 export function tx<T>(db: Db, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE')
+  const hooks: (() => void)[] = []
+  pendingCommitHooks.set(db, hooks)
   try {
     const out = fn()
     db.exec('COMMIT')
+    pendingCommitHooks.delete(db)
+    for (const hook of hooks) {
+      try {
+        hook()
+      } catch {
+        // Post-commit hooks must not fail a committed transaction.
+      }
+    }
     return out
   } catch (e) {
+    pendingCommitHooks.delete(db)
     db.exec('ROLLBACK')
     throw e
   }

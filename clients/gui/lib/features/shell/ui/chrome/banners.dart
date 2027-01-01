@@ -226,7 +226,7 @@ class ShellStatusBanner extends StatelessWidget {
 
 /// Single prioritized global banner host. Renders only the highest-priority
 /// active alert in the top slot and exposes remaining active alerts via a
-/// trailing Forui [FPopover] overflow button.
+/// trailing [SaPopover] overflow button.
 class ShellBannerHost extends StatelessWidget {
   final HubConnectionState conn;
   final bool isMainSessionSection;

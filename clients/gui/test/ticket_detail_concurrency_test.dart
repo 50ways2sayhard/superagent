@@ -46,6 +46,9 @@ class _TicketDetailTestTransport extends FakeTransport {
 
   Completer<TraceEntryView>? runArchiveGate;
   Future<TraceEntryView> Function(String assignmentId)? onRunArchive;
+  Completer<void>? traceStarted;
+  Completer<void>? traceGate;
+  int traceCallCount = 0;
   Completer<void>? ticketsByIdsStarted;
   Completer<void>? ticketsByIdsGate;
   final List<String> runArchiveCalls = [];
@@ -142,6 +145,19 @@ class _TicketDetailTestTransport extends FakeTransport {
       inputsAfter: omitInputsOnUpdates ? null : inputsAfter,
     );
     return snap;
+  }
+
+  @override
+  Future<List<TraceEntryView>> trace(String ticketId, {int? sinceSeq}) async {
+    traceCallCount++;
+    final gate = traceGate;
+    if (gate != null) {
+      if (traceStarted != null && !traceStarted!.isCompleted) {
+        traceStarted!.complete();
+      }
+      await gate.future;
+    }
+    return super.trace(ticketId, sinceSeq: sinceSeq);
   }
 
   @override
@@ -1086,6 +1102,91 @@ void main() {
       );
       expect(detail.state.openTicketId, isNull);
       expect(detail.state.ticket, isNull);
+    });
+
+    test('concurrent TicketExecutionVisibilityChanged(true) and TicketDiagnosticsVisibilityChanged(true) deduplicate trace and runArchive fetches', () async {
+      final traceStarted = Completer<void>();
+      final traceGate = Completer<void>();
+      final runArchiveGate = Completer<TraceEntryView>();
+      final transport = _TicketDetailTestTransport()
+        ..ticketTraces['T-101'] = const [
+          TraceEntryView(
+            seq: 1,
+            at: 1000,
+            kind: 'assignment.started',
+            ticketId: 'T-101',
+            assignmentId: 'A-dedup-1',
+            data: {
+              'assignee': {'profile': 'coder'},
+            },
+          ),
+          TraceEntryView(
+            seq: 2,
+            at: 2000,
+            kind: 'assignment.ended',
+            ticketId: 'T-101',
+            assignmentId: 'A-dedup-1',
+            data: {'durationMs': 1000},
+          ),
+        ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+      await board.refresh();
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(transport.calls.where((c) => c.startsWith('trace:')), isEmpty);
+      expect(transport.runArchiveCalls, isEmpty);
+
+      // Hold both trace and runArchive RPCs in flight while dispatching both
+      // visibility events in the same frame/turn.
+      transport.traceStarted = traceStarted;
+      transport.traceGate = traceGate;
+      transport.runArchiveGate = runArchiveGate;
+
+      detail.add(const TicketExecutionVisibilityChanged(true));
+      detail.add(const TicketDiagnosticsVisibilityChanged(true));
+
+      await traceStarted.future.timeout(const Duration(seconds: 3));
+      // Let both bloc handlers run up to their awaited trace future.
+      await pumpEventQueue();
+      expect(
+        transport.traceCallCount,
+        1,
+        reason: 'Concurrent execution and diagnostics visibility events must share one in-flight trace RPC',
+      );
+
+      transport.traceGate = null;
+      traceGate.complete();
+      await detail.stream.firstWhere((s) => s.trace.length == 2);
+      await pumpEventQueue();
+      expect(
+        transport.calls.where((c) => c.startsWith('trace:T-101')).length,
+        1,
+        reason: 'Only one trace RPC must complete after releasing traceGate',
+      );
+
+      expect(
+        transport.runArchiveCalls,
+        ['A-dedup-1'],
+        reason: 'Concurrent execution and diagnostics visibility events must issue only one runArchive RPC',
+      );
+
+      const archiveEntry = TraceEntryView(
+        seq: 2,
+        at: 2000,
+        kind: 'assignment.ended',
+        ticketId: 'T-101',
+        assignmentId: 'A-dedup-1',
+        data: {'durationMs': 1000, 'archive': true},
+      );
+      transport.runArchiveGate = null;
+      runArchiveGate.complete(archiveEntry);
+      await detail.stream.firstWhere(
+        (s) => s.runDetails['A-dedup-1'] == archiveEntry,
+      );
+      expect(transport.runArchiveCalls, ['A-dedup-1']);
     });
   });
 }

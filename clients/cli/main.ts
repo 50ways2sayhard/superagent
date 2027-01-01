@@ -32,6 +32,7 @@ import {
   unarchive,
 } from './commands/tasks.ts'
 import { plan, proposal, question } from './commands/governance.ts'
+import { issue } from './commands/issues.ts'
 import {
   decide,
   decisions,
@@ -63,6 +64,7 @@ type Command = (api: Client, o: Opts, rest: string[]) => Promise<number>
 
 const COMMANDS: Record<string, Command> = {
   ask,
+  issue,
   ticket,
   plan,
   question,

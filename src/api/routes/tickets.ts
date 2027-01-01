@@ -195,6 +195,45 @@ export const ticketRoutes: Record<string, RouteDef> = {
       }
     },
   },
+  'tickets/branch': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.branchTicket) return fail(501, 'ticket branching is not enabled on this hub')
+      if (
+        b?.checkpointId !== undefined &&
+        b.checkpointId !== null &&
+        typeof b.checkpointId !== 'string'
+      ) {
+        return fail(400, 'checkpointId must be a string')
+      }
+      if (b?.name !== undefined && b.name !== null && typeof b.name !== 'string') {
+        return fail(400, 'name must be a string')
+      }
+      if (b?.prompt !== undefined && b.prompt !== null && typeof b.prompt !== 'string') {
+        return fail(400, 'prompt must be a string')
+      }
+      const checkpointId = requireNonEmpty(b?.checkpointId)
+      const name = requireNonEmpty(b?.name)
+      const prompt = requireNonEmpty(b?.prompt)
+      const res = await d.branchTicket({
+        ticketId,
+        ...(checkpointId ? { checkpointId } : {}),
+        ...(name ? { name } : {}),
+        ...(prompt ? { prompt } : {}),
+        by: user,
+      })
+      if (!res.ok) return fail(res.status, res.error, res.code ? { code: res.code } : undefined)
+      return {
+        ok: true,
+        ticket: d.inspect.ticket(res.ticketId),
+        parentTicketId: res.parentTicketId,
+        ...(res.branchedFromCheckpointId
+          ? { branchedFromCheckpointId: res.branchedFromCheckpointId }
+          : {}),
+      }
+    },
+  },
   tickets: {
     run: async (d, user, b) => {
       const MAX_TICKET_IDS = 500
@@ -274,6 +313,138 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const res = d.startTicket(ticketId, user)
       if (!res.ok) return fail(res.status, res.error)
       return { ticket: d.inspect.ticket(ticketId), started: res.started }
+    },
+  },
+  'tickets/todos': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.listTicketTodos) return fail(501, 'ticket todos are not enabled on this hub')
+      const res = d.listTicketTodos(ticketId, user)
+      if (!res.ok) return fail(res.status, res.error, res.code ? { code: res.code } : undefined)
+      return {
+        ticketId: res.ticketId,
+        todos: res.todos,
+        openCount: res.openCount,
+        totalCount: res.totalCount,
+      }
+    },
+  },
+  'tickets/todos/create': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const content = typeof b?.content === 'string' ? b.content : ''
+      if (!content.trim()) return fail(400, 'content is required')
+      const statusRaw = b?.status
+      if (
+        statusRaw !== undefined &&
+        statusRaw !== 'pending' &&
+        statusRaw !== 'in_progress' &&
+        statusRaw !== 'completed'
+      ) {
+        return fail(400, 'status must be pending, in_progress, or completed')
+      }
+      if (!d.createTicketTodo) return fail(501, 'ticket todos are not enabled on this hub')
+      const res = d.createTicketTodo(
+        ticketId,
+        { content, ...(statusRaw !== undefined ? { status: statusRaw } : {}) },
+        user,
+      )
+      if (!res.ok) return fail(res.status, res.error, res.code ? { code: res.code } : undefined)
+      return {
+        ticketId: res.ticketId,
+        todo: res.todo,
+        todos: res.todos,
+        openCount: res.openCount,
+        totalCount: res.totalCount,
+      }
+    },
+  },
+  'tickets/todos/update': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const todoId = requireNonEmpty(b?.todoId) ?? requireNonEmpty(b?.id)
+      if (!todoId) return fail(400, 'todoId is required')
+      const hasContent = b?.content !== undefined
+      const hasStatus = b?.status !== undefined
+      if (!hasContent && !hasStatus) {
+        return fail(400, 'content or status is required')
+      }
+      if (hasContent && (typeof b.content !== 'string' || !b.content.trim())) {
+        return fail(400, 'content must be a non-empty string')
+      }
+      if (
+        hasStatus &&
+        b.status !== 'pending' &&
+        b.status !== 'in_progress' &&
+        b.status !== 'completed'
+      ) {
+        return fail(400, 'status must be pending, in_progress, or completed')
+      }
+      if (!d.updateTicketTodo) return fail(501, 'ticket todos are not enabled on this hub')
+      const res = d.updateTicketTodo(
+        ticketId,
+        todoId,
+        {
+          ...(hasContent ? { content: b.content as string } : {}),
+          ...(hasStatus ? { status: b.status as 'pending' | 'in_progress' | 'completed' } : {}),
+        },
+        user,
+      )
+      if (!res.ok) return fail(res.status, res.error, res.code ? { code: res.code } : undefined)
+      return {
+        ticketId: res.ticketId,
+        todo: res.todo,
+        todos: res.todos,
+        openCount: res.openCount,
+        totalCount: res.totalCount,
+      }
+    },
+  },
+  'tickets/todos/toggle': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const todoId = requireNonEmpty(b?.todoId) ?? requireNonEmpty(b?.id)
+      if (!todoId) return fail(400, 'todoId is required')
+      if (b?.completed !== undefined && typeof b.completed !== 'boolean') {
+        return fail(400, 'completed must be a boolean')
+      }
+      if (!d.toggleTicketTodo) return fail(501, 'ticket todos are not enabled on this hub')
+      const res = d.toggleTicketTodo(
+        ticketId,
+        todoId,
+        typeof b?.completed === 'boolean' ? b.completed : undefined,
+        user,
+      )
+      if (!res.ok) return fail(res.status, res.error, res.code ? { code: res.code } : undefined)
+      return {
+        ticketId: res.ticketId,
+        todo: res.todo,
+        todos: res.todos,
+        openCount: res.openCount,
+        totalCount: res.totalCount,
+      }
+    },
+  },
+  'tickets/todos/delete': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const todoId = requireNonEmpty(b?.todoId) ?? requireNonEmpty(b?.id)
+      if (!todoId) return fail(400, 'todoId is required')
+      if (!d.deleteTicketTodo) return fail(501, 'ticket todos are not enabled on this hub')
+      const res = d.deleteTicketTodo(ticketId, todoId, user)
+      if (!res.ok) return fail(res.status, res.error, res.code ? { code: res.code } : undefined)
+      return {
+        ticketId: res.ticketId,
+        deleted: res.deleted,
+        todos: res.todos,
+        openCount: res.openCount,
+        totalCount: res.totalCount,
+      }
     },
   },
   deliverables: {

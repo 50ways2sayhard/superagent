@@ -271,6 +271,8 @@ function serializeProjects(projects: ProjectConfig[]) {
       ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
       ...(p.ownerRole ? { ownerRole: p.ownerRole } : {}),
       ...(p.description ? { description: p.description } : {}),
+      ...(p.githubRepo ? { githubRepo: p.githubRepo } : {}),
+      ...(p.linearTeamKey ? { linearTeamKey: p.linearTeamKey } : {}),
     })),
   }
 }
@@ -297,6 +299,14 @@ function parseProjectInput(raw: any): ProjectConfig {
     typeof raw?.description === 'string' && raw.description.trim()
       ? raw.description.trim()
       : undefined
+  const githubRepoRaw = raw?.githubRepo ?? raw?.github_repo
+  const githubRepo =
+    typeof githubRepoRaw === 'string' && githubRepoRaw.trim() ? githubRepoRaw.trim() : undefined
+  const linearTeamKeyRaw = raw?.linearTeamKey ?? raw?.linear_team_key
+  const linearTeamKey =
+    typeof linearTeamKeyRaw === 'string' && linearTeamKeyRaw.trim()
+      ? linearTeamKeyRaw.trim()
+      : undefined
   const path = typeof raw?.path === 'string' ? raw.path.trim() : ''
   return {
     ...(id ? { id } : {}),
@@ -309,6 +319,8 @@ function parseProjectInput(raw: any): ProjectConfig {
     ...(baseBranch ? { baseBranch } : {}),
     ...(ownerRole ? { ownerRole } : {}),
     ...(description ? { description } : {}),
+    ...(githubRepo ? { githubRepo } : {}),
+    ...(linearTeamKey ? { linearTeamKey } : {}),
   }
 }
 

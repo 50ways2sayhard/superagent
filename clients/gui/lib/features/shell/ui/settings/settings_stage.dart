@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -477,63 +478,58 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
         // Row 1: theme mode selector.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '界面配色方案',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.visualTokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '默认跟随系统亮暗外观，也可手动固定为浅色或深色模式。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: context.visualTokens.textSecondary,
-                      ),
-                    ),
-                  ],
+          child: _ResponsiveSettingRow(
+            label: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '界面配色方案',
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: context.visualTokens.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              SegmentedPillControl<String>(
-                items: const [
-                  SegmentedPillItem<String>(
-                    value: 'system',
-                    label: '跟随系统',
-                    key: Key('shell.theme.system'),
+                const SizedBox(height: 3),
+                Text(
+                  '默认跟随系统亮暗外观，也可手动固定为浅色或深色模式。',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 12.5,
+                    color: context.visualTokens.textSecondary,
                   ),
-                  SegmentedPillItem<String>(
-                    value: 'light',
-                    label: '浅色',
-                    icon: LucideIcons.sun,
-                    key: Key('shell.theme.light'),
-                  ),
-                  SegmentedPillItem<String>(
-                    value: 'dark',
-                    label: '深色',
-                    icon: LucideIcons.moon,
-                    key: Key('shell.theme.dark'),
-                  ),
-                ],
-                selected: override == null
-                    ? 'system'
-                    : override
-                    ? 'dark'
-                    : 'light',
-                onSelected: (mode) => context
-                    .read<ShellLayoutCubit>()
-                    .setThemeOverride(mode == 'system' ? null : mode == 'dark'),
-              ),
-            ],
+                ),
+              ],
+            ),
+            controlBuilder: (context, stacked) => SegmentedPillControl<String>(
+              expand: stacked,
+              items: const [
+                SegmentedPillItem<String>(
+                  value: 'system',
+                  label: '跟随系统',
+                  key: Key('shell.theme.system'),
+                ),
+                SegmentedPillItem<String>(
+                  value: 'light',
+                  label: '浅色',
+                  icon: LucideIcons.sun,
+                  key: Key('shell.theme.light'),
+                ),
+                SegmentedPillItem<String>(
+                  value: 'dark',
+                  label: '深色',
+                  icon: LucideIcons.moon,
+                  key: Key('shell.theme.dark'),
+                ),
+              ],
+              selected: override == null
+                  ? 'system'
+                  : override
+                  ? 'dark'
+                  : 'light',
+              onSelected: (mode) => context
+                  .read<ShellLayoutCubit>()
+                  .setThemeOverride(mode == 'system' ? null : mode == 'dark'),
+            ),
           ),
         ),
         const AppDivider(),
@@ -767,35 +763,57 @@ class _NotificationsSettingsStageState
       });
       return;
     }
-    await port.openSystemSettings();
+    if (port.supportsSystemSettings) {
+      await port.openSystemSettings();
+      return;
+    }
+    await _refreshPermission();
   }
 
   Future<void> _handleSendTestNotification() async {
     if (_sendingTest) return;
     final port = _resolvePort(context);
+    final isBrowserStyle =
+        kIsWeb ||
+        port is WebDesktopNotificationsPort ||
+        (port.isSupported && !port.supportsSystemSettings);
     final toast = ActionToastScope.maybeOf(context);
     setState(() => _sendingTest = true);
     try {
-      var status = await port.getPermissionStatus();
-      if (!mounted) return;
-      if (status == NotificationPermissionStatus.notDetermined) {
+      NotificationPermissionStatus status;
+      if (isBrowserStyle &&
+          _permissionStatus == NotificationPermissionStatus.notDetermined) {
+        // Call requestPermission() synchronously in the user gesture turn so
+        // browsers with strict transient user activation (e.g. Safari/WebKit)
+        // do not ignore the permission prompt.
         status = await port.requestPermission();
         if (!mounted) return;
+      } else {
+        status = await port.getPermissionStatus();
+        if (!mounted) return;
+        if (status == NotificationPermissionStatus.notDetermined) {
+          status = await port.requestPermission();
+          if (!mounted) return;
+        }
       }
       setState(() {
         _permissionStatus = status;
         _loadingPermission = false;
       });
       if (!status.isGranted) {
-        toast?.showInfo('当前平台不支持或尚未授予系统通知权限');
+        toast?.showInfo(
+          isBrowserStyle ? '当前浏览器不支持或尚未授予浏览器通知权限' : '当前平台不支持或尚未授予系统通知权限',
+        );
         return;
       }
       final sent = await port.showNotification(
-        const DesktopNotificationPayload(
+        DesktopNotificationPayload(
           id: 'superagent.test',
           title: 'SuperAgent · 待你决定',
           subtitle: '测试通知',
-          body: '示例通知：桌面横幅投递正常，点击可快速回到应用。',
+          body: isBrowserStyle
+              ? '示例通知：浏览器通知投递正常，点击可快速回到当前标签页。'
+              : '示例通知：桌面横幅投递正常，点击可快速回到应用。',
           isTest: true,
         ),
       );
@@ -803,7 +821,9 @@ class _NotificationsSettingsStageState
       if (sent) {
         toast?.showInfo('已发送测试通知');
       } else {
-        toast?.showInfo('当前平台不支持或尚未授予系统通知权限');
+        toast?.showInfo(
+          isBrowserStyle ? '当前浏览器不支持或尚未授予浏览器通知权限' : '当前平台不支持或尚未授予系统通知权限',
+        );
       }
     } finally {
       if (mounted) {
@@ -819,6 +839,13 @@ class _NotificationsSettingsStageState
     final tokens = context.visualTokens;
     final port = _resolvePort(context);
     final isSupported = port.isSupported;
+    final supportsSystemSettings = port.supportsSystemSettings;
+    final supportsDockBadge = port.supportsDockBadge;
+    final isBrowserStyle =
+        kIsWeb ||
+        port is WebDesktopNotificationsPort ||
+        (isSupported && !supportsSystemSettings);
+    final fallbackActionLabel = supportsSystemSettings ? '打开系统设置' : '刷新状态';
 
     final (
       String permissionLabel,
@@ -833,14 +860,14 @@ class _NotificationsSettingsStageState
         tokens.statusSuccessSurface,
         tokens.statusSuccessBorder,
         tokens.statusSuccess,
-        '打开系统设置',
+        fallbackActionLabel,
       ),
       NotificationPermissionStatus.denied => (
         '已拒绝',
         tokens.dangerSurface,
         tokens.alertBorder,
         tokens.dangerText,
-        '打开系统设置',
+        fallbackActionLabel,
       ),
       NotificationPermissionStatus.notDetermined => (
         '未授权',
@@ -850,13 +877,26 @@ class _NotificationsSettingsStageState
         '请求权限',
       ),
       NotificationPermissionStatus.unsupported => (
-        isSupported ? '检测中' : '仅限 macOS 桌面端',
+        isSupported ? '检测中' : (isBrowserStyle ? '当前浏览器不支持' : '当前平台不支持'),
         tokens.softCard,
         tokens.borderSubtle,
         tokens.textTertiary,
-        '打开系统设置',
+        fallbackActionLabel,
       ),
     };
+
+    final permissionTitle = isBrowserStyle ? '浏览器通知权限' : 'macOS 通知权限';
+    final String? permissionHint = isBrowserStyle
+        ? (!isSupported
+              ? '需要 HTTPS 或 localhost 安全上下文且浏览器支持通知 API。'
+              : _loadingPermission
+              ? null
+              : _permissionStatus == NotificationPermissionStatus.denied
+              ? '通知权限已被浏览器阻止，请在浏览器地址栏的站点设置中允许通知后点击“刷新状态”。'
+              : _permissionStatus.isGranted
+              ? '已授予浏览器通知权限，切换标签页也能收到提醒。'
+              : '授予浏览器通知权限后，切换标签页也能收到提醒。')
+        : (!isSupported ? '仅支持 macOS 桌面端或支持浏览器通知的 Web 端。' : null);
 
     return StageScrollBody(
       scrollKey: const Key('shell.notificationsSettingsStage'),
@@ -867,59 +907,80 @@ class _NotificationsSettingsStageState
           '通知',
           description: '当后台任务完成或需要你决策，且 SuperAgent 处于后台时及时提醒。',
         ),
-        // Row 1: macOS Notification Permission status + action.
+        // Row 1: Notification permission status + action.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'macOS 通知权限',
-                    style: theme.typography.body.sm.copyWith(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textPrimary,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          permissionTitle,
+                          style: theme.typography.body.sm.copyWith(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        Container(
+                          key: const Key(
+                            'shell.settings.notificationPermissionBadge',
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _loadingPermission
+                                ? tokens.softCard
+                                : badgeBg,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
+                            ),
+                            border: Border.all(
+                              color: _loadingPermission
+                                  ? tokens.borderSubtle
+                                  : badgeBorder,
+                            ),
+                          ),
+                          child: Text(
+                            _loadingPermission ? '检测中' : permissionLabel,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: _loadingPermission
+                                  ? tokens.textTertiary
+                                  : badgeFg,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    key: const Key(
-                      'shell.settings.notificationPermissionBadge',
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _loadingPermission ? tokens.softCard : badgeBg,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusSm,
+                    if (permissionHint != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        permissionHint,
+                        key: const Key(
+                          'shell.settings.notificationPermissionHint',
+                        ),
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12.5,
+                          color: tokens.textSecondary,
+                        ),
                       ),
-                      border: Border.all(
-                        color: _loadingPermission
-                            ? tokens.borderSubtle
-                            : badgeBorder,
-                      ),
-                    ),
-                    child: Text(
-                      _loadingPermission ? '检测中' : permissionLabel,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: _loadingPermission
-                            ? tokens.textTertiary
-                            : badgeFg,
-                      ),
-                    ),
-                  ),
-                ],
+                    ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 16),
               SaButton.custom(
                 key: const Key('shell.settings.notificationPermissionAction'),
                 variant: SaButtonVariant.outline,
@@ -952,7 +1013,9 @@ class _NotificationsSettingsStageState
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '当任务或计划需要你输入时发送原生 macOS 通知，点击通知将直接聚焦对应条目。',
+                      isBrowserStyle
+                          ? '当任务或计划需要你输入时发送浏览器通知，点击通知将聚焦当前标签页与对应条目。'
+                          : '当任务或计划需要你输入时发送原生 macOS 通知，点击通知将直接聚焦对应条目。',
                       style: theme.typography.body.xs.copyWith(
                         fontSize: 12.5,
                         color: tokens.textSecondary,
@@ -973,80 +1036,81 @@ class _NotificationsSettingsStageState
             ],
           ),
         ),
-        const AppDivider(),
-        // Row 3: Dock icon badge count.
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '程序坞图标角标计数',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textPrimary,
+        if (supportsDockBadge) ...[
+          const AppDivider(),
+          // Row 3: Dock icon badge count (macOS only).
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '程序坞图标角标计数',
+                        style: theme.typography.body.sm.copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.textPrimary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '在 SuperAgent 程序坞图标上实时同步待你决定的条目数量。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: tokens.textSecondary,
+                      const SizedBox(height: 3),
+                      Text(
+                        '在 SuperAgent 程序坞图标上实时同步待你决定的条目数量。',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12.5,
+                          color: tokens.textSecondary,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              SaSwitch(
-                key: const Key('shell.settings.dockBadgeSwitch'),
-                semanticLabel: '程序坞图标角标计数',
-                value: layout.dockBadgeEnabled,
-                onChanged: (enabled) => context
-                    .read<ShellLayoutCubit>()
-                    .setDockBadgeEnabled(enabled),
-              ),
-            ],
+                const SizedBox(width: 16),
+                SaSwitch(
+                  key: const Key('shell.settings.dockBadgeSwitch'),
+                  semanticLabel: '程序坞图标角标计数',
+                  value: layout.dockBadgeEnabled,
+                  onChanged: (enabled) => context
+                      .read<ShellLayoutCubit>()
+                      .setDockBadgeEnabled(enabled),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
         const AppDivider(),
         // Row 4: Verify delivery.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '验证通知投递',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '发送一条示例 macOS 通知，确认桌面横幅正常显示。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                  ],
+          child: _ResponsiveSettingRow(
+            horizontalGap: 16,
+            label: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '验证通知投递',
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              SaButton.custom(
+                const SizedBox(height: 3),
+                Text(
+                  isBrowserStyle
+                      ? '发送一条示例浏览器通知，确认通知横幅正常显示。'
+                      : '发送一条示例 macOS 通知，确认桌面横幅正常显示。',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 12.5,
+                    color: tokens.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            controlBuilder: (context, stacked) {
+              final button = SaButton.custom(
                 key: const Key('shell.settings.sendTestNotificationButton'),
                 size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
@@ -1054,8 +1118,15 @@ class _NotificationsSettingsStageState
                     ? _handleSendTestNotification
                     : null,
                 child: const Text('发送测试通知'),
-              ),
-            ],
+              );
+              if (stacked) {
+                return Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: button,
+                );
+              }
+              return button;
+            },
           ),
         ),
       ],
@@ -1110,7 +1181,10 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           conn.user?.login ?? '未登录',
@@ -1120,17 +1194,14 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                             color: context.visualTokens.textPrimary,
                           ),
                         ),
-                        if (conn.user != null) ...[
-                          const SizedBox(width: 8),
+                        if (conn.user != null)
                           SaBadge.custom(
                             variant: isAdmin
                                 ? SaBadgeVariant.neutral
                                 : SaBadgeVariant.outline,
                             child: Text(isAdmin ? '管理员' : '成员'),
                           ),
-                        ],
-                        if (conn.localHubSupported) ...[
-                          const SizedBox(width: 6),
+                        if (conn.localHubSupported)
                           SaBadge.custom(
                             key: const Key('shell.settings.modeBadge'),
                             variant: SaBadgeVariant.outline,
@@ -1143,7 +1214,6 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                                   : '远程服务',
                             ),
                           ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 3),
@@ -1438,38 +1508,34 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
           // Row 1: auto-archive policy.
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '已结束工单自动归档',
-                        style: theme.typography.body.sm.copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: context.visualTokens.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        isAdmin
-                            ? '超过指定天数且无新跟进的已结束工单会自动归档，收到回复时自动激活。'
-                            : '仅管理员可修改 Hub 自动归档策略（当前：${_autoArchiveDays == 0 ? "已关闭" : "$_autoArchiveDays 天"}）。',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 12.5,
-                          color: context.visualTokens.textSecondary,
-                        ),
-                      ),
-                    ],
+            child: _ResponsiveSettingRow(
+              label: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '已结束工单自动归档',
+                    style: theme.typography.body.sm.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: context.visualTokens.textPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                if (isAdmin && _autoArchiveConfigurable)
-                  SizedBox(
-                    width: 180,
+                  const SizedBox(height: 3),
+                  Text(
+                    isAdmin
+                        ? '超过指定天数且无新跟进的已结束工单会自动归档，收到回复时自动激活。'
+                        : '仅管理员可修改 Hub 自动归档策略（当前：${_autoArchiveDays == 0 ? "已关闭" : "$_autoArchiveDays 天"}）。',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 12.5,
+                      color: context.visualTokens.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              controlBuilder: (context, stacked) {
+                if (isAdmin && _autoArchiveConfigurable) {
+                  return SizedBox(
+                    width: stacked ? double.infinity : 180,
                     child: Semantics(
                       label: '已结束工单自动归档周期',
                       child: SaSelect<int>(
@@ -1498,54 +1564,57 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                         },
                       ),
                     ),
-                  )
-                else
-                  SaBadge.custom(
-                    key: const Key('shell.settings.autoArchiveBadge'),
-                    variant: SaBadgeVariant.outline,
-                    child: Text(
-                      _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
-                    ),
+                  );
+                }
+                final badge = SaBadge.custom(
+                  key: const Key('shell.settings.autoArchiveBadge'),
+                  variant: SaBadgeVariant.outline,
+                  child: Text(
+                    _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
                   ),
-              ],
+                );
+                if (stacked) {
+                  return Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: badge,
+                  );
+                }
+                return badge;
+              },
             ),
           ),
           const AppDivider(),
           // Row 2: control confirm mode.
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '对话配置变更确认模式',
-                        style: theme.typography.body.sm.copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: context.visualTokens.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        isAdmin
-                            ? '分级确认：低风险可逆变更直接生效并附回执，高风险/删除/终端命令需确认；严格模式：所有对话写入变更均需确认。'
-                            : '仅管理员可修改对话配置变更确认模式（当前：${_controlConfirmMode == "strict" ? "严格模式" : "分级确认"}）。',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 12.5,
-                          color: context.visualTokens.textSecondary,
-                        ),
-                      ),
-                    ],
+            child: _ResponsiveSettingRow(
+              label: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '对话配置变更确认模式',
+                    style: theme.typography.body.sm.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: context.visualTokens.textPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                if (isAdmin && _autoArchiveConfigurable)
-                  SizedBox(
-                    width: 180,
+                  const SizedBox(height: 3),
+                  Text(
+                    isAdmin
+                        ? '分级确认：低风险可逆变更直接生效并附回执，高风险/删除/终端命令需确认；严格模式：所有对话写入变更均需确认。'
+                        : '仅管理员可修改对话配置变更确认模式（当前：${_controlConfirmMode == "strict" ? "严格模式" : "分级确认"}）。',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 12.5,
+                      color: context.visualTokens.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              controlBuilder: (context, stacked) {
+                if (isAdmin && _autoArchiveConfigurable) {
+                  return SizedBox(
+                    width: stacked ? double.infinity : 180,
                     child: Semantics(
                       label: '对话配置变更确认模式',
                       child: SaSelect<String>(
@@ -1568,16 +1637,23 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                         },
                       ),
                     ),
-                  )
-                else
-                  SaBadge.custom(
-                    key: const Key('shell.settings.confirmModeBadge'),
-                    variant: SaBadgeVariant.outline,
-                    child: Text(
-                      _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
-                    ),
+                  );
+                }
+                final badge = SaBadge.custom(
+                  key: const Key('shell.settings.confirmModeBadge'),
+                  variant: SaBadgeVariant.outline,
+                  child: Text(
+                    _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
                   ),
-              ],
+                );
+                if (stacked) {
+                  return Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: badge,
+                  );
+                }
+                return badge;
+              },
             ),
           ),
         ],
@@ -1599,6 +1675,49 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
     final isExternal = conn.localOwnership == LocalHubOwnership.external;
     final logFile = conn.localLogFile ?? info?.logFile;
 
+    final statusLabel = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: statusToneColors(
+              running ? StatusTone.live : StatusTone.muted,
+              context.visualTokens,
+            ).color,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                running
+                    ? '运行中${info?.pid != null ? ' · PID ${info!.pid}' : ''}'
+                    : '未运行',
+                style: theme.typography.body.sm.copyWith(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: context.visualTokens.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${info?.hubUrl ?? AppDefaults.defaultHubUrl} · 数据目录：${info?.dataDir ?? (prefs.dataDir.isEmpty ? AppDefaults.defaultDataDirDisplay : prefs.dataDir)}',
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12.5,
+                  color: context.visualTokens.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
     return Column(
       key: const Key('shell.settings.localHubCard'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1606,58 +1725,30 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
         // Row 1: service status.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: statusToneColors(
-                    running ? StatusTone.live : StatusTone.muted,
-                    context.visualTokens,
-                  ).color,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      running
-                          ? '运行中${info?.pid != null ? ' · PID ${info!.pid}' : ''}'
-                          : '未运行',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.visualTokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${info?.hubUrl ?? AppDefaults.defaultHubUrl} · 数据目录：${info?.dataDir ?? (prefs.dataDir.isEmpty ? AppDefaults.defaultDataDirDisplay : prefs.dataDir)}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: context.visualTokens.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (logFile != null && logFile.isNotEmpty)
-                SaButton.custom(
-                  key: const Key('shell.localHub.openLogButton'),
-                  variant: SaButtonVariant.outline,
-                  size: SaButtonSize.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPressed: () =>
-                      context.read<ConnectionBloc>().revealLocalPath(logFile),
-                  child: const Text('查看日志'),
-                ),
-            ],
-          ),
+          child: logFile != null && logFile.isNotEmpty
+              ? _ResponsiveSettingRow(
+                  label: statusLabel,
+                  controlBuilder: (context, stacked) {
+                    final button = SaButton.custom(
+                      key: const Key('shell.localHub.openLogButton'),
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPressed: () => context
+                          .read<ConnectionBloc>()
+                          .revealLocalPath(logFile),
+                      child: const Text('查看日志'),
+                    );
+                    if (stacked) {
+                      return Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: button,
+                      );
+                    }
+                    return button;
+                  },
+                )
+              : statusLabel,
         ),
         const AppDivider(),
         // Row 2: start/stop actions.
@@ -1938,6 +2029,47 @@ class _CompactNavPillState extends State<_CompactNavPill> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Responsive settings row that places [label] and control side-by-side at
+/// widths >= [stackBreakpoint] (480px) and stacks the control below [label]
+/// on narrower viewports to prevent cramped labels or horizontal overflow.
+class _ResponsiveSettingRow extends StatelessWidget {
+  static const double stackBreakpoint = 480.0;
+
+  final Widget label;
+  final Widget Function(BuildContext context, bool stacked) controlBuilder;
+  final double horizontalGap;
+
+  const _ResponsiveSettingRow({
+    required this.label,
+    required this.controlBuilder,
+    this.horizontalGap = 12.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stacked = constraints.maxWidth < stackBreakpoint;
+        final control = controlBuilder(context, stacked);
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [label, const SizedBox(height: 12), control],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: label),
+            SizedBox(width: horizontalGap),
+            control,
+          ],
+        );
+      },
     );
   }
 }

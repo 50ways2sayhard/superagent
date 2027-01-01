@@ -481,7 +481,7 @@ void main() {
               runningCount: 1,
               hasConfig: true,
               isAdmin: true,
-              busy: false,
+              busyActions: const {},
               onSelectServer: (_) {},
               onStartServer: (_) {},
               onStopServer: (_) {},

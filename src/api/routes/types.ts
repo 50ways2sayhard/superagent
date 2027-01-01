@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Source, SourceEvent } from '../../domain/source.ts'
-import type { ProfileInfo } from '../../protocol/assignment.ts'
+import type { ProfileInfo, TicketTodoItem, TicketTodoStatus } from '../../protocol/assignment.ts'
 import type { HubBuildInfo } from '../../protocol/health.ts'
 import type {
   HookConfig,
@@ -20,7 +20,9 @@ import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { ModelCatalog } from '../../config/models.ts'
 import type { CliEvent } from '../../adapters/sources/cli.ts'
 import type { GuiEvent } from '../../adapters/sources/gui.ts'
+import type { ExternalIssuesService } from '../../adapters/issues/service.ts'
 import type { TerminalManager } from '../../adapters/terminal/manager.ts'
+import { parseExternalIssueRef, type ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type {
   InstalledPluginManifest,
   IntegrationAuthBeginResult,
@@ -47,6 +49,7 @@ import type {
   ListCheckpointsResult,
   RewindTicketResult,
 } from '../../hub/engine/checkpoints.ts'
+import type { BranchTicketInput, BranchTicketResult } from '../../hub/engine/branch.ts'
 import type { User, Users } from '../../hub/store/users.ts'
 import type { ClientApiQueries } from '../../hub/store/client-queries.ts'
 import type { MainSessionModel } from '../../hub/session/main-session.ts'
@@ -113,6 +116,7 @@ export interface ClientApiDeps
     Omit<SharedHubDeps, RequiredApiSharedKey>,
     Required<Pick<SharedHubDeps, RequiredApiSharedKey>> {
   queries: ClientApiQueries
+  externalIssues?: ExternalIssuesService
   now?(): number
   // Hub-host directory where pasted image attachments are stored for workers to read.
   attachmentsDir?: string
@@ -236,6 +240,70 @@ export interface ClientApiDeps
     by: { login: string; admin: boolean }
     reason?: string
   }): ClearSnoozeResult
+  listTicketTodos?(
+    ticketId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ):
+    | { ok: true; ticketId: string; todos: TicketTodoItem[]; openCount: number; totalCount: number }
+    | { ok: false; status: number; error: string; code?: string }
+  createTicketTodo?(
+    ticketId: string,
+    input: { content: string; status?: TicketTodoStatus },
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        todo: TicketTodoItem
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
+  updateTicketTodo?(
+    ticketId: string,
+    todoId: string,
+    patch: { content?: string; status?: TicketTodoStatus },
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        todo: TicketTodoItem
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
+  toggleTicketTodo?(
+    ticketId: string,
+    todoId: string,
+    completed: boolean | undefined,
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        todo: TicketTodoItem
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
+  deleteTicketTodo?(
+    ticketId: string,
+    todoId: string,
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        deleted: boolean
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
   listIntegrations?(): RedactedIntegrationView[]
   integrationDrivers?(): IntegrationDriverDescriptor[]
   installedPlugins?(): InstalledPluginManifest[] | Promise<InstalledPluginManifest[]>
@@ -457,6 +525,7 @@ export interface ClientApiDeps
     checkpointId: string | undefined,
     by: { login: string; admin: boolean },
   ): Promise<RewindTicketResult>
+  branchTicket?(input: BranchTicketInput): Promise<BranchTicketResult>
   terminal?: TerminalManager
   scratchRoot?: string
   buildInfo?: HubBuildInfo
@@ -471,6 +540,7 @@ export interface ClientApiDeps
 
 export interface ClientApiOptions {
   terminal?: TerminalManager
+  externalIssues?: ExternalIssuesService
 }
 
 export interface ClientApiHandlers {
@@ -572,7 +642,13 @@ export function parseTaskScheduleArgs(
   user: ReadAuthzCaller,
   b: any,
 ):
-  | { ok: true; role?: string; dependsOn?: string[]; startMode?: 'immediate' | 'backlog' }
+  | {
+      ok: true
+      role?: string
+      dependsOn?: string[]
+      startMode?: 'immediate' | 'backlog'
+      externalIssue?: ExternalIssueRef
+    }
   | { ok: false; error: string } {
   const role = requireNonEmpty(b?.role)
   if (role && d.roles?.length && !d.roles.some((r) => r.name === role)) {
@@ -597,11 +673,23 @@ export function parseTaskScheduleArgs(
     }
     startMode = b.startMode
   }
+  let externalIssue: ExternalIssueRef | undefined
+  if (b?.externalIssue !== undefined && b?.externalIssue !== null) {
+    externalIssue = parseExternalIssueRef(b.externalIssue)
+    if (!externalIssue) {
+      return {
+        ok: false,
+        error:
+          'externalIssue must have provider (github|linear), identifier, and https provider url',
+      }
+    }
+  }
   return {
     ok: true,
     ...(role ? { role } : {}),
     ...(dependsOn?.length ? { dependsOn } : {}),
     ...(startMode ? { startMode } : {}),
+    ...(externalIssue ? { externalIssue } : {}),
   }
 }
 

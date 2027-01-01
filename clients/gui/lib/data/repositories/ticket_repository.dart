@@ -23,6 +23,19 @@ abstract interface class TicketRepository {
     required String requestId,
     String? scope,
   });
+  Future<ExternalIssueListResult> listExternalIssues({
+    String source = 'all',
+    String? project,
+    String? query,
+    int? limit,
+    bool refresh = false,
+  });
+  Future<ExternalIssueItem> getExternalIssue({
+    required String ref,
+    String? source,
+    String? project,
+    bool refresh = false,
+  });
   Future<AskResult> reply({
     required String ticketId,
     required String text,
@@ -56,6 +69,32 @@ abstract interface class TicketRepository {
   Future<TicketRewindResult> rewindTicket({
     required String ticketId,
     String? checkpointId,
+  });
+  Future<TicketBranchResult> branchTicket({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  });
+  Future<TicketTodosSnapshot> todos(String ticketId);
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> createTodo({
+    required String ticketId,
+    required String content,
+    String? status,
+  });
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> updateTodo({
+    required String ticketId,
+    required String id,
+    String? content,
+    String? status,
+  });
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> toggleTodo({
+    required String ticketId,
+    required String id,
+  });
+  Future<List<TicketTodoItem>> deleteTodo({
+    required String ticketId,
+    required String id,
   });
   Future<TicketSummary?> updateTicketDeps({
     required String ticketId,
@@ -139,6 +178,34 @@ class TransportTicketRepository implements TicketRepository {
   }) => _transport.ask(text: text, requestId: requestId, scope: scope);
 
   @override
+  Future<ExternalIssueListResult> listExternalIssues({
+    String source = 'all',
+    String? project,
+    String? query,
+    int? limit,
+    bool refresh = false,
+  }) => _transport.listExternalIssues(
+    source: source,
+    project: project,
+    query: query,
+    limit: limit,
+    refresh: refresh,
+  );
+
+  @override
+  Future<ExternalIssueItem> getExternalIssue({
+    required String ref,
+    String? source,
+    String? project,
+    bool refresh = false,
+  }) => _transport.getExternalIssue(
+    ref: ref,
+    source: source,
+    project: project,
+    refresh: refresh,
+  );
+
+  @override
   Future<AskResult> reply({
     required String ticketId,
     required String text,
@@ -217,6 +284,59 @@ class TransportTicketRepository implements TicketRepository {
     required String ticketId,
     String? checkpointId,
   }) => _transport.rewindTicket(ticketId: ticketId, checkpointId: checkpointId);
+
+  @override
+  Future<TicketBranchResult> branchTicket({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  }) => _transport.branchTicket(
+    ticketId: ticketId,
+    checkpointId: checkpointId,
+    name: name,
+    prompt: prompt,
+  );
+
+  @override
+  Future<TicketTodosSnapshot> todos(String ticketId) =>
+      _transport.ticketTodos(ticketId);
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> createTodo({
+    required String ticketId,
+    required String content,
+    String? status,
+  }) => _transport.createTicketTodo(
+    ticketId: ticketId,
+    content: content,
+    status: status,
+  );
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> updateTodo({
+    required String ticketId,
+    required String id,
+    String? content,
+    String? status,
+  }) => _transport.updateTicketTodo(
+    ticketId: ticketId,
+    id: id,
+    content: content,
+    status: status,
+  );
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> toggleTodo({
+    required String ticketId,
+    required String id,
+  }) => _transport.toggleTicketTodo(ticketId: ticketId, id: id);
+
+  @override
+  Future<List<TicketTodoItem>> deleteTodo({
+    required String ticketId,
+    required String id,
+  }) => _transport.deleteTicketTodo(ticketId: ticketId, id: id);
 
   @override
   Future<TicketSummary?> updateTicketDeps({

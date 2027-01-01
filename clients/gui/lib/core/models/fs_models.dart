@@ -225,6 +225,33 @@ class FsFilePreviewView extends Equatable {
   ];
 }
 
+/// Result returned by `/api/v1/fs/write`.
+class FsFileWriteResultView extends Equatable {
+  final String path;
+  final String name;
+  final int sizeBytes;
+  final int mtimeMs;
+
+  const FsFileWriteResultView({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+    required this.mtimeMs,
+  });
+
+  factory FsFileWriteResultView.fromJson(Map<String, dynamic> json) {
+    return FsFileWriteResultView(
+      path: json['path'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
+      mtimeMs: (json['mtimeMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  List<Object?> get props => [path, name, sizeBytes, mtimeMs];
+}
+
 /// One changed file entry returned by `/api/v1/fs/git-status`.
 class GitChangedFileView extends Equatable {
   final String path;

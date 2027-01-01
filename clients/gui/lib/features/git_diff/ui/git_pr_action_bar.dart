@@ -35,6 +35,7 @@ class GitPrActionBar extends StatelessWidget {
   final String? compareSpecLabel;
   final String? externalPrUrl;
   final bool workingTreeDirty;
+  final int openTodoCount;
   final bool mutationBusy;
   final String? mutationError;
   final String? mutationNotice;
@@ -42,6 +43,9 @@ class GitPrActionBar extends StatelessWidget {
   final VoidCallback onCreatePr;
   final VoidCallback onOpenPr;
   final VoidCallback? onOpenExternalPr;
+  final VoidCallback? onOpenTodos;
+  final VoidCallback? onAiReview;
+  final bool aiReviewDisabled;
   final VoidCallback onFixChecks;
   final VoidCallback onMergePr;
   final VoidCallback onDismissFeedback;
@@ -58,6 +62,7 @@ class GitPrActionBar extends StatelessWidget {
     this.compareSpecLabel,
     this.externalPrUrl,
     this.workingTreeDirty = false,
+    this.openTodoCount = 0,
     required this.mutationBusy,
     required this.mutationError,
     required this.mutationNotice,
@@ -65,6 +70,9 @@ class GitPrActionBar extends StatelessWidget {
     required this.onCreatePr,
     required this.onOpenPr,
     this.onOpenExternalPr,
+    this.onOpenTodos,
+    this.onAiReview,
+    this.aiReviewDisabled = false,
     required this.onFixChecks,
     required this.onMergePr,
     required this.onDismissFeedback,
@@ -111,6 +119,14 @@ class GitPrActionBar extends StatelessWidget {
         mutationBusy || (uncommittedCount == 0 && isDetachedHead);
     final effectiveCanMutate = canMutate && !isCrossBranchReadOnly;
     final prActionItems = <SaMenuEntry>[
+      if (onAiReview != null)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.aiReviewButton'),
+          icon: const Icon(LucideIcons.sparkles, size: 14),
+          label: 'AI 评审',
+          enabled: !aiReviewDisabled && !mutationBusy,
+          onSelected: onAiReview!,
+        ),
       if (hasExternalPr && onOpenExternalPr != null)
         SaMenuItem(
           key: const Key('shell.gitDiff.openExternalPrButton'),
@@ -155,7 +171,8 @@ class GitPrActionBar extends StatelessWidget {
           key: const Key('shell.gitDiff.mergePrButton'),
           icon: const Icon(LucideIcons.gitMerge, size: 14),
           label: '合并 PR',
-          enabled: !mutationBusy && !pr.hasMergeConflicts,
+          subtitle: openTodoCount > 0 ? '还有 $openTodoCount 项待办未完成' : null,
+          enabled: !mutationBusy && !pr.hasMergeConflicts && openTodoCount == 0,
           onSelected: onMergePr,
         ),
     ];
@@ -189,14 +206,18 @@ class GitPrActionBar extends StatelessWidget {
                           color: sa.onSurfaceVariant,
                         ),
                         const SizedBox(width: 5),
-                        Text(
-                          headerBranchLabel,
-                          key: const Key('shell.gitDiff.branchName'),
-                          style: buildMonoTextStyle(
-                            base: theme.typography.body.xs,
-                            fontSize: 11.5,
-                            color: sa.onSurface,
-                          ).copyWith(fontWeight: FontWeight.w600),
+                        Flexible(
+                          child: Text(
+                            headerBranchLabel,
+                            key: const Key('shell.gitDiff.branchName'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
+                              fontSize: 11.5,
+                              color: sa.onSurface,
+                            ).copyWith(fontWeight: FontWeight.w600),
+                          ),
                         ),
                       ],
                     ),
@@ -319,6 +340,35 @@ class GitPrActionBar extends StatelessWidget {
                           color: sa.outline,
                         ),
                       ),
+                    if (!isCrossBranchReadOnly && openTodoCount > 0)
+                      onOpenTodos != null
+                          ? FocusableInteractiveControl(
+                              key: const Key(
+                                'shell.gitDiff.unfinishedTodosBadge',
+                              ),
+                              semanticLabel: '查看 $openTodoCount 项未完成待办',
+                              onTap: onOpenTodos!,
+                              borderRadius: BorderRadius.circular(
+                                SaTokens.radiusFull,
+                              ),
+                              child: _StatusPill(
+                                icon: LucideIcons.listTodo,
+                                label: '$openTodoCount 项待办未完成',
+                                bgColor: tokens.statusWarningSurface,
+                                borderColor: tokens.statusWarningBorder,
+                                fgColor: tokens.statusWarning,
+                              ),
+                            )
+                          : _StatusPill(
+                              key: const Key(
+                                'shell.gitDiff.unfinishedTodosBadge',
+                              ),
+                              icon: LucideIcons.listTodo,
+                              label: '$openTodoCount 项待办未完成',
+                              bgColor: tokens.statusWarningSurface,
+                              borderColor: tokens.statusWarningBorder,
+                              fgColor: tokens.statusWarning,
+                            ),
                   ],
                 ),
               ),

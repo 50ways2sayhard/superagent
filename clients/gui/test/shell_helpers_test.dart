@@ -4695,14 +4695,14 @@ third_line
       expect(job.scheduleSummary, 'Cron: 0 9 * * 1-5');
       expect(job.toJson()['cron'], '0 9 * * 1-5');
 
-      // Friday 2026-11-06 08:30 -> next 3 runs of "0 9 * * 1-5" are Fri, Mon, Tue 09:00.
-      final now = DateTime(2026, 11, 6, 8, 30);
+      // Friday 2026-11-06 08:30 UTC -> next 3 runs of "0 9 * * 1-5" are Fri, Mon, Tue 09:00 UTC.
+      final now = DateTime.utc(2026, 11, 6, 8, 30);
       final res = previewCronNextRunsLocal(job, now, count: 3);
       expect(res.error, isNull);
-      expect(res.runs, [
-        DateTime(2026, 11, 6, 9, 0),
-        DateTime(2026, 11, 9, 9, 0),
-        DateTime(2026, 11, 10, 9, 0),
+      expect(res.runs.map((d) => d.toUtc()).toList(), [
+        DateTime.utc(2026, 11, 6, 9, 0),
+        DateTime.utc(2026, 11, 9, 9, 0),
+        DateTime.utc(2026, 11, 10, 9, 0),
       ]);
 
       final bad = previewCronNextRunsLocal(

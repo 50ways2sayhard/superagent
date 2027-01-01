@@ -144,7 +144,10 @@ class _DesktopNotificationCoordinatorState
   }
 
   void _maybeRequestInitialPermissionIfNeeded(bool osEnabled) {
-    if (!osEnabled || !_port.isSupported || _permissionAutoRequestChecked) {
+    if (!osEnabled ||
+        !_port.isSupported ||
+        !_port.supportsAutoPermissionRequest ||
+        _permissionAutoRequestChecked) {
       return;
     }
     _permissionAutoRequestChecked = true;
@@ -195,6 +198,7 @@ class _DesktopNotificationCoordinatorState
   }
 
   void _syncDockBadge(int count) {
+    if (!_port.supportsDockBadge) return;
     final normalized = count < 0 ? 0 : count;
     if (_lastBadgeCount == normalized) return;
     _lastBadgeCount = normalized;

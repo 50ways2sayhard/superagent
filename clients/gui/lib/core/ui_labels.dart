@@ -526,6 +526,7 @@ const String previewManagedServicesLabel = '托管服务';
 const String previewDevServersLabel = '开发服务';
 const String previewServerLogsLabel = '服务日志';
 const String previewEditLaunchJsonLabel = '编辑 launch.json';
+const String previewPanLabel = '横向滚动';
 
 /// Formats the dev server trigger badge with the running server count.
 String formatPreviewDevServersCount(int runningCount) =>

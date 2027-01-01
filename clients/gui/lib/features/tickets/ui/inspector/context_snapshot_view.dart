@@ -9,6 +9,7 @@ import '../../../../core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/state/async_data_slice.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
@@ -32,25 +33,43 @@ import 'package:superagent_ui/superagent_ui.dart';
 /// inside the Right Dock's pinned Active Context tab.
 class ContextSnapshotView extends StatefulWidget {
   final TicketSummary? selectedTicket;
-  final SessionContextView? contextSnapshot;
+  final AsyncDataSlice<SessionContextView?>? _explicitContextSnapshotSlice;
+  final SessionContextView? _contextSnapshotFallback;
+  final bool _loadingContextFallback;
+  final String? _contextErrorFallback;
   final String contextTarget;
-  final bool loadingContext;
   final bool compactingContext;
-  final String? contextError;
   final bool isAdmin;
   final String keyPrefix;
 
   const ContextSnapshotView({
     super.key,
     required this.selectedTicket,
-    required this.contextSnapshot,
+    AsyncDataSlice<SessionContextView?>? contextSnapshotSlice,
+    SessionContextView? contextSnapshot,
     required this.contextTarget,
-    required this.loadingContext,
+    bool loadingContext = false,
     required this.compactingContext,
-    this.contextError,
+    String? contextError,
     this.isAdmin = false,
     this.keyPrefix = 'shell.inspector',
-  });
+  }) : _explicitContextSnapshotSlice = contextSnapshotSlice,
+       _contextSnapshotFallback = contextSnapshot,
+       _loadingContextFallback = loadingContext,
+       _contextErrorFallback = contextError;
+
+  AsyncDataSlice<SessionContextView?> get contextSnapshotSlice =>
+      _explicitContextSnapshotSlice ??
+      AsyncDataSlice<SessionContextView?>(
+        data: _contextSnapshotFallback,
+        isLoading: _loadingContextFallback,
+        hasLoaded: _contextSnapshotFallback != null,
+        error: _contextErrorFallback,
+      );
+
+  SessionContextView? get contextSnapshot => contextSnapshotSlice.data;
+  bool get loadingContext => contextSnapshotSlice.isLoading;
+  String? get contextError => contextSnapshotSlice.error;
 
   @override
   State<ContextSnapshotView> createState() => _ContextSnapshotViewState();
@@ -89,15 +108,13 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
 
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final snap = widget.contextSnapshot;
+    final slice = widget.contextSnapshotSlice;
     final effectiveTarget = selected == null ? 'main' : widget.contextTarget;
 
     final prefix = widget.keyPrefix;
     final compactKey = prefix == 'shell.inspector'
         ? const Key('shell.context.compactMainSession')
         : Key('$prefix.compactMainSession');
-    final errorMessage = widget.contextError?.trim();
-    final hasError = errorMessage != null && errorMessage.isNotEmpty;
 
     return Column(
       key: Key('$prefix.contextTab'),
@@ -178,28 +195,24 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
             children: [
-              if (hasError) ...[
-                DockStatusBanner.error(
-                  key: Key('$prefix.contextErrorBanner'),
-                  message: errorMessage,
-                  actionLabel: '重试',
-                  actionKey: Key('$prefix.contextErrorRetry'),
-                  actionBusy: widget.loadingContext,
-                  onAction: () => context.read<TicketDetailBloc?>()?.add(
-                    TicketContextRequested(target: effectiveTarget),
-                  ),
+              AsyncSliceSection<SessionContextView?>(
+                slice: slice,
+                isEmpty: (s) => s == null,
+                errorTitle: '加载上下文快照失败',
+                staleErrorTitle: '上下文快照刷新失败',
+                errorCardKey: Key('$prefix.contextErrorBanner'),
+                retryButtonKey: Key('$prefix.contextErrorRetry'),
+                staleBannerKey: Key('$prefix.contextStaleError'),
+                onRetry: () => context.read<TicketDetailBloc?>()?.add(
+                  TicketContextRequested(target: effectiveTarget),
                 ),
-                if (snap != null) const SizedBox(height: 10),
-              ],
-              if (widget.loadingContext && snap == null)
-                const Padding(
+                loadingBuilder: (_) => const Padding(
                   padding: EdgeInsets.symmetric(vertical: 24),
                   child: Center(
                     child: AsyncLoadingIndicator(label: '正在加载上下文快照…'),
                   ),
-                )
-              else if (snap == null && !hasError)
-                Container(
+                ),
+                emptyBuilder: (_) => Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: tokens.card,
@@ -214,30 +227,38 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                       color: theme.colors.mutedForeground,
                     ),
                   ),
-                )
-              else if (snap != null) ...[
-                _buildTokenBarCard(context, snap),
-                const SizedBox(height: 14),
-                _buildContextZoneCard(
-                  context,
-                  zoneKey: Key('$prefix.contextZone.stable'),
-                  zoneId: 'stable',
-                  title: 'Stable · 缓存前缀',
-                  subtitle: '高度稳定，最大化 Prompt Cache 命中',
-                  accentColor: tokens.statusSuccess,
-                  zone: snap.stable,
                 ),
-                const SizedBox(height: 14),
-                _buildContextZoneCard(
-                  context,
-                  zoneKey: Key('$prefix.contextZone.adaptive'),
-                  zoneId: 'adaptive',
-                  title: 'Adaptive · 动态尾部',
-                  subtitle: '按回合变化，置于前缀之后',
-                  accentColor: tokens.statusInfo,
-                  zone: snap.adaptive,
-                ),
-              ],
+                contentBuilder: (context, snap) {
+                  if (snap == null) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildTokenBarCard(context, snap),
+                      const SizedBox(height: 14),
+                      _buildContextZoneCard(
+                        context,
+                        zoneKey: Key('$prefix.contextZone.stable'),
+                        zoneId: 'stable',
+                        title: 'Stable · 缓存前缀',
+                        subtitle: '高度稳定，最大化 Prompt Cache 命中',
+                        accentColor: tokens.statusSuccess,
+                        zone: snap.stable,
+                      ),
+                      const SizedBox(height: 14),
+                      _buildContextZoneCard(
+                        context,
+                        zoneKey: Key('$prefix.contextZone.adaptive'),
+                        zoneId: 'adaptive',
+                        title: 'Adaptive · 动态尾部',
+                        subtitle: '按回合变化，置于前缀之后',
+                        accentColor: tokens.statusInfo,
+                        zone: snap.adaptive,
+                      ),
+                    ],
+                  );
+                },
+              ),
             ],
           ),
         ),

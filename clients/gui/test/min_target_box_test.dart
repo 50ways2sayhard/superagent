@@ -2026,8 +2026,7 @@ index 1111111..2222222 100644
                     projectName: 'demo',
                     ordinal: 1,
                   ),
-                  layout: const ShellLayoutState(),
-                  gov: const GovernanceState(projects: [projView]),
+                  projects: const [projView],
                   onQuoteFromFile: (
                     selectedText, {
                     required filePath,

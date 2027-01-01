@@ -1,7 +1,7 @@
 import type { Db } from '../store/db.ts'
 import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
 import { tableExists } from './kv.ts'
-import { forEachPositiveIntIdChunk } from './sql.ts'
+import { forEachPositiveIntIdChunk, parseExtractedDiffTargetRows } from './sql.ts'
 
 export function getPlanOwner(
   db: Db,
@@ -1313,6 +1313,23 @@ export function listPlanArtifacts(db: Db, planId: number): PlanArtifactRecord[] 
     .prepare('SELECT * FROM plan_artifact WHERE plan_id = ? ORDER BY updated_at DESC, id DESC')
     .all(planId) as unknown as RawPlanArtifactRow[]
   return rows.map(mapPlanArtifactRow)
+}
+
+export function listPlanArtifactDiffTargets(db: Db, planId: number): GitDiffTarget[] {
+  if (!tableExists(db, 'plan_artifact')) return []
+  const rows = db
+    .prepare(
+      `SELECT json_extract(meta_json, '$.diffTargets') AS diff_targets
+         FROM plan_artifact
+        WHERE plan_id = ?
+          AND meta_json IS NOT NULL
+          AND json_valid(meta_json)
+          AND json_type(meta_json, '$.diffTargets') = 'array'
+          AND json_array_length(meta_json, '$.diffTargets') > 0
+        ORDER BY updated_at DESC, id DESC`,
+    )
+    .all(planId) as unknown as { diff_targets: string | null }[]
+  return parseExtractedDiffTargetRows(rows)
 }
 
 export function listPlanArtifactCountRowsForPlans(

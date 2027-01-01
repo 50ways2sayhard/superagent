@@ -28,11 +28,13 @@ class ComposerContextChips extends StatelessWidget {
     super.key,
     required this.mentions,
     required this.onRemove,
+    this.openTodoCount = 0,
     this.padding = const EdgeInsets.only(bottom: 8),
   });
 
   final ComposerContextMentions mentions;
   final void Function(ComposerMentionKind kind, String target) onRemove;
+  final int openTodoCount;
   final EdgeInsetsGeometry padding;
 
   @override
@@ -57,6 +59,16 @@ class ComposerContextChips extends StatelessWidget {
           label: '技能: $s',
           tooltip: '调用本地技能 /$s（点击移除）',
           onRemove: () => onRemove(ComposerMentionKind.skill, s),
+        ),
+      if (mentions.includeTodos)
+        _ContextChip(
+          key: const Key('shell.composer.chip.todos'),
+          icon: LucideIcons.listTodo,
+          label: openTodoCount > 0
+              ? '@todos · $openTodoCount 项未完成'
+              : '@todos · 全部完成',
+          tooltip: '发送时自动附加当前工作区未完成待办（点击移除）',
+          onRemove: () => onRemove(ComposerMentionKind.todos, 'todos'),
         ),
       for (final pl in mentions.plans)
         _ContextChip(
@@ -108,6 +120,8 @@ IconData _slashCommandIcon(BuiltinSlashCommandId id) {
     BuiltinSlashCommandId.plan => LucideIcons.listChecks,
     BuiltinSlashCommandId.compact => LucideIcons.minimize2,
     BuiltinSlashCommandId.rewind => LucideIcons.undo2,
+    BuiltinSlashCommandId.branch => LucideIcons.gitBranch,
+    BuiltinSlashCommandId.codeReview => LucideIcons.sparkles,
   };
 }
 
@@ -541,6 +555,19 @@ class _MentionRow extends StatelessWidget {
               ? SaBadgeVariant.neutral
               : SaBadgeVariant.outline,
           child: Text(s.bind == 'always' ? '技能 · 始终' : '技能 · 匹配'),
+        );
+      case ComposerMentionKind.todos:
+        final openCount = item.todoOpenCount ?? 0;
+        leading = Icon(
+          LucideIcons.listTodo,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.mutedForeground,
+        );
+        title = '@todos';
+        subtitle = '将当前工作区未完成待办清单附加到消息中';
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
+          child: Text(openCount > 0 ? '$openCount 项未完成' : '待办'),
         );
       case ComposerMentionKind.file:
         final f = item.file!;

@@ -57,6 +57,7 @@ dependencies:
   web: ^1.1.2
   superagent_ui:
     path: packages/superagent_ui
+  timezone: ^0.10.1
 
 dev_dependencies:
   flutter_test:

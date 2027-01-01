@@ -51,7 +51,7 @@ export function withInstructions(prompt: string): string {
 const MAX_REPAIRS = 2
 const CANCEL_GRACE_MS = 10_000
 
-export type TurnMode = 'new' | 'resume' | 'repair'
+export type TurnMode = 'new' | 'resume' | 'fork' | 'repair'
 
 export type TurnEnd =
   | { ok: true; text: string }
@@ -166,7 +166,8 @@ export abstract class CliAgent implements AgentAdapter {
     if (ctx.skills?.length) await this.installSkills(ctx)
     const ref = ctx.resumeRef ?? this.newRef(ctx)
     const handle: CliHandle = { ref, ctx, child: undefined as unknown as ChildProcess }
-    handle.child = this.spawnTurn(handle, ctx.prompt, ctx.resumeRef ? 'resume' : 'new', 'work')
+    const mode: TurnMode = ctx.resumeRef ? (ctx.forkSession ? 'fork' : 'resume') : 'new'
+    handle.child = this.spawnTurn(handle, ctx.prompt, mode, 'work')
     return handle
   }
 

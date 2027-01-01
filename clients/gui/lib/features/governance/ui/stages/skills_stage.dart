@@ -223,6 +223,7 @@ class _SkillsStageState extends State<SkillsStage> {
   ) {
     final sa = context.saTokens;
     return Container(
+      key: const Key('shell.skills.listPane'),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: sa.surfaceContainerLow,
@@ -351,6 +352,7 @@ class _SkillsStageState extends State<SkillsStage> {
     final sa = context.saTokens;
     if (skill == null) {
       return Container(
+        key: const Key('shell.skills.viewerPane'),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: sa.surfaceContainerLow,
@@ -371,6 +373,7 @@ class _SkillsStageState extends State<SkillsStage> {
         : null;
 
     return Container(
+      key: const Key('shell.skills.viewerPane'),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: sa.surface,

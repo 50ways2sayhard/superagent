@@ -1,5 +1,9 @@
 import 'package:equatable/equatable.dart';
 
+/// Explicit mount mode determining whether the embedded Preview viewport
+/// mounts a live WebView/iframe or renders the fallback canvas.
+enum PreviewMountMode { managedServer, manualLoopback, fallback }
+
 /// Returns true only for http/https URLs pointing at loopback hosts
 /// (`localhost`, `127.0.0.1`, `::1`).
 bool isLoopbackPreviewUrl(String? raw) {
@@ -219,12 +223,41 @@ class PreviewLogEntryView extends Equatable {
       server: (json['server'] as String? ?? '').trim(),
       stream: (json['stream'] as String? ?? 'stdout').trim(),
       line: json['line'] as String? ?? '',
-      at: (json['at'] as num?)?.toInt() ?? 0,
+      at: (json['at'] as num?)?.toInt() ?? (json['ts'] as num?)?.toInt() ?? 0,
     );
   }
 
   @override
   List<Object?> get props => [seq, server, stream, line, at];
+}
+
+class PreviewLogStreamEvent extends Equatable {
+  final String workspaceRoot;
+  final PreviewLogEntryView entry;
+
+  const PreviewLogStreamEvent({
+    required this.workspaceRoot,
+    required this.entry,
+  });
+
+  factory PreviewLogStreamEvent.fromJson(Map<String, dynamic> json) {
+    final rawEntry = json['entry'];
+    return PreviewLogStreamEvent(
+      workspaceRoot: (json['workspaceRoot'] as String? ?? '').trim(),
+      entry: rawEntry is Map<String, dynamic>
+          ? PreviewLogEntryView.fromJson(rawEntry)
+          : const PreviewLogEntryView(
+              seq: 0,
+              server: '',
+              stream: 'stdout',
+              line: '',
+              at: 0,
+            ),
+    );
+  }
+
+  @override
+  List<Object?> get props => [workspaceRoot, entry];
 }
 
 class PreviewVerificationStateView extends Equatable {

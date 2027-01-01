@@ -17,6 +17,7 @@ import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../git_diff/state/diff_parser.dart';
 import '../../state/ticket_detail_bloc.dart';
+import '../shared/ticket_actions.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -55,6 +56,11 @@ Future<void> showCheckpointRewindDialog(
           child: _CheckpointRewindDialogBody(
             ticket: ticket,
             initialCheckpointId: initialCheckpointId,
+            onBranchCreated: (childTicketId) {
+              if (context.mounted) {
+                openTicketInRightPanel(context, childTicketId);
+              }
+            },
           ),
         ),
       ),
@@ -65,10 +71,12 @@ Future<void> showCheckpointRewindDialog(
 class _CheckpointRewindDialogBody extends StatefulWidget {
   final TicketSummary ticket;
   final String? initialCheckpointId;
+  final ValueChanged<String>? onBranchCreated;
 
   const _CheckpointRewindDialogBody({
     required this.ticket,
     this.initialCheckpointId,
+    this.onBranchCreated,
   });
 
   @override
@@ -214,6 +222,24 @@ class _CheckpointRewindDialogBodyState
     if (nav.mounted) nav.pop();
   }
 
+  Future<void> _branchFromCheckpoint(
+    BuildContext context, {
+    required TicketCheckpointView checkpoint,
+  }) async {
+    final bloc = context.read<TicketDetailBloc>();
+    final nav = Navigator.of(context);
+    try {
+      final result = await bloc.branchTicketNow(
+        ticketId: widget.ticket.id,
+        checkpointId: checkpoint.id,
+      );
+      if (nav.mounted) nav.pop();
+      widget.onBranchCreated?.call(result.ticket.id);
+    } catch (_) {
+      // Failure state and toast are surfaced via TicketDetailBloc.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
@@ -229,6 +255,7 @@ class _CheckpointRewindDialogBodyState
               curr.checkpointsHasUncommittedChanges ||
           prev.checkpoints != curr.checkpoints ||
           prev.rewinding != curr.rewinding ||
+          prev.branching != curr.branching ||
           prev.checkpointDiffs != curr.checkpointDiffs ||
           prev.loadingCheckpointDiffIds != curr.loadingCheckpointDiffIds ||
           prev.checkpointDiffErrors != curr.checkpointDiffErrors,
@@ -266,10 +293,10 @@ class _CheckpointRewindDialogBodyState
                       border: Border.all(color: tokens.alertBorder),
                     ),
                     child: LiveStatusRegion(
-                      label: '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退。',
+                      label: '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退或创建分支工单。',
                       kind: LiveStatusKind.alert,
                       child: Text(
-                        '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退。',
+                        '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退或创建分支工单。',
                         style: theme.typography.body.xs.copyWith(
                           color: tokens.dangerText,
                         ),
@@ -355,7 +382,7 @@ class _CheckpointRewindDialogBodyState
         ),
         const SizedBox(height: 4),
         Text(
-          '选择检查点以在恢复前预览文件变更；恢复前会自动备份当前工作区。',
+          '选择历史检查点以恢复文件，或创建包含对话与代码的并行分支工单',
           style: theme.typography.body.xs.copyWith(
             color: tokens.textSecondary,
             height: 1.4,
@@ -1082,7 +1109,7 @@ class _CheckpointRewindDialogBodyState
     required bool isWorking,
   }) {
     final notice = Text(
-      '仅恢复工作区文件，对话记录保持不变；恢复前会自动创建安全备份。',
+      '恢复文件仅修改当前工作区；创建分支工单将保留原工单并复制此节点前的对话与代码。',
       key: const Key('shell.rewindDialog.codeOnlyNotice'),
       style: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
     );
@@ -1099,13 +1126,13 @@ class _CheckpointRewindDialogBodyState
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('关闭'),
         ),
-        if (selected != null && detail.checkpointsIsGitWorkspace)
+        if (selected != null && detail.checkpointsIsGitWorkspace) ...[
           SaButton.custom(
             key: Key('shell.rewindDialog.restore.${selected.id}'),
-            variant: SaButtonVariant.primary,
+            variant: SaButtonVariant.outline,
             size: SaButtonSize.sm,
             mainAxisSize: MainAxisSize.min,
-            onPressed: isWorking || detail.rewinding
+            onPressed: isWorking || detail.rewinding || detail.branching
                 ? null
                 : () => _confirmAndRewind(
                     context,
@@ -1115,6 +1142,18 @@ class _CheckpointRewindDialogBodyState
                   ),
             child: const Text('恢复工作区文件'),
           ),
+          SaButton.custom(
+            key: Key('shell.rewindDialog.branch.${selected.id}'),
+            variant: SaButtonVariant.primary,
+            size: SaButtonSize.sm,
+            mainAxisSize: MainAxisSize.min,
+            leading: const Icon(LucideIcons.gitBranch, size: 13),
+            onPressed: isWorking || detail.rewinding || detail.branching
+                ? null
+                : () => _branchFromCheckpoint(context, checkpoint: selected),
+            child: Text(detail.branching ? '创建中…' : '创建分支工单'),
+          ),
+        ],
       ],
     );
     return LayoutBuilder(

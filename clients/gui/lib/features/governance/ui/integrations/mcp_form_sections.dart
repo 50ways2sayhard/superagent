@@ -13,7 +13,7 @@ import 'mcp_form_helpers.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 /// Removes the row at [index] via [removeMcpKvRow] and schedules post-frame
-/// disposal of its controllers so active [FTextField] widgets never read a
+/// disposal of its controllers so active [SaTextField] widgets never read a
 /// disposed controller during rebuild.
 void removeMcpKvRowDeferred(
   List<McpKvRow> rows,

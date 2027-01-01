@@ -29,6 +29,7 @@ class WorkerStreamTab extends StatefulWidget {
   final TicketSummary ticket;
   final TicketDetailState detail;
   final String? initialAssignmentId;
+  final bool isVisible;
   final String? monoFontFamily;
   final double monoFontSize;
 
@@ -41,6 +42,7 @@ class WorkerStreamTab extends StatefulWidget {
     required this.ticket,
     required this.detail,
     this.initialAssignmentId,
+    this.isVisible = true,
     this.monoFontFamily,
     this.monoFontSize = defaultMonoFontSize,
   });
@@ -54,6 +56,7 @@ typedef _TailTimerKey = ({
   bool isRunning,
   bool paused,
   bool restricted,
+  bool isVisible,
   Duration? pollInterval,
 });
 
@@ -98,6 +101,10 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
   String _shortId(String id) => id.length > 12 ? id.substring(0, 12) : id;
 
   void _ensureSelectionAndFetch({bool forceReset = false}) {
+    if (!widget.isVisible) {
+      _syncTailTimer(null);
+      return;
+    }
     final options = _availableAssignments(widget.detail);
     if (options.isEmpty) {
       _selectedAssignmentId = null;
@@ -128,7 +135,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
   }
 
   void _syncTailTimer(String? assignmentId) {
-    if (!mounted) {
+    if (!mounted || !widget.isVisible) {
       _tailTimer?.cancel();
       _tailTimer = null;
       _tailTimerKey = null;
@@ -152,6 +159,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
       isRunning: isRunning,
       paused: _paused,
       restricted: restricted,
+      isVisible: widget.isVisible,
       pollInterval: pollInterval,
     );
     if (_tailTimerKey == nextKey) return;
@@ -167,7 +175,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
     }
     WorkerStreamTab.debugTailTimerCreationCount++;
     _tailTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
-      if (!mounted || _paused) return;
+      if (!mounted || !widget.isVisible || _paused) return;
       context.read<TicketDetailBloc>().add(
         TicketRunStreamRequested(assignmentId),
       );
@@ -186,10 +194,15 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
   @override
   void didUpdateWidget(covariant WorkerStreamTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final becameVisible = !oldWidget.isVisible && widget.isVisible;
     if (oldWidget.ticket.id != widget.ticket.id) {
       _selectedAssignmentId = null;
       _expandedSeqs.clear();
       _lastEventCount = 0;
+      if (!widget.isVisible) {
+        _syncTailTimer(null);
+        return;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _ensureSelectionAndFetch();
       });
@@ -199,9 +212,17 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
         widget.initialAssignmentId != null) {
       _selectedAssignmentId = widget.initialAssignmentId;
       _expandedSeqs.clear();
+      if (!widget.isVisible) {
+        _syncTailTimer(null);
+        return;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _ensureSelectionAndFetch();
       });
+      return;
+    }
+    if (!widget.isVisible) {
+      _syncTailTimer(null);
       return;
     }
     final activeId = _selectedAssignmentId;
@@ -215,6 +236,18 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
       return;
     }
     _syncTailTimer(activeId);
+    final isRestricted = widget.detail.runStreams[activeId]?.restricted == true;
+    if (becameVisible && !_paused && !isRestricted) {
+      final catchUpId = activeId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.isVisible || _paused) return;
+        if (_selectedAssignmentId != catchUpId) return;
+        if (widget.detail.runStreams[catchUpId]?.restricted == true) return;
+        context.read<TicketDetailBloc>().add(
+          TicketRunStreamRequested(catchUpId),
+        );
+      });
+    }
     final nextCount = widget.detail.runStreams[activeId]?.events.length ?? 0;
     if (nextCount > _lastEventCount) {
       _lastEventCount = nextCount;

@@ -188,9 +188,9 @@ void main() {
       },
     );
 
-    test('WindowSizeClass breakpoints match 768px and 1024px thresholds', () {
-      expect(WindowSizeClass.fromWidth(767), WindowSizeClass.compact);
-      expect(WindowSizeClass.fromWidth(768), WindowSizeClass.medium);
+    test('WindowSizeClass breakpoints match 600px and 1024px thresholds', () {
+      expect(WindowSizeClass.fromWidth(599), WindowSizeClass.compact);
+      expect(WindowSizeClass.fromWidth(600), WindowSizeClass.medium);
       expect(WindowSizeClass.fromWidth(1023), WindowSizeClass.medium);
       expect(WindowSizeClass.fromWidth(1024), WindowSizeClass.expanded);
     });
@@ -596,6 +596,68 @@ void main() {
         );
       },
     );
+
+    test('previewSubscribeLogs uses WS directly, checks subscribed == true, and never falls back to HTTP', () async {
+      final channel = _FakeWsChannel();
+      var httpRequests = 0;
+      final httpClient = MockClient((req) async {
+        httpRequests++;
+        return http.Response(
+          jsonEncode({'workspaceRoot': '/repo', 'subscribed': false}),
+          200,
+        );
+      });
+      final client = SuperAgentClient(
+        baseUrl: 'http://127.0.0.1:7788',
+        token: 'tok-alice',
+        httpClient: httpClient,
+        wsConnector: (_) => channel,
+      );
+      addTearDown(client.close);
+      await client.connectWebSocket();
+
+      final sent = <Map<String, dynamic>>[];
+      final outSub = channel._outgoing.stream.listen((raw) {
+        final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+        sent.add(frame);
+        final id = frame['id'] as String;
+        if (sent.length == 1) {
+          // Server explicitly reports subscribed: false.
+          channel.push(
+            jsonEncode({
+              'id': id,
+              'ok': true,
+              'data': {'workspaceRoot': '/repo', 'subscribed': false},
+            }),
+          );
+        } else if (sent.length == 2) {
+          // Server returns 503 over WS; must not fall back to HTTP.
+          channel.push(
+            jsonEncode({
+              'id': id,
+              'ok': false,
+              'status': 503,
+              'error': 'unavailable',
+            }),
+          );
+        } else if (sent.length == 3) {
+          // Server confirms live WS subscription.
+          channel.push(
+            jsonEncode({
+              'id': id,
+              'ok': true,
+              'data': {'workspaceRoot': '/repo', 'subscribed': true},
+            }),
+          );
+        }
+      });
+      addTearDown(outSub.cancel);
+
+      expect(await client.previewSubscribeLogs(project: 'web'), isFalse);
+      expect(await client.previewSubscribeLogs(project: 'web'), isFalse);
+      expect(await client.previewSubscribeLogs(project: 'web'), isTrue);
+      expect(httpRequests, 0);
+    });
 
     test('stalled HTTP RPC and health() calls reject with 408 within configured timeouts', () async {
       final stalledHttp = MockClient((_) => Completer<http.Response>().future);
@@ -2555,5 +2617,53 @@ void main() {
       expect(seenBodies[0]['limit'], 1);
       expect(items.single.body, 'Plan 1 curated body');
     });
+
+    test(
+      'writeFile posts fs/write with expectedMtimeMs and optional force',
+      () async {
+        final seenBodies = <Map<String, dynamic>>[];
+        final mockHttp = MockClient((req) async {
+          expect(req.method, 'POST');
+          expect(req.url.path, '/api/v1/fs/write');
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          seenBodies.add(body);
+          return http.Response(
+            jsonEncode({
+              'path': body['path'],
+              'sizeBytes': (body['content'] as String).length,
+              'mtimeMs': 1700000005000,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+        final client = SuperAgentClient(
+          baseUrl: 'http://127.0.0.1:9999',
+          token: 'tok',
+          httpClient: mockHttp,
+        );
+
+        final res1 = await client.writeFile(
+          path: '/repo/app/README.md',
+          content: 'updated',
+          expectedMtimeMs: 1700000001000,
+        );
+        expect(seenBodies[0]['path'], '/repo/app/README.md');
+        expect(seenBodies[0]['content'], 'updated');
+        expect(seenBodies[0]['expectedMtimeMs'], 1700000001000);
+        expect(seenBodies[0].containsKey('force'), isFalse);
+        expect(res1.path, '/repo/app/README.md');
+        expect(res1.sizeBytes, 7);
+        expect(res1.mtimeMs, 1700000005000);
+
+        await client.writeFile(
+          path: '/repo/app/README.md',
+          content: 'forced',
+          expectedMtimeMs: 1700000001000,
+          force: true,
+        );
+        expect(seenBodies[1]['force'], isTrue);
+      },
+    );
   });
 }

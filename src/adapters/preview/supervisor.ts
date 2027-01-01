@@ -2,12 +2,13 @@
 // Spawns child processes in isolated process groups, runs loopback health checks,
 // buffers stdout/stderr/verify logs, and terminates all process groups cleanly on stop/close.
 import { spawn, type ChildProcess } from 'node:child_process'
+import { open, stat, type FileHandle } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
 import {
   detectLaunchServers,
   launchConfigPathFor,
-  readLaunchConfig,
+  parseLaunchConfigText,
   writeLaunchConfig,
 } from '../../config/launch.ts'
 import {
@@ -30,6 +31,27 @@ import { createChromePreviewVerifier, type PreviewVerifierPort } from './verifie
 
 const MAX_LOG_ENTRIES_PER_WORKSPACE = 1000
 const STOP_GRACE_MS = 3000
+const DETECT_CACHE_TTL_MS = 5000
+
+interface ReadConfigResult {
+  hasLaunchConfig: boolean
+  configPath: string
+  config: LaunchConfigFile | null
+  error?: string
+}
+
+interface CachedLaunchConfig {
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+  result: ReadConfigResult
+}
+
+interface CachedDetection {
+  detected: DetectedLaunchServer[]
+  expiresAt: number
+}
 
 interface ManagedServerRuntime {
   server: LaunchServerConfig
@@ -51,6 +73,11 @@ interface WorkspaceRuntime {
   logs: PreviewLogEntry[]
   nextSeq: number
   verification: PreviewVerificationState
+  configCache?: CachedLaunchConfig
+  configGeneration: number
+  detectCache?: CachedDetection
+  detectInFlight?: Promise<DetectedLaunchServer[]>
+  detectGeneration: number
 }
 
 export interface DevServerSupervisorOptions {
@@ -161,6 +188,7 @@ async function terminateProcessGroup(child: ChildProcess, graceMs: number): Prom
 
 export class DevServerSupervisor implements PreviewManagerPort {
   readonly #workspaces = new Map<string, WorkspaceRuntime>()
+  readonly #logSubscribers = new Map<string, Set<(entry: PreviewLogEntry) => void>>()
   readonly #verifier: PreviewVerifierPort
   readonly #onChange?: (workspaceRoot: string) => void
   readonly #now: () => number
@@ -189,6 +217,8 @@ export class DevServerSupervisor implements PreviewManagerPort {
           consoleErrorCount: 0,
           consoleWarningCount: 0,
         },
+        configGeneration: 0,
+        detectGeneration: 0,
       }
       this.#workspaces.set(root, ws)
     }
@@ -202,23 +232,54 @@ export class DevServerSupervisor implements PreviewManagerPort {
     rawChunk: string,
   ): void {
     const lines = rawChunk.replace(/\r\n/g, '\n').split('\n')
-    let added = false
+    const addedEntries: PreviewLogEntry[] = []
     for (const line of lines) {
       if (!line.length) continue
-      ws.logs.push({
+      const entry: PreviewLogEntry = {
         seq: ws.nextSeq++,
         ts: this.#now(),
         server,
         stream,
         line: line.slice(0, 4000),
-      })
-      added = true
+      }
+      ws.logs.push(entry)
+      addedEntries.push(entry)
     }
     if (ws.logs.length > MAX_LOG_ENTRIES_PER_WORKSPACE) {
       ws.logs.splice(0, ws.logs.length - MAX_LOG_ENTRIES_PER_WORKSPACE)
     }
-    if (added) {
+    if (addedEntries.length > 0) {
+      const subs = this.#logSubscribers.get(ws.root)
+      if (subs && subs.size > 0) {
+        for (const entry of addedEntries) {
+          for (const fn of [...subs]) {
+            try {
+              fn(entry)
+            } catch {
+              // ignore individual subscriber errors
+            }
+          }
+        }
+      }
       this.#onChange?.(ws.root)
+    }
+  }
+
+  subscribeLogs(workspaceRoot: string, fn: (entry: PreviewLogEntry) => void): () => void {
+    const root = resolve(workspaceRoot)
+    let subs = this.#logSubscribers.get(root)
+    if (!subs) {
+      subs = new Set()
+      this.#logSubscribers.set(root, subs)
+    }
+    subs.add(fn)
+    return () => {
+      const cur = this.#logSubscribers.get(root)
+      if (!cur) return
+      cur.delete(fn)
+      if (cur.size === 0) {
+        this.#logSubscribers.delete(root)
+      }
     }
   }
 
@@ -226,20 +287,138 @@ export class DevServerSupervisor implements PreviewManagerPort {
     this.#onChange?.(root)
   }
 
-  #readConfigOrDefault(root: string): {
-    hasLaunchConfig: boolean
-    configPath: string
-    config: LaunchConfigFile | null
-    error?: string
-  } {
-    const res = readLaunchConfig(root)
-    if (!res.exists) {
-      return { hasLaunchConfig: false, configPath: res.configPath, config: null }
+  #invalidateWorkspaceCache(ws: WorkspaceRuntime): void {
+    ws.configCache = undefined
+    ws.configGeneration++
+    ws.detectCache = undefined
+    ws.detectInFlight = undefined
+    ws.detectGeneration++
+  }
+
+  async #readConfigOrDefault(root: string): Promise<ReadConfigResult> {
+    const ws = this.#getWorkspace(root)
+    const configPath = launchConfigPathFor(root)
+    const gen = ws.configGeneration
+
+    try {
+      const st = await stat(configPath, { bigint: true })
+      if (
+        ws.configGeneration === gen &&
+        ws.configCache &&
+        ws.configCache.ino === st.ino &&
+        ws.configCache.size === st.size &&
+        ws.configCache.mtimeNs === st.mtimeNs &&
+        ws.configCache.ctimeNs === st.ctimeNs
+      ) {
+        return ws.configCache.result
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (ws.configGeneration === gen) {
+        ws.configCache = undefined
+      }
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return { hasLaunchConfig: false, configPath, config: null }
+      }
+      return {
+        hasLaunchConfig: true,
+        configPath,
+        config: null,
+        error: err instanceof Error ? err.message : String(err),
+      }
     }
-    if ('error' in res) {
-      return { hasLaunchConfig: true, configPath: res.configPath, config: null, error: res.error }
+
+    let fh: FileHandle | undefined
+    try {
+      fh = await open(configPath, 'r')
+      const before = await fh.stat({ bigint: true })
+      const rawText = await fh.readFile('utf8')
+      const after = await fh.stat({ bigint: true })
+      const parsed = parseLaunchConfigText(rawText, root, configPath)
+      if ('error' in parsed) {
+        if (ws.configGeneration === gen) {
+          ws.configCache = undefined
+        }
+        return {
+          hasLaunchConfig: true,
+          configPath: parsed.configPath,
+          config: null,
+          error: parsed.error,
+        }
+      }
+      const result: ReadConfigResult = {
+        hasLaunchConfig: true,
+        configPath: parsed.configPath,
+        config: parsed.config,
+      }
+      const stable =
+        before.ino === after.ino &&
+        before.size === after.size &&
+        before.mtimeNs === after.mtimeNs &&
+        before.ctimeNs === after.ctimeNs
+      if (!this.#closed && ws.configGeneration === gen && stable) {
+        ws.configCache = {
+          ino: after.ino,
+          size: after.size,
+          mtimeNs: after.mtimeNs,
+          ctimeNs: after.ctimeNs,
+          result,
+        }
+      } else if (ws.configGeneration === gen && !stable) {
+        ws.configCache = undefined
+      }
+      return result
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (ws.configGeneration === gen) {
+        ws.configCache = undefined
+      }
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return { hasLaunchConfig: false, configPath, config: null }
+      }
+      return {
+        hasLaunchConfig: true,
+        configPath,
+        config: null,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    } finally {
+      if (fh) {
+        await fh.close().catch(() => {})
+      }
     }
-    return { hasLaunchConfig: true, configPath: res.configPath, config: res.config }
+  }
+
+  #runDetectScan(ws: WorkspaceRuntime): Promise<DetectedLaunchServer[]> {
+    const gen = ++ws.detectGeneration
+    const promise = detectLaunchServers(ws.root)
+      .then((detected) => {
+        if (!this.#closed && ws.detectGeneration === gen) {
+          ws.detectCache = {
+            detected,
+            expiresAt: this.#now() + DETECT_CACHE_TTL_MS,
+          }
+        }
+        return detected
+      })
+      .finally(() => {
+        if (ws.detectInFlight === promise) {
+          ws.detectInFlight = undefined
+        }
+      })
+    ws.detectInFlight = promise
+    return promise
+  }
+
+  async #getDetectedServers(ws: WorkspaceRuntime): Promise<DetectedLaunchServer[]> {
+    const now = this.#now()
+    if (ws.detectCache && now < ws.detectCache.expiresAt) {
+      return ws.detectCache.detected
+    }
+    if (ws.detectInFlight) {
+      return ws.detectInFlight
+    }
+    return this.#runDetectScan(ws)
   }
 
   #toServerState(ws: WorkspaceRuntime, cfg: LaunchServerConfig): PreviewServerState {
@@ -267,11 +446,11 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async getSnapshot(workspaceRoot: string): Promise<PreviewWorkspaceSnapshot> {
     const root = resolve(workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const read = this.#readConfigOrDefault(root)
+    const read = await this.#readConfigOrDefault(root)
     const servers = read.config
       ? read.config.servers.map((cfg) => this.#toServerState(ws, cfg))
       : []
-    const detected = read.hasLaunchConfig ? [] : detectLaunchServers(root)
+    const detected = read.hasLaunchConfig ? [] : await this.#getDetectedServers(ws)
     return {
       workspaceRoot: root,
       configPath: read.configPath,
@@ -284,7 +463,9 @@ export class DevServerSupervisor implements PreviewManagerPort {
   }
 
   async detectServers(workspaceRoot: string): Promise<DetectedLaunchServer[]> {
-    return detectLaunchServers(resolve(workspaceRoot))
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    return this.#runDetectScan(ws)
   }
 
   async saveConfig(
@@ -294,10 +475,11 @@ export class DevServerSupervisor implements PreviewManagerPort {
   ): Promise<PreviewWorkspaceSnapshot> {
     const root = resolve(workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const written = writeLaunchConfig(root, config)
+    const written = await writeLaunchConfig(root, config)
     if (!written.ok) {
       throw new Error(written.error)
     }
+    this.#invalidateWorkspaceCache(ws)
     if (opts?.approveCommands) {
       for (const s of written.config.servers) {
         ws.approvedCommands.add(commandSignature(s))
@@ -315,9 +497,11 @@ export class DevServerSupervisor implements PreviewManagerPort {
 
   async setAutoVerify(workspaceRoot: string, enabled: boolean): Promise<PreviewWorkspaceSnapshot> {
     const root = resolve(workspaceRoot)
-    const read = this.#readConfigOrDefault(root)
+    const ws = this.#getWorkspace(root)
+    const read = await this.#readConfigOrDefault(root)
     if (read.config) {
-      writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
+      await writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
+      this.#invalidateWorkspaceCache(ws)
     }
     this.#emitChange(root)
     return this.getSnapshot(root)
@@ -326,7 +510,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async isServerCommandApproved(workspaceRoot: string, serverName: string): Promise<boolean> {
     const root = resolve(workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const read = this.#readConfigOrDefault(root)
+    const read = await this.#readConfigOrDefault(root)
     const cfg = read.config?.servers.find((s) => s.name === serverName)
     if (!cfg) return false
     return ws.approvedCommands.has(commandSignature(cfg))
@@ -350,7 +534,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
     }
     const root = resolve(workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const read = this.#readConfigOrDefault(root)
+    const read = await this.#readConfigOrDefault(root)
     if (!read.config) {
       return {
         ok: false,
@@ -491,7 +675,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
   > {
     const root = resolve(workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const read = this.#readConfigOrDefault(root)
+    const read = await this.#readConfigOrDefault(root)
     const cfg = read.config?.servers.find((s) => s.name === serverName)
     const rt = ws.servers.get(serverName)
     if (!cfg && !rt) {
@@ -550,13 +734,13 @@ export class DevServerSupervisor implements PreviewManagerPort {
     return { entries, nextSeq: ws.nextSeq }
   }
 
-  #resolveAllowedTargetUrl(
+  async #resolveAllowedTargetUrl(
     workspaceRoot: string,
     requestedUrl?: string,
     serverName?: string,
-  ): { ok: true; url: string; server: LaunchServerConfig } | { ok: false; error: string } {
+  ): Promise<{ ok: true; url: string; server: LaunchServerConfig } | { ok: false; error: string }> {
     const root = resolve(workspaceRoot)
-    const read = this.#readConfigOrDefault(root)
+    const read = await this.#readConfigOrDefault(root)
     if (!read.config || read.config.servers.length === 0) {
       return { ok: false, error: 'No configured servers in .superagent/launch.json' }
     }
@@ -585,7 +769,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
   }): Promise<PreviewScreenshotResult> {
     const root = resolve(input.workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const target = this.#resolveAllowedTargetUrl(root, input.url, input.server)
+    const target = await this.#resolveAllowedTargetUrl(root, input.url, input.server)
     if (!target.ok) {
       return {
         ok: false,
@@ -644,7 +828,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
   }): Promise<PreviewConsoleLogsResult> {
     const root = resolve(input.workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const target = this.#resolveAllowedTargetUrl(root, input.url, input.server)
+    const target = await this.#resolveAllowedTargetUrl(root, input.url, input.server)
     if (!target.ok) {
       return {
         ok: false,
@@ -680,7 +864,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async interact(input: PreviewInteractInput): Promise<PreviewInteractResult> {
     const root = resolve(input.workspaceRoot)
     const ws = this.#getWorkspace(root)
-    const target = this.#resolveAllowedTargetUrl(root, input.url)
+    const target = await this.#resolveAllowedTargetUrl(root, input.url)
     if (!target.ok) {
       return {
         ok: false,
@@ -712,8 +896,10 @@ export class DevServerSupervisor implements PreviewManagerPort {
 
   async close(): Promise<void> {
     this.#closed = true
+    this.#logSubscribers.clear()
     const stops: Promise<void>[] = []
     for (const ws of this.#workspaces.values()) {
+      this.#invalidateWorkspaceCache(ws)
       for (const rt of ws.servers.values()) {
         if (rt.child) {
           rt.stopping = true

@@ -17,6 +17,12 @@ abstract interface class WorkspaceFsRepository {
     int limit = 20,
   });
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  });
   Future<GitRefsView> gitRefs({
     required String path,
     String? query,
@@ -84,6 +90,7 @@ abstract interface class WorkspaceFsRepository {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   });
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 }
@@ -121,6 +128,19 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
   @override
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes}) =>
       _transport.readFile(path: path, maxBytes: maxBytes);
+
+  @override
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  }) => _transport.writeFile(
+    path: path,
+    content: content,
+    expectedMtimeMs: expectedMtimeMs,
+    force: force,
+  );
 
   @override
   Future<GitRefsView> gitRefs({
@@ -248,11 +268,13 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   }) => _transport.prMerge(
     path: path,
     prNumber: prNumber,
     method: method,
     deleteBranch: deleteBranch,
+    ticketId: ticketId,
   );
 
   @override

@@ -4,6 +4,7 @@
 // idempotent per trigger, so a decision cannot land twice.
 import { randomUUID } from 'node:crypto'
 import type { Trigger } from '../../domain/trigger.ts'
+import { parseExternalIssueRef } from '../../protocol/external-issues.ts'
 import { appendConversation, attachPersonTicketId } from '../store/conversation.ts'
 import type { Candidate } from '../session/main-session.ts'
 import {
@@ -42,7 +43,6 @@ import {
 import {
   getTriggerDisposition,
   getTriggerRecord,
-  insertDecisionRow,
   updateTriggerDisposition,
 } from '../repos/triggers.ts'
 import { isUserAdmin } from '../repos/users.ts'
@@ -62,6 +62,7 @@ import {
   enqueueReply,
   loadTrigger,
   notePhase,
+  recordTriggerDecision,
   ticketPlacement,
   type Ctx,
   type TicketPlacement,
@@ -293,7 +294,7 @@ export function applyDecision(
         : r.decision === 'attach'
           ? r.ticketId!
           : null
-    insertDecisionRow(c.db, {
+    recordTriggerDecision(c, {
       triggerId: trigger.id,
       threadId: trigger.threadId,
       strength: candidate.strength,
@@ -533,6 +534,7 @@ export function applyDecision(
       if (created.ok) boundPlanId = created.planId
     }
 
+    const externalIssue = parseExternalIssueRef(trigger.meta.externalIssue)
     const placement: TicketPlacement = {
       capability: auto?.capability ?? defaultCapability,
       dataClass,
@@ -548,6 +550,7 @@ export function applyDecision(
             workspace: projectWorkspaceOf(project),
           }
         : {}),
+      ...(externalIssue ? { externalIssue } : {}),
       ...(isPlanMode ? { mode: 'plan' as const } : {}),
       ...(boundPlanId !== undefined ? { planId: boundPlanId } : {}),
       portable:

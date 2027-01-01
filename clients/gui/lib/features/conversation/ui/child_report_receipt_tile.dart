@@ -184,25 +184,33 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                   children: [
                     StatusIcon(tone: statusTone, size: 13.5, slotSize: 16),
                     const SizedBox(width: 8),
-                    Text(
-                      speakerLabel,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.25,
-                        leadingDistribution: TextLeadingDistribution.even,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textSecondary,
+                    Flexible(
+                      child: Text(
+                        speakerLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.25,
+                          leadingDistribution: TextLeadingDistribution.even,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textSecondary,
+                        ),
                       ),
                     ),
                     if (stepTag != null) ...[
                       const SizedBox(width: 4),
-                      Text(
-                        '· $stepTag',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 1.25,
-                          leadingDistribution: TextLeadingDistribution.even,
-                          color: tokens.textTertiary,
+                      Flexible(
+                        child: Text(
+                          '· $stepTag',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.25,
+                            leadingDistribution: TextLeadingDistribution.even,
+                            color: tokens.textTertiary,
+                          ),
                         ),
                       ),
                     ],

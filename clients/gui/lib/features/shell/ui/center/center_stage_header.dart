@@ -511,7 +511,6 @@ class CenterStageHeader extends StatelessWidget {
                                 return Row(
                                   children: [
                                     Flexible(
-                                      flex: 0,
                                       child: SemanticHeading(
                                         level: 1,
                                         child: Text(

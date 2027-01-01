@@ -33,6 +33,7 @@ import '../features/shell/state/shell_layout_cubit.dart';
 import '../core/widgets/app_icon_button.dart';
 import '../core/widgets/live_status_region.dart';
 import '../core/widgets/person_source_avatar.dart';
+import '../features/tickets/state/external_issues_cubit.dart';
 import '../features/tickets/state/ticket_board_cubit.dart';
 import '../features/tickets/state/ticket_detail_bloc.dart';
 
@@ -141,8 +142,7 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   DesktopNotificationsPort _resolveDesktopNotifications() {
     final injected = widget.desktopNotifications;
     if (injected != null) return injected;
-    return _ownedDesktopNotifications ??=
-        MethodChannelDesktopNotificationsPort();
+    return _ownedDesktopNotifications ??= createDesktopNotificationsPort();
   }
 
   TerminalSessionRegistry _resolveTerminalRegistry() {
@@ -183,6 +183,10 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
           create: (_) =>
               widget.ticketBoardCubit ??
               TicketBoardCubit(connection: connectionBloc),
+        ),
+        BlocProvider<ExternalIssuesCubit>(
+          lazy: true,
+          create: (_) => ExternalIssuesCubit(connection: connectionBloc),
         ),
         BlocProvider<TicketDetailBloc>(
           lazy: false,

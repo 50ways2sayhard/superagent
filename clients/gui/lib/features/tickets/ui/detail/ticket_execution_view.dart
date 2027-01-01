@@ -19,6 +19,7 @@ import '../../state/ticket_detail_bloc.dart';
 import 'task_diagnostics_tab.dart';
 import 'ticket_session_progress.dart';
 import 'worker_stream_tab.dart';
+import 'workspace_todo_checklist.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -88,6 +89,7 @@ class TicketExecutionView extends StatefulWidget {
   final TicketSummary ticket;
   final TicketDetailState detail;
   final GovernanceState gov;
+  final bool isVisible;
   final String? monoFontFamily;
   final double monoFontSize;
 
@@ -96,6 +98,7 @@ class TicketExecutionView extends StatefulWidget {
     required this.ticket,
     required this.detail,
     required this.gov,
+    this.isVisible = true,
     this.monoFontFamily,
     this.monoFontSize = defaultMonoFontSize,
   });
@@ -134,7 +137,8 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
   }
 
   void _syncDiagnosticsVisibility() {
-    final nextVisible = _mode == _ExecutionViewMode.diagnostics;
+    final nextVisible =
+        widget.isVisible && _mode == _ExecutionViewMode.diagnostics;
     if (nextVisible == _reportedDiagnosticsVisible) return;
     _reportedDiagnosticsVisible = nextVisible;
     _detailBloc?.add(TicketDiagnosticsVisibilityChanged(nextVisible));
@@ -166,6 +170,9 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
       _lastActivityLength = widget.detail.activity.length;
       _rebuildAllCaches();
       return;
+    }
+    if (oldWidget.isVisible != widget.isVisible) {
+      _syncDiagnosticsVisibility();
     }
 
     final activityChanged = !identical(
@@ -612,14 +619,46 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
             ],
           ),
         ),
-        if (_mode == _ExecutionViewMode.live && todos.isNotEmpty)
-          _buildTodoCard(context, todos),
+        if (_mode == _ExecutionViewMode.live)
+          if (widget.detail.todos.isNotEmpty || widget.detail.todosLoaded)
+            KeyedSubtree(
+              key: const Key('shell.execution.todoCard'),
+              child: WorkspaceTodoChecklist(
+                key: ValueKey('shell.execution.todoCard.${t.id}'),
+                ticketId: t.id,
+                todos: widget.detail.todos,
+                mutating: widget.detail.todosMutating,
+                error: widget.detail.todosError,
+                initiallyExpanded: widget.detail.todos.isNotEmpty,
+                readOnly: t.phase.isArchived,
+                onCreate: (content) => context.read<TicketDetailBloc>().add(
+                  TicketTodoCreateRequested(ticketId: t.id, content: content),
+                ),
+                onUpdateContent: (id, content) =>
+                    context.read<TicketDetailBloc>().add(
+                      TicketTodoUpdateRequested(
+                        ticketId: t.id,
+                        id: id,
+                        content: content,
+                      ),
+                    ),
+                onToggle: (id) => context.read<TicketDetailBloc>().add(
+                  TicketTodoToggleRequested(ticketId: t.id, id: id),
+                ),
+                onDelete: (id) => context.read<TicketDetailBloc>().add(
+                  TicketTodoDeleteRequested(ticketId: t.id, id: id),
+                ),
+              ),
+            )
+          else if (todos.isNotEmpty)
+            _buildTodoCard(context, todos),
         Expanded(
           child: switch (_mode) {
             _ExecutionViewMode.raw => WorkerStreamTab(
               ticket: t,
               detail: widget.detail,
               initialAssignmentId: _streamAssignmentId,
+              isVisible: widget.isVisible,
               monoFontFamily: widget.monoFontFamily,
               monoFontSize: widget.monoFontSize,
             ),

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { ActivityView, Assignee, Report } from '../../protocol/assignment.ts'
+import { parseExternalIssueRef, type ExternalIssueRef } from '../../protocol/external-issues.ts'
 import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
 import type { FollowedThread } from '../engine/context.ts'
 import {
@@ -79,6 +80,7 @@ import {
   type TicketLifecycleScope,
 } from '../repos/tickets.ts'
 import { hasQueuedHandbackTrigger, listAllDecisionRows } from '../repos/triggers.ts'
+import { countTicketTodos, countTodosByTicketIds } from '../repos/todos.ts'
 import { activeSnoozeMap, activeSnoozeUntil } from '../services/snooze.ts'
 import type { InspectCtx } from './index.ts'
 import { usageSummaryByTicket } from './usage.ts'
@@ -106,6 +108,7 @@ export interface TicketView {
   project?: string
   source?: string
   role?: string
+  externalIssue?: ExternalIssueRef
   // The worker Profile that actually started this Ticket's latest run, and what it was doing
   // (§8.4). A Role may have several workers; this is the one Placement picked and the Runner ran.
   worker?: { profile: string; agent: string; kind: 'work' | 'review' }
@@ -120,8 +123,12 @@ export interface TicketView {
   usageSummary?: { totalTokens: number; costUsd?: number }
   latestActivity?: ActivityView
   activityCount?: number
+  openTodoCount?: number
+  totalTodoCount?: number
   planId?: number
   planStepId?: number
+  parentTicketId?: string
+  branchedFromCheckpointId?: string
   createdAt?: number
   updatedAt?: number
   snoozedUntil?: number
@@ -232,6 +239,7 @@ interface TicketViewPreload {
     { rejected?: { profileId?: string; reason: string }[]; reasons?: string[] }
   >
   resolvedProposals: Map<string, { id: string; status: string; summary: string; at: number }>
+  todoCounts?: Map<string, { open: number; total: number }>
 }
 
 interface ParsedTicketPlacement {
@@ -241,6 +249,9 @@ interface ParsedTicketPlacement {
   project?: string
   role?: string
   roleUnplaced?: string
+  externalIssue?: unknown
+  parentTicketId?: string
+  branchedFromCheckpointId?: string
 }
 
 interface ResolvedTicketProjectScope {
@@ -535,6 +546,10 @@ function ticketRowToView(
     ? activeSnoozes.get(`ticket:${r.id}`)
     : activeSnoozeUntil(c.db, c.now(), 'ticket', r.id)
   const actSummary = activityMap?.get(r.id)
+  const externalIssue = parseExternalIssueRef(placement?.externalIssue)
+  const todoCounts = preloaded?.todoCounts
+    ? preloaded.todoCounts.get(r.id)
+    : countTicketTodos(c.db, r.id)
   return {
     id: r.id,
     shortName: r.shortName,
@@ -544,6 +559,7 @@ function ticketRowToView(
     ...(effectiveProjectName ? { project: effectiveProjectName } : {}),
     ...(placement?.source ? { source: placement.source } : {}),
     ...(placement?.role ? { role: placement.role } : {}),
+    ...(externalIssue ? { externalIssue } : {}),
     ...(worker ? { worker } : {}),
     phase,
     ...(statusReason ? { statusReason } : {}),
@@ -556,8 +572,15 @@ function ticketRowToView(
     ...(blocks.length ? { blocks } : {}),
     ...(usageSummary ? { usageSummary } : {}),
     ...(actSummary ? { latestActivity: actSummary.latest, activityCount: actSummary.count } : {}),
+    ...(todoCounts && todoCounts.total > 0
+      ? { openTodoCount: todoCounts.open, totalTodoCount: todoCounts.total }
+      : {}),
     ...(typeof r.planId === 'number' ? { planId: r.planId } : {}),
     ...(typeof r.planStepId === 'number' ? { planStepId: r.planStepId } : {}),
+    ...(placement?.parentTicketId ? { parentTicketId: placement.parentTicketId } : {}),
+    ...(placement?.branchedFromCheckpointId
+      ? { branchedFromCheckpointId: placement.branchedFromCheckpointId }
+      : {}),
     createdAt: r.createdAt,
     updatedAt,
     ...(typeof snoozedUntil === 'number' ? { snoozedUntil } : {}),
@@ -708,6 +731,10 @@ function buildTicketViewsFromRows(
   const resolvedProposals = needsResolvedProposals
     ? listLatestResolvedProposalsBySourceTicket(c.db)
     : new Map()
+  const todoCounts = countTodosByTicketIds(
+    c.db,
+    rows.map((r) => r.id),
+  )
 
   const preloaded: TicketViewPreload = {
     phases,
@@ -719,6 +746,7 @@ function buildTicketViewsFromRows(
     latestStartedAssignees,
     placementWaitingByAssignment,
     resolvedProposals,
+    todoCounts,
   }
   return rows.map((r) => ticketRowToView(c, r, usageMap, activeSnoozes, activityMap, preloaded))
 }

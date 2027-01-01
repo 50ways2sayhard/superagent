@@ -3407,7 +3407,10 @@ export function getPlanDetail(
     includeBody: includeArtifactBodies,
   })
 
-  const planState = listStateByPrefixes(c.db, ['plan_session_active:', 'ticket_backlog:'])
+  const planState = getStatesByKeys(c.db, [
+    `plan_session_active:${planId}`,
+    ...execTicketIds.map((id) => `ticket_backlog:${id}`),
+  ])
   const pendingPlanCardIds = hasPendingPlanCardEffect(c.db, planId)
     ? new Set<number>([planId])
     : new Set<number>()

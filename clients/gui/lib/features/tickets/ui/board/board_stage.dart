@@ -47,6 +47,7 @@ import '../../../../core/widgets/ticket_worker_chip.dart';
 import '../../../../core/widgets/uniform_selection_area.dart';
 import '../shared/ticket_actions.dart';
 import 'board_create_task_dialog.dart';
+import 'external_issues_drawer.dart';
 import 'work_attention_widgets.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
@@ -1118,6 +1119,10 @@ class _BoardStageState extends State<BoardStage> {
       ),
     );
 
+    final externalIssuesOpen = context.select<ShellLayoutCubit?, bool>(
+      (c) => c?.state.externalIssuesDrawerOpen ?? false,
+    );
+
     final monoMuted = buildMonoTextStyle(
       fontSize: 11.5,
       height: 1.3,
@@ -1308,6 +1313,19 @@ class _BoardStageState extends State<BoardStage> {
       );
     }
 
+    final importIssueButton = SaButton.custom(
+      key: const Key('shell.board.importIssueButton'),
+      variant: externalIssuesOpen
+          ? SaButtonVariant.secondary
+          : SaButtonVariant.outline,
+      size: SaButtonSize.sm,
+      mainAxisSize: MainAxisSize.min,
+      leading: const Icon(LucideIcons.inbox, size: 13.5),
+      onPressed: () =>
+          context.read<ShellLayoutCubit>().openExternalIssuesDrawer(),
+      child: const Text('导入 Issue'),
+    );
+
     final wideViewModeToggle = SegmentedPillControl<String>(
       items: const [
         SegmentedPillItem<String>(
@@ -1329,127 +1347,155 @@ class _BoardStageState extends State<BoardStage> {
       onSelected: selectViewMode,
     );
 
-    return ListPageScaffold(
-      key: const Key('shell.boardStage'),
-      title: '任务',
-      subtitle: '从主会话与事件源派发的并行任务，待处理事项优先置顶。',
-      headerTrailing: ListPagePrimaryButton(
-        key: const Key('shell.board.createTaskButton'),
-        icon: LucideIcons.plus,
-        label: '新建任务',
-        onTap: () => showBoardCreateTaskDialog(
-          context,
-          gov: gov,
-          existingTickets: board.tickets,
-        ),
-      ),
-      banners:
-          (hiddenSearchAttentionCount > 0 ||
-              hiddenOtherProjectAttentionCount > 0)
-          ? WorkAttentionOverflowBanners(
-              hiddenSearchAttentionCount: hiddenSearchAttentionCount,
-              hiddenOtherProjectAttentionCount:
-                  hiddenOtherProjectAttentionCount,
-              onClearSearch: () => _onSearchChanged(context, ''),
-              onClearProjectScope: () =>
-                  context.read<TicketBoardCubit>().projectScopeChanged(null),
-            )
-          : null,
-      metrics: [
-        ListPageMetric(
-          dotKind: SaStatusKind.pending,
-          count: needsYouCount,
-          label: '待处理',
-          countColor: sa.tertiary,
-        ),
-        ListPageMetric(
-          dotKind: workingCount > 0 ? SaStatusKind.running : SaStatusKind.idle,
-          count: workingCount,
-          label: '执行中',
-          countColor: sa.secondary,
-        ),
-        ListPageMetric(
-          count: queuedCount,
-          label: '排队 / 空闲',
-          countColor: sa.onSurface,
-        ),
-        ListPageMetric(
-          count: endedCount,
-          label: '已结束',
-          countColor: sa.onSurface,
-        ),
-      ],
-      summaryTrailing: hasAnyFilter
-          ? SearchResultStatus(
-              message: '筛选 $resultCount / $totalScopeCount 项',
-              child: Text(
-                '筛选 $resultCount / $totalScopeCount 项',
-                key: const Key('shell.board.searchChip'),
-                style: monoMuted.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
+    return Stack(
+      children: [
+        ListPageScaffold(
+          key: const Key('shell.boardStage'),
+          title: '任务',
+          subtitle: '从主会话与事件源派发的并行任务，待处理事项优先置顶。',
+          headerTrailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              importIssueButton,
+              const SizedBox(width: 8),
+              ListPagePrimaryButton(
+                key: const Key('shell.board.createTaskButton'),
+                icon: LucideIcons.plus,
+                label: '新建任务',
+                onTap: () => showBoardCreateTaskDialog(
+                  context,
+                  gov: gov,
+                  existingTickets: board.tickets,
                 ),
               ),
-            )
-          : Text(
-              '共 ${activeFiltered.length} 项',
-              style: monoMuted.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            ],
+          ),
+          banners:
+              (hiddenSearchAttentionCount > 0 ||
+                  hiddenOtherProjectAttentionCount > 0)
+              ? WorkAttentionOverflowBanners(
+                  hiddenSearchAttentionCount: hiddenSearchAttentionCount,
+                  hiddenOtherProjectAttentionCount:
+                      hiddenOtherProjectAttentionCount,
+                  onClearSearch: () => _onSearchChanged(context, ''),
+                  onClearProjectScope: () => context
+                      .read<TicketBoardCubit>()
+                      .projectScopeChanged(null),
+                )
+              : null,
+          metrics: [
+            ListPageMetric(
+              dotKind: SaStatusKind.pending,
+              count: needsYouCount,
+              label: '待处理',
+              countColor: sa.tertiary,
             ),
-      searchBar: searchBar,
-      filterBar: phaseFilterBar,
-      toolbarTrailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          buildDisplayPrefsButton(),
-          const SizedBox(width: 8),
-          wideViewModeToggle,
-        ],
-      ),
-      toolbarTrailingCompact: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          buildDisplayPrefsButton(),
-          const SizedBox(width: 6),
-          compactViewModeToggle,
-        ],
-      ),
-      subHeaderBuilder: (context, _) {
-        if (!(isKanban && board.selectedTicketIds.isNotEmpty)) {
-          return const SizedBox.shrink();
-        }
-        return _BulkTriageActionBar(
-          selectedCount: board.selectedTicketIds.length,
-          busy: _bulkActionInProgress,
-          canSnooze: snoozeableSelectedIds.isNotEmpty,
-          onSnooze: (duration) => _runBulkAction(
-            context,
-            actionLabel: '暂缓',
-            targetIds: snoozeableSelectedIds,
-            action: (ids) => context.read<TicketBoardCubit>().bulkSnoozeTickets(
-              ids,
-              snoozedUntil: DateTime.now().add(duration).millisecondsSinceEpoch,
+            ListPageMetric(
+              dotKind: workingCount > 0
+                  ? SaStatusKind.running
+                  : SaStatusKind.idle,
+              count: workingCount,
+              label: '执行中',
+              countColor: sa.secondary,
+            ),
+            ListPageMetric(
+              count: queuedCount,
+              label: '排队 / 空闲',
+              countColor: sa.onSurface,
+            ),
+            ListPageMetric(
+              count: endedCount,
+              label: '已结束',
+              countColor: sa.onSurface,
+            ),
+          ],
+          summaryTrailing: hasAnyFilter
+              ? SearchResultStatus(
+                  message: '筛选 $resultCount / $totalScopeCount 项',
+                  child: Text(
+                    '筛选 $resultCount / $totalScopeCount 项',
+                    key: const Key('shell.board.searchChip'),
+                    style: monoMuted.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                )
+              : Text(
+                  '共 ${activeFiltered.length} 项',
+                  style: monoMuted.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+          searchBar: searchBar,
+          filterBar: phaseFilterBar,
+          toolbarTrailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              buildDisplayPrefsButton(),
+              const SizedBox(width: 8),
+              wideViewModeToggle,
+            ],
+          ),
+          toolbarTrailingCompact: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              buildDisplayPrefsButton(),
+              const SizedBox(width: 6),
+              compactViewModeToggle,
+            ],
+          ),
+          subHeaderBuilder: (context, _) {
+            if (!(isKanban && board.selectedTicketIds.isNotEmpty)) {
+              return const SizedBox.shrink();
+            }
+            return _BulkTriageActionBar(
+              selectedCount: board.selectedTicketIds.length,
+              busy: _bulkActionInProgress,
+              canSnooze: snoozeableSelectedIds.isNotEmpty,
+              onSnooze: (duration) => _runBulkAction(
+                context,
+                actionLabel: '暂缓',
+                targetIds: snoozeableSelectedIds,
+                action: (ids) =>
+                    context.read<TicketBoardCubit>().bulkSnoozeTickets(
+                      ids,
+                      snoozedUntil: DateTime.now()
+                          .add(duration)
+                          .millisecondsSinceEpoch,
+                    ),
+              ),
+              onClose: () => _bulkCloseSelected(context),
+              onArchive: () => _bulkArchiveSelected(context),
+              onClear: () =>
+                  context.read<TicketBoardCubit>().clearTicketSelection(),
+            );
+          },
+          bodyBuilder: (_, _) => effectiveViewMode == 'list'
+              ? _BoardListView(
+                  activeTickets: visibleActive,
+                  archivedTickets: visibleArchived,
+                  hasFilter:
+                      board.searchQuery.trim().isNotEmpty ||
+                      _phaseFilter != 'all',
+                  board: board,
+                  showTokens: showTokens,
+                  selectedTicketId: selectedTicketId,
+                  onOpenTicket: (t) => _openTicket(context, t),
+                  onStartBacklog: (t) => _startBacklogTicket(context, t),
+                )
+              : buildKanbanBody(),
+        ),
+        if (externalIssuesOpen)
+          Positioned.fill(
+            child: ExternalIssuesDrawerOverlay(
+              gov: gov,
+              onClose: () =>
+                  context.read<ShellLayoutCubit>().closeExternalIssuesDrawer(),
+              onJumpToTicket: (ticketId) =>
+                  openLinkedTicketInDock(context, ticketId),
             ),
           ),
-          onClose: () => _bulkCloseSelected(context),
-          onArchive: () => _bulkArchiveSelected(context),
-          onClear: () =>
-              context.read<TicketBoardCubit>().clearTicketSelection(),
-        );
-      },
-      bodyBuilder: (_, _) => effectiveViewMode == 'list'
-          ? _BoardListView(
-              activeTickets: visibleActive,
-              archivedTickets: visibleArchived,
-              hasFilter:
-                  board.searchQuery.trim().isNotEmpty || _phaseFilter != 'all',
-              board: board,
-              showTokens: showTokens,
-              selectedTicketId: selectedTicketId,
-              onOpenTicket: (t) => _openTicket(context, t),
-              onStartBacklog: (t) => _startBacklogTicket(context, t),
-            )
-          : buildKanbanBody(),
+      ],
     );
   }
 }
@@ -1895,6 +1941,75 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                         ),
                       ),
                     ),
+                    if (ticket.worker != null ||
+                        ticket.externalIssue != null) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (ticket.worker != null)
+                            TicketWorkerChip(
+                              key: Key('shell.board.worker.${ticket.id}'),
+                              worker: ticket.worker!,
+                            ),
+                          if (ticket.externalIssue != null)
+                            Container(
+                              key: Key(
+                                'shell.board.externalIssue.${ticket.id}',
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: ticket.externalIssue!.isLinear
+                                    ? tokens.statusInfoSurface
+                                    : tokens.softCard,
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radius2xs,
+                                ),
+                                border: Border.all(color: tokens.borderSubtle),
+                              ),
+                              child: Text(
+                                '${ticket.externalIssue!.isLinear ? 'L' : 'G'} ${ticket.externalIssue!.identifier}',
+                                style: monoMeta.copyWith(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (ticket.dependsOn.isNotEmpty ||
+                        ticket.blocks.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Icon(
+                            LucideIcons.link2,
+                            size: 12,
+                            color: sa.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              [
+                                if (ticket.dependsOn.isNotEmpty)
+                                  '等待 ${ticket.dependsOn.length}',
+                                if (ticket.blocks.isNotEmpty)
+                                  '阻塞 ${ticket.blocks.length}',
+                              ].join(' · '),
+                              style: monoMuted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (prRef != null && prLink != null) ...[
                       const SizedBox(height: 6),
                       _BoardPrRefActions(
@@ -1972,9 +2087,6 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                                           baseline: TextBaseline.alphabetic,
                                           child: Text(
                                             workerLabel,
-                                            key: Key(
-                                              'shell.board.worker.${ticket.id}',
-                                            ),
                                             style: monoMeta,
                                           ),
                                         ),

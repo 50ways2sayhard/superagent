@@ -542,10 +542,12 @@ void main() {
           find.byKey(const Key('shell.skills.reloadButton')),
           findsNothing,
         );
-        final narrowCards = find.byType(SaCard);
-        expect(narrowCards, findsNWidgets(2));
-        final narrowListRect = tester.getRect(narrowCards.at(0));
-        final narrowViewerRect = tester.getRect(narrowCards.at(1));
+        final narrowList = find.byKey(const Key('shell.skills.listPane'));
+        final narrowViewer = find.byKey(const Key('shell.skills.viewerPane'));
+        expect(narrowList, findsOneWidget);
+        expect(narrowViewer, findsOneWidget);
+        final narrowListRect = tester.getRect(narrowList);
+        final narrowViewerRect = tester.getRect(narrowViewer);
         expect(
           narrowViewerRect.top,
           greaterThanOrEqualTo(narrowListRect.bottom),
@@ -556,10 +558,12 @@ void main() {
         await tester.pumpWidget(buildAtWidth(900));
         await tester.pumpAndSettle();
 
-        final wideCards = find.byType(SaCard);
-        expect(wideCards, findsNWidgets(2));
-        final wideListRect = tester.getRect(wideCards.at(0));
-        final wideViewerRect = tester.getRect(wideCards.at(1));
+        final wideList = find.byKey(const Key('shell.skills.listPane'));
+        final wideViewer = find.byKey(const Key('shell.skills.viewerPane'));
+        expect(wideList, findsOneWidget);
+        expect(wideViewer, findsOneWidget);
+        final wideListRect = tester.getRect(wideList);
+        final wideViewerRect = tester.getRect(wideViewer);
         expect(wideViewerRect.left, greaterThanOrEqualTo(wideListRect.right));
       },
     );

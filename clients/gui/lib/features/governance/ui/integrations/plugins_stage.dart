@@ -753,9 +753,17 @@ class _PluginsStageState extends State<PluginsStage> {
             const SizedBox(height: 12),
           ],
 
-          AsyncListSection(
-            isLoading: gov.isLoading,
-            isEmpty: entries.isEmpty,
+          AsyncSliceSection<List<IntegrationView>>(
+            slice: gov.integrationsSlice,
+            isEmpty: (_) => entries.isEmpty,
+            errorTitle: '加载插件列表失败',
+            staleErrorTitle: '插件列表刷新失败',
+            errorCardKey: const Key('shell.plugins.loadError'),
+            retryButtonKey: const Key('shell.plugins.retry'),
+            staleBannerKey: const Key('shell.plugins.staleError'),
+            onRetry: () => context.read<GovernanceBloc>().add(
+              const GovernanceIntegrationsReloadRequested(),
+            ),
             skeletonKey: const Key('shell.plugins.loading'),
             emptyBuilder: (_) => StageEmptyCard.roleAware(
               cardKey: const Key('shell.plugins.empty'),
@@ -765,7 +773,7 @@ class _PluginsStageState extends State<PluginsStage> {
               adminDescription: '点击右上角「从来源安装」安装插件。',
               readOnlyDescription: '暂未安装插件，请联系管理员从来源安装。',
             ),
-            contentBuilder: (_) => filtered.isEmpty
+            contentBuilder: (_, _) => filtered.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(

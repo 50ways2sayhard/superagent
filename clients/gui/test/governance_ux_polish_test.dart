@@ -218,7 +218,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Job list resolves plan title instead of raw `Plan #15`.
-        expect(find.textContaining('投递至 Q3 发布自动化'), findsOneWidget);
+        expect(find.textContaining('Q3 发布自动化'), findsOneWidget);
         expect(find.textContaining('Plan #15'), findsNothing);
 
         // Select the job to load it into the editor.
@@ -762,6 +762,7 @@ void main() {
         expect(toastRectDetail.width, lessThanOrEqualTo(460.0));
         expect(toastRectDetail.overlaps(rightPanelSendRect), isFalse);
         await tester.enterText(rightPanelField, 'follow up while toast open');
+        await tester.pump();
         await tester.tap(rightPanelSend);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));

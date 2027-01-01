@@ -796,13 +796,14 @@ void main() {
             child: _wrapForui(
               BlocBuilder<GovernanceBloc, GovernanceState>(
                 builder: (ctx, govState) => TicketInspectorPane(
-                  layout: layout.state,
+                  inspectorTab: layout.state.inspectorTab,
+                  monoFontFamily: layout.state.monoFontFamily,
+                  monoFontSize: layout.state.monoFontSize,
                   gov: govState,
                   detail: const TicketDetailState(
                     openTicketId: 'T-1',
                     ticket: ticket,
                   ),
-                  session: session.state,
                   isAdmin: true,
                 ),
               ),

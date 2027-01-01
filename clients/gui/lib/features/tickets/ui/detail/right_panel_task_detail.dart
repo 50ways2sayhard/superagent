@@ -30,6 +30,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import 'checkpoint_rewind_dialog.dart';
 import 'ticket_session_progress.dart';
+import 'workspace_todo_checklist.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
 
@@ -38,7 +39,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 class RightPanelTaskDetail extends StatefulWidget {
   final TicketSummary ticket;
   final TicketDetailState detail;
-  final MainSessionState session;
+  final MainSessionState? session;
   final GovernanceState gov;
   final VoidCallback? onOpenExecutionTab;
 
@@ -52,7 +53,7 @@ class RightPanelTaskDetail extends StatefulWidget {
     super.key,
     required this.ticket,
     required this.detail,
-    required this.session,
+    this.session,
     required this.gov,
     this.onOpenExecutionTab,
     this.onProjectItemsComputed,
@@ -73,6 +74,10 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
   /// Timeline replies whose turn summary is expanded into a step replay.
   final Set<int> _expandedTurns = <int>{};
+
+  /// Whether the user explicitly opened the workspace todo checklist while
+  /// the ticket currently has zero todos.
+  bool _showEmptyTodoChecklist = false;
 
   // Memoized projection + turn-splitting caches keyed by identity of upstream
   // immutable BLoC lists so didUpdateWidget / build / _toggleTurn never
@@ -96,7 +101,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     _composerController = WorkbenchComposerController();
     _slotId = 'shell.scroll.panel.${widget.ticket.id}';
     _composerController.switchSession('panel:${widget.ticket.id}');
-    _lastItemCount = _conclusiveItems().length;
+    _lastItemCount = _conclusiveItems(_readConversationItems()).length;
     _lastActivityCount = widget.detail.activity.length;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -121,10 +126,11 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     if (oldWidget.ticket.id != widget.ticket.id) {
       _slotId = 'shell.scroll.panel.${widget.ticket.id}';
       _composerController.switchSession('panel:${widget.ticket.id}');
-      _lastItemCount = _conclusiveItems().length;
+      _lastItemCount = _conclusiveItems(_readConversationItems()).length;
       _lastActivityCount = widget.detail.activity.length;
       _pendingFollowAfterSend = false;
       _expandedTurns.clear();
+      _showEmptyTodoChecklist = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _scrollCoordinator.bindStandaloneSlot(
@@ -137,7 +143,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       return;
     }
 
-    final nextItems = _conclusiveItems();
+    final nextItems = _conclusiveItems(_readConversationItems());
     final nextCount = nextItems.length;
     final nextActivityCount = widget.detail.activity.length;
     if (oldWidget.detail.isLoading &&
@@ -153,6 +159,15 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
         );
       });
     }
+    _syncContentGrowth(nextCount, nextActivityCount);
+  }
+
+  List<ConversationItemView> _readConversationItems() =>
+      widget.session?.conversationItems ??
+      context.read<MainSessionBloc?>()?.state.conversationItems ??
+      const <ConversationItemView>[];
+
+  void _syncContentGrowth(int nextCount, int nextActivityCount) {
     if (nextCount != _lastItemCount ||
         nextActivityCount != _lastActivityCount) {
       final forceFollow = _pendingFollowAfterSend;
@@ -193,11 +208,25 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     }
   }
 
-  List<ConversationItemView> _conclusiveItems() {
+  Future<void> _branchTicket() async {
+    final detailBloc = context.read<TicketDetailBloc>();
+    try {
+      final result = await detailBloc.branchTicketNow(
+        ticketId: widget.ticket.id,
+      );
+      if (!mounted) return;
+      openTicketInRightPanel(context, result.ticket.id);
+    } catch (_) {
+      // Failure toast is surfaced by TicketActionOutcomeListener.
+    }
+  }
+
+  List<ConversationItemView> _conclusiveItems(
+    List<ConversationItemView> conversationItems,
+  ) {
     final ticket = widget.ticket;
     final inputs = widget.detail.inputs;
     final messages = widget.detail.messages;
-    final conversationItems = widget.session.conversationItems;
     final cached = _cachedItems;
     if (cached != null &&
         _cachedItemsTicketId == ticket.id &&
@@ -363,7 +392,29 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final theme = context.theme;
     final t = widget.ticket;
     final detail = widget.detail;
-    final items = _conclusiveItems();
+    final mainSessionBloc = widget.session == null
+        ? context.read<MainSessionBloc?>()
+        : null;
+    final session =
+        widget.session ??
+        () {
+          final sessionSlice = context.select(
+            (MainSessionBloc? b) => (
+              conversationItems:
+                  b?.state.conversationItems ?? const <ConversationItemView>[],
+              sending: b?.state.sending ?? false,
+              failedDraftText: b?.state.failedDraftText,
+              failedDraftNonce: b?.state.failedDraftNonce ?? 0,
+            ),
+          );
+          return MainSessionState(
+            conversationItems: sessionSlice.conversationItems,
+            sending: sessionSlice.sending,
+            failedDraftText: sessionSlice.failedDraftText,
+            failedDraftNonce: sessionSlice.failedDraftNonce,
+          );
+        }();
+    final items = _conclusiveItems(session.conversationItems);
     final connSlice = context.select(
       (ConnectionBloc c) =>
           (phase: c.state.phase, user: c.state.user, hubUrl: c.state.hubUrl),
@@ -390,7 +441,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       widget.onOpenExecutionTab?.call();
     }
 
-    return Column(
+    final content = Column(
       key: const Key('shell.rightPanel.taskDetail'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -403,104 +454,200 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               bottom: BorderSide(color: context.visualTokens.hairline),
             ),
           ),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              alignment: WrapAlignment.end,
-              children: [
-                if (t.isBacklog)
-                  SaButton.custom(
-                    key: Key('shell.rightPanel.start.${t.id}'),
-                    variant: SaButtonVariant.primary,
-                    size: SaButtonSize.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(LucideIcons.play, size: 11),
-                    onPressed: _startBacklog,
-                    child: const Text('立即开始'),
-                  ),
-                if (t.phase.isWorking)
-                  SaButton.custom(
-                    key: const Key('shell.rightPanel.stopTicket'),
-                    variant: SaButtonVariant.destructive,
-                    size: SaButtonSize.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(LucideIcons.square, size: 11),
-                    onPressed: detail.stopping
-                        ? null
-                        : () => context.read<TicketDetailBloc>().add(
-                            TicketStopRequested(ticketId: t.id),
+          child: Row(
+            children: [
+              if (t.parentTicketId != null && t.parentTicketId!.isNotEmpty)
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FocusableInteractiveControl(
+                      key: const Key('shell.rightPanel.parentLineage'),
+                      semanticLabel: '打开父工单 ${t.parentTicketId}',
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
+                      ),
+                      onTap: () =>
+                          openTicketInRightPanel(context, t.parentTicketId!),
+                      builder: (context, hovered, focused) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hovered
+                              ? context.visualTokens.active
+                              : theme.colors.secondary,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusFull,
                           ),
-                    child: Text(detail.stopping ? '停止中…' : '停止'),
-                  ),
-                if (t.canRetry)
-                  SaButton.custom(
-                    key: const Key('shell.rightPanel.retryTicket'),
-                    variant: SaButtonVariant.ghost,
-                    size: SaButtonSize.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(LucideIcons.rotateCw, size: 11),
-                    onPressed: detail.retrying
-                        ? null
-                        : () => context.read<TicketDetailBloc>().add(
-                            TicketRetryRequested(ticketId: t.id),
+                          border: Border.all(
+                            color: context.visualTokens.borderSubtle,
                           ),
-                    child: Text(detail.retrying ? '重试中…' : '重试'),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.gitBranch,
+                              size: 11,
+                              color: context.visualTokens.textSecondary,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                t.branchedFromCheckpointId != null &&
+                                        t.branchedFromCheckpointId!.isNotEmpty
+                                    ? '分支自 ${t.parentTicketId} @ ${t.branchedFromCheckpointId}'
+                                    : '分支自 ${t.parentTicketId}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                softWrap: false,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: context.visualTokens.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                SaButton.custom(
-                  key: const Key('shell.rightPanel.rewindTicket'),
-                  variant: SaButtonVariant.ghost,
-                  size: SaButtonSize.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  leading: const Icon(LucideIcons.history, size: 11),
-                  onPressed: detail.rewinding
-                      ? null
-                      : () => showCheckpointRewindDialog(context, ticket: t),
-                  child: Text(detail.rewinding ? '回退中…' : '回退'),
                 ),
-                if (!t.phase.isInactive)
-                  SaButton.custom(
-                    key: const Key('shell.rightPanel.closeTicket'),
-                    variant: SaButtonVariant.ghost,
-                    size: SaButtonSize.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(LucideIcons.check, size: 11),
-                    onPressed: () => closeTicketWithGuard(
-                      context,
-                      ticket: t,
-                      ticketId: t.id,
-                    ),
-                    child: const Text('结束'),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      if (t.isBacklog)
+                        SaButton.custom(
+                          key: Key('shell.rightPanel.start.${t.id}'),
+                          variant: SaButtonVariant.primary,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          leading: const Icon(LucideIcons.play, size: 11),
+                          onPressed: _startBacklog,
+                          child: const Text('立即开始'),
+                        ),
+                      if (t.phase.isWorking)
+                        SaButton.custom(
+                          key: const Key('shell.rightPanel.stopTicket'),
+                          variant: SaButtonVariant.destructive,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          leading: const Icon(LucideIcons.square, size: 11),
+                          onPressed: detail.stopping
+                              ? null
+                              : () => context.read<TicketDetailBloc>().add(
+                                  TicketStopRequested(ticketId: t.id),
+                                ),
+                          child: Text(detail.stopping ? '停止中…' : '停止'),
+                        ),
+                      if (t.canRetry)
+                        SaButton.custom(
+                          key: const Key('shell.rightPanel.retryTicket'),
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          leading: const Icon(LucideIcons.rotateCw, size: 11),
+                          onPressed: detail.retrying
+                              ? null
+                              : () => context.read<TicketDetailBloc>().add(
+                                  TicketRetryRequested(ticketId: t.id),
+                                ),
+                          child: Text(detail.retrying ? '重试中…' : '重试'),
+                        ),
+                      if (detail.todos.isEmpty && !t.phase.isArchived)
+                        SaButton.custom(
+                          key: Key('shell.rightPanel.toggleTodos.${t.id}'),
+                          variant: _showEmptyTodoChecklist
+                              ? SaButtonVariant.secondary
+                              : SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          leading: const Icon(LucideIcons.listTodo, size: 11),
+                          onPressed: () => setState(
+                            () => _showEmptyTodoChecklist =
+                                !_showEmptyTodoChecklist,
+                          ),
+                          child: const Text('待办'),
+                        ),
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.branchTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.gitBranch, size: 11),
+                        onPressed: t.phase.isWorking || detail.branching
+                            ? null
+                            : _branchTicket,
+                        child: Text(detail.branching ? '分支中…' : '分支'),
+                      ),
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.rewindTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.history, size: 11),
+                        onPressed: detail.rewinding
+                            ? null
+                            : () => showCheckpointRewindDialog(
+                                context,
+                                ticket: t,
+                              ),
+                        child: Text(detail.rewinding ? '回退中…' : '回退'),
+                      ),
+                      if (!t.phase.isInactive)
+                        SaButton.custom(
+                          key: const Key('shell.rightPanel.closeTicket'),
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          leading: const Icon(LucideIcons.check, size: 11),
+                          onPressed: () => closeTicketWithGuard(
+                            context,
+                            ticket: t,
+                            ticketId: t.id,
+                          ),
+                          child: const Text('结束'),
+                        ),
+                      if (t.phase.canArchive && !t.phase.needsPerson)
+                        SaButton.custom(
+                          key: const Key('shell.rightPanel.archiveTicket'),
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          leading: const Icon(LucideIcons.archive, size: 11),
+                          onPressed: () => archiveTicketWithUndo(
+                            context,
+                            ticket: t,
+                            ticketId: t.id,
+                          ),
+                          child: const Text('归档'),
+                        ),
+                      if (t.phase.isArchived)
+                        SaButton.custom(
+                          key: const Key('shell.rightPanel.unarchiveTicket'),
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          leading: const Icon(
+                            LucideIcons.archiveRestore,
+                            size: 11,
+                          ),
+                          onPressed: () => context.read<TicketDetailBloc>().add(
+                            TicketUnarchiveRequested(ticketId: t.id),
+                          ),
+                          child: const Text('取消归档'),
+                        ),
+                    ],
                   ),
-                if (t.phase.canArchive && !t.phase.needsPerson)
-                  SaButton.custom(
-                    key: const Key('shell.rightPanel.archiveTicket'),
-                    variant: SaButtonVariant.ghost,
-                    size: SaButtonSize.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(LucideIcons.archive, size: 11),
-                    onPressed: () => archiveTicketWithUndo(
-                      context,
-                      ticket: t,
-                      ticketId: t.id,
-                    ),
-                    child: const Text('归档'),
-                  ),
-                if (t.phase.isArchived)
-                  SaButton.custom(
-                    key: const Key('shell.rightPanel.unarchiveTicket'),
-                    variant: SaButtonVariant.outline,
-                    size: SaButtonSize.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    leading: const Icon(LucideIcons.archiveRestore, size: 11),
-                    onPressed: () => context.read<TicketDetailBloc>().add(
-                      TicketUnarchiveRequested(ticketId: t.id),
-                    ),
-                    child: const Text('取消归档'),
-                  ),
-              ],
-            ),
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -513,6 +660,41 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             onQuote: _handleQuote,
             isMounted: () => mounted,
             isLoadingInitial: _awaitingTicketLoad(detail),
+            topHeader: (detail.todos.isNotEmpty || _showEmptyTodoChecklist)
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: WorkspaceTodoChecklist(
+                      key: Key('shell.rightPanel.todoChecklist.${t.id}'),
+                      ticketId: t.id,
+                      todos: detail.todos,
+                      mutating: detail.todosMutating,
+                      error: detail.todosError,
+                      initiallyExpanded: true,
+                      readOnly: t.phase.isArchived,
+                      onCreate: (content) =>
+                          context.read<TicketDetailBloc>().add(
+                            TicketTodoCreateRequested(
+                              ticketId: t.id,
+                              content: content,
+                            ),
+                          ),
+                      onUpdateContent: (id, content) =>
+                          context.read<TicketDetailBloc>().add(
+                            TicketTodoUpdateRequested(
+                              ticketId: t.id,
+                              id: id,
+                              content: content,
+                            ),
+                          ),
+                      onToggle: (id) => context.read<TicketDetailBloc>().add(
+                        TicketTodoToggleRequested(ticketId: t.id, id: id),
+                      ),
+                      onDelete: (id) => context.read<TicketDetailBloc>().add(
+                        TicketTodoDeleteRequested(ticketId: t.id, id: id),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
             emptyPlaceholder: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
@@ -634,7 +816,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             gov: widget.gov,
             board: board,
             detail: detail,
-            session: widget.session,
+            session: session,
             // Compact panel / dialog: fill available width.
             maxWidth: double.infinity,
             destinationBadge: t.id,
@@ -681,6 +863,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
           ),
         ),
       ],
+    );
+    if (mainSessionBloc == null) return content;
+    return BlocListener<MainSessionBloc, MainSessionState>(
+      bloc: mainSessionBloc,
+      listenWhen: (prev, curr) =>
+          !identical(prev.conversationItems, curr.conversationItems),
+      listener: (context, state) {
+        final nextItems = _conclusiveItems(state.conversationItems);
+        _syncContentGrowth(nextItems.length, widget.detail.activity.length);
+      },
+      child: content,
     );
   }
 
@@ -905,19 +1098,10 @@ class _LiveProgressPreviewCard extends StatelessWidget {
     required this.onOpenFull,
   });
 
-  List<TodoProgressItem> _latestTodos() {
-    for (var i = activities.length - 1; i >= 0; i--) {
-      final todos = activities[i].meta?.todos;
-      if (todos != null && todos.isNotEmpty) return todos;
-    }
-    return const [];
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final todos = _latestTodos();
     final visible = _visibleSteps(activities);
     final tail = visible.length <= _maxSteps
         ? visible
@@ -957,36 +1141,6 @@ class _LiveProgressPreviewCard extends StatelessWidget {
               ),
             ],
           ),
-          if (todos.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            () {
-              final done = todos.where((t) => t.isCompleted).length;
-              final total = todos.length;
-              return Row(
-                children: [
-                  Text(
-                    '进度 $done/$total',
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: SaProgress(
-                      value: total == 0 ? 0.0 : done / total,
-                      showPercentage: false,
-                      height: 3.5,
-                      trackColor: tokens.hairline,
-                      fillColor: theme.colors.primary,
-                    ),
-                  ),
-                ],
-              );
-            }(),
-          ],
           if (tail.isNotEmpty) ...[
             const SizedBox(height: 6),
             for (final (idx, act) in tail.indexed)

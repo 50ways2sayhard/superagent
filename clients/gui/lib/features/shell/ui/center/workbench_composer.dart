@@ -21,12 +21,15 @@ import '../../../../core/platform/directory_picker.dart';
 import '../../../../core/platform/image_picker.dart';
 import '../../../../core/platform/pasteboard_images.dart';
 import '../../../connect/state/connection_bloc.dart';
+import '../../../git_diff/state/review_comment.dart';
 import '../../../governance/state/governance_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../../tickets/ui/detail/checkpoint_rewind_dialog.dart';
+import '../../../tickets/ui/shared/ticket_actions.dart';
+import '../../state/right_dock_cubit.dart';
 import 'project_mention.dart';
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../../core/models/failed_composer_draft.dart';
@@ -691,6 +694,11 @@ class WorkbenchComposer extends StatefulWidget {
   /// [NativePasteboardImagesPort].
   final PasteboardImagesPort? pasteboardImages;
 
+  /// Optional callback invoked when a composer-owned overlay (such as the
+  /// attach menu popover or `@`/`/` mention popup) opens or focuses, allowing
+  /// sibling surfaces like `ActivePlansComposerStrip` to dismiss their popover.
+  final VoidCallback? onOverlayOpened;
+
   /// Test-only override for `kIsWeb` when validating Web-specific guards.
   @visibleForTesting
   final bool? isWebOverride;
@@ -719,6 +727,7 @@ class WorkbenchComposer extends StatefulWidget {
     this.maxWidth,
     this.imagePicker,
     this.pasteboardImages,
+    this.onOverlayOpened,
     this.isWebOverride,
   });
 
@@ -807,6 +816,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       if (isMainSession && widget.conn.user?.admin == true)
         BuiltinSlashCommandId.compact,
       if (_activeRewindTicketId() != null) BuiltinSlashCommandId.rewind,
+      if (_activeRewindTicketId() != null) BuiltinSlashCommandId.branch,
+      BuiltinSlashCommandId.codeReview,
     };
   }
 
@@ -911,6 +922,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
 
   void _onFocusChanged() {
     final focused = _composerFocus.hasFocus;
+    if (focused && _activeMention != null && !_mentionDismissed) {
+      widget.onOverlayOpened?.call();
+    }
     if (focused == _isFocused || !mounted) return;
     setState(() => _isFocused = focused);
   }
@@ -1081,6 +1095,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       return const [];
     }
     final fileMode = !mention.isSlash && isFileMentionQuery(mention.query);
+    final hasActiveTicket = widget.detail.openTicketId != null;
     return buildComposerMentionCandidates(
       query: mention.query,
       projects: widget.gov.projects,
@@ -1089,6 +1104,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       fsEntries: fileMode ? _mentionFsEntries : const [],
       plans: widget.plans.plans,
       skills: widget.gov.skills,
+      includeTodosCandidate: hasActiveTicket,
+      openTodoCount: widget.detail.openTodoCount,
       isSlashQuery: mention.isSlash,
       allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
@@ -1307,6 +1324,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       _maybeTriggerFileSearch(nextMention, nextContext);
     });
     if (mentionChanged && nextMention != null) {
+      widget.onOverlayOpened?.call();
       _scheduleScrollSelectedMentionIntoView();
     }
   }
@@ -1897,6 +1915,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         return '仅管理员可使用 /compact 压缩主会话上下文';
       case BuiltinSlashCommandId.rewind:
         return '当前没有打开的工单详情，请在工单详情中使用 /rewind';
+      case BuiltinSlashCommandId.branch:
+        return '当前没有打开的工单详情，请在工单详情中使用 /branch';
+      case BuiltinSlashCommandId.codeReview:
+        return '当前会话暂不支持 /code-review';
     }
   }
 
@@ -2104,6 +2126,83 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     }
   }
 
+  Future<void> _runBranchSlashCommand({
+    required String rawText,
+    required String body,
+  }) async {
+    final ticketId = _activeRewindTicketId();
+    if (ticketId == null) {
+      setState(() {
+        _slashNotice = (
+          message: '当前没有打开的工单详情，请在工单详情中使用 /branch',
+          isError: true,
+        );
+      });
+      _restoreComposerFocus();
+      return;
+    }
+    final submitSessionId = widget.controller.currentSessionId;
+    final detailBloc = _tryRead<TicketDetailBloc>();
+    if (!widget.conn.isConnected || detailBloc == null) {
+      setState(() {
+        _slashNotice = (message: '尚未连接到 Hub，无法创建分支工单', isError: true);
+      });
+      _restoreComposerFocus();
+      return;
+    }
+    final branchName = body.trim().isEmpty ? null : body.trim();
+    final epoch = ++_slashActionEpoch;
+    setState(() {
+      _runningSlashActionSessionId = submitSessionId;
+      _slashNotice = null;
+    });
+    try {
+      final result = await detailBloc.branchTicketNow(
+        ticketId: ticketId,
+        name: branchName,
+      );
+      if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
+      widget.controller.recordSentPrompt(rawText);
+      _textController.clear();
+      setState(() {
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
+        _hasNonEmptyText = false;
+        _activeMention = null;
+        _mentionSelectedIndex = 0;
+        _mentionDismissed = false;
+        _pasteError = null;
+        _slashNotice = (
+          message: '已创建分支工单 ${result.ticket.id}（父工单：$ticketId）',
+          isError: false,
+        );
+      });
+      openTicketInRightPanel(context, result.ticket.id);
+      _restoreComposerFocus();
+    } catch (e) {
+      if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
+      setState(() {
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
+        _slashNotice = (
+          message: formatHubError(e, fallbackPrefix: '创建分支工单失败'),
+          isError: true,
+        );
+      });
+      _restoreComposerFocus();
+    }
+  }
+
   Future<void> _runSkillSlashCommand({
     required String rawText,
     required LocalSkillSummaryView skill,
@@ -2185,6 +2284,181 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     }
   }
 
+  Future<void> _runCodeReviewSlashCommand({
+    required String rawText,
+    required String body,
+    required List<ImageAttachmentView> images,
+    required ComposerReplyTarget? replyTarget,
+  }) async {
+    final submitSessionId = widget.controller.currentSessionId;
+    final parsedArgs = parseCodeReviewArguments(body);
+
+    // Resolve repository path and diff scope from open Git Diff tab, mentioned
+    // project, or default dock context.
+    String? repoPath;
+    String? repoLabel;
+    var scope = 'working';
+    String? baseRef;
+    String? sourceRef;
+    String? targetRef;
+    String? compareMode;
+
+    final dockState = _tryRead<RightDockCubit>()?.state;
+    RightPanelTab? diffTab;
+    if (dockState != null) {
+      if (dockState.activeTab?.kind == RightPanelTabKind.diff) {
+        diffTab = dockState.activeTab;
+      } else {
+        for (final t in dockState.tabs) {
+          if (t.kind == RightPanelTabKind.diff) {
+            diffTab = t;
+            break;
+          }
+        }
+      }
+    }
+    if (diffTab != null) {
+      if (diffTab.diffTargets.isNotEmpty) {
+        final primary = diffTab.diffTargets.first;
+        repoPath = primary.repoPath.trim();
+        repoLabel = primary.label?.trim().isNotEmpty == true
+            ? primary.label!.trim()
+            : diffTab.projectName?.trim();
+        scope = primary.scope;
+        sourceRef = primary.sourceRef;
+        targetRef = primary.targetRef;
+        compareMode = primary.compareMode;
+      } else if (diffTab.rootPath?.trim().isNotEmpty == true) {
+        repoPath = diffTab.rootPath!.trim();
+        repoLabel = diffTab.projectName?.trim();
+      }
+    }
+
+    if (repoPath == null || repoPath.isEmpty) {
+      final mentions = extractComposerContextMentions(
+        text: rawText,
+        projects: widget.gov.projects,
+        roles: widget.gov.roles,
+        plans: widget.plans.plans,
+      );
+      if (mentions.projects.isNotEmpty) {
+        final mentionedName = mentions.projects.first;
+        for (final p in widget.gov.projects) {
+          if (p.isLocal &&
+              p.name == mentionedName &&
+              (p.path?.trim().isNotEmpty ?? false)) {
+            repoPath = p.path!.trim();
+            repoLabel = p.name;
+            break;
+          }
+        }
+      }
+    }
+
+    if (repoPath == null || repoPath.isEmpty) {
+      final selectedTicket = _tryRead<TicketDetailBloc>()?.state.ticket;
+      final resolved = resolveDefaultDockContext(
+        selectedTicket: selectedTicket,
+        selectedProjectScope: widget.board.selectedProjectScope,
+        projects: widget.gov.projects,
+      );
+      repoPath = resolved.path?.trim();
+      repoLabel = resolved.projectName?.trim();
+    }
+
+    final changedFiles = <String>[];
+    String? reviewMdPath;
+    String? reviewMdContent;
+
+    final fs =
+        _tryRead<ConnectionBloc>()?.currentSession.repositories?.workspaceFs;
+    if (widget.conn.isConnected &&
+        fs != null &&
+        repoPath != null &&
+        repoPath.isNotEmpty) {
+      final epoch = ++_slashActionEpoch;
+      setState(() {
+        _runningSlashActionSessionId = submitSessionId;
+        _slashNotice = null;
+      });
+      try {
+        final status = await fs.gitStatus(
+          path: repoPath,
+          scope: scope,
+          sourceRef: sourceRef,
+          targetRef: targetRef,
+          compareMode: compareMode,
+        );
+        if (!mounted ||
+            epoch != _slashActionEpoch ||
+            widget.controller.currentSessionId != submitSessionId) {
+          if (mounted && epoch == _slashActionEpoch) {
+            setState(() => _runningSlashActionSessionId = null);
+          }
+          return;
+        }
+        if (status.repoRoot.trim().isNotEmpty) {
+          repoPath = status.repoRoot.trim();
+        }
+        baseRef = status.baseRef ?? baseRef;
+        for (final f in status.files) {
+          if (f.path.trim().isNotEmpty) changedFiles.add(f.path.trim());
+        }
+      } catch (_) {
+        if (!mounted ||
+            epoch != _slashActionEpoch ||
+            widget.controller.currentSessionId != submitSessionId) {
+          if (mounted && epoch == _slashActionEpoch) {
+            setState(() => _runningSlashActionSessionId = null);
+          }
+          return;
+        }
+        // Proceed with the best available context when git status fails.
+      }
+      if (repoPath != null && repoPath.isNotEmpty) {
+        try {
+          final mdPath = '${repoPath.replaceAll(RegExp(r'/+$'), '')}/REVIEW.md';
+          final preview = await fs.readFile(path: mdPath, maxBytes: 16384);
+          final trimmedReview = preview.content?.trim() ?? '';
+          if (trimmedReview.isNotEmpty) {
+            reviewMdPath = mdPath;
+            reviewMdContent = trimmedReview;
+          }
+        } catch (_) {
+          // REVIEW.md is optional.
+        }
+      }
+      if (!mounted || epoch != _slashActionEpoch) return;
+      _runningSlashActionSessionId = null;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        setState(() {});
+        return;
+      }
+    }
+
+    final prompt = formatAiCodeReviewPrompt(
+      repoPath: repoPath,
+      repoLabel: repoLabel,
+      scope: scope,
+      baseRef: baseRef,
+      sourceRef: sourceRef,
+      targetRef: targetRef,
+      compareMode: compareMode,
+      changedFiles: changedFiles,
+      autoFix: parsedArgs.autoFix,
+      focusNotes: parsedArgs.focusNotes,
+      reviewMdPath: reviewMdPath,
+      reviewMdContent: reviewMdContent,
+    );
+
+    _dispatchComposedMessage(
+      dispatchText: prompt,
+      historyText: rawText,
+      images: images,
+      target: replyTarget,
+    );
+  }
+
   void _sendMessage() {
     final text = _textController.text.trim();
     final images = List<ImageAttachmentView>.unmodifiable(_stagedImages);
@@ -2208,6 +2482,23 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       if (parsedSlash.builtinCommand == BuiltinSlashCommandId.rewind) {
         unawaited(
           _runRewindSlashCommand(rawText: text, body: parsedSlash.body),
+        );
+        return;
+      }
+      if (parsedSlash.builtinCommand == BuiltinSlashCommandId.branch) {
+        unawaited(
+          _runBranchSlashCommand(rawText: text, body: parsedSlash.body),
+        );
+        return;
+      }
+      if (parsedSlash.builtinCommand == BuiltinSlashCommandId.codeReview) {
+        unawaited(
+          _runCodeReviewSlashCommand(
+            rawText: text,
+            body: parsedSlash.body,
+            images: images,
+            replyTarget: target,
+          ),
         );
         return;
       }
@@ -2240,8 +2531,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         return;
       }
     }
+    final dispatchText = injectOpenTodosIntoMessage(text, widget.detail.todos);
     _dispatchComposedMessage(
-      dispatchText: text,
+      dispatchText: dispatchText,
       historyText: text,
       images: images,
       target: target,
@@ -2585,7 +2877,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                 alignEnd: false,
                 popupGap: 8,
                 entriesBuilder: (_) => _attachMenuItems(),
-                triggerBuilder: (_, _, _) => Column(
+                triggerBuilder: (_, isAttachMenuOpen, _) => Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -2713,12 +3005,18 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                   destinationNote
                                                       .isNotEmpty) ...[
                                                 const SizedBox(width: 8),
-                                                Text(
-                                                  destinationNote,
-                                                  textAlign: TextAlign.right,
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    color: sa.onSurfaceVariant,
+                                                Flexible(
+                                                  child: Text(
+                                                    destinationNote,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    textAlign: TextAlign.right,
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      color:
+                                                          sa.onSurfaceVariant,
+                                                    ),
                                                   ),
                                                 ),
                                               ],
@@ -2745,6 +3043,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                       if (!_contextMentions.isEmpty)
                                         ComposerContextChips(
                                           mentions: _contextMentions,
+                                          openTodoCount:
+                                              widget.detail.openTodoCount,
                                           onRemove: _removeContextMention,
                                           padding: const EdgeInsets.fromLTRB(
                                             12,
@@ -2877,8 +3177,15 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                       padding: EdgeInsets.zero,
                                                       onPress: sending
                                                           ? null
-                                                          : _attachPopoverController
-                                                                .toggle,
+                                                          : () {
+                                                              if (!isAttachMenuOpen) {
+                                                                widget
+                                                                    .onOverlayOpened
+                                                                    ?.call();
+                                                              }
+                                                              _attachPopoverController
+                                                                  .toggle();
+                                                            },
                                                       child: Icon(
                                                         LucideIcons.plus,
                                                         size: 18,
@@ -2945,9 +3252,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                   : tokens.actionDisabledBg,
                                               hoverBackgroundColor:
                                                   (sending || hasText)
-                                                  ? tokens.actionBg
+                                                  ? tokens.actionBgHover
                                                   : tokens.actionDisabledBg,
-                                              onPress: sending
+                                              onPress: (sending || !hasText)
                                                   ? null
                                                   : _sendMessage,
                                               child: sending
@@ -3028,6 +3335,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     final target = widget.target;
     final clickable = widget.onJumpToMessage != null;
     final activeHover = clickable && _hovered;
@@ -3050,9 +3358,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
             Icon(
               LucideIcons.cornerUpLeft,
               size: 13,
-              color: activeHover
-                  ? theme.colors.primary
-                  : theme.colors.mutedForeground,
+              color: activeHover ? tokens.textPrimary : tokens.textTertiary,
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -3063,22 +3369,22 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                       text: '回复 ${target.author}',
                       style: theme.typography.body.xs.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: context.visualTokens.textPrimary,
+                        color: tokens.textPrimary,
                       ),
                     ),
                     if (preview.isNotEmpty) ...[
                       TextSpan(
                         text: '  ·  ',
                         style: theme.typography.body.xs.copyWith(
-                          color: context.visualTokens.textTertiary,
+                          color: tokens.textTertiary,
                         ),
                       ),
                       TextSpan(
                         text: preview,
                         style: theme.typography.body.xs.copyWith(
                           color: activeHover
-                              ? context.visualTokens.textPrimary
-                              : context.visualTokens.textSecondary,
+                              ? tokens.textPrimary
+                              : tokens.textSecondary,
                         ),
                       ),
                     ],
@@ -3120,20 +3426,32 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
             ),
             if (target.isPlanTarget) ...[
               const SizedBox(width: 8),
-              Container(
-                key: const Key('shell.composerReplyPlanBadge'),
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: context.visualTokens.subtleTint,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                  border: Border.all(color: context.visualTokens.hairline),
-                ),
-                child: Text(
-                  target.planSlug != null && target.planSlug!.isNotEmpty
-                      ? '处理计划 · @plan:${target.planSlug}'
-                      : '处理计划',
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: Container(
+                    key: const Key('shell.composerReplyPlanBadge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.visualTokens.subtleTint,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                      border: Border.all(color: context.visualTokens.hairline),
+                    ),
+                    child: Text(
+                      target.planSlug != null && target.planSlug!.isNotEmpty
+                          ? '处理计划 · @plan:${target.planSlug}'
+                          : '处理计划',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
                   ),
                 ),
               ),

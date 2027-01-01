@@ -1155,13 +1155,14 @@ void main() {
             ],
             child: _wrapWithToastApp(
               TicketInspectorPane(
-                layout: layout.state,
+                inspectorTab: layout.state.inspectorTab,
+                monoFontFamily: layout.state.monoFontFamily,
+                monoFontSize: layout.state.monoFontSize,
                 gov: gov.state,
                 detail: TicketDetailState(
                   openTicketId: selected.id,
                   ticket: selected,
                 ),
-                session: mainSession.state,
               ),
             ),
           ),

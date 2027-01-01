@@ -10,6 +10,7 @@ import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/platform/system_fonts.dart';
+import '../../../core/state/async_data_slice.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
@@ -430,7 +431,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                     ..._buildOverviewTab(
                       context: context,
                       theme: theme,
-                      usage: usage,
+                      usageSlice: insights.usageSlice,
                       showKpiSkeleton: showKpiSkeleton,
                       sortedTickets: sortedTickets,
                       visibleTickets: visibleTickets,
@@ -463,12 +464,185 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
   List<Widget> _buildOverviewTab({
     required BuildContext context,
     required AppThemeData theme,
-    required UsageSummaryView usage,
+    required AsyncDataSlice<UsageSummaryView> usageSlice,
     required bool showKpiSkeleton,
     required List<TicketUsageItem> sortedTickets,
     required List<TicketUsageItem> visibleTickets,
   }) {
     final remainingCount = sortedTickets.length - _initialVisibleTickets;
+    Widget buildUsageContent({
+      required UsageSummaryView usage,
+      required bool showSkeleton,
+    }) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            key: const Key('shell.observability.usageSummary'),
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              _KpiCard(
+                label: '运行轮次',
+                value: '${usage.runs} 次',
+                icon: LucideIcons.play,
+                isLoading: showSkeleton,
+                skeletonKey: const Key('shell.observability.kpiSkeleton.runs'),
+                skeletonWidth: 64,
+              ),
+              _KpiCard(
+                label: '输入 / 输出 Token',
+                value:
+                    '${formatTokenCount(usage.inputTokens)} / ${formatTokenCount(usage.outputTokens)}',
+                icon: LucideIcons.cpu,
+                isLoading: showSkeleton,
+                skeletonKey: const Key(
+                  'shell.observability.kpiSkeleton.tokens',
+                ),
+                skeletonWidth: 112,
+              ),
+              _KpiCard(
+                label: '累计花费',
+                value: '\$${usage.costUsd.toStringAsFixed(4)}',
+                icon: LucideIcons.coins,
+                isLoading: showSkeleton,
+                skeletonKey: const Key('shell.observability.kpiSkeleton.cost'),
+                skeletonWidth: 84,
+              ),
+              _KpiCard(
+                label: '总耗时',
+                value: formatDurationHuman(usage.durationMs),
+                icon: LucideIcons.clock,
+                isLoading: showSkeleton,
+                skeletonKey: const Key(
+                  'shell.observability.kpiSkeleton.duration',
+                ),
+                skeletonWidth: 76,
+              ),
+            ],
+          ),
+          if (sortedTickets.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '按工单消耗排行（共 ${sortedTickets.length} 个）',
+                    key: const Key('shell.observability.ticketRankingHeading'),
+                    style: theme.typography.body.sm.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (sortedTickets.length > _initialVisibleTickets)
+                  Text(
+                    '已显示 ${visibleTickets.length} / ${sortedTickets.length}',
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: context.saTokens.outlineVariant),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final t in visibleTickets)
+                    Container(
+                      key: Key('shell.observability.ticketUsage.${t.ticketId}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(
+                            color: context.saTokens.outlineVariant,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  t.title != null && t.title!.trim().isNotEmpty
+                                      ? '${t.title!.trim()} (${t.ticketId})'
+                                      : t.ticketId,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: SaTypography.weightMedium,
+                                    color: context.saTokens.onSurface,
+                                    height: 1.35,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${t.runs} 轮 · ${formatTokenCount(t.inputTokens + t.outputTokens)} Token · ${formatDurationHuman(t.durationMs)} · \$${t.costUsd.toStringAsFixed(4)}',
+                                  style: buildMonoTextStyle(
+                                    fontSize: 11.5,
+                                    color: context.saTokens.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SaButton.custom(
+                            key: Key(
+                              'shell.observability.jumpTicket.${t.ticketId}',
+                            ),
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPressed: () => _openTicket(context, t.ticketId),
+                            child: const Text('查看工单 →'),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (sortedTickets.length > _initialVisibleTickets) ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SaButton.custom(
+                  key: const Key('shell.observability.toggleAllTickets'),
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPressed: () => setState(() {
+                    _showAllTickets = !_showAllTickets;
+                  }),
+                  child: Text(
+                    _showAllTickets
+                        ? '收起至前 $_initialVisibleTickets 个'
+                        : '展开全部 ${sortedTickets.length} 个工单（剩余 $remainingCount 个）',
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ],
+      );
+    }
+
     return [
       SemanticHeading(
         level: 2,
@@ -478,163 +652,26 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         ),
       ),
       const SizedBox(height: 10),
-      Wrap(
-        key: const Key('shell.observability.usageSummary'),
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          _KpiCard(
-            label: '运行轮次',
-            value: '${usage.runs} 次',
-            icon: LucideIcons.play,
-            isLoading: showKpiSkeleton,
-            skeletonKey: const Key('shell.observability.kpiSkeleton.runs'),
-            skeletonWidth: 64,
-          ),
-          _KpiCard(
-            label: '输入 / 输出 Token',
-            value:
-                '${formatTokenCount(usage.inputTokens)} / ${formatTokenCount(usage.outputTokens)}',
-            icon: LucideIcons.cpu,
-            isLoading: showKpiSkeleton,
-            skeletonKey: const Key('shell.observability.kpiSkeleton.tokens'),
-            skeletonWidth: 112,
-          ),
-          _KpiCard(
-            label: '累计花费',
-            value: '\$${usage.costUsd.toStringAsFixed(4)}',
-            icon: LucideIcons.coins,
-            isLoading: showKpiSkeleton,
-            skeletonKey: const Key('shell.observability.kpiSkeleton.cost'),
-            skeletonWidth: 84,
-          ),
-          _KpiCard(
-            label: '总耗时',
-            value: formatDurationHuman(usage.durationMs),
-            icon: LucideIcons.clock,
-            isLoading: showKpiSkeleton,
-            skeletonKey: const Key('shell.observability.kpiSkeleton.duration'),
-            skeletonWidth: 76,
-          ),
-        ],
+      AsyncSliceSection<UsageSummaryView>(
+        slice: usageSlice,
+        isEmpty: (_) => !usageSlice.hasLoaded,
+        errorTitle: '加载用量数据失败',
+        staleErrorTitle: '用量数据刷新失败',
+        errorCardKey: const Key('shell.observability.usageError'),
+        retryButtonKey: const Key('shell.observability.usageRetry'),
+        staleBannerKey: const Key('shell.observability.usageStaleError'),
+        onRetry: () => context.read<InsightsBloc>().add(
+          const InsightsUsageReloadRequested(),
+        ),
+        loadingBuilder: (_) =>
+            buildUsageContent(usage: usageSlice.data, showSkeleton: true),
+        emptyBuilder: (_) => buildUsageContent(
+          usage: usageSlice.data,
+          showSkeleton: showKpiSkeleton,
+        ),
+        contentBuilder: (_, data) =>
+            buildUsageContent(usage: data, showSkeleton: showKpiSkeleton),
       ),
-      if (sortedTickets.isNotEmpty) ...[
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '按工单消耗排行（共 ${sortedTickets.length} 个）',
-                key: const Key('shell.observability.ticketRankingHeading'),
-                style: theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (sortedTickets.length > _initialVisibleTickets)
-              Text(
-                '已显示 ${visibleTickets.length} / ${sortedTickets.length}',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: context.saTokens.outlineVariant),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final t in visibleTickets)
-                Container(
-                  key: Key('shell.observability.ticketUsage.${t.ticketId}'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 11,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: context.saTokens.outlineVariant,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              t.title != null && t.title!.trim().isNotEmpty
-                                  ? '${t.title!.trim()} (${t.ticketId})'
-                                  : t.ticketId,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: SaTypography.weightMedium,
-                                color: context.saTokens.onSurface,
-                                height: 1.35,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${t.runs} 轮 · ${formatTokenCount(t.inputTokens + t.outputTokens)} Token · ${formatDurationHuman(t.durationMs)} · \$${t.costUsd.toStringAsFixed(4)}',
-                              style: buildMonoTextStyle(
-                                fontSize: 11.5,
-                                color: context.saTokens.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SaButton.custom(
-                        key: Key(
-                          'shell.observability.jumpTicket.${t.ticketId}',
-                        ),
-                        variant: SaButtonVariant.ghost,
-                        size: SaButtonSize.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPressed: () => _openTicket(context, t.ticketId),
-                        child: const Text('查看工单 →'),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (sortedTickets.length > _initialVisibleTickets) ...[
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SaButton.custom(
-              key: const Key('shell.observability.toggleAllTickets'),
-              variant: SaButtonVariant.outline,
-              size: SaButtonSize.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPressed: () => setState(() {
-                _showAllTickets = !_showAllTickets;
-              }),
-              child: Text(
-                _showAllTickets
-                    ? '收起至前 $_initialVisibleTickets 个'
-                    : '展开全部 ${sortedTickets.length} 个工单（剩余 $remainingCount 个）',
-              ),
-            ),
-          ),
-        ],
-      ],
     ];
   }
 

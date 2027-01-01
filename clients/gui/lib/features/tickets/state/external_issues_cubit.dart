@@ -1,0 +1,277 @@
+import 'dart:async';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../data/repositories/ticket_repository.dart';
+import '../../../data/sync/connection_session_port.dart';
+
+class ExternalIssuesState extends Equatable {
+  final List<ExternalIssueItem> issues;
+  final List<ExternalIssueProviderStatus> providers;
+  final String sourceFilter; // 'all' | 'github' | 'linear'
+  final String searchQuery;
+  final String? projectFilter;
+  final String? selectedIssueKey;
+  final ExternalIssueItem? selectedIssueDetail;
+  final bool loading;
+  final bool loadingDetail;
+  final bool fromCache;
+  final int cachedAt;
+  final String? error;
+  final bool hasLoadedOnce;
+
+  const ExternalIssuesState({
+    this.issues = const [],
+    this.providers = const [],
+    this.sourceFilter = 'all',
+    this.searchQuery = '',
+    this.projectFilter,
+    this.selectedIssueKey,
+    this.selectedIssueDetail,
+    this.loading = false,
+    this.loadingDetail = false,
+    this.fromCache = false,
+    this.cachedAt = 0,
+    this.error,
+    this.hasLoadedOnce = false,
+  });
+
+  ExternalIssueItem? get selectedIssue {
+    if (selectedIssueDetail != null &&
+        selectedIssueDetail!.uniqueKey == selectedIssueKey) {
+      return selectedIssueDetail;
+    }
+    if (selectedIssueKey != null) {
+      for (final item in issues) {
+        if (item.uniqueKey == selectedIssueKey) return item;
+      }
+    }
+    return issues.isNotEmpty ? issues.first : null;
+  }
+
+  ExternalIssuesState copyWith({
+    List<ExternalIssueItem>? issues,
+    List<ExternalIssueProviderStatus>? providers,
+    String? sourceFilter,
+    String? searchQuery,
+    String? projectFilter,
+    bool clearProjectFilter = false,
+    String? selectedIssueKey,
+    bool clearSelectedIssueKey = false,
+    ExternalIssueItem? selectedIssueDetail,
+    bool clearSelectedIssueDetail = false,
+    bool? loading,
+    bool? loadingDetail,
+    bool? fromCache,
+    int? cachedAt,
+    String? error,
+    bool clearError = false,
+    bool? hasLoadedOnce,
+  }) {
+    return ExternalIssuesState(
+      issues: issues ?? this.issues,
+      providers: providers ?? this.providers,
+      sourceFilter: sourceFilter ?? this.sourceFilter,
+      searchQuery: searchQuery ?? this.searchQuery,
+      projectFilter: clearProjectFilter
+          ? null
+          : (projectFilter ?? this.projectFilter),
+      selectedIssueKey: clearSelectedIssueKey
+          ? null
+          : (selectedIssueKey ?? this.selectedIssueKey),
+      selectedIssueDetail: clearSelectedIssueDetail
+          ? null
+          : (selectedIssueDetail ?? this.selectedIssueDetail),
+      loading: loading ?? this.loading,
+      loadingDetail: loadingDetail ?? this.loadingDetail,
+      fromCache: fromCache ?? this.fromCache,
+      cachedAt: cachedAt ?? this.cachedAt,
+      error: clearError ? null : (error ?? this.error),
+      hasLoadedOnce: hasLoadedOnce ?? this.hasLoadedOnce,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    issues,
+    providers,
+    sourceFilter,
+    searchQuery,
+    projectFilter,
+    selectedIssueKey,
+    selectedIssueDetail,
+    loading,
+    loadingDetail,
+    fromCache,
+    cachedAt,
+    error,
+    hasLoadedOnce,
+  ];
+}
+
+class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
+  final ConnectionSessionPort connection;
+  int _loadEpoch = 0;
+  int _detailEpoch = 0;
+
+  ExternalIssuesCubit({required this.connection})
+    : super(const ExternalIssuesState());
+
+  TicketRepository? get _repo =>
+      connection.currentSession.repositories?.tickets;
+
+  Future<void> loadIssues({bool refresh = false}) async {
+    final repo = _repo;
+    if (repo == null) {
+      emit(state.copyWith(loading: false, error: 'Not connected to Hub'));
+      return;
+    }
+    final epoch = ++_loadEpoch;
+    emit(state.copyWith(loading: true, clearError: true));
+    try {
+      final res = await repo.listExternalIssues(
+        source: state.sourceFilter,
+        project: state.projectFilter,
+        query: state.searchQuery.trim().isEmpty
+            ? null
+            : state.searchQuery.trim(),
+        refresh: refresh,
+      );
+      if (isClosed || epoch != _loadEpoch) return;
+      final existingKey = state.selectedIssueKey;
+      final stillPresent =
+          existingKey != null &&
+          res.issues.any((i) => i.uniqueKey == existingKey);
+      final nextSelectedKey = stillPresent
+          ? existingKey
+          : (res.issues.isNotEmpty ? res.issues.first.uniqueKey : null);
+      final nextSelectedDetail = stillPresent
+          ? state.selectedIssueDetail
+          : null;
+      emit(
+        state.copyWith(
+          issues: res.issues,
+          providers: res.providers,
+          fromCache: res.fromCache,
+          cachedAt: res.cachedAt,
+          selectedIssueKey: nextSelectedKey,
+          clearSelectedIssueKey: nextSelectedKey == null,
+          selectedIssueDetail: nextSelectedDetail,
+          clearSelectedIssueDetail: nextSelectedDetail == null,
+          loading: false,
+          clearError: true,
+          hasLoadedOnce: true,
+        ),
+      );
+    } catch (e) {
+      if (isClosed || epoch != _loadEpoch) return;
+      emit(
+        state.copyWith(
+          loading: false,
+          error: e.toString(),
+          hasLoadedOnce: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> setSourceFilter(String source) async {
+    final normalized = source.trim().toLowerCase();
+    if (normalized == state.sourceFilter && state.hasLoadedOnce) return;
+    emit(state.copyWith(sourceFilter: normalized));
+    await loadIssues();
+  }
+
+  Future<void> setProjectFilter(String? project) async {
+    final normalized = (project == null || project.trim().isEmpty)
+        ? null
+        : project.trim();
+    if (normalized == state.projectFilter && state.hasLoadedOnce) return;
+    emit(
+      state.copyWith(
+        projectFilter: normalized,
+        clearProjectFilter: normalized == null,
+      ),
+    );
+    await loadIssues();
+  }
+
+  Future<void> setSearchQuery(String query) async {
+    if (query == state.searchQuery && state.hasLoadedOnce) return;
+    emit(state.copyWith(searchQuery: query));
+    await loadIssues();
+  }
+
+  Future<void> selectIssue(
+    ExternalIssueItem issue, {
+    bool fetchDetail = false,
+  }) async {
+    emit(
+      state.copyWith(
+        selectedIssueKey: issue.uniqueKey,
+        selectedIssueDetail: issue,
+      ),
+    );
+    if (!fetchDetail) return;
+    final repo = _repo;
+    if (repo == null) return;
+    final epoch = ++_detailEpoch;
+    emit(state.copyWith(loadingDetail: true));
+    try {
+      final ref = issue.isGithub && issue.repo != null
+          ? '${issue.repo}${issue.identifier}'
+          : issue.identifier;
+      final detail = await repo.getExternalIssue(
+        ref: ref,
+        source: issue.provider,
+        project: state.projectFilter,
+      );
+      if (isClosed || epoch != _detailEpoch) return;
+      if (state.selectedIssueKey == issue.uniqueKey) {
+        emit(state.copyWith(selectedIssueDetail: detail, loadingDetail: false));
+      }
+    } catch (_) {
+      if (!isClosed && epoch == _detailEpoch) {
+        emit(state.copyWith(loadingDetail: false));
+      }
+    }
+  }
+
+  void reset() {
+    _loadEpoch++;
+    _detailEpoch++;
+    emit(const ExternalIssuesState());
+  }
+}
+
+/// Builds a concise, structured SuperAgent task prompt from an external issue
+/// reference and metadata without splicing untrusted issue body text.
+String buildExternalIssueTaskPrompt(ExternalIssueItem issue) {
+  final providerLabel = issue.isGithub ? 'GitHub' : 'Linear';
+  final safeTitle = issue.title.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+  final boundedTitle = safeTitle.length > 300
+      ? safeTitle.substring(0, 300)
+      : safeTitle;
+  final lines = <String>[
+    'Work on $providerLabel issue ${issue.identifier}: $boundedTitle',
+    'Issue URL: ${issue.url}',
+  ];
+  final repo = issue.repo?.trim();
+  if (repo != null && repo.isNotEmpty) {
+    lines.add('Repository: $repo');
+  }
+  final teamKey = issue.teamKey?.trim();
+  if (teamKey != null && teamKey.isNotEmpty) {
+    lines.add('Team: $teamKey');
+  }
+  if (issue.labels.isNotEmpty) {
+    lines.add('Labels: ${issue.labels.join(', ')}');
+  }
+  final priority = issue.priority?.trim();
+  if (priority != null && priority.isNotEmpty) {
+    lines.add('Priority: $priority');
+  }
+  return lines.join('\n');
+}

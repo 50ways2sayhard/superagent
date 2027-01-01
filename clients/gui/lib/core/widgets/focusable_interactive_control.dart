@@ -23,6 +23,9 @@ import 'min_target_box.dart';
 ///   (WCAG 2.2 SC 4.1.2).
 class FocusableInteractiveControl extends StatefulWidget {
   final VoidCallback? onTap;
+  final GestureDragUpdateCallback? onVerticalDragUpdate;
+  final Map<ShortcutActivator, Intent>? shortcuts;
+  final Map<Type, Action<Intent>>? actions;
   final bool enabled;
   final bool focusableWhenReadOnly;
   final FocusNode? focusNode;
@@ -54,6 +57,9 @@ class FocusableInteractiveControl extends StatefulWidget {
   const FocusableInteractiveControl({
     super.key,
     required this.onTap,
+    this.onVerticalDragUpdate,
+    this.shortcuts,
+    this.actions,
     this.enabled = true,
     this.focusableWhenReadOnly = false,
     this.focusNode,
@@ -128,7 +134,10 @@ class _FocusableInteractiveControlState
   bool get _canActivate => widget.enabled && widget.onTap != null;
 
   bool get _canFocusOrHover =>
-      widget.enabled && (widget.onTap != null || widget.focusableWhenReadOnly);
+      widget.enabled &&
+      (widget.onTap != null ||
+          widget.onVerticalDragUpdate != null ||
+          widget.focusableWhenReadOnly);
 
   @override
   void didUpdateWidget(covariant FocusableInteractiveControl oldWidget) {
@@ -197,6 +206,24 @@ class _FocusableInteractiveControlState
       );
     }
 
+    final resolvedActions = <Type, Action<Intent>>{
+      if (canActivate) ...<Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            _handleActivate();
+            return null;
+          },
+        ),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+          onInvoke: (_) {
+            _handleActivate();
+            return null;
+          },
+        ),
+      },
+      if (canFocusOrHover && widget.actions != null) ...widget.actions!,
+    };
+
     final detector = FocusableActionDetector(
       enabled: canFocusOrHover,
       focusNode: widget.focusNode,
@@ -205,22 +232,8 @@ class _FocusableInteractiveControlState
           ? (widget.mouseCursor ?? SystemMouseCursors.click)
           : (widget.mouseCursor ?? widget.disabledMouseCursor),
       onShowFocusHighlight: _handleFocusHighlight,
-      actions: canActivate
-          ? <Type, Action<Intent>>{
-              ActivateIntent: CallbackAction<ActivateIntent>(
-                onInvoke: (_) {
-                  _handleActivate();
-                  return null;
-                },
-              ),
-              ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
-                onInvoke: (_) {
-                  _handleActivate();
-                  return null;
-                },
-              ),
-            }
-          : const <Type, Action<Intent>>{},
+      shortcuts: canFocusOrHover ? widget.shortcuts : null,
+      actions: resolvedActions,
       child: MouseRegion(
         opaque: false,
         onEnter: canFocusOrHover ? (_) => _handleHoverHighlight(true) : null,
@@ -228,6 +241,9 @@ class _FocusableInteractiveControlState
         child: GestureDetector(
           behavior: widget.behavior,
           onTap: canActivate ? widget.onTap : null,
+          onVerticalDragUpdate: widget.enabled
+              ? widget.onVerticalDragUpdate
+              : null,
           child: widget.button
               ? SelectionContainer.disabled(child: content)
               : content,
