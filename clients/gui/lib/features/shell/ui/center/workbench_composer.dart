@@ -2513,8 +2513,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         !isSlashMention &&
         isFileMentionQuery(_activeMention!.query);
     final showEmptySlashMention = _shouldShowEmptySlashPopup(mentionCandidates);
-    final projectScopes = widget.gov.projects.map((p) => p.name).toList();
-    final selectedScope = widget.board.selectedProjectScope;
     final hint =
         widget.hintOverride ??
         (target != null
@@ -2881,54 +2879,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                         onSelectRole:
                                                             _applySelectedRole,
                                                       ),
-                                                      if (selectedScope !=
-                                                          null) ...[
-                                                        const SizedBox(
-                                                          width: 6,
-                                                        ),
-                                                        _ComposerScopePill(
-                                                          scope: selectedScope,
-                                                          onTap: () {
-                                                            if (projectScopes
-                                                                .isEmpty) {
-                                                              context
-                                                                  .read<
-                                                                    TicketBoardCubit
-                                                                  >()
-                                                                  .projectScopeChanged(
-                                                                    null,
-                                                                  );
-                                                              return;
-                                                            }
-                                                            final idx =
-                                                                projectScopes
-                                                                    .indexOf(
-                                                                      selectedScope,
-                                                                    );
-                                                            final next =
-                                                                idx + 1 >=
-                                                                    projectScopes
-                                                                        .length
-                                                                ? null
-                                                                : projectScopes[idx +
-                                                                      1];
-                                                            context
-                                                                .read<
-                                                                  TicketBoardCubit
-                                                                >()
-                                                                .projectScopeChanged(
-                                                                  next,
-                                                                );
-                                                          },
-                                                          onClear: () => context
-                                                              .read<
-                                                                TicketBoardCubit
-                                                              >()
-                                                              .projectScopeChanged(
-                                                                null,
-                                                              ),
-                                                        ),
-                                                      ],
                                                     ],
                                                   ],
                                                 ),
@@ -3010,94 +2960,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Compact scope filter pill inside the composer toolbar: cycles the project
-/// scope filter on tap and clears it via the inline close button.
-class _ComposerScopePill extends StatefulWidget {
-  final String scope;
-  final VoidCallback onTap;
-  final VoidCallback onClear;
-
-  const _ComposerScopePill({
-    required this.scope,
-    required this.onTap,
-    required this.onClear,
-  });
-
-  @override
-  State<_ComposerScopePill> createState() => _ComposerScopePillState();
-}
-
-class _ComposerScopePillState extends State<_ComposerScopePill> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: SaAnimatedSurface(
-        baseColor: tokens.elevated,
-        color: _hovered ? tokens.active : tokens.hover,
-        borderWidth: 0,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-        height: 28,
-        padding: const EdgeInsets.only(left: 9, right: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            CompactInteractiveChip(
-              key: const Key('shell.composer.projectScopePill'),
-              onTap: widget.onTap,
-              semanticLabel: '切换项目范围：${widget.scope}',
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      LucideIcons.folderGit2,
-                      size: 12,
-                      color: tokens.textSecondary,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      widget.scope,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.0,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 2),
-            FocusableInteractiveControl(
-              key: const Key('shell.composer.clearScopePill'),
-              onTap: widget.onClear,
-              semanticLabel: '清除项目范围 ${widget.scope}',
-              shape: BoxShape.circle,
-              child: MinTargetBox(
-                child: Icon(
-                  LucideIcons.x,
-                  size: 11,
-                  color: tokens.textTertiary,
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );

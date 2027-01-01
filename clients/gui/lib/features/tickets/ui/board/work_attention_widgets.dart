@@ -1,10 +1,12 @@
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/theme/app_theme.dart';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -142,122 +144,121 @@ class WorkAttentionPlanCard extends StatelessWidget {
       );
     }
 
+    final sa = context.saTokens;
+    final monoMeta = buildMonoTextStyle(
+      fontSize: 11,
+      height: 1.3,
+      color: sa.onSurfaceVariant,
+    );
     final preview = _buildPreview();
     return FocusableInteractiveControl(
       key: Key('shell.planAttentionTile.${plan.id}'),
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
       semanticLabel: '$statusLabel：$title',
       onTap: onTap,
-      builder: (context, hovered, focused) => Container(
-        decoration: BoxDecoration(
-          color: hovered ? tokens.hover : tokens.alertSurface,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-          border: Border.all(color: tokens.alertBorder),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              EditorialMetaHeader(
-                leading: const StatusIcon(
-                  tone: StatusTone.attention,
-                  size: 13,
-                  slotSize: 13,
-                  iconOverride: LucideIcons.listChecks,
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: sa.surface,
+        color: sa.surface,
+        borderColor: (hovered || focused) ? sa.outline : sa.outlineVariant,
+        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Flexible(
+                  child: SaBadge(
+                    label: statusLabel,
+                    variant: SaBadgeVariant.warning,
+                    mono: true,
+                  ),
                 ),
-                statusLabel: statusLabel,
-                elapsed: elapsed,
-                metaSegments: [
-                  if (project != null && project.isNotEmpty) '#$project',
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.sm.copyWith(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.textPrimary,
-                  height: 1.35,
-                ),
-              ),
-              if (preview != null) ...[
-                const SizedBox(height: 5),
-                Text(
-                  preview,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 12,
-                    color: tokens.textSecondary,
-                    height: 1.4,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Text(
+                      plan.slug.isNotEmpty ? plan.slug : 'PLAN-${plan.id}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: monoMeta.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
                 ),
               ],
-              const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '@plan:${plan.slug}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11.5,
-                              color: tokens.textTertiary,
-                              height: 1.25,
-                            ),
-                          ),
-                        ),
-                        if (plan.totalTaskCount > 0) ...[
-                          const SizedBox(width: 6),
-                          Text(
-                            '${plan.completedTaskCount}/${plan.totalTaskCount}',
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11.5,
-                              color: tokens.textTertiary,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                              height: 1.25,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (onSnooze != null) ...[
-                    const SizedBox(width: 8),
-                    EditorialSnoozeMenu(
-                      triggerKey: Key(
-                        'shell.planAttentionTile.snoozeTrigger.${plan.id}',
-                      ),
-                      key4h: Key(
-                        'shell.planAttentionTile.snooze.4h.${plan.id}',
-                      ),
-                      key1d: Key(
-                        'shell.planAttentionTile.snooze.1d.${plan.id}',
-                      ),
-                      key3d: Key(
-                        'shell.planAttentionTile.snooze.3d.${plan.id}',
-                      ),
-                      compact: true,
-                      onSnooze: onSnooze!,
-                    ),
-                  ],
-                ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: SaTypography.weightMedium,
+                color: sa.onSurface,
+                height: 18 / 13,
+              ),
+            ),
+            if (preview != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                preview,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: sa.onSurfaceVariant,
+                  height: 1.4,
+                ),
               ),
             ],
-          ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Text(
+                    [
+                      if (project != null && project.isNotEmpty) '@$project',
+                      if (plan.totalTaskCount > 0)
+                        '${plan.completedTaskCount}/${plan.totalTaskCount}',
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: monoMeta.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                if (onSnooze != null) ...[
+                  const SizedBox(width: 6),
+                  EditorialSnoozeMenu(
+                    triggerKey: Key(
+                      'shell.planAttentionTile.snoozeTrigger.${plan.id}',
+                    ),
+                    key4h: Key('shell.planAttentionTile.snooze.4h.${plan.id}'),
+                    key1d: Key('shell.planAttentionTile.snooze.1d.${plan.id}'),
+                    key3d: Key('shell.planAttentionTile.snooze.3d.${plan.id}'),
+                    compact: true,
+                    onSnooze: onSnooze!,
+                  ),
+                ],
+                if (elapsed != null) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    elapsed,
+                    style: monoMeta.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -289,47 +290,62 @@ class WorkAttentionConversationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
+    final monoMeta = buildMonoTextStyle(
+      fontSize: 11,
+      height: 1.3,
+      color: sa.onSurfaceVariant,
+    );
     return FocusableInteractiveControl(
       key: cardKey,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
       semanticLabel: '$statusLabel：$title',
       onTap: onTap,
-      builder: (context, hovered, focused) => Container(
-        decoration: BoxDecoration(
-          color: hovered ? tokens.hover : tokens.alertSurface,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-          border: Border.all(color: tokens.alertBorder),
-        ),
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: sa.surface,
+        color: sa.surface,
+        borderColor: (hovered || focused) ? sa.outline : sa.outlineVariant,
+        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            EditorialMetaHeader(
-              leading: StatusIcon(
-                tone: StatusTone.attention,
-                size: 13,
-                slotSize: 13,
-                iconOverride: icon,
-              ),
-              statusLabel: statusLabel,
-              metaSegments: [
-                if (project != null && project!.trim().isNotEmpty)
-                  '#${project!.trim()}',
+            Row(
+              children: [
+                Flexible(
+                  child: SaBadge(
+                    label: statusLabel,
+                    variant: SaBadgeVariant.warning,
+                    mono: true,
+                  ),
+                ),
+                if (project != null && project!.trim().isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Text(
+                        '@${project!.trim()}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: monoMeta,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: theme.typography.body.sm.copyWith(
+              style: TextStyle(
                 fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
-                height: 1.35,
+                fontWeight: SaTypography.weightMedium,
+                color: sa.onSurface,
+                height: 18 / 13,
               ),
             ),
             if (preview != null && preview!.trim().isNotEmpty) ...[
@@ -338,20 +354,20 @@ class WorkAttentionConversationCard extends StatelessWidget {
                 preview!.trim(),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.xs.copyWith(
+                style: TextStyle(
                   fontSize: 12,
-                  color: tokens.textSecondary,
+                  color: sa.onSurfaceVariant,
                   height: 1.4,
                 ),
               ),
             ],
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               '前往主会话处理 →',
-              style: theme.typography.body.xs.copyWith(
+              style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: tokens.dangerText,
+                fontWeight: SaTypography.weightMedium,
+                color: sa.tertiary,
               ),
             ),
           ],

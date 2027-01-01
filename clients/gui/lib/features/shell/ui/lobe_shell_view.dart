@@ -62,11 +62,14 @@ String buildShellDocumentTitle({
     final label = section.label.trim();
     return label.isEmpty ? '设置 - $appName' : '设置 · $label - $appName';
   }
-  if (section == NavSection.work) {
+  if (section == NavSection.plans) {
     final planTitle = activePlanTitle?.trim();
-    if (boardViewMode == 'plans' && planTitle != null && planTitle.isNotEmpty) {
+    if (planTitle != null && planTitle.isNotEmpty) {
       return '$planTitle · 计划 - $appName';
     }
+    return '计划 - $appName';
+  }
+  if (section == NavSection.work) {
     final ticketTitle = openTicketTitle?.trim();
     final ticketLabel = openTicketLabel?.trim();
     if (ticketTitle != null && ticketTitle.isNotEmpty) {
@@ -76,19 +79,13 @@ String buildShellDocumentTitle({
               !ticketTitle.contains(ticketLabel)
           ? '$ticketLabel $ticketTitle'
           : ticketTitle;
-      return '$prefix · 工作 - $appName';
+      return '$prefix · 任务 - $appName';
     }
     if (ticketLabel != null && ticketLabel.isNotEmpty) {
-      return '$ticketLabel · 工作 - $appName';
+      return '$ticketLabel · 任务 - $appName';
     }
-    final modeLabel = switch (boardViewMode) {
-      'plans' => '计划',
-      'artifacts' => '产物库',
-      'list' => '列表',
-      'deps' => '依赖拓扑',
-      _ => '看板',
-    };
-    return '工作 · $modeLabel - $appName';
+    final modeLabel = boardViewMode == 'list' ? '列表' : '看板';
+    return '任务 · $modeLabel - $appName';
   }
   final sectionLabel = section.label.trim();
   return sectionLabel.isEmpty ? appName : '$sectionLabel - $appName';
@@ -262,9 +259,7 @@ class _LobeShellViewState extends State<LobeShellView> {
     final diffPlanId = activeTab?.kind == RightPanelTabKind.diff
         ? activeTab?.diffPlanId
         : null;
-    final viewingPlans =
-        layoutCubit?.state.section == NavSection.work &&
-        layoutCubit?.state.boardViewMode == 'plans';
+    final viewingPlans = layoutCubit?.state.section == NavSection.plans;
     final target = resolveDiffReviewTarget(
       diffPlanId: diffPlanId,
       activePlanDetail: plansState?.detail,
@@ -411,21 +406,23 @@ class _LobeShellViewState extends State<LobeShellView> {
   ) async {
     _closeQuickSearch(restoreFocus: false);
     final cubit = context.read<ShellLayoutCubit>();
-    if (cubit.state.section != NavSection.work) {
+    if (cubit.state.section != NavSection.work &&
+        cubit.state.section != NavSection.plans &&
+        cubit.state.section != NavSection.artifacts) {
       final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
       if (!proceed || !mounted || !context.mounted) return;
     }
     final layout = cubit.state;
-    if (layout.boardViewMode == 'artifacts') {
+    if (layout.section == NavSection.artifacts) {
       context.read<TicketBoardCubit?>()?.artifactsSearchChanged(query);
       context.read<PlansBloc?>()?.add(const PlanCleared());
       context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-      cubit.openWork(mode: 'artifacts');
-    } else if (layout.boardViewMode == 'plans') {
+      cubit.selectSection(NavSection.artifacts);
+    } else if (layout.section == NavSection.plans) {
       context.read<PlansBloc?>()?.add(PlanFilterChanged(searchQuery: query));
       context.read<PlansBloc?>()?.add(const PlanCleared());
       context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-      cubit.openWork(mode: 'plans');
+      cubit.openPlans();
     } else {
       context.read<TicketBoardCubit?>()?.searchChanged(query);
       context.read<PlansBloc?>()?.add(const PlanCleared());
@@ -1670,8 +1667,7 @@ class _ShellDocumentTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activePlanTitle = context.select<PlansBloc?, String?>((bloc) {
-      if (layout.section != NavSection.work ||
-          layout.boardViewMode != 'plans') {
+      if (layout.section != NavSection.plans) {
         return null;
       }
       final state = bloc?.state;
@@ -2039,8 +2035,7 @@ class _RightDockContextSyncState extends State<_RightDockContextSync> {
 
   int? _computeActivePlanId(BuildContext context) {
     final layout = context.read<ShellLayoutCubit?>()?.state;
-    if (layout?.section != NavSection.work ||
-        layout?.boardViewMode != 'plans') {
+    if (layout?.section != NavSection.plans) {
       return null;
     }
     final plans = context.read<PlansBloc?>()?.state;

@@ -356,7 +356,8 @@ void main() {
         );
 
         final expectedBySection = <NavSection, String>{
-          NavSection.work: '工作 · 看板 - SuperAgent',
+          NavSection.work: '任务 · 看板 - SuperAgent',
+          NavSection.plans: '计划 - SuperAgent',
           NavSection.projects: '设置 · ${NavSection.projects.label} - SuperAgent',
           NavSection.appearance:
               '设置 · ${NavSection.appearance.label} - SuperAgent',

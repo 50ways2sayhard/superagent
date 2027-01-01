@@ -175,10 +175,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Excludes handoff from rows; redundant subheader is gone.
-      expect(
-        find.byKey(const Key('shell.board.view.artifacts')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('shell.nav.artifacts')), findsOneWidget);
       expect(find.textContaining('全部产物'), findsNothing);
       expect(
         find.byKey(const Key('shell.rightPanel.artifactsMatchCount')),
@@ -222,10 +219,10 @@ void main() {
         findsOneWidget,
       );
 
-      // Close task detail tab in Right Dock, then return to Work Artifacts library and jump to plan.
+      // Close task detail tab in Right Dock, then return to Artifacts nav and jump to plan.
       await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shell.board.view.artifacts')));
+      await tester.tap(find.byKey(const Key('shell.nav.artifacts')));
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const Key('shell.inspector.deliverable.-1000001')),
@@ -237,8 +234,7 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.jumpToSource')),
       );
       await tester.pumpAndSettle();
-      expect(layoutCubit.state.section, NavSection.work);
-      expect(layoutCubit.state.boardViewMode, 'plans');
+      expect(layoutCubit.state.section, NavSection.plans);
     },
   );
 

@@ -1085,7 +1085,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
         await tester.pump(const Duration(milliseconds: 50));
 
-        layoutCubit.openWork(mode: 'plans');
+        layoutCubit.openWork(mode: 'kanban');
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
@@ -1107,8 +1107,8 @@ void main() {
         expect(find.text('其他项目还有 1 项待你决定'), findsOneWidget);
         expect(
           debugTicketSearchFacetsBuildCount,
-          0,
-          reason: 'plans mode must still skip buildTicketSearchFacets',
+          1,
+          reason: 'kanban mode builds ticket search facets once',
         );
 
         // Search query hiding T-alpha in 'alpha' must also surface search attention banner.
@@ -1121,24 +1121,17 @@ void main() {
         );
         expect(find.text('当前有 1 项待你决定被搜索隐藏'), findsOneWidget);
 
-        // Switch to artifacts mode: both overflow banners must still render, facets still skipped.
+        // Switch to Artifacts section: BoardStage unmounts and ticket search facets are skipped.
         debugResetTicketSearchCaches();
-        layoutCubit.setBoardViewMode('artifacts');
+        layoutCubit.selectSection(NavSection.artifacts);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        expect(
-          find.byKey(const Key('shell.work.hiddenOtherProjectAttentionBanner')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('shell.work.hiddenSearchAttentionBanner')),
-          findsOneWidget,
-        );
+        expect(layoutCubit.state.section, NavSection.artifacts);
         expect(
           debugTicketSearchFacetsBuildCount,
           0,
-          reason: 'artifacts mode must still skip buildTicketSearchFacets',
+          reason: 'artifacts section must skip buildTicketSearchFacets',
         );
 
         await tester.pumpWidget(const SizedBox.shrink());

@@ -603,8 +603,7 @@ void main() {
           find.byKey(const Key('shell.cron.wakeup.openOwner.wu-plan')),
         );
         await tester.pumpAndSettle();
-        expect(layout.state.section, NavSection.work);
-        expect(layout.state.boardViewMode, 'plans');
+        expect(layout.state.section, NavSection.plans);
         expect(plans.state.selectedPlanId, 20);
 
         // Jump to Ticket owner.

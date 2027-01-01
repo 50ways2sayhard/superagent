@@ -235,20 +235,38 @@ class _ProjectsSectionState extends State<ProjectsSection> {
             ),
           )
         else
-          for (final project in filtered)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: ProjectCard(
-                project: project,
-                ownerAvatar: gov.avatarForRole(project.ownerRole),
-                hookCount: gov.hooksForProject(project).length,
-                isAdmin: isAdmin,
-                onStartChat: () => widget.onStartChatWithProject(project),
-                onEdit: () => _openEditor(project),
-                onDelete: () => _confirmDelete(project),
-                onManageHooks: () => _addHookForProject(project),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: context.saTokens.outlineVariant),
+                bottom: BorderSide(color: context.saTokens.outlineVariant),
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < filtered.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      height: 1,
+                      color: context.saTokens.outlineVariant,
+                    ),
+                  ProjectCard(
+                    project: filtered[i],
+                    ownerAvatar: gov.avatarForRole(filtered[i].ownerRole),
+                    hookCount: gov.hooksForProject(filtered[i]).length,
+                    isAdmin: isAdmin,
+                    grouped: true,
+                    onStartChat: () =>
+                        widget.onStartChatWithProject(filtered[i]),
+                    onEdit: () => _openEditor(filtered[i]),
+                    onDelete: () => _confirmDelete(filtered[i]),
+                    onManageHooks: () => _addHookForProject(filtered[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
       ],
     );
   }

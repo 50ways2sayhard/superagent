@@ -7,6 +7,7 @@ import '../../../../core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
+import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
 import '../../../../core/platform/shortcut_platform.dart';
@@ -31,7 +32,6 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../conversation/ui/activity_widgets.dart';
-import 'project_scope_selector.dart';
 
 /// Top header bar of the center stage: section title, mobile/sidebar toggle,
 /// active ticket phase badge, quick close action, and admin Pause/Resume.
@@ -130,27 +130,41 @@ class CenterStageHeader extends StatelessWidget {
               (t) => !t.phase.isInactive && t.phase.needsPerson && !t.isSnoozed,
             )
             .length;
-    final activeProjectScope = board.selectedProjectScope;
     final nonArchivedTickets = board.tickets
         .where((t) => !t.phase.isArchived)
         .toList();
-    final hiddenOtherProjectCount =
-        activeProjectScope != null && activeProjectScope.trim().isNotEmpty
-        ? (attentionSummary?.hiddenInOtherProjects(activeProjectScope) ??
-              board.tickets
-                  .where(
-                    (t) =>
-                        !t.phase.isInactive &&
-                        t.phase.needsPerson &&
-                        !t.isSnoozed &&
-                        t.projectLabel != activeProjectScope.trim(),
-                  )
-                  .length)
-        : 0;
+    final activePlans = plans.plans.where((p) => p.status.isActive).toList();
+    final runningPlansCount = activePlans
+        .where(
+          (p) =>
+              p.status == PlanStatus.executing ||
+              p.status == PlanStatus.drafting,
+        )
+        .length;
+    final pendingPlansCount = activePlans
+        .where(
+          (p) =>
+              p.status == PlanStatus.pendingReview ||
+              p.status == PlanStatus.pendingAcceptance ||
+              p.status == PlanStatus.needsAttention,
+        )
+        .length;
+    final workingTicketsCount = nonArchivedTickets
+        .where((t) => t.phase.isWorking)
+        .length;
+    final ticketNeedsYouCount = nonArchivedTickets
+        .where((t) => t.phase.needsPerson && !t.isSnoozed)
+        .length;
+    final cronEnabledCount = gov.cronJobs.where((j) => j.enabled).length;
+    final activeMemoryCount = insights.memories
+        .where((m) => m.status == 'active')
+        .length;
 
     final headerTitle = switch (layout.section) {
       NavSection.workbench => '主会话',
-      NavSection.work => '工作',
+      NavSection.work => '任务',
+      NavSection.plans => '计划',
+      NavSection.artifacts => '产物',
       NavSection.projects => '设置 · 项目管理 (${gov.projects.length})',
       NavSection.mainSession => '设置 · 主会话',
       NavSection.fleet => '设置 · 角色管理 (${gov.roles.length})',
@@ -161,22 +175,63 @@ class CenterStageHeader extends StatelessWidget {
         '设置 · 插件 (${buildUnifiedPluginEntries(gov.installedPlugins, gov.integrations).length})',
       NavSection.skills => '设置 · 本地技能 (${gov.skills.length})',
       NavSection.hooks => '设置 · $lifecycleHooksLabel (${gov.hooks.length})',
-      NavSection.decisions =>
-        '记忆 (${insights.memories.where((m) => m.status == 'active').length + insights.decisionLog.length})',
-      NavSection.cron =>
-        '定时任务 (${gov.cronJobs.length + gov.wakeups.where((w) => w.status == 'pending').length + gov.watches.where((w) => w.status == 'active').length})',
+      NavSection.decisions => '记忆',
+      NavSection.cron => '定时任务',
       NavSection.observability => '健康与用量',
       NavSection.appearance => '设置 · 外观',
       NavSection.notifications => '设置 · 通知',
       NavSection.general => '设置 · 连接与账号',
       NavSection.hubService => '设置 · 本机服务与策略',
     };
+    final healthAlertCount = conn.hubStatus?.items.length ?? 0;
+    final pendingPromotionCount = insights.pendingPromotionCount;
+    final deliverablesCount = context.select<TicketDetailBloc?, int>(
+      (b) =>
+          b?.state.globalDeliverables
+              .where((d) => d.kind != 'handoff')
+              .length ??
+          0,
+    );
+    final String? headerBreadcrumbSummary = switch (layout.section) {
+      NavSection.workbench =>
+        needsPersonCount > 0 || workingTicketsCount > 0
+            ? [
+                if (needsPersonCount > 0) '$needsPersonCount 项待处理',
+                if (workingTicketsCount > 0) '$workingTicketsCount 执行中',
+              ].join(' · ')
+            : '就绪',
+      NavSection.work => [
+        '${nonArchivedTickets.length} 项任务',
+        if (ticketNeedsYouCount > 0) '$ticketNeedsYouCount 待处理',
+        if (workingTicketsCount > 0) '$workingTicketsCount 执行中',
+      ].join(' · '),
+      NavSection.plans => [
+        '${plans.plans.length} 个计划',
+        if (runningPlansCount > 0) '$runningPlansCount 进行中',
+        if (pendingPlansCount > 0) '$pendingPlansCount 待确认',
+      ].join(' · '),
+      NavSection.artifacts =>
+        deliverablesCount > 0 ? '$deliverablesCount 项产物' : '交付产物库',
+      NavSection.cron => [
+        '${gov.cronJobs.length} 个定时任务',
+        if (cronEnabledCount > 0) '$cronEnabledCount 启用',
+        if (gov.watches.where((w) => w.status == 'active').isNotEmpty)
+          '${gov.watches.where((w) => w.status == 'active').length} 个监听',
+      ].join(' · '),
+      NavSection.decisions => [
+        '$activeMemoryCount 条记忆',
+        if (insights.decisionLog.isNotEmpty)
+          '${insights.decisionLog.length} 条决策',
+        if (pendingPromotionCount > 0) '$pendingPromotionCount 待晋升',
+      ].join(' · '),
+      NavSection.observability =>
+        healthAlertCount > 0 ? '$healthAlertCount 项告警' : '系统正常',
+      _ => null,
+    };
     final actionContext = context;
     final isCompact = sizeClass == WindowSizeClass.compact;
     final activePlan =
-        (layout.section == NavSection.work &&
-            layout.boardViewMode == 'plans' &&
-            plans.selectedPlanId != null)
+        (layout.section == NavSection.plans && plans.selectedPlanId != null)
         ? plans.detail
         : null;
     // Non-settings views always keep the sidebar (or 68px rail) mounted at the
@@ -200,8 +255,6 @@ class CenterStageHeader extends StatelessWidget {
         layout.section == NavSection.workbench && layout.mainSessionQuietMode;
     final compactHasActiveToggle =
         compactHasActiveFilter || compactHasActiveQuiet;
-    final healthAlertCount = conn.hubStatus?.items.length ?? 0;
-    final pendingPromotionCount = insights.pendingPromotionCount;
     final hasUrgentDrawerCue = needsPersonCount > 0 || healthAlertCount > 0;
     final hasDrawerCue = hasUrgentDrawerCue || pendingPromotionCount > 0;
     final drawerCueParts = <String>[
@@ -315,31 +368,6 @@ class CenterStageHeader extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if (!layout.section.isSettings) ...[
-                      ProjectScopeSelector(
-                        projects: gov.projects,
-                        selectedScope: activeProjectScope,
-                        nonArchivedTickets: nonArchivedTickets,
-                        attentionSummary: attentionSummary,
-                        totalNeedsPersonFallback: needsPersonCount,
-                        hiddenOtherProjectAttention: hiddenOtherProjectCount,
-                        compact: isCompact,
-                        onSelectScope: (scope) => context
-                            .read<TicketBoardCubit>()
-                            .projectScopeChanged(scope),
-                        onOpenProjectsSettings: () async {
-                          final proceed =
-                              await confirmDiscardBeforeGovernanceNavigation(
-                                context,
-                              );
-                          if (!proceed || !context.mounted) return;
-                          context.read<ShellLayoutCubit>().openSettings(
-                            NavSection.projects,
-                          );
-                        },
-                      ),
-                      SizedBox(width: isCompact ? 6 : 10),
-                    ],
                     Expanded(
                       child: activePlan != null
                           ? Row(
@@ -482,22 +510,15 @@ class CenterStageHeader extends StatelessWidget {
                                     hasActiveHiddenQuiet;
                                 return Row(
                                   children: [
-                                    if (layout.section == NavSection.work) ...[
-                                      Icon(
-                                        LucideIcons.layoutGrid,
-                                        size: 15,
-                                        color: tokens.textTertiary,
-                                      ),
-                                      const SizedBox(width: 8),
-                                    ],
                                     Flexible(
+                                      flex: 0,
                                       child: SemanticHeading(
                                         level: 1,
                                         child: Text(
                                           headerTitle,
                                           style: theme.typography.body.md
                                               .copyWith(
-                                                fontSize: 15,
+                                                fontSize: 14,
                                                 fontWeight: FontWeight.w600,
                                                 color: tokens.textPrimary,
                                               ),
@@ -505,68 +526,31 @@ class CenterStageHeader extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    if (layout.section == NavSection.work) ...[
+                                    if (headerBreadcrumbSummary != null &&
+                                        !isCompact) ...[
                                       const SizedBox(width: 8),
                                       Text(
-                                        '${board.filteredTickets.length}',
-                                        style: theme.typography.body.sm
-                                            .copyWith(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w500,
-                                              color: tokens.textTertiary,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
+                                        '/',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: tokens.textTertiary,
+                                        ),
                                       ),
-                                    ],
-                                    if (layout.section ==
-                                            NavSection.workbench &&
-                                        activeProjectScope != null &&
-                                        activeProjectScope.isNotEmpty &&
-                                        hiddenOtherProjectCount > 0) ...[
                                       const SizedBox(width: 8),
                                       Flexible(
-                                        child: AppTooltip(
-                                          message:
-                                              '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
-                                          child: CompactInteractiveChip(
-                                            key: const Key(
-                                              'shell.header.hiddenProjectAttentionBadge',
-                                            ),
-                                            onTap: () => context
-                                                .read<TicketBoardCubit>()
-                                                .projectScopeChanged(null),
-                                            borderRadius: BorderRadius.circular(
-                                              AppVisualTokens.radiusFull,
-                                            ),
-                                            semanticLabel:
-                                                '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
-                                            child: Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 7,
-                                                    vertical: 2,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: tokens.dangerSurface,
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                      AppVisualTokens
-                                                          .radiusFull,
-                                                    ),
-                                              ),
-                                              child: Text(
-                                                '其他项目 !$hiddenOtherProjectCount',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: tokens.dangerText,
-                                                ),
-                                              ),
-                                            ),
+                                        child: Text(
+                                          headerBreadcrumbSummary,
+                                          key: const Key(
+                                            'shell.header.breadcrumbSummary',
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: tokens.textSecondary,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
                                         ),
                                       ),

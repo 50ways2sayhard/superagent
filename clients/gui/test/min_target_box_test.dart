@@ -677,23 +677,21 @@ void main() {
           selectedProjectScope: 'demo',
         );
 
-        // 1. Left sidebar controls: expandToggle + _SwitcherClearButton.
+        // 1. Left sidebar controls: expandToggle.
         _expectMinTarget(
           tester,
           find.byKey(const Key('shell.nav.plans.expandToggle')),
           'shell.nav.plans.expandToggle',
         );
-        _expectMinTarget(
-          tester,
+        expect(
           find.byKey(const Key('shell.header.projectScope.clear')),
-          'shell.header.projectScope.clear',
+          findsNothing,
         );
 
-        // 2. Composer controls: clearScopePill + composerImageRemove.
-        _expectMinTarget(
-          tester,
+        // 2. Composer controls: clearScopePill removed; verify composerImageRemove.
+        expect(
           find.byKey(const Key('shell.composer.clearScopePill')),
-          'shell.composer.clearScopePill',
+          findsNothing,
         );
 
         await tester.tap(find.byKey(const Key('shell.composerField')));
@@ -1587,9 +1585,10 @@ void main() {
         ctx.layout.setConversationMinimapEnabled(true);
         await tester.pumpAndSettle();
 
-        // 1. Center stage header controls: hiddenProjectAttentionBadge, filterAll, filterNeedsAttention, quietModeToggle.
-        final hiddenBadge = find.byKey(
-          const Key('shell.header.hiddenProjectAttentionBadge'),
+        // 1. Center stage header controls: filterAll, filterNeedsAttention, quietModeToggle.
+        expect(
+          find.byKey(const Key('shell.header.hiddenProjectAttentionBadge')),
+          findsNothing,
         );
         final filterAll = find.byKey(const Key('shell.header.filterAll'));
         final filterNeeds = find.byKey(
@@ -1598,7 +1597,6 @@ void main() {
         final quietToggle = find.byKey(
           const Key('shell.header.quietModeToggle'),
         );
-        _expectMinTarget(tester, hiddenBadge, 'hiddenProjectAttentionBadge');
         _expectMinTarget(tester, filterAll, 'filterAll');
         _expectMinTarget(tester, filterNeeds, 'filterNeedsAttention');
         _expectMinTarget(tester, quietToggle, 'quietModeToggle');
@@ -1630,20 +1628,14 @@ void main() {
           );
         }
 
-        // 2. Composer projectScopePill + clearScopePill non-overlap, and composerReplyQuote.
-        final scopePill = find.byKey(
-          const Key('shell.composer.projectScopePill'),
+        // 2. Composer projectScopePill + clearScopePill removed.
+        expect(
+          find.byKey(const Key('shell.composer.projectScopePill')),
+          findsNothing,
         );
-        final clearScopePill = find.byKey(
-          const Key('shell.composer.clearScopePill'),
-        );
-        _expectMinTarget(tester, scopePill, 'projectScopePill');
-        _expectMinTarget(tester, clearScopePill, 'clearScopePill');
-        _expectNonOverlapping(
-          tester.getRect(scopePill),
-          tester.getRect(clearScopePill),
-          'projectScopePill',
-          'clearScopePill',
+        expect(
+          find.byKey(const Key('shell.composer.clearScopePill')),
+          findsNothing,
         );
 
         final composer = tester.widget<WorkbenchComposer>(

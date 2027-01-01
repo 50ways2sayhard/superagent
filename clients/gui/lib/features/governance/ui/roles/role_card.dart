@@ -37,6 +37,7 @@ String roleProviderLabel(String provider) =>
 class RoleCard extends StatelessWidget {
   final RoleView role;
   final bool isAdmin;
+  final bool grouped;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -44,6 +45,7 @@ class RoleCard extends StatelessWidget {
     super.key,
     required this.role,
     required this.isAdmin,
+    this.grouped = false,
     required this.onEdit,
     required this.onDelete,
   });
@@ -73,11 +75,13 @@ class RoleCard extends StatelessWidget {
     final tokens = context.visualTokens;
     final t = context.saTokens;
     return Container(
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-        border: Border.all(color: t.outlineVariant),
-      ),
+      decoration: grouped
+          ? null
+          : BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: t.outlineVariant),
+            ),
       key: Key('shell.roles.card.${role.name}'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),

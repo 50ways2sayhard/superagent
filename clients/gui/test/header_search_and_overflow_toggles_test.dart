@@ -437,11 +437,11 @@ void main() {
         );
 
         // 2) Narrow medium/expanded where 210 <= middleWidth < 285:
-        //    filter toggle stays inline, quiet toggle moves to contextual overflow
-        //    without duplicating the filter toggle.
+        // Width 390 -> at medium breakpoint without header scope selector,
+        // filter toggle stays inline and quiet toggle moves into overflow.
         await _pumpStandaloneHeader(
           tester,
-          width: 480,
+          width: 380,
           sizeClass: WindowSizeClass.medium,
           section: NavSection.workbench,
           needsAttentionOnly: false,
@@ -489,7 +489,7 @@ void main() {
         //    both toggles hidden inline -> both appear in contextual overflow.
         final narrowCubit = await _pumpStandaloneHeader(
           tester,
-          width: 340,
+          width: 260,
           sizeClass: WindowSizeClass.medium,
           section: NavSection.workbench,
           needsAttentionOnly: true,

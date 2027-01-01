@@ -224,11 +224,13 @@ class _RenderYieldingRow extends RenderBox
       BoxConstraints(maxWidth: maxWidth),
     ).width;
     final planWanted = measure(plan, BoxConstraints(maxWidth: maxWidth)).width;
-    final gaps =
-        (namesWanted > 0 && workerSize.width > 0 ? _workerGap : 0.0) +
-        (planWanted > 0 && (namesWanted > 0 || workerSize.width > 0)
-            ? _planGap
-            : 0.0);
+    final workerGap = namesWanted > 0 && workerSize.width > 0
+        ? _workerGap
+        : 0.0;
+    final planGap = planWanted > 0 && (namesWanted > 0 || workerSize.width > 0)
+        ? _planGap
+        : 0.0;
+    final gaps = workerGap + planGap;
     final planWidth = math.min(
       planWanted,
       math.max(_planMinWidth, maxWidth - workerSize.width - gaps - namesWanted),
@@ -258,8 +260,8 @@ class _RenderYieldingRow extends RenderBox
     }
 
     place(names, namesSize, 0);
-    place(worker, workerSize, _workerGap);
-    place(plan, planSize, _planGap);
+    place(worker, workerSize, workerGap);
+    place(plan, planSize, planGap);
 
     assert(
       maxWidth.isInfinite || x <= maxWidth + 0.01,

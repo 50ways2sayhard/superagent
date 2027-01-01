@@ -596,9 +596,7 @@ void _openDockFiles(BuildContext actionContext) {
 
 void _openDockDiff(BuildContext actionContext) {
   final layoutState = actionContext.read<ShellLayoutCubit?>()?.state;
-  final viewingPlans =
-      layoutState?.section == NavSection.work &&
-      layoutState?.boardViewMode == 'plans';
+  final viewingPlans = layoutState?.section == NavSection.plans;
   final planDetail = viewingPlans
       ? actionContext.read<PlansBloc?>()?.state.detail
       : null;
@@ -685,7 +683,7 @@ void _openDockTerminal(BuildContext actionContext) {
 
 int? _activePlanDetailId(BuildContext context) {
   final layout = context.read<ShellLayoutCubit?>()?.state;
-  if (layout?.section != NavSection.work || layout?.boardViewMode != 'plans') {
+  if (layout?.section != NavSection.plans) {
     return null;
   }
   final plans = context.read<PlansBloc?>()?.state;

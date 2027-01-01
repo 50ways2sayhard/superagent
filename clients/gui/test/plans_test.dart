@@ -175,7 +175,7 @@ PlanDetailView _samplePlan() => const PlanDetailView(
 Future<void> _openWorkPlansMode(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('shell.nav.work')));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+  await tester.tap(find.byKey(const Key('shell.nav.plans')));
   await tester.pumpAndSettle();
 }
 
@@ -4648,7 +4648,10 @@ void main() {
       expect(find.byKey(const Key('shell.rightDock.tabBar')), findsOneWidget);
       expect(find.byKey(const Key('shell.plansStage')), findsOneWidget);
 
-      // Switching to Kanban mode keeps the Right Dock open and interactive.
+      // Switching to Tasks Kanban keeps the Right Dock open and interactive.
+      // Even with the Right Dock open, List/Board stays directly reachable (icon-only).
+      await tester.tap(find.byKey(const Key('shell.nav.work')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shell.board.view.kanban')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.rightDock.tabBar')), findsOneWidget);
@@ -5895,16 +5898,18 @@ void main() {
   });
 
   testWidgets(
-    'Board opens unified 4-tab Right Dock without deps mode, and Plans hosts dependency topology view',
+    'Board opens unified 4-tab Right Dock without deps mode, and PlanDetailPane hosts dependency topology view',
     (tester) async {
+      final samplePlan = _samplePlan();
       final (:conn, transport: _) = await _connectedHub(
-        plans: [_samplePlan()],
-        tickets: const [
+        plans: [samplePlan],
+        tickets: [
           TicketSummary(
             id: 'T-dep-1',
             shortName: 'Define shared API schema',
             title: 'Define shared API schema',
             projectId: 'demo',
+            planId: samplePlan.id,
             phase: TicketPhase.ended,
             role: 'architect',
             updatedAt: 1700000100000,
@@ -5914,6 +5919,7 @@ void main() {
             shortName: 'Implement client integration',
             title: 'Implement client integration',
             projectId: 'demo',
+            planId: samplePlan.id,
             phase: TicketPhase.personReview,
             role: 'coder',
             dependsOn: ['T-dep-1'],
@@ -5939,8 +5945,12 @@ void main() {
       expect(find.byKey(const Key('shell.boardStage')), findsOneWidget);
       expect(find.byKey(const Key('shell.board.view.kanban')), findsOneWidget);
       expect(find.byKey(const Key('shell.board.view.list')), findsOneWidget);
-      expect(find.byKey(const Key('shell.board.view.plans')), findsOneWidget);
-      expect(find.byKey(const Key('shell.board.view.deps')), findsOneWidget);
+      // Split nav: Work hosts kanban/list; Plans hosts list/deps/artifacts.
+      expect(find.byKey(const Key('shell.board.view.kanban')), findsOneWidget);
+      expect(find.byKey(const Key('shell.board.view.list')), findsOneWidget);
+      expect(find.byKey(const Key('shell.board.view.plans')), findsNothing);
+      expect(find.byKey(const Key('shell.board.view.deps')), findsNothing);
+      expect(find.byKey(const Key('shell.nav.plans')), findsOneWidget);
 
       // 2. Selecting a ticket from Work opens the inline 4-tab TicketInspectorPane.
       await tester.tap(find.byKey(const Key('shell.board.card.T-dep-2')));
@@ -5970,25 +5980,27 @@ void main() {
       expect(find.byKey(const Key('shell.ticketInspector')), findsNothing);
 
       // 4. Unified Work stage hosts Plans (without duplicate plans.mode.deps toggle) and Dependency Topology modes.
-      await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+      await tester.tap(find.byKey(const Key('shell.nav.plans')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.plansStage')), findsOneWidget);
       expect(find.byKey(const Key('plans.mode.plans')), findsNothing);
       expect(find.byKey(const Key('plans.mode.deps')), findsNothing);
 
-      // 5. Opening a plan and switching to 蓝图 displays the canonical step DAG.
+      // 5. Opening a plan and switching to 蓝图 displays the canonical step DAG and ticket deps topology.
       await tester.tap(find.byKey(const Key('plans.item.auth-refactor')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('plans.detail.mode.blueprint')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('plans.detail.stepsGraph')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('plans.detail.backButton')));
+      final ticketDepsCard = find.byKey(
+        const Key('shell.board.deps.card.T-dep-1'),
+      );
+      await tester.ensureVisible(ticketDepsCard);
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('plans.detail.ticketDeps')), findsOneWidget);
 
-      // 6. Dependency Topology mode in Work stage opens clicked ticket in inline TicketInspectorPane.
-      await tester.tap(find.byKey(const Key('shell.board.view.deps')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shell.board.deps.card.T-dep-1')));
+      // 6. Ticket Dependency Topology inside PlanDetailPane opens clicked ticket in inline TicketInspectorPane.
+      await tester.tap(ticketDepsCard);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.ticketInspector')), findsOneWidget);
     },

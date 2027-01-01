@@ -18,6 +18,7 @@ class ProjectCard extends StatelessWidget {
   final String? ownerAvatar;
   final int hookCount;
   final bool isAdmin;
+  final bool grouped;
   final VoidCallback onStartChat;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -29,6 +30,7 @@ class ProjectCard extends StatelessWidget {
     required this.ownerAvatar,
     this.hookCount = 0,
     required this.isAdmin,
+    this.grouped = false,
     required this.onStartChat,
     required this.onEdit,
     required this.onDelete,
@@ -40,11 +42,13 @@ class ProjectCard extends StatelessWidget {
     final theme = context.theme;
     final t = context.saTokens;
     return Container(
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-        border: Border.all(color: t.outlineVariant),
-      ),
+      decoration: grouped
+          ? null
+          : BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: t.outlineVariant),
+            ),
       key: Key('shell.projects.card.${project.name}'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),

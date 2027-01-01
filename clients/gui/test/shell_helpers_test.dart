@@ -2525,8 +2525,7 @@ void main() {
       await tester.tap(find.byKey(const Key('shell.ticketTile.plan.T-201')));
       await tester.pumpAndSettle();
 
-      expect(layout.state.section, NavSection.work);
-      expect(layout.state.boardViewMode, 'plans');
+      expect(layout.state.section, NavSection.plans);
       expect(ticketTaps, 0, reason: 'the plan chip owns the tap');
     });
 
@@ -2964,8 +2963,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.ticketTile.plan.T-501')));
         await tester.pumpAndSettle();
 
-        expect(layout.state.section, NavSection.work);
-        expect(layout.state.boardViewMode, 'plans');
+        expect(layout.state.section, NavSection.plans);
         expect(ticketTaps, 0, reason: 'the plan chip owns the tap');
       },
     );

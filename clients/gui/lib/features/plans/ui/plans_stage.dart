@@ -162,6 +162,8 @@ class _PlansStageState extends State<PlansStage> {
       ),
     );
 
+    final sa = context.saTokens;
+
     return Material(
       type: MaterialType.transparency,
       child: Column(
@@ -169,12 +171,8 @@ class _PlansStageState extends State<PlansStage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: context.visualTokens.hairline),
-              ),
-            ),
+            padding: const EdgeInsets.fromLTRB(24, 14, 24, 6),
+            color: sa.surface,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -232,126 +230,278 @@ class _PlansStageState extends State<PlansStage> {
             ),
           ),
           Expanded(
-            child: plansState.loading && plansState.plans.isEmpty
-                ? const Center(child: AsyncLoadingIndicator(label: '正在加载计划…'))
-                : plansState.loadError != null && plansState.plans.isEmpty
-                ? ListView(
-                    controller: widget.scrollController,
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      AsyncErrorCard(
-                        key: const Key('plans.list.errorCard'),
-                        title: '加载计划列表失败',
-                        message: plansState.loadError!,
-                        retryLabel: '重试',
-                        retryButtonKey: const Key('plans.list.retry'),
-                        onRetry: () => context.read<PlansBloc>().add(
-                          const PlansRequested(),
-                        ),
-                      ),
-                    ],
-                  )
-                : filtered.isEmpty
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (plansState.loadError != null)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                          child: AsyncErrorCard(
-                            key: const Key('plans.list.errorCard'),
-                            title: '加载计划列表失败',
-                            message: plansState.loadError!,
-                            inlineAction: true,
-                            retryLabel: '重试',
-                            retryButtonKey: const Key('plans.list.retry'),
-                            onRetry: () => context.read<PlansBloc>().add(
-                              const PlansRequested(),
-                            ),
-                          ),
-                        ),
-                      Expanded(
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (hasActiveFilter)
-                                SearchResultStatus(
-                                  message: '没有匹配当前筛选条件的计划',
-                                  style: theme.typography.body.md.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                )
-                              else
-                                Text(
-                                  '暂无计划',
-                                  style: theme.typography.body.md.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              const SizedBox(height: 6),
-                              if (hasActiveFilter) ...[
-                                SaButton.custom(
-                                  key: const Key('plans.clearFilters'),
-                                  variant: SaButtonVariant.outline,
-                                  size: SaButtonSize.xs,
-                                  mainAxisSize: MainAxisSize.min,
-                                  onPressed: () =>
-                                      context.read<PlansBloc>().add(
-                                        const PlanFilterChanged(
-                                          searchQuery: '',
-                                        ),
-                                      ),
-                                  child: const Text('清除筛选'),
-                                ),
-                              ] else
-                                Text(
-                                  '可在主会话输入 /plan 让角色先产出计划，或点开右上角「+」菜单选择「新建计划」手动创建。',
-                                  style: theme.typography.body.xs.copyWith(
-                                    color: theme.colors.mutedForeground,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : ListView.separated(
-                    controller: widget.scrollController,
-                    padding: const EdgeInsets.all(16),
-                    itemCount:
-                        filtered.length +
-                        (plansState.loadError != null ? 1 : 0),
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (ctx, i) {
-                      if (plansState.loadError != null && i == 0) {
-                        return AsyncErrorCard(
+            child: ColoredBox(
+              color: sa.surface,
+              child: plansState.loading && plansState.plans.isEmpty
+                  ? const Center(child: AsyncLoadingIndicator(label: '正在加载计划…'))
+                  : plansState.loadError != null && plansState.plans.isEmpty
+                  ? ListView(
+                      controller: widget.scrollController,
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        AsyncErrorCard(
                           key: const Key('plans.list.errorCard'),
                           title: '加载计划列表失败',
                           message: plansState.loadError!,
-                          inlineAction: true,
                           retryLabel: '重试',
                           retryButtonKey: const Key('plans.list.retry'),
                           onRetry: () => context.read<PlansBloc>().add(
                             const PlansRequested(),
                           ),
+                        ),
+                      ],
+                    )
+                  : filtered.isEmpty
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (plansState.loadError != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                            child: AsyncErrorCard(
+                              key: const Key('plans.list.errorCard'),
+                              title: '加载计划列表失败',
+                              message: plansState.loadError!,
+                              inlineAction: true,
+                              retryLabel: '重试',
+                              retryButtonKey: const Key('plans.list.retry'),
+                              onRetry: () => context.read<PlansBloc>().add(
+                                const PlansRequested(),
+                              ),
+                            ),
+                          ),
+                        Expanded(
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (hasActiveFilter)
+                                  SearchResultStatus(
+                                    message: '没有匹配当前筛选条件的计划',
+                                    style: theme.typography.body.md.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  )
+                                else
+                                  Text(
+                                    '暂无计划',
+                                    style: theme.typography.body.md.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                const SizedBox(height: 6),
+                                if (hasActiveFilter) ...[
+                                  SaButton.custom(
+                                    key: const Key('plans.clearFilters'),
+                                    variant: SaButtonVariant.outline,
+                                    size: SaButtonSize.xs,
+                                    mainAxisSize: MainAxisSize.min,
+                                    onPressed: () =>
+                                        context.read<PlansBloc>().add(
+                                          const PlanFilterChanged(
+                                            searchQuery: '',
+                                          ),
+                                        ),
+                                    child: const Text('清除筛选'),
+                                  ),
+                                ] else
+                                  Text(
+                                    '可在主会话输入 /plan 让角色先产出计划，或点开右上角「+」菜单选择「新建计划」手动创建。',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = constraints.maxWidth;
+                        final showProgress = width >= 520;
+                        final showRoles = width >= 720;
+                        final showArtifacts = width >= 860;
+                        final t = context.saTokens;
+                        final runningCount = filtered
+                            .where(
+                              (p) =>
+                                  p.status == PlanStatus.executing ||
+                                  p.status == PlanStatus.drafting,
+                            )
+                            .length;
+                        final pendingCount = filtered
+                            .where(
+                              (p) =>
+                                  p.status == PlanStatus.pendingReview ||
+                                  p.status == PlanStatus.pendingAcceptance,
+                            )
+                            .length;
+                        final attentionCount = filtered
+                            .where((p) => p.status == PlanStatus.needsAttention)
+                            .length;
+                        final completedCount = filtered
+                            .where((p) => p.status == PlanStatus.completed)
+                            .length;
+                        final headerStyle = SaTypography.labelSm.copyWith(
+                          color: t.onSurfaceVariant,
+                          fontWeight: SaTypography.weightMedium,
                         );
-                      }
-                      final plan =
-                          filtered[i - (plansState.loadError != null ? 1 : 0)];
-                      return _PlanListCard(
-                        plan: plan,
-                        roles: widget.gov.roles,
-                        pendingQuestions: plansState.pendingHumanQuestionsFor(
-                          plan.id,
-                        ),
-                        onOpen: () => context.read<PlansBloc>().add(
-                          PlanSelected(plan.id),
-                        ),
-                      );
-                    },
-                  ),
+                        return ListView(
+                          controller: widget.scrollController,
+                          padding: const EdgeInsets.only(bottom: 24),
+                          children: [
+                            if (plansState.loadError != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  24,
+                                  16,
+                                  24,
+                                  0,
+                                ),
+                                child: AsyncErrorCard(
+                                  key: const Key('plans.list.errorCard'),
+                                  title: '加载计划列表失败',
+                                  message: plansState.loadError!,
+                                  inlineAction: true,
+                                  retryLabel: '重试',
+                                  retryButtonKey: const Key('plans.list.retry'),
+                                  onRetry: () => context.read<PlansBloc>().add(
+                                    const PlansRequested(),
+                                  ),
+                                ),
+                              ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                24,
+                                14,
+                                24,
+                                12,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Wrap(
+                                      spacing: 14,
+                                      runSpacing: 6,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        _SummaryMetric(
+                                          dotColor: t.secondary,
+                                          count: runningCount,
+                                          label: '进行中',
+                                          labelColor: t.secondary,
+                                        ),
+                                        _SummaryMetric(
+                                          dotColor: t.tertiary,
+                                          count: pendingCount,
+                                          label: '待确认',
+                                          labelColor: t.tertiary,
+                                        ),
+                                        if (attentionCount > 0)
+                                          _SummaryMetric(
+                                            count: attentionCount,
+                                            label: '待介入',
+                                            labelColor: t.error,
+                                          ),
+                                        _SummaryMetric(
+                                          count: completedCount,
+                                          label: '已完成',
+                                          labelColor: t.onSurfaceVariant,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    '共 ${filtered.length} 项',
+                                    style: buildMonoTextStyle(
+                                      base: theme.typography.body.xs,
+                                      color: t.onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.fromLTRB(24, 8, 24, 10),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(color: t.outlineVariant),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text('计划', style: headerStyle),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  SizedBox(
+                                    width: 90,
+                                    child: Text('状态', style: headerStyle),
+                                  ),
+                                  if (showProgress) ...[
+                                    const SizedBox(width: 12),
+                                    SizedBox(
+                                      width: 128,
+                                      child: Text('进度', style: headerStyle),
+                                    ),
+                                  ],
+                                  if (showRoles) ...[
+                                    const SizedBox(width: 12),
+                                    SizedBox(
+                                      width: 112,
+                                      child: Text('角色', style: headerStyle),
+                                    ),
+                                  ],
+                                  if (showArtifacts) ...[
+                                    const SizedBox(width: 12),
+                                    SizedBox(
+                                      width: 68,
+                                      child: Text('产物', style: headerStyle),
+                                    ),
+                                  ],
+                                  const SizedBox(width: 12),
+                                  SizedBox(
+                                    width: 82,
+                                    child: Text(
+                                      '更新',
+                                      textAlign: TextAlign.right,
+                                      style: headerStyle,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            for (final plan in filtered)
+                              Container(
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    bottom: BorderSide(color: t.outlineVariant),
+                                  ),
+                                ),
+                                child: _PlanListCard(
+                                  plan: plan,
+                                  roles: widget.gov.roles,
+                                  showProgress: showProgress,
+                                  showRoles: showRoles,
+                                  showArtifacts: showArtifacts,
+                                  pendingQuestions: plansState
+                                      .pendingHumanQuestionsFor(plan.id),
+                                  onOpen: () => context.read<PlansBloc>().add(
+                                    PlanSelected(plan.id),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+            ),
           ),
         ],
       ),
@@ -359,15 +509,63 @@ class _PlansStageState extends State<PlansStage> {
   }
 }
 
+class _SummaryMetric extends StatelessWidget {
+  final Color? dotColor;
+  final int count;
+  final String label;
+  final Color labelColor;
+
+  const _SummaryMetric({
+    this.dotColor,
+    required this.count,
+    required this.label,
+    required this.labelColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.saTokens;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (dotColor != null) ...[
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
+          ),
+          const SizedBox(width: 5),
+        ],
+        Text(
+          '$count',
+          style: SaTypography.labelSm.copyWith(
+            fontWeight: SaTypography.weightSemibold,
+            color: t.onSurface,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(label, style: SaTypography.labelSm.copyWith(color: labelColor)),
+      ],
+    );
+  }
+}
+
 class _PlanListCard extends StatelessWidget {
   final PlanSummary plan;
   final List<RoleView> roles;
+  final bool showProgress;
+  final bool showRoles;
+  final bool showArtifacts;
   final int pendingQuestions;
   final VoidCallback onOpen;
 
   const _PlanListCard({
     required this.plan,
     required this.roles,
+    this.showProgress = true,
+    this.showRoles = true,
+    this.showArtifacts = true,
     this.pendingQuestions = 0,
     required this.onOpen,
   });
@@ -383,210 +581,274 @@ class _PlanListCard extends StatelessWidget {
         ? (plan.completedTaskCount / plan.totalTaskCount).clamp(0.0, 1.0)
         : null;
     final isCompleted = plan.status == PlanStatus.completed;
-    final cardRadius = BorderRadius.circular(SaTokens.radiusDefault);
-
-    Widget chip(Widget child) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: t.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-        border: Border.all(color: t.outlineVariant),
-      ),
-      child: child,
-    );
+    final (badgeBg, badgeFg) = switch (plan.status) {
+      PlanStatus.completed ||
+      PlanStatus.executing => (t.badgeSuccessBg, t.badgeSuccessFg),
+      PlanStatus.pendingReview ||
+      PlanStatus.pendingAcceptance => (t.badgeWarningBg, t.badgeWarningFg),
+      PlanStatus.needsAttention ||
+      PlanStatus.cancelled => (t.badgeErrorBg, t.badgeErrorFg),
+      _ => (t.surfaceContainer, t.onSurfaceVariant),
+    };
+    final progressColor = switch (plan.status) {
+      PlanStatus.completed => t.secondary,
+      PlanStatus.pendingReview || PlanStatus.pendingAcceptance => t.tertiary,
+      PlanStatus.needsAttention || PlanStatus.cancelled => t.error,
+      _ => t.primary,
+    };
 
     return FocusableInteractiveControl(
       key: Key('plans.item.${plan.slug}'),
       onTap: onOpen,
-      borderRadius: cardRadius,
+      borderRadius: BorderRadius.zero,
       builder: (context, hovered, _) => SaAnimatedSurface(
         baseColor: t.surface,
         color: hovered ? t.surfaceContainerLow : t.surface,
-        borderColor: hovered ? t.outline : t.outlineVariant,
-        borderRadius: cardRadius,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        borderWidth: 0,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
         child: SelectionContainer.disabled(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  StatusIcon(
-                    tone: tone,
-                    live: plan.sessionActive,
-                    size: 13,
-                    slotSize: 16,
-                    iconOverride: planSummaryStatusIcon(plan),
-                  ),
-                  const SizedBox(width: 7),
-                  Flexible(
-                    child: Text(
-                      plan.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textHeightBehavior: SaTypography.textHeightBehavior,
-                      style: SaTypography.labelLg.copyWith(
-                        fontWeight: SaTypography.weightSemibold,
-                        color: t.onSurface,
-                      ),
+              // Col 1: Plan title + mono metadata
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        StatusIcon(
+                          tone: tone,
+                          live: plan.sessionActive,
+                          size: 13,
+                          slotSize: 16,
+                          iconOverride: planSummaryStatusIcon(plan),
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            plan.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textHeightBehavior: SaTypography.textHeightBehavior,
+                            style: SaTypography.labelLg.copyWith(
+                              fontWeight: SaTypography.weightSemibold,
+                              color: t.onSurface,
+                            ),
+                          ),
+                        ),
+                        if (pendingQuestions > 0) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            key: Key('plans.item.pendingQuestion.${plan.slug}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.statusWarningSurface,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusXs,
+                              ),
+                            ),
+                            child: Text(
+                              '待你回答',
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 11,
+                                color: tokens.statusWarning,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ),
-                  if (pendingQuestions > 0) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      key: Key('plans.item.pendingQuestion.${plan.slug}'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.statusWarningSurface,
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusFull,
-                        ),
-                      ),
-                      child: Text(
-                        '待你回答',
-                        style: theme.typography.body.xs.copyWith(
-                          color: tokens.statusWarning,
-                          fontWeight: FontWeight.w600,
-                        ),
+                    const SizedBox(height: 4),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 23),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          FocusableInteractiveControl(
+                            onTap: () {
+                              Clipboard.setData(
+                                ClipboardData(text: '@plan:${plan.slug}'),
+                              );
+                              ActionToastScope.maybeOf(context)
+                                  ?.showInfo('已复制 @plan:${plan.slug}');
+                            },
+                            borderRadius: BorderRadius.circular(
+                              SaTokens.radiusXs,
+                            ),
+                            builder: (context, chipHovered, _) => Text(
+                              '@plan:${plan.slug}',
+                              style: buildMonoTextStyle(
+                                fontSize: 11.5,
+                                color: chipHovered
+                                    ? t.onSurface
+                                    : t.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          if (plan.project != null)
+                            Text(
+                              '· @${plan.project!}',
+                              style: buildMonoTextStyle(
+                                fontSize: 11.5,
+                                color: t.onSurfaceVariant,
+                              ),
+                            ),
+                          if (!showArtifacts && plan.artifactCount > 0)
+                            Text(
+                              '· 产物 ${plan.artifactCount}',
+                              style: buildMonoTextStyle(
+                                fontSize: 11.5,
+                                color: t.onSurfaceVariant,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ],
-                ],
+                ),
               ),
-              if (plan.summary.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  plan.summary,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textHeightBehavior: SaTypography.textHeightBehavior,
-                  style: SaTypography.bodySm.copyWith(
-                    color: t.onSurfaceVariant,
-                    height: 1.45,
+              const SizedBox(width: 12),
+              // Col 2: Status pill
+              SizedBox(
+                width: 90,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    ),
+                    child: Text(
+                      plan.status.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: SaTypography.labelSm.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: SaTypography.weightMedium,
+                        color: badgeFg,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // Col 3: Progress bar + tabular fraction
+              if (showProgress) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 128,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SaProgress(
+                          value: progress ?? (isCompleted ? 1 : 0),
+                          showPercentage: false,
+                          height: 4,
+                          trackColor: t.surfaceContainerHigh,
+                          fillColor: progressColor,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        hasTasks
+                            ? '${plan.completedTaskCount}/${plan.totalTaskCount}'
+                            : '${plan.stepCount}步',
+                        style: buildMonoTextStyle(
+                          fontSize: 11.5,
+                          color: t.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  SizedBox(
-                    width: 88,
-                    child: SaProgress(
-                      value: progress ?? 0,
-                      showPercentage: false,
-                      height: 4,
-                      trackColor: t.surfaceContainerHigh,
-                      fillColor: isCompleted ? tokens.statusSuccess : t.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    hasTasks
-                        ? '任务 ${plan.completedTaskCount}/${plan.totalTaskCount}'
-                        : '步骤 ${plan.stepCount}',
+              // Col 4: Roles chips
+              if (showRoles) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 112,
+                  child: plan.roles.isEmpty
+                      ? Text(
+                          '—',
+                          style: buildMonoTextStyle(
+                            fontSize: 11.5,
+                            color: t.onSurfaceVariant,
+                          ),
+                        )
+                      : Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: [
+                            for (final rName in plan.roles.take(2))
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: t.surfaceContainerLow,
+                                  borderRadius: BorderRadius.circular(
+                                    SaTokens.radiusXs,
+                                  ),
+                                  border: Border.all(color: t.outlineVariant),
+                                ),
+                                child: Text(
+                                  rName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: SaTypography.labelSm.copyWith(
+                                    fontSize: 11,
+                                    color: t.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
+              ],
+              // Col 5: Artifacts count
+              if (showArtifacts) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 68,
+                  child: Text(
+                    plan.artifactCount > 0 ? '产物 ${plan.artifactCount}' : '—',
                     style: buildMonoTextStyle(
-                      base: theme.typography.body.xs,
+                      fontSize: 11.5,
                       color: t.onSurfaceVariant,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        FocusableInteractiveControl(
-                          onTap: () {
-                            Clipboard.setData(
-                              ClipboardData(text: '@plan:${plan.slug}'),
-                            );
-                            ActionToastScope.maybeOf(context)
-                                ?.showInfo('已复制 @plan:${plan.slug}');
-                          },
-                          borderRadius: BorderRadius.circular(
-                            SaTokens.radiusSm,
-                          ),
-                          builder: (context, chipHovered, _) => DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: chipHovered
-                                  ? t.surfaceContainer
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(
-                                SaTokens.radiusSm,
-                              ),
-                            ),
-                            child: chip(
-                              Text(
-                                '@plan:${plan.slug}',
-                                style: buildMonoTextStyle(
-                                  base: theme.typography.body.xs,
-                                  color: chipHovered
-                                      ? t.onSurface
-                                      : t.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (plan.project != null)
-                          chip(
-                            Text(
-                              plan.project!,
-                              style: theme.typography.body.xs.copyWith(
-                                color: t.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        chip(
-                          Text(
-                            '产物 ${plan.artifactCount}',
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                ),
+              ],
+              // Col 6: Updated (right-aligned)
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 82,
+                child: Text(
+                  formatTimestampShort(plan.updatedAt),
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: buildMonoTextStyle(
+                    fontSize: 11.5,
+                    color: t.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
-                  const SizedBox(width: 10),
-                  Text(
-                    formatTimestampShort(plan.updatedAt),
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                  if (plan.roles.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final rName in plan.roles.take(3))
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4),
-                            child: RoleAvatar(
-                              roleName: rName,
-                              avatar: roles
-                                  .where((r) => r.name == rName)
-                                  .firstOrNull
-                                  ?.avatar,
-                              size: 18,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ],
+                ),
               ),
             ],
           ),

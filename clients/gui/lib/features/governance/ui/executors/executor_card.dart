@@ -27,6 +27,7 @@ String _formatBudgetUsd(double value) {
 class ExecutorCard extends StatelessWidget {
   final FleetProfileView profile;
   final bool isAdmin;
+  final bool grouped;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -34,6 +35,7 @@ class ExecutorCard extends StatelessWidget {
     super.key,
     required this.profile,
     required this.isAdmin,
+    this.grouped = false,
     required this.onEdit,
     required this.onDelete,
   });
@@ -112,11 +114,13 @@ class ExecutorCard extends StatelessWidget {
 
     final t = context.saTokens;
     return Container(
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-        border: Border.all(color: t.outlineVariant),
-      ),
+      decoration: grouped
+          ? null
+          : BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: t.outlineVariant),
+            ),
       key: Key('shell.executors.card.${profile.id}'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),

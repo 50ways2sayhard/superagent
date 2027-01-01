@@ -999,9 +999,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       (b) => b?.state.plans ?? const [],
     );
     final viewingPlans = context.select<ShellLayoutCubit?, bool>(
-      (c) =>
-          c?.state.section == NavSection.work &&
-          c?.state.boardViewMode == 'plans',
+      (c) => c?.state.section == NavSection.plans,
     );
     return BlocProvider<GitDiffCubit>.value(
       value: _cubit,

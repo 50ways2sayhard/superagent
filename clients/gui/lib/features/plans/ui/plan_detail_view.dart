@@ -30,6 +30,7 @@ import '../../../core/widgets/status_indicators.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
 import '../../conversation/ui/activity_widgets.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
+import 'dependency_plan_view.dart';
 import 'plan_accept_hooks_dialog.dart';
 import 'plan_conversation_tab.dart';
 import 'plan_execution_drawer.dart' show resolvePlanArtifactForDialog;
@@ -86,6 +87,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   bool _metaExpanded = false;
   bool _hooksExpanded = false;
   bool _timelineExpanded = false;
+  bool _ticketDepsExpanded = false;
+  final Object _archiveViewOwner = Object();
+  TicketBoardCubit? _boardCubit;
   final ScrollController _blueprintScrollController = ScrollController();
   final GlobalKey _hooksSectionKey = GlobalKey();
   int _hooksScrollRequestId = 0;
@@ -104,12 +108,38 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _hasCompletionSummary(plan) &&
       plan.status != PlanStatus.pendingAcceptance;
 
+  bool _planHasTicketDeps(PlanDetailView plan) {
+    return widget.board.tickets.any(
+      (t) => t.planId == plan.id && t.dependsOn.isNotEmpty,
+    );
+  }
+
+  void _syncTicketDepsArchiveView() {
+    final active =
+        _mode == _PlanDetailMode.blueprint &&
+        _ticketDepsExpanded &&
+        _planHasTicketDeps(widget.data.detail);
+    _boardCubit?.setArchiveViewActive(active, owner: _archiveViewOwner);
+  }
+
   @override
   void initState() {
     super.initState();
     _mode = _leadsWithSummary(widget.data.detail)
         ? _PlanDetailMode.blueprint
         : _PlanDetailMode.execute;
+    _ticketDepsExpanded = _planHasTicketDeps(widget.data.detail);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextBoardCubit = context.read<TicketBoardCubit?>();
+    if (!identical(nextBoardCubit, _boardCubit)) {
+      _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
+      _boardCubit = nextBoardCubit;
+    }
+    _syncTicketDepsArchiveView();
   }
 
   @override
@@ -123,6 +153,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _metaExpanded = false;
       _hooksExpanded = false;
       _timelineExpanded = false;
+      _ticketDepsExpanded = _planHasTicketDeps(nextPlan);
       _mode = _leadsWithSummary(nextPlan)
           ? _PlanDetailMode.blueprint
           : _PlanDetailMode.execute;
@@ -130,11 +161,13 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         _leadsWithSummary(nextPlan)) {
       _mode = _PlanDetailMode.blueprint;
     }
+    _syncTicketDepsArchiveView();
   }
 
   @override
   void dispose() {
     _hooksScrollFollowupTimer?.cancel();
+    _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
     _blueprintScrollController.dispose();
     super.dispose();
   }
@@ -154,6 +187,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _mode = _PlanDetailMode.blueprint;
       _hooksExpanded = true;
     });
+    _syncTicketDepsArchiveView();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _hooksScrollRequestId != requestId) return;
       unawaited(
@@ -339,6 +373,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           _cancelPendingHooksScroll();
                         }
                         setState(() => _mode = nextMode);
+                        _syncTicketDepsArchiveView();
                         if (nextMode == _PlanDetailMode.execute) {
                           context.read<PlansBloc>().add(
                             PlanConversationRequested(plan.id),
@@ -582,6 +617,97 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     );
   }
 
+  List<Widget> _buildPlanTicketDepsSection(
+    BuildContext context,
+    PlanDetailView plan,
+  ) {
+    final planTickets = widget.board.tickets
+        .where((t) => t.planId == plan.id)
+        .toList();
+    if (planTickets.isEmpty) return const [];
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final showTokens = context.select<ShellLayoutCubit?, bool>(
+      (c) => c?.state.boardShowTokens ?? false,
+    );
+    return [
+      const SizedBox(height: 16),
+      Column(
+        key: const Key('plans.detail.ticketDeps'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FocusableInteractiveControl(
+            key: const Key('plans.detail.ticketDeps.toggle'),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+            expanded: _ticketDepsExpanded,
+            onTap: () {
+              setState(() => _ticketDepsExpanded = !_ticketDepsExpanded);
+              _syncTicketDepsArchiveView();
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Row(
+                children: [
+                  AnimatedDisclosureChevron(
+                    expanded: _ticketDepsExpanded,
+                    size: 14,
+                    color: tokens.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    LucideIcons.gitFork,
+                    size: 13,
+                    color: tokens.textSecondary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '工单依赖拓扑 (${planTickets.length})',
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedDisclosure(
+            expanded: _ticketDepsExpanded,
+            builder: (_) => Container(
+              height: 360,
+              margin: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(
+                color: tokens.panel,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+              ),
+              foregroundDecoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: BoardDependencyPlanView(
+                tickets: planTickets,
+                allTickets: widget.board.tickets,
+                showTokens: showTokens,
+                onOpenTicket: (t) => openTicketInRightPanel(context, t.id),
+                onStartBacklog: (t) =>
+                    context.read<TicketBoardCubit>().startBacklogTicket(t.id),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
   Widget _buildBlueprintMode(
     BuildContext context,
     PlanDetailView plan,
@@ -665,6 +791,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           clipBehavior: Clip.antiAlias,
           child: _buildStepsTab(context, plan),
         ),
+        ..._buildPlanTicketDepsSection(context, plan),
         const SizedBox(height: 16),
         Column(
           key: _hooksSectionKey,

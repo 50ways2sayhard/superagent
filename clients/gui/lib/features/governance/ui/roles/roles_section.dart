@@ -232,16 +232,33 @@ class _RolesSectionState extends State<RolesSection> {
             ),
           )
         else
-          for (final role in filtered)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: RoleCard(
-                role: role,
-                isAdmin: isAdmin,
-                onEdit: () => _openEditor(role),
-                onDelete: () => _confirmDelete(role),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: context.saTokens.outlineVariant),
+                bottom: BorderSide(color: context.saTokens.outlineVariant),
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < filtered.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      height: 1,
+                      color: context.saTokens.outlineVariant,
+                    ),
+                  RoleCard(
+                    role: filtered[i],
+                    isAdmin: isAdmin,
+                    grouped: true,
+                    onEdit: () => _openEditor(filtered[i]),
+                    onDelete: () => _confirmDelete(filtered[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
       ],
     );
   }

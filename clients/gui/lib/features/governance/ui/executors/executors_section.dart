@@ -500,16 +500,33 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
             ),
           )
         else
-          for (final p in filtered)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: ExecutorCard(
-                profile: p,
-                isAdmin: isAdmin,
-                onEdit: () => _openEditor(p),
-                onDelete: () => _confirmDelete(p),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: context.saTokens.outlineVariant),
+                bottom: BorderSide(color: context.saTokens.outlineVariant),
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < filtered.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      height: 1,
+                      color: context.saTokens.outlineVariant,
+                    ),
+                  ExecutorCard(
+                    profile: filtered[i],
+                    isAdmin: isAdmin,
+                    grouped: true,
+                    onEdit: () => _openEditor(filtered[i]),
+                    onDelete: () => _confirmDelete(filtered[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
       ],
     );
   }

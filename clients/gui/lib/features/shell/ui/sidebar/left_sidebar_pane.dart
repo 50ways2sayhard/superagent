@@ -517,16 +517,36 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                   onSelectItem: onSelectItem,
                 ),
               ),
-              const SizedBox(height: 6),
-              _buildWorkEntry(
+              const SizedBox(height: 2),
+              _SidebarNavEntryTile(
+                tileKey: const Key('shell.nav.work'),
+                icon: LucideIcons.kanban,
+                label: '任务',
+                count: scopedNonArchivedTickets.length,
+                shortcutHint: isCompact ? null : '${shortcutPrefix}2',
+                revealShortcutHintsListenable: _shortcutHintsVisible,
+                selected: layout.section == NavSection.work,
+                rowHeight: rowHeight,
+                expandedInnerWidth: expandedInnerWidth,
+                labelOpacity: labelOpacity,
+                railOpacity: railOpacity,
+                isFolded: isFolded,
+                onTap: () => _navigateGuarded(
+                  context,
+                  alreadyActive: layout.section == NavSection.work,
+                  navigate: () => context.read<ShellLayoutCubit>().openWork(),
+                  onSelectItem: onSelectItem,
+                ),
+              ),
+              const SizedBox(height: 2),
+              _buildPlansEntry(
                 context,
                 layout: layout,
                 plans: plans,
                 activePlans: activePlans,
-                scopedTicketCount: scopedNonArchivedTickets.length,
                 plansNeedsAttention: plansNeedsAttention,
                 plansUnreadTotal: plansUnreadTotal,
-                shortcutHint: isCompact ? null : '${shortcutPrefix}2',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}3',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 rowHeight: rowHeight,
                 expandedInnerWidth: expandedInnerWidth,
@@ -536,13 +556,35 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 isFolded: isFolded,
                 onSelectItem: onSelectItem,
               ),
+              const SizedBox(height: 2),
+              _SidebarNavEntryTile(
+                tileKey: const Key('shell.nav.artifacts'),
+                icon: LucideIcons.package,
+                label: '产物',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}4',
+                revealShortcutHintsListenable: _shortcutHintsVisible,
+                selected: layout.section == NavSection.artifacts,
+                rowHeight: rowHeight,
+                expandedInnerWidth: expandedInnerWidth,
+                labelOpacity: labelOpacity,
+                railOpacity: railOpacity,
+                isFolded: isFolded,
+                onTap: () => _navigateGuarded(
+                  context,
+                  alreadyActive: layout.section == NavSection.artifacts,
+                  navigate: () => context
+                      .read<ShellLayoutCubit>()
+                      .selectSection(NavSection.artifacts),
+                  onSelectItem: onSelectItem,
+                ),
+              ),
               _SidebarGroupHeader(label: '自动化', labelOpacity: labelOpacity),
               _SidebarNavEntryTile(
                 tileKey: const Key('shell.nav.cron'),
                 icon: LucideIcons.clock,
                 label: '定时任务',
                 count: cronActiveCount,
-                shortcutHint: isCompact ? null : '${shortcutPrefix}3',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}5',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.cron,
                 rowHeight: rowHeight,
@@ -567,7 +609,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 badgeCount: pendingPromotionCount,
                 badgeKey: const Key('shell.nav.decisionsBadge'),
                 badgeSemanticSuffix: '项待晋升',
-                shortcutHint: isCompact ? null : '${shortcutPrefix}4',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}6',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.decisions,
                 rowHeight: rowHeight,
@@ -594,7 +636,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 badgeKey: const Key('shell.nav.observabilityBadge'),
                 badgeSemanticSuffix: '项健康告警',
                 railDotKey: const Key('shell.nav.observabilityRailDot'),
-                shortcutHint: isCompact ? null : '${shortcutPrefix}5',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}7',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.observability,
                 rowHeight: rowHeight,
@@ -782,12 +824,11 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     );
   }
 
-  Widget _buildWorkEntry(
+  Widget _buildPlansEntry(
     BuildContext context, {
     required ShellLayoutState layout,
     required PlansState plans,
     required List<PlanSummary> activePlans,
-    required int scopedTicketCount,
     required int plansNeedsAttention,
     required int plansUnreadTotal,
     String? shortcutHint,
@@ -802,10 +843,8 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
   }) {
     final hasRailAttention = plansNeedsAttention > 0 || plansUnreadTotal > 0;
     final inPlansDetail =
-        layout.section == NavSection.work &&
-        layout.boardViewMode == 'plans' &&
-        plans.selectedPlanId != null;
-    final workSelected = layout.section == NavSection.work && !inPlansDetail;
+        layout.section == NavSection.plans && plans.selectedPlanId != null;
+    final plansSelected = layout.section == NavSection.plans && !inPlansDetail;
 
     if (isFolded && activePlans.isNotEmpty) {
       return SaMenu(
@@ -813,29 +852,15 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
         popupGap: 8,
         entriesBuilder: (_) => <SaMenuEntry>[
           SaMenuItem(
-            key: const Key('shell.nav.work.flyout.board'),
-            icon: const Icon(LucideIcons.kanban, size: 15),
-            label: '打开工作看板',
-            onSelected: () => _navigateGuarded(
-              context,
-              alreadyActive: layout.section == NavSection.work,
-              navigate: () {
-                context.read<PlansBloc>().add(const PlanCleared());
-                context.read<ShellLayoutCubit>().openWork(mode: 'kanban');
-              },
-              onSelectItem: onSelectItem,
-            ),
-          ),
-          SaMenuItem(
             key: const Key('shell.nav.plans.flyout.all'),
             icon: const Icon(LucideIcons.listChecks, size: 15),
             label: '查看全部计划',
             onSelected: () => _navigateGuarded(
               context,
-              alreadyActive: layout.section == NavSection.work,
+              alreadyActive: layout.section == NavSection.plans,
               navigate: () {
                 context.read<PlansBloc>().add(const PlanCleared());
-                context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+                context.read<ShellLayoutCubit>().openPlans();
               },
               onSelectItem: onSelectItem,
             ),
@@ -855,25 +880,25 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
               label: plan.title,
               onSelected: () => _navigateGuarded(
                 context,
-                alreadyActive: layout.section == NavSection.work,
+                alreadyActive: layout.section == NavSection.plans,
                 navigate: () {
                   context.read<PlansBloc>().add(PlanSelected(plan.id));
-                  context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+                  context.read<ShellLayoutCubit>().openPlans();
                 },
                 onSelectItem: onSelectItem,
               ),
             ),
         ],
         triggerBuilder: (ctx, _, toggle) => _SidebarNavEntryTile(
-          tileKey: const Key('shell.nav.work'),
-          icon: LucideIcons.kanban,
-          label: '工作',
-          count: scopedTicketCount,
+          tileKey: const Key('shell.nav.plans'),
+          icon: LucideIcons.listChecks,
+          label: '计划',
+          count: activePlans.length,
           shortcutHint: shortcutHint,
           revealShortcutHintsListenable: revealShortcutHintsListenable,
           hasAttentionDot: hasRailAttention,
           attentionDotKey: const Key('shell.nav.plans.attentionDot'),
-          selected: layout.section == NavSection.work,
+          selected: layout.section == NavSection.plans,
           rowHeight: rowHeight,
           expandedInnerWidth: expandedInnerWidth,
           labelOpacity: labelOpacity,
@@ -889,10 +914,10 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
       mainAxisSize: MainAxisSize.min,
       children: [
         _SidebarNavEntryTile(
-          tileKey: const Key('shell.nav.work'),
-          icon: LucideIcons.kanban,
-          label: '工作',
-          count: scopedTicketCount,
+          tileKey: const Key('shell.nav.plans'),
+          icon: LucideIcons.listChecks,
+          label: '计划',
+          count: activePlans.length,
           shortcutHint: shortcutHint,
           revealShortcutHintsListenable: revealShortcutHintsListenable,
           hasAttentionDot: !_plansExpanded && hasRailAttention,
@@ -901,7 +926,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
           expanded: _plansExpanded,
           expandToggleKey: const Key('shell.nav.plans.expandToggle'),
           onToggleExpand: _togglePlansExpanded,
-          selected: workSelected,
+          selected: plansSelected,
           rowHeight: rowHeight,
           expandedInnerWidth: expandedInnerWidth,
           labelOpacity: labelOpacity,
@@ -909,12 +934,12 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
           isFolded: isFolded,
           onTap: () => _navigateGuarded(
             context,
-            alreadyActive: layout.section == NavSection.work,
+            alreadyActive: layout.section == NavSection.plans,
             navigate: () {
               if (inPlansDetail) {
                 context.read<PlansBloc>().add(const PlanCleared());
               }
-              context.read<ShellLayoutCubit>().openWork();
+              context.read<ShellLayoutCubit>().openPlans();
             },
             onSelectItem: onSelectItem,
           ),
@@ -940,12 +965,10 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                     expandedInnerWidth: expandedInnerWidth,
                     onTap: () => _navigateGuarded(
                       context,
-                      alreadyActive: layout.section == NavSection.work,
+                      alreadyActive: layout.section == NavSection.plans,
                       navigate: () {
                         context.read<PlansBloc>().add(PlanSelected(plan.id));
-                        context.read<ShellLayoutCubit>().openWork(
-                          mode: 'plans',
-                        );
+                        context.read<ShellLayoutCubit>().openPlans();
                       },
                       onSelectItem: onSelectItem,
                     ),
@@ -955,12 +978,10 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                     overflowCount: activePlans.length - 8,
                     onTap: () => _navigateGuarded(
                       context,
-                      alreadyActive: layout.section == NavSection.work,
+                      alreadyActive: layout.section == NavSection.plans,
                       navigate: () {
                         context.read<PlansBloc>().add(const PlanCleared());
-                        context.read<ShellLayoutCubit>().openWork(
-                          mode: 'plans',
-                        );
+                        context.read<ShellLayoutCubit>().openPlans();
                       },
                       onSelectItem: onSelectItem,
                     ),

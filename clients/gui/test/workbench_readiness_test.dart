@@ -97,10 +97,10 @@ void main() {
           findsOneWidget,
         );
 
-        // Project scope selector lives in the top shell header (sidebar no longer duplicates it).
+        // Top project scope pill and sidebar switcher were removed in favor of search qualifiers.
         expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.sidebar.projectSwitcher')),
@@ -199,7 +199,7 @@ void main() {
         expect(find.text('在 acme/app 中推进任务'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.sidebar.projectSwitcher')),
@@ -333,7 +333,7 @@ void main() {
         );
         expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
-          findsOneWidget,
+          findsNothing,
         );
 
         // While main session is degraded, non-workbench view shows only

@@ -251,13 +251,22 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     }
   }
 
-  String _activeWorkLabel(String? boardViewMode) {
-    if (boardViewMode == null) return '工作';
+  String _activeWorkLabel({
+    required NavSection? section,
+    required String? boardViewMode,
+  }) {
+    if (section == NavSection.artifacts) {
+      return '产物';
+    }
+    if (section == NavSection.plans) {
+      return '计划';
+    }
+    if (boardViewMode == null) return '任务';
     return switch (boardViewMode) {
       'plans' => '计划',
-      'artifacts' => '产物库',
+      'artifacts' => '产物',
       'list' => '列表',
-      'deps' => '依赖拓扑',
+      'deps' => '计划',
       _ => '看板',
     };
   }
@@ -364,9 +373,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final boardViewMode = context.select<ShellLayoutCubit?, String?>(
-      (cubit) => cubit?.state.boardViewMode,
+    final navSlice = context.select<ShellLayoutCubit?, (NavSection?, String?)>(
+      (cubit) => (cubit?.state.section, cubit?.state.boardViewMode),
     );
+    final section = navSlice.$1;
+    final boardViewMode = navSlice.$2;
     final tickets = context.select<TicketBoardCubit?, List<TicketSummary>>(
       (cubit) => cubit?.state.tickets ?? const [],
     );
@@ -409,7 +420,10 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       );
     });
 
-    final activeWorkLabel = _activeWorkLabel(boardViewMode);
+    final activeWorkLabel = _activeWorkLabel(
+      section: section,
+      boardViewMode: boardViewMode,
+    );
     final items = _resolveItems(
       query: _query,
       activeWorkLabel: activeWorkLabel,

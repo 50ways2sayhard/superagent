@@ -303,246 +303,160 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
         (deliverablesError != null ? 1 : 0) +
         (remoteSearchError != null ? 1 : 0);
 
-    return Column(
-      key: const Key('shell.rightPanel.artifactsTab'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: ArtifactSearchBar(
-                      query: activeQuery,
-                      artifacts: libraryArtifacts,
-                      resolveProject: resolveProject,
-                      avatarForRole: widget.avatarForRole,
-                      focusNode: widget.searchFocusNode,
-                      onQueryChanged: updateQuery,
+    final sa = context.saTokens;
+    return ColoredBox(
+      color: sa.surface,
+      child: Column(
+        key: const Key('shell.rightPanel.artifactsTab'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: ArtifactSearchBar(
+                        query: activeQuery,
+                        artifacts: libraryArtifacts,
+                        resolveProject: resolveProject,
+                        avatarForRole: widget.avatarForRole,
+                        focusNode: widget.searchFocusNode,
+                        onQueryChanged: updateQuery,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  AppIconButton(
-                    key: const Key('shell.rightPanel.artifactsRefresh'),
-                    semanticLabel: '刷新交付物库',
-                    variant: SaButtonVariant.ghost,
-                    size: SaButtonSize.xs,
-                    onPress: widget.detail.loadingGlobalDeliverables
-                        ? null
-                        : () {
-                            context.read<TicketDetailBloc?>()?.add(
-                              const GlobalDeliverablesRequested(),
-                            );
-                            if (remoteQuery != null) {
-                              retryRemoteSearch();
-                            }
-                          },
-                    child: const Icon(LucideIcons.refreshCw, size: 13),
+                    const SizedBox(width: 8),
+                    AppIconButton(
+                      key: const Key('shell.rightPanel.artifactsRefresh'),
+                      semanticLabel: '刷新交付物库',
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      onPress: widget.detail.loadingGlobalDeliverables
+                          ? null
+                          : () {
+                              context.read<TicketDetailBloc?>()?.add(
+                                const GlobalDeliverablesRequested(),
+                              );
+                              if (remoteQuery != null) {
+                                retryRemoteSearch();
+                              }
+                            },
+                      child: const Icon(LucideIcons.refreshCw, size: 13),
+                    ),
+                  ],
+                ),
+                if (parsedQuery.hasActiveFilters) ...[
+                  const SizedBox(height: 6),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: Row(
+                      children: [
+                        if (isRemoteSearchInFlight) ...[
+                          const SizedBox(
+                            key: Key('shell.rightPanel.artifactsSearching'),
+                            width: 10,
+                            height: 10,
+                            child: ExcludeSemantics(
+                              child: SaSpinner(size: SaSpinnerSize.sm),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Flexible(
+                          child: SearchResultStatus(
+                            message: buildMatchStatusMessage(),
+                            textKey: const Key(
+                              'shell.rightPanel.artifactsMatchCount',
+                            ),
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              color: theme.colors.mutedForeground,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (hasBodyMatches && !isRemoteSearchInFlight) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            key: const Key(
+                              'shell.rightPanel.artifactsBodyMatchBadge',
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.statusInfoSurface,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusFull,
+                              ),
+                              border: Border.all(
+                                color: tokens.statusInfoBorder,
+                              ),
+                            ),
+                            child: Text(
+                              '正文匹配',
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 10.5,
+                                height: 1.2,
+                                fontWeight: FontWeight.w500,
+                                color: tokens.statusInfo,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ],
-              ),
-              if (parsedQuery.hasActiveFilters) ...[
-                const SizedBox(height: 6),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: Row(
-                    children: [
-                      if (isRemoteSearchInFlight) ...[
-                        const SizedBox(
-                          key: Key('shell.rightPanel.artifactsSearching'),
-                          width: 10,
-                          height: 10,
-                          child: ExcludeSemantics(
-                            child: SaSpinner(size: SaSpinnerSize.sm),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      Flexible(
-                        child: SearchResultStatus(
-                          message: buildMatchStatusMessage(),
-                          textKey: const Key(
-                            'shell.rightPanel.artifactsMatchCount',
-                          ),
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: theme.colors.mutedForeground,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                      if (hasBodyMatches && !isRemoteSearchInFlight) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          key: const Key(
-                            'shell.rightPanel.artifactsBodyMatchBadge',
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.statusInfoSurface,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusFull,
-                            ),
-                            border: Border.all(color: tokens.statusInfoBorder),
-                          ),
-                          child: Text(
-                            '正文匹配',
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 10.5,
-                              height: 1.2,
-                              fontWeight: FontWeight.w500,
-                              color: tokens.statusInfo,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
               ],
-            ],
+            ),
           ),
-        ),
-        Expanded(
-          child:
-              widget.detail.loadingGlobalDeliverables &&
-                  libraryArtifacts.isEmpty
-              ? ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: const [
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: 28),
-                      child: Center(
-                        child: AsyncLoadingIndicator(label: '正在加载产物库…'),
-                      ),
-                    ),
-                  ],
-                )
-              : deliverablesError != null && libraryArtifacts.isEmpty
-              ? ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: AsyncErrorCard(
-                        key: const Key('shell.rightPanel.artifactsError'),
-                        title: '加载产物库失败',
-                        message: deliverablesError,
-                        retryButtonKey: const Key(
-                          'shell.rightPanel.artifactsRetry',
-                        ),
-                        onRetry: retryDeliverables,
-                      ),
-                    ),
-                  ],
-                )
-              : filtered.isEmpty
-              ? ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: [
-                    if (deliverablesError != null)
+          Expanded(
+            child:
+                widget.detail.loadingGlobalDeliverables &&
+                    libraryArtifacts.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    children: const [
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
+                        padding: EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: AsyncLoadingIndicator(label: '正在加载产物库…'),
+                        ),
+                      ),
+                    ],
+                  )
+                : deliverablesError != null && libraryArtifacts.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
                         child: AsyncErrorCard(
                           key: const Key('shell.rightPanel.artifactsError'),
-                          title: '刷新产物库失败',
+                          title: '加载产物库失败',
                           message: deliverablesError,
-                          inlineAction: true,
                           retryButtonKey: const Key(
                             'shell.rightPanel.artifactsRetry',
                           ),
                           onRetry: retryDeliverables,
                         ),
                       ),
-                    if (remoteSearchError != null)
-                      _buildRemoteSearchErrorBanner(
-                        context,
-                        theme,
-                        remoteSearchError,
-                        retryRemoteSearch,
-                      ),
-                    if (isRemoteSearchInFlight)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 28),
-                        child: Center(
-                          child: AsyncLoadingIndicator(label: '正在搜索产物正文…'),
-                        ),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (libraryArtifacts.isEmpty &&
-                                !parsedQuery.hasActiveFilters)
-                              widget.detail.globalDeliverablesHasMore
-                                  ? SearchResultStatus(
-                                      message:
-                                          '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项',
-                                      style: theme.typography.body.xs.copyWith(
-                                        color: theme.colors.mutedForeground,
-                                      ),
-                                    )
-                                  : Text(
-                                      '还没有产物',
-                                      style: theme.typography.body.xs.copyWith(
-                                        color: theme.colors.mutedForeground,
-                                      ),
-                                    )
-                            else
-                              SearchResultStatus(
-                                message: remoteQuery != null
-                                    ? (remoteSearchError != null
-                                          ? '本地元数据中暂无匹配项（产物正文搜索失败）'
-                                          : '没有匹配当前筛选条件的产物（已包含产物正文搜索）')
-                                    : (widget.detail.globalDeliverablesHasMore
-                                          ? '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项'
-                                          : '没有匹配当前筛选条件的产物'),
-                                style: theme.typography.body.xs.copyWith(
-                                  color: theme.colors.mutedForeground,
-                                ),
-                              ),
-                            if (libraryArtifacts.isNotEmpty ||
-                                parsedQuery.hasActiveFilters) ...[
-                              const SizedBox(height: 8),
-                              SaButton.custom(
-                                key: const Key(
-                                  'shell.rightPanel.artifactsClearFilters',
-                                ),
-                                variant: SaButtonVariant.outline,
-                                size: SaButtonSize.xs,
-                                mainAxisSize: MainAxisSize.min,
-                                onPressed: () => updateQuery(''),
-                                child: const Text('清除筛选'),
-                              ),
-                            ],
-                            if (widget.detail.globalDeliverablesHasMore)
-                              _buildTruncationFooter(context, theme),
-                          ],
-                        ),
-                      ),
-                  ],
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  itemCount:
-                      filtered.length +
-                      leadingBannerCount +
-                      (widget.detail.globalDeliverablesHasMore ? 1 : 0),
-                  itemBuilder: (context, index) {
-                    var cursor = index;
-                    if (deliverablesError != null) {
-                      if (cursor == 0) {
-                        return Padding(
+                    ],
+                  )
+                : filtered.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    children: [
+                      if (deliverablesError != null)
+                        Padding(
                           padding: const EdgeInsets.only(bottom: 12),
                           child: AsyncErrorCard(
                             key: const Key('shell.rightPanel.artifactsError'),
@@ -554,43 +468,128 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                             ),
                             onRetry: retryDeliverables,
                           ),
-                        );
-                      }
-                      cursor--;
-                    }
-                    if (remoteSearchError != null) {
-                      if (cursor == 0) {
-                        return _buildRemoteSearchErrorBanner(
+                        ),
+                      if (remoteSearchError != null)
+                        _buildRemoteSearchErrorBanner(
                           context,
                           theme,
                           remoteSearchError,
                           retryRemoteSearch,
-                        );
+                        ),
+                      if (isRemoteSearchInFlight)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 28),
+                          child: Center(
+                            child: AsyncLoadingIndicator(label: '正在搜索产物正文…'),
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (libraryArtifacts.isEmpty &&
+                                  !parsedQuery.hasActiveFilters)
+                                widget.detail.globalDeliverablesHasMore
+                                    ? SearchResultStatus(
+                                        message:
+                                            '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项',
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              color:
+                                                  theme.colors.mutedForeground,
+                                            ),
+                                      )
+                                    : Text(
+                                        '还没有产物',
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              color:
+                                                  theme.colors.mutedForeground,
+                                            ),
+                                      )
+                              else
+                                SearchResultStatus(
+                                  message: remoteQuery != null
+                                      ? (remoteSearchError != null
+                                            ? '本地元数据中暂无匹配项（产物正文搜索失败）'
+                                            : '没有匹配当前筛选条件的产物（已包含产物正文搜索）')
+                                      : (widget.detail.globalDeliverablesHasMore
+                                            ? '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项'
+                                            : '没有匹配当前筛选条件的产物'),
+                                  style: theme.typography.body.xs.copyWith(
+                                    color: theme.colors.mutedForeground,
+                                  ),
+                                ),
+                              if (libraryArtifacts.isNotEmpty ||
+                                  parsedQuery.hasActiveFilters) ...[
+                                const SizedBox(height: 8),
+                                SaButton.custom(
+                                  key: const Key(
+                                    'shell.rightPanel.artifactsClearFilters',
+                                  ),
+                                  variant: SaButtonVariant.outline,
+                                  size: SaButtonSize.xs,
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPressed: () => updateQuery(''),
+                                  child: const Text('清除筛选'),
+                                ),
+                              ],
+                              if (widget.detail.globalDeliverablesHasMore)
+                                _buildTruncationFooter(context, theme),
+                            ],
+                          ),
+                        ),
+                    ],
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    itemCount:
+                        filtered.length +
+                        leadingBannerCount +
+                        (widget.detail.globalDeliverablesHasMore ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      var cursor = index;
+                      if (deliverablesError != null) {
+                        if (cursor == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: AsyncErrorCard(
+                              key: const Key('shell.rightPanel.artifactsError'),
+                              title: '刷新产物库失败',
+                              message: deliverablesError,
+                              inlineAction: true,
+                              retryButtonKey: const Key(
+                                'shell.rightPanel.artifactsRetry',
+                              ),
+                              onRetry: retryDeliverables,
+                            ),
+                          );
+                        }
+                        cursor--;
                       }
-                      cursor--;
-                    }
-                    if (cursor == filtered.length) {
-                      return _buildTruncationFooter(context, theme);
-                    }
-                    final match = filtered[cursor];
-                    final d = match.deliverable;
-                    return ArtifactListRow(
-                      key: ValueKey(d.reportId),
-                      deliverable: d,
-                      showTicketId: true,
-                      matchedByBody: match.matchedByBody,
-                      onOpenFilePath: (p) => openArtifactFileInDock(
-                        context,
-                        d,
-                        p,
-                        project: resolveProject(d),
-                      ),
-                      onJumpToSource: d.canJumpToSource
-                          ? () => jumpToArtifactSource(context, d)
-                          : null,
-                      onTap: () => showArtifactDetailDialog(
-                        context,
-                        d,
+                      if (remoteSearchError != null) {
+                        if (cursor == 0) {
+                          return _buildRemoteSearchErrorBanner(
+                            context,
+                            theme,
+                            remoteSearchError,
+                            retryRemoteSearch,
+                          );
+                        }
+                        cursor--;
+                      }
+                      if (cursor == filtered.length) {
+                        return _buildTruncationFooter(context, theme);
+                      }
+                      final match = filtered[cursor];
+                      final d = match.deliverable;
+                      return ArtifactListRow(
+                        key: ValueKey(d.reportId),
+                        deliverable: d,
+                        showTicketId: true,
+                        matchedByBody: match.matchedByBody,
                         onOpenFilePath: (p) => openArtifactFileInDock(
                           context,
                           d,
@@ -600,15 +599,28 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                         onJumpToSource: d.canJumpToSource
                             ? () => jumpToArtifactSource(context, d)
                             : null,
-                        onJumpToPlan: (d.hasSourceTicket && d.hasSourcePlan)
-                            ? () => jumpToArtifactPlan(context, d)
-                            : null,
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
+                        onTap: () => showArtifactDetailDialog(
+                          context,
+                          d,
+                          onOpenFilePath: (p) => openArtifactFileInDock(
+                            context,
+                            d,
+                            p,
+                            project: resolveProject(d),
+                          ),
+                          onJumpToSource: d.canJumpToSource
+                              ? () => jumpToArtifactSource(context, d)
+                              : null,
+                          onJumpToPlan: (d.hasSourceTicket && d.hasSourcePlan)
+                              ? () => jumpToArtifactPlan(context, d)
+                              : null,
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

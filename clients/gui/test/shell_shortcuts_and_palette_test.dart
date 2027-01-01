@@ -610,23 +610,35 @@ void main() {
     testWidgets(
       'QuickSearchOverlay loads archived tickets on demand and BoardStage deps view resolves archived prerequisites',
       (tester) async {
-        final transport = FakeTransport(
-          initialTickets: const [
-            TicketSummary(
-              id: 'T-ACTIVE-DEP',
-              shortName: 't-active-dep',
-              title: 'Follow-up task',
-              phase: TicketPhase.working,
-              dependsOn: ['T-ARC-PREREQ'],
-            ),
-            TicketSummary(
-              id: 'T-ARC-PREREQ',
-              shortName: 't-arc-prereq',
-              title: 'Archived prereq',
-              phase: TicketPhase.archived,
-            ),
-          ],
-        );
+        final transport =
+            FakeTransport(
+                initialTickets: const [
+                  TicketSummary(
+                    id: 'T-ACTIVE-DEP',
+                    shortName: 't-active-dep',
+                    title: 'Follow-up task',
+                    planId: 50,
+                    phase: TicketPhase.working,
+                    dependsOn: ['T-ARC-PREREQ'],
+                  ),
+                  TicketSummary(
+                    id: 'T-ARC-PREREQ',
+                    shortName: 't-arc-prereq',
+                    title: 'Archived prereq',
+                    planId: 50,
+                    phase: TicketPhase.archived,
+                  ),
+                ],
+              )
+              ..currentPlans = const [
+                PlanDetailView(
+                  id: 50,
+                  slug: 'dep-archive-plan',
+                  title: 'Dep archive plan',
+                  project: 'app',
+                  status: PlanStatus.executing,
+                ),
+              ];
         final env = await pumpConnectedShell(tester, transport: transport);
 
         final board = tester
@@ -690,13 +702,23 @@ void main() {
         await board.refresh(null, false);
         expect(board.archivedLoaded, isFalse);
 
-        env.layout.setBoardViewMode('deps');
-        env.layout.selectSection(NavSection.work);
+        // Open PlanDetailPane Blueprint mode where ticket dependency topology lives.
+        env.layout.openPlans();
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plans.item.dep-archive-plan')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const Key('plans.detail.mode.blueprint')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
         expect(board.shouldIncludeArchived, isTrue);
         expect(board.archivedLoaded, isTrue);
-        expect(find.text('等待: Archived prereq'), findsOneWidget);
+        final waitText = find.text('等待: Archived prereq');
+        await tester.ensureVisible(waitText);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(waitText, findsOneWidget);
       },
     );
   });

@@ -273,6 +273,17 @@ void main() {
           find.byKey(const Key('shell.board.column.ended')),
           findsOneWidget,
         );
+        // Enable 显示已归档 to verify the Archived column.
+        await tester.tap(
+          find.byKey(const Key('shell.board.viewOptionsButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.board.toggleShowArchived')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.board.column.archived')),
           findsOneWidget,
@@ -306,26 +317,24 @@ void main() {
           findsOneWidget,
         );
 
-        // Filter board by project `acme/app` via the shared top-bar project scope selector.
+        // Filter board by project `acme/app` via the search bar `project:` qualifier.
         expect(find.byKey(const Key('shell.board.scope.all')), findsNothing);
-        await tester.tap(
+        expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.acme/app')),
+        await tester.enterText(
+          find.byKey(const Key('shell.board.searchField')),
+          'project:acme/app',
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.board.card.T-101')), findsOneWidget);
         expect(find.byKey(const Key('shell.board.card.T-102')), findsNothing);
 
-        // Reset project filter back to All.
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScopeSelector')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.all')),
+        // Clear project filter back to All.
+        await tester.enterText(
+          find.byKey(const Key('shell.board.searchField')),
+          '',
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.board.card.T-102')), findsOneWidget);
@@ -3404,6 +3413,17 @@ void main() {
           find.byKey(const Key('shell.board.column.working')),
           findsOneWidget,
         );
+        // Enable 显示已归档 to verify the Archived column.
+        await tester.tap(
+          find.byKey(const Key('shell.board.viewOptionsButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.board.toggleShowArchived')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.board.column.archived')),
           findsOneWidget,
@@ -6074,32 +6094,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.board.card.T-101')), findsOneWidget);
 
-        await tester.tap(
+        expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.app')),
-        );
-        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.routerEntryTile')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.composer.projectScopePill')),
-          findsOneWidget,
+          findsNothing,
         );
-        await tester.tap(find.byKey(const Key('shell.nav.work')));
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScopeSelector')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.all')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.routerEntryTile')));
-        await tester.pumpAndSettle();
 
         // 3. Per-session composer drafts, @ / attach buttons, @file: empty hint, role reply & Esc.
         await tester.enterText(
@@ -6719,7 +6723,12 @@ void main() {
         expect(find.byKey(const Key('shell.settingsStage')), findsOneWidget);
 
         // Open drawer in compact Workbench, tap 主会话, open Right Panel via needsPerson pill, and drill into T-101.
-        await tester.tap(find.text('对话'));
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('shell.bottomNavigationBar')),
+            matching: find.text('主会话'),
+          ),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.openMobileDrawerButton')));
         await tester.pumpAndSettle();
@@ -6857,16 +6866,31 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.cronStage')), findsOneWidget);
+        expect(find.byKey(const Key('shell.plansStage')), findsOneWidget);
 
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.decisionsStage')), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.rightPanel.artifactsTab')),
+          findsOneWidget,
+        );
 
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.cronStage')), findsOneWidget);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.decisionsStage')), findsOneWidget);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit7);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
         await tester.pumpAndSettle();
         expect(
@@ -6874,9 +6898,8 @@ void main() {
           findsOneWidget,
         );
 
-        // Meta+6 through Meta+9 must not jump into Settings sub-pages.
+        // Meta+7 through Meta+9 must not jump into Settings sub-pages.
         for (final key in const [
-          LogicalKeyboardKey.digit6,
           LogicalKeyboardKey.digit7,
           LogicalKeyboardKey.digit8,
           LogicalKeyboardKey.digit9,
@@ -7117,6 +7140,17 @@ void main() {
         // 2. When 0 tickets are in progress (only archived), empty state honestly says so
         // 2. Work stage shows archived ticket T-ARC-9 in archived column and supports inline search filtering.
         await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+        // Enable 显示已归档 to verify T-ARC-9 appears in archived column.
+        await tester.tap(
+          find.byKey(const Key('shell.board.viewOptionsButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.board.toggleShowArchived')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(10, 10));
         await tester.pumpAndSettle();
         expect(
           find.descendant(
@@ -9437,33 +9471,45 @@ void main() {
         final storage = ConnectionStorage(
           await SharedPreferences.getInstance(),
         );
-        final fake = FakeTransport(
-          initialTickets: const [
-            TicketSummary(
-              id: 'T-301',
-              shortName: 't-301',
-              title: 'Build schema',
-              project: 'app',
-              role: 'coder',
-              phase: TicketPhase.ended,
-              blocks: ['T-302'],
-              usageSummary: TicketUsageSummary(
-                totalTokens: 15400,
-                costUsd: 0.05,
-              ),
-            ),
-            TicketSummary(
-              id: 'T-302',
-              shortName: 't-302',
-              title: 'Build UI',
-              project: 'app',
-              role: 'coder',
-              phase: TicketPhase.idle,
-              statusReason: 'backlog',
-              dependsOn: ['T-301'],
-            ),
-          ],
-        );
+        final fake =
+            FakeTransport(
+                initialTickets: const [
+                  TicketSummary(
+                    id: 'T-301',
+                    shortName: 't-301',
+                    title: 'Build schema',
+                    project: 'app',
+                    planId: 30,
+                    role: 'coder',
+                    phase: TicketPhase.ended,
+                    blocks: ['T-302'],
+                    usageSummary: TicketUsageSummary(
+                      totalTokens: 15400,
+                      costUsd: 0.05,
+                    ),
+                  ),
+                  TicketSummary(
+                    id: 'T-302',
+                    shortName: 't-302',
+                    title: 'Build UI',
+                    project: 'app',
+                    planId: 30,
+                    role: 'coder',
+                    phase: TicketPhase.idle,
+                    statusReason: 'backlog',
+                    dependsOn: ['T-301'],
+                  ),
+                ],
+              )
+              ..currentPlans = const [
+                PlanDetailView(
+                  id: 30,
+                  slug: 'build-pipeline',
+                  title: 'Build pipeline',
+                  project: 'app',
+                  status: PlanStatus.executing,
+                ),
+              ];
 
         final bloc = ConnectionBloc(
           clientFactory: ({required baseUrl, required token}) => fake,
@@ -9522,9 +9568,16 @@ void main() {
           findsOneWidget,
         );
 
-        // Unified Work stage exposes all 4 modes: Kanban, List, Plans, Deps.
-        expect(find.byKey(const Key('shell.board.view.plans')), findsOneWidget);
-        expect(find.byKey(const Key('shell.board.view.deps')), findsOneWidget);
+        // Split nav: Work hosts Kanban/List; Plans is pure table; Artifacts is top-level.
+        expect(
+          find.byKey(const Key('shell.board.view.kanban')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('shell.board.view.list')), findsOneWidget);
+        expect(find.byKey(const Key('shell.board.view.plans')), findsNothing);
+        expect(find.byKey(const Key('shell.board.view.deps')), findsNothing);
+        expect(find.byKey(const Key('shell.nav.plans')), findsOneWidget);
+        expect(find.byKey(const Key('shell.nav.artifacts')), findsOneWidget);
 
         // Open + 新建任务 modal, fill prompt, choose 先放积压, and submit.
         await tester.tap(find.byKey(const Key('shell.board.createTaskButton')));
@@ -9581,10 +9634,17 @@ void main() {
         expect(find.byKey(const Key('shell.boardStage')), findsOneWidget);
         expect(find.byKey(const Key('shell.ticketInspector')), findsNothing);
 
-        // Switch to Dependency Graph mode directly inside Work stage -> 2 layers (T-301 -> T-302).
-        await tester.tap(find.byKey(const Key('shell.board.view.deps')));
+        // Open dependency graph inside PlanDetailPane Blueprint mode -> 2 layers (T-301 -> T-302).
+        await tester.tap(find.byKey(const Key('shell.nav.plans')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.board.depsView')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('plans.item.build-pipeline')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plans.detail.mode.blueprint')));
+        await tester.pumpAndSettle();
+        final depsView = find.byKey(const Key('shell.board.depsView'));
+        await tester.ensureVisible(depsView);
+        await tester.pumpAndSettle();
+        expect(depsView, findsOneWidget);
         expect(
           find.byKey(const Key('shell.board.deps.layer.0')),
           findsOneWidget,
@@ -9594,7 +9654,7 @@ void main() {
           findsOneWidget,
         );
 
-        // Start backlog ticket T-302 directly from Work dependency graph.
+        // Start backlog ticket T-302 directly from Plan dependency graph.
         await tester.tap(find.byKey(const Key('shell.board.start.T-302')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('tickets/start:T-302'));
@@ -9767,10 +9827,10 @@ void main() {
           find.byKey(const Key('shell.sidebar.projectSwitcher')),
           findsNothing,
         );
-        final switcherFinder = find.byKey(
-          const Key('shell.header.projectScopeSelector'),
+        expect(
+          find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        expect(switcherFinder, findsOneWidget);
         expect(find.byKey(const Key('shell.nav.welcome')), findsNothing);
         expect(
           tester.getRect(find.byKey(const Key('shell.routerEntryTile'))).bottom,
@@ -9791,20 +9851,6 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(switcherFinder);
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const Key('shell.header.projectScope.all')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('shell.header.projectScope.acme/app')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('shell.header.projectScope.manageProjects')),
-          findsOneWidget,
-        );
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.leftSidebar')),
@@ -9817,18 +9863,12 @@ void main() {
           findsOneWidget,
         );
 
-        // 1b. Selecting a project via Top Header Scope Selector updates Work count.
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.acme/app')),
-        );
+        // 1b. State-level project scope still updates Work count cleanly.
+        tester
+            .element(find.byKey(const Key('shell.leftSidebar')))
+            .read<TicketBoardCubit>()
+            .projectScopeChanged('acme/app');
         await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: switcherFinder,
-            matching: find.textContaining('acme/app'),
-          ),
-          findsOneWidget,
-        );
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.nav.work')),
@@ -9836,11 +9876,10 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(switcherFinder);
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.all')),
-        );
+        tester
+            .element(find.byKey(const Key('shell.leftSidebar')))
+            .read<TicketBoardCubit>()
+            .projectScopeChanged(null);
         await tester.pumpAndSettle();
         expect(
           find.descendant(
@@ -9849,18 +9888,6 @@ void main() {
           ),
           findsOneWidget,
         );
-
-        // One-click clear button resets back to 全部项目 without opening the menu.
-        await tester.tap(switcherFinder);
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.acme/app')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.clear')),
-        );
-        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.header.projectScope.clear')),
           findsNothing,
@@ -11979,31 +12006,23 @@ void main() {
           findsOneWidget,
         );
 
-        // Re-expand left sidebar using the exact same persistent button & select project 'app' via Top Switcher -> Level 2 pill shows 1 hidden in 'web'.
+        // Re-expand left sidebar using the exact same persistent button & scope project 'app' via TicketBoardCubit.
         await tester.tap(sidebarToggle);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 650));
-        await tester.tap(
+        expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.app')),
-        );
+        tester
+            .element(find.byKey(const Key('shell.leftSidebar')))
+            .read<TicketBoardCubit>()
+            .projectScopeChanged('app');
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(
-          find.byKey(const Key('shell.header.projectScope.hiddenAttentionDot')),
-          findsOneWidget,
-        );
-        final hiddenProjBadge = find.byKey(
-          const Key('shell.header.hiddenProjectAttentionBadge'),
-        );
-        expect(hiddenProjBadge, findsOneWidget);
-        expect(
-          find.descendant(of: hiddenProjBadge, matching: find.text('其他项目 !1')),
-          findsOneWidget,
+          find.byKey(const Key('shell.header.hiddenProjectAttentionBadge')),
+          findsNothing,
         );
 
         // Level 1: in Work stage, searching for T-app-1 hides T-app-2 in same project.
@@ -12043,10 +12062,13 @@ void main() {
           findsOneWidget,
         );
 
-        // Tapping Level 2 pill (on workbench header) clears project scope and reveals T-web-1.
+        // Returning to workbench & clearing project scope reveals T-web-1.
         layout.selectSection(NavSection.workbench);
         await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(hiddenProjBadge);
+        tester
+            .element(find.byKey(const Key('shell.leftSidebar')))
+            .read<TicketBoardCubit>()
+            .projectScopeChanged(null);
         await tester.pump(const Duration(milliseconds: 300));
         expect(
           find.byKey(const Key('shell.header.hiddenProjectAttentionBadge')),
@@ -12144,22 +12166,22 @@ void main() {
           findsOneWidget,
         );
 
-        // Clicking the pill opens Work Kanban showing all 4 counted items without duplicating T-legacy.
+        // Clicking the pill opens Work Kanban showing ticket items only (plans live on Plans page).
         await tester.tap(pill);
         await tester.pump(const Duration(milliseconds: 250));
         expect(layout.state.section, NavSection.work);
         expect(layout.state.boardViewMode, 'kanban');
         expect(
           find.byKey(const Key('shell.planAttentionTile.7')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.planAttentionTile.10')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.planAttentionTile.12')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.board.card.T-normal')),
@@ -12171,40 +12193,40 @@ void main() {
         );
 
         // Filtering by project scope 'app' surfaces Plan #7 as hidden in other projects
-        // in the Work inline overflow banner (and in the Workbench header badge).
-        await tester.tap(
+        // in the Work inline overflow banner.
+        expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.app')),
-        );
+        final boardCubit = tester
+            .element(find.byKey(const Key('shell.leftSidebar')))
+            .read<TicketBoardCubit>();
+        boardCubit.projectScopeChanged('app');
         await tester.pump(const Duration(milliseconds: 200));
         final hiddenProjBanner = find.byKey(
           const Key('shell.work.hiddenOtherProjectAttentionBanner'),
         );
         expect(hiddenProjBanner, findsOneWidget);
-        expect(
-          find.byKey(const Key('shell.planAttentionTile.7')),
-          findsNothing,
-        );
 
-        // Tapping the inline hidden-project banner clears project scope and brings Plan #7 back.
+        // Tapping the inline hidden-project banner clears project scope.
         await tester.tap(hiddenProjBanner);
         await tester.pump(const Duration(milliseconds: 250));
         expect(hiddenProjBanner, findsNothing);
-        expect(
-          find.byKey(const Key('shell.planAttentionTile.7')),
-          findsOneWidget,
-        );
 
-        // Snooze Plan #10 via UI menu -> moves Plan #10 to snoozed section and drops workbench pill to 3.
-        await tester.tap(
-          find.byKey(const Key('shell.planAttentionTile.snoozeTrigger.10')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.planAttentionTile.snooze.4h.10')),
+        // Plans live on NavSection.plans; snoozing/unsnoozing via boardCubit updates header pill cleanly.
+        await tester.tap(find.byKey(const Key('shell.nav.plans')));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(layout.state.section, NavSection.plans);
+        expect(find.byKey(const Key('plans.item.web-oncall')), findsOneWidget);
+        expect(find.byKey(const Key('plans.item.app-sdk')), findsOneWidget);
+        expect(find.byKey(const Key('plans.item.app-release')), findsOneWidget);
+
+        await boardCubit.setSnooze(
+          targetKind: 'plan',
+          targetId: '10',
+          snoozedUntil: DateTime.now()
+              .add(const Duration(hours: 4))
+              .millisecondsSinceEpoch,
         );
         await tester.pump(const Duration(milliseconds: 250));
         expect(fake.calls.any((c) => c.startsWith('snooze:plan:10:')), isTrue);
@@ -12215,31 +12237,17 @@ void main() {
           findsOneWidget,
         );
 
-        // Return to Work, expand snoozed section, and unsnooze Plan #10 via UI -> restores count to 4.
-        await tester.tap(pill);
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(find.byKey(const Key('shell.snoozedTicketsToggle')));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(
-          find.byKey(const Key('shell.planAttentionTile.unsnooze.10')),
+        await boardCubit.setSnooze(
+          targetKind: 'plan',
+          targetId: '10',
+          snoozedUntil: null,
         );
         await tester.pump(const Duration(milliseconds: 250));
         expect(fake.calls, contains('snooze:plan:10:clear'));
-        layout.selectSection(NavSection.workbench);
-        await tester.pump(const Duration(milliseconds: 200));
         expect(
           find.descendant(of: pill, matching: find.text('待你决定 (4)')),
           findsOneWidget,
         );
-
-        // Return to Work via pill and tap Plan #10 attention tile -> opens Work Plans mode.
-        await tester.tap(pill);
-        await tester.pump(const Duration(milliseconds: 250));
-        await tester.tap(find.byKey(const Key('shell.planAttentionTile.10')));
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(layout.state.section, NavSection.work);
-        expect(layout.state.boardViewMode, 'plans');
       },
     );
 
@@ -12790,15 +12798,15 @@ void main() {
 
         await pumpShell(tester, fake: fake);
 
-        // Shared project scope selector lives in the top shell header; no duplicate in sidebar.
+        // Shared project scope selector removed from header and sidebar.
         expect(
           find.byKey(const Key('shell.sidebar.projectSwitcher')),
           findsNothing,
         );
-        final switcher = find.byKey(
-          const Key('shell.header.projectScopeSelector'),
+        expect(
+          find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        expect(switcher, findsOneWidget);
         expect(find.byKey(const Key('shell.nav.welcome')), findsNothing);
         expect(
           tester.getRect(find.byKey(const Key('shell.routerEntryTile'))).bottom,
@@ -12831,24 +12839,13 @@ void main() {
           findsOneWidget,
         );
 
-        // Select project 'app' -> filters Work count (2) and active plans (1) + surfaces hidden dot.
-        await tester.tap(switcher);
+        // State-level scoping filters Work count (2) and active plans (1).
+        final boardCubit = tester
+            .element(find.byKey(const Key('shell.leftSidebar')))
+            .read<TicketBoardCubit>();
+        boardCubit.projectScopeChanged('app');
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.app')),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-
-        expect(
-          find.descendant(of: switcher, matching: find.textContaining('app')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('shell.header.projectScope.hiddenAttentionDot')),
-          findsOneWidget,
-        );
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.nav.work')),
@@ -12865,20 +12862,10 @@ void main() {
           findsNothing,
         );
 
-        // One-click clear restores '全部', Work (3), and both plans.
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.clear')),
-        );
+        // Clearing project scope restores Work (3) and both plans.
+        boardCubit.projectScopeChanged(null);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
-        expect(
-          find.byKey(const Key('shell.header.projectScope.clear')),
-          findsNothing,
-        );
-        expect(
-          find.descendant(of: switcher, matching: find.textContaining('全部')),
-          findsOneWidget,
-        );
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.nav.work')),
@@ -12886,18 +12873,10 @@ void main() {
           ),
           findsOneWidget,
         );
-
-        // Opening switcher and choosing '管理 / 新建项目' navigates to Settings -> Projects.
-        await tester.tap(switcher);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.manageProjects')),
+        expect(
+          find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(find.byKey(const Key('shell.settingsStage')), findsOneWidget);
-        expect(find.byKey(const Key('shell.projectsStage')), findsOneWidget);
       },
     );
 
@@ -13130,7 +13109,7 @@ void main() {
           findsNothing,
         );
 
-        // Main Session composer keeps routing trigger and project scope pill.
+        // Main Session composer keeps routing trigger without project scope pill.
         layoutCubit.selectSection(NavSection.workbench);
         await tester.pumpAndSettle();
         expect(
@@ -13144,7 +13123,7 @@ void main() {
         expect(find.text('自动分配'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.composer.projectScopePill')),
-          findsOneWidget,
+          findsNothing,
         );
       },
     );

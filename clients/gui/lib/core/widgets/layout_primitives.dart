@@ -145,7 +145,7 @@ class SegmentedPillControl<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.saTokens;
     return Container(
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: t.surfaceContainer,
         borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
@@ -205,7 +205,8 @@ class _SegmentedPillOption<T> extends StatelessWidget {
         color: selected ? activeBg : (hovered ? t.hoverOverlay : null),
         borderColor: selected ? activeBorder : null,
         borderRadius: radius,
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         boxShadow: selected && !isDark ? tokens.segmentShadow : null,
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -222,9 +223,10 @@ class _SegmentedPillOption<T> extends StatelessWidget {
             Text(
               item.label,
               style: TextStyle(
-                fontSize: 12.5,
+                fontSize: 12,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 color: selected ? tokens.textPrimary : tokens.textSecondary,
+                height: 1.15,
               ),
             ),
             if (item.trailing != null) ...[
