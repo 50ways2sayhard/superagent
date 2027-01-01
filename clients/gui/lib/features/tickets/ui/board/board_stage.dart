@@ -2035,10 +2035,12 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                     // (crossfades smoothly with the hover checkbox — 0px layout shift).
                     Row(
                       children: [
-                        SaBadge(
-                          label: status.label,
-                          variant: badgeVariant,
-                          mono: true,
+                        Flexible(
+                          child: SaBadge(
+                            label: status.label,
+                            variant: badgeVariant,
+                            mono: true,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -2928,6 +2930,7 @@ class _BoardListView extends StatelessWidget {
                                       url: prLink.url,
                                       projectScope: t.project ?? scope,
                                       compact: true,
+                                      showStateLabel: false,
                                       monoMeta: monoMuted,
                                       monoMuted: monoMuted,
                                     )
@@ -3506,6 +3509,7 @@ class _BoardPrRefActions extends StatelessWidget {
   final String url;
   final String? projectScope;
   final bool compact;
+  final bool showStateLabel;
   final TextStyle monoMeta;
   final TextStyle monoMuted;
 
@@ -3515,6 +3519,7 @@ class _BoardPrRefActions extends StatelessWidget {
     required this.url,
     required this.projectScope,
     required this.compact,
+    this.showStateLabel = true,
     required this.monoMeta,
     required this.monoMuted,
   });
@@ -3591,9 +3596,7 @@ class _BoardPrRefActions extends StatelessWidget {
                     SizedBox(width: compact ? 4 : 6),
                     Flexible(
                       child: Text(
-                        compact
-                            ? '${prRef.ref} ${prRef.stateLabel}'
-                            : prRef.ref,
+                        prRef.ref,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: compact
@@ -3604,9 +3607,16 @@ class _BoardPrRefActions extends StatelessWidget {
                               ),
                       ),
                     ),
-                    if (!compact) ...[
-                      const SizedBox(width: 6),
-                      Text(prRef.stateLabel, style: monoMuted),
+                    if (showStateLabel) ...[
+                      SizedBox(width: compact ? 4 : 6),
+                      Flexible(
+                        child: Text(
+                          prRef.stateLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: monoMuted,
+                        ),
+                      ),
                     ],
                     const SizedBox(width: 3),
                     Icon(

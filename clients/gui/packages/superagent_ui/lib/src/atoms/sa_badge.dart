@@ -85,6 +85,7 @@ class SaBadge extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 1,
             softWrap: false,
+            overflow: TextOverflow.ellipsis,
             textHeightBehavior: SaTypography.textHeightBehavior,
             style: textStyle,
           );

@@ -1,19 +1,17 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-
-import '../../../../core/theme/app_theme.dart';
-
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
-import '../../../../core/widgets/app_divider.dart';
-import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
-import '../../../../core/widgets/search_result_status.dart';
-import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/widgets/list_page_scaffold.dart';
+import '../../../../core/widgets/motion_preferences.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../../core/widgets/watch_cancel_controls.dart';
 import '../../../plans/state/plans_bloc.dart';
@@ -22,11 +20,10 @@ import '../../../tickets/ui/shared/ticket_actions.dart';
 import '../../state/governance_search_query.dart';
 import '../shared/plan_selector_field.dart';
 
-import 'package:superagent_ui/superagent_ui.dart';
-
-/// Option A secondary tab inside `CronStage` displaying all runtime pending
-/// one-shot wakeups (`ScheduledWakeupView`) and active external watches
-/// (`ExternalWatchView`) with search, ETA, owner jump links, and cancel actions.
+/// Secondary tab inside `CronStage` displaying all runtime pending one-shot
+/// wakeups (`ScheduledWakeupView`) and active external watches
+/// (`ExternalWatchView`) as hairline-separated rows with ETA, owner jump links,
+/// and cancel actions.
 class CronWatchesTab extends StatefulWidget {
   final List<ScheduledWakeupView> wakeups;
   final List<ExternalWatchView> watches;
@@ -35,6 +32,16 @@ class CronWatchesTab extends StatefulWidget {
   final ValueChanged<String> onCancelWakeup;
   final ValueChanged<String> onCancelWatch;
   final DateTime? now;
+
+  /// When `false`, hides the internal toolbar because the parent stage
+  /// (`CronStage`) already hosts search & refresh in its unified toolbar.
+  final bool showToolbar;
+
+  /// Externally controlled search query when [showToolbar] is `false`.
+  final String? searchQuery;
+
+  /// Optional callback fired when clicking clear filters in controlled mode.
+  final VoidCallback? onClearFilters;
 
   const CronWatchesTab({
     super.key,
@@ -45,6 +52,9 @@ class CronWatchesTab extends StatefulWidget {
     required this.onCancelWakeup,
     required this.onCancelWatch,
     this.now,
+    this.showToolbar = true,
+    this.searchQuery,
+    this.onClearFilters,
   });
 
   @override
@@ -92,8 +102,8 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
+    final reducedMotion = !shouldRunRepeatingMotion(context);
     final plans = maybeWatchPlans(context);
     final refNow = widget.now ?? DateTime.now();
 
@@ -104,7 +114,8 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
         .where((w) => w.status == 'active')
         .toList();
 
-    final parsedQuery = parseWatchWakeupSearchQuery(_searchQuery);
+    final activeQuery = widget.searchQuery ?? _searchQuery;
+    final parsedQuery = parseWatchWakeupSearchQuery(activeQuery);
     final filteredWakeups = pendingWakeups
         .where(
           (wu) => matchesWakeupSearchQuery(
@@ -134,37 +145,45 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
         ? '活跃中 · $filteredTotal / $totalCount'
         : '活跃中 · $totalCount';
 
+    void clearFilters() {
+      if (widget.onClearFilters != null) {
+        widget.onClearFilters!();
+      } else {
+        setState(() => _searchQuery = '');
+      }
+    }
+
+    Widget sectionHeading(String title) => Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+      ),
+      child: Text(
+        title,
+        style: SaTypography.labelSm.copyWith(
+          fontSize: 12,
+          color: sa.onSurfaceVariant,
+          fontWeight: SaTypography.weightMedium,
+        ),
+      ),
+    );
+
     return Column(
       key: const Key('shell.cron.watchesTab'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Toolbar matching PluginsStage rhythm
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              child: Text(
-                countLabel,
-                key: const Key('shell.cron.watches.countPill'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerRight,
+        if (widget.showToolbar) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Flexible(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 380),
+                  constraints: const BoxConstraints(
+                    minWidth: 160,
+                    maxWidth: 300,
+                  ),
                   child: StructuredSearchBar(
-                    query: _searchQuery,
+                    query: activeQuery,
                     schema: kWatchWakeupSearchSchema,
                     facets: buildWatchWakeupSearchFacets(
                       pendingWakeups,
@@ -188,168 +207,112 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            AppIconButton(
-              key: const Key('shell.cron.watches.refresh'),
-              semanticLabel: '刷新监听与复查',
-              variant: SaButtonVariant.ghost,
-              size: SaButtonSize.xs,
-              onPress: widget.onRefresh,
-              child: const Icon(LucideIcons.refreshCw, size: 15),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-
-        if (totalCount == 0)
-          const StageEmptyCard(
-            cardKey: Key('shell.cron.watches.empty'),
-            icon: LucideIcons.bellRing,
-            title: '暂无待触发复查或活跃监听',
-            description:
-                '当计划或工单会话等待 CI、外部变更或延迟检查时，会自动在此显示一次性复查与外部监听，方便统一查看和取消。',
-          )
-        else if (filteredTotal == 0)
-          Container(
-            key: const Key('shell.cron.watches.emptyFiltered'),
-            width: double.infinity,
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: tokens.softCard,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Column(
-              children: [
-                SearchResultStatus(
-                  message: '未找到匹配的复查或监听',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textTertiary,
+              const Spacer(),
+              Text(
+                countLabel,
+                key: const Key('shell.cron.watches.countPill'),
+                style: buildMonoTextStyle(
+                  fontSize: 11.5,
+                  color: sa.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 8),
+              AppTooltip(
+                message: '刷新监听与复查',
+                child: FocusableInteractiveControl(
+                  key: const Key('shell.cron.watches.refresh'),
+                  semanticLabel: '刷新监听与复查',
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  onTap: widget.onRefresh,
+                  builder: (_, hovered, focused) => SaAnimatedSurface(
+                    baseColor: sa.surface,
+                    color: hovered
+                        ? sa.surfaceContainerHigh
+                        : sa.surfaceContainer,
+                    borderColor: focused ? sa.outline : sa.outlineVariant,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                    width: 30,
+                    height: 30,
+                    child: Center(
+                      child: Icon(
+                        LucideIcons.refreshCw,
+                        size: 13.5,
+                        color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 10),
-                SaButton.custom(
-                  key: const Key('shell.cron.watches.clearFilters'),
-                  variant: SaButtonVariant.outline,
-                  size: SaButtonSize.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPressed: () => setState(() => _searchQuery = ''),
-                  child: const Text('清除筛选'),
-                ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
+
+        if (totalCount == 0)
+          const ListPageEmptyState(
+            key: Key('shell.cron.watches.empty'),
+            title: '暂无待触发复查或活跃监听',
+            description: '当计划或工单会话等待 CI、外部变更或延迟检查时，会自动在此显示一次性复查与外部监听。',
+          )
+        else if (filteredTotal == 0)
+          ListPageEmptyState(
+            key: const Key('shell.cron.watches.emptyFiltered'),
+            title: '未找到匹配的复查或监听',
+            action: SaButton.custom(
+              key: const Key('shell.cron.watches.clearFilters'),
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPressed: clearFilters,
+              child: const Text('清除筛选'),
             ),
           )
         else ...[
           if (filteredWakeups.isNotEmpty) ...[
-            Text(
-              '待触发复查 · ${filteredWakeups.length}',
-              style: theme.typography.body.xs.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textSecondary,
+            sectionHeading('待触发复查 · ${filteredWakeups.length}'),
+            for (final wu in filteredWakeups)
+              Container(
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+                ),
+                child: _WakeupRow(
+                  wakeup: wu,
+                  reducedMotion: reducedMotion,
+                  scheduleLabel: formatWakeupSchedule(wu.wakeAt, now: refNow),
+                  ownerLabel: _ownerLabel(plans, wu.ownerKind, wu.ownerId),
+                  isCancelling: widget.cancellingWatchKeys.contains(
+                    wu.cancelKey,
+                  ),
+                  onOpenOwner: _canOpenOwner(wu.ownerKind, wu.ownerId)
+                      ? () => _openOwner(context, wu.ownerKind, wu.ownerId)
+                      : null,
+                  onCancel: () => widget.onCancelWakeup(wu.id),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              decoration: BoxDecoration(
-                color: tokens.elevated,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              foregroundDecoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (var i = 0; i < filteredWakeups.length; i++) ...[
-                    if (i > 0) const AppDivider(),
-                    _WakeupRow(
-                      wakeup: filteredWakeups[i],
-                      scheduleLabel: formatWakeupSchedule(
-                        filteredWakeups[i].wakeAt,
-                        now: refNow,
-                      ),
-                      ownerLabel: _ownerLabel(
-                        plans,
-                        filteredWakeups[i].ownerKind,
-                        filteredWakeups[i].ownerId,
-                      ),
-                      isCancelling: widget.cancellingWatchKeys.contains(
-                        filteredWakeups[i].cancelKey,
-                      ),
-                      onOpenOwner:
-                          _canOpenOwner(
-                            filteredWakeups[i].ownerKind,
-                            filteredWakeups[i].ownerId,
-                          )
-                          ? () => _openOwner(
-                              context,
-                              filteredWakeups[i].ownerKind,
-                              filteredWakeups[i].ownerId,
-                            )
-                          : null,
-                      onCancel: () =>
-                          widget.onCancelWakeup(filteredWakeups[i].id),
-                    ),
-                  ],
-                ],
-              ),
-            ),
           ],
           if (filteredWakeups.isNotEmpty && filteredWatches.isNotEmpty)
-            const SizedBox(height: 18),
+            const SizedBox(height: 20),
           if (filteredWatches.isNotEmpty) ...[
-            Text(
-              '活跃外部监听 · ${filteredWatches.length}',
-              style: theme.typography.body.xs.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textSecondary,
+            sectionHeading('活跃外部监听 · ${filteredWatches.length}'),
+            for (final w in filteredWatches)
+              Container(
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+                ),
+                child: _WatchRow(
+                  watch: w,
+                  reducedMotion: reducedMotion,
+                  ownerLabel: _ownerLabel(plans, w.ownerKind, w.ownerId),
+                  isCancelling: widget.cancellingWatchKeys.contains(
+                    w.cancelKey,
+                  ),
+                  onOpenOwner: _canOpenOwner(w.ownerKind, w.ownerId)
+                      ? () => _openOwner(context, w.ownerKind, w.ownerId)
+                      : null,
+                  onCancel: () => widget.onCancelWatch(w.id),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              decoration: BoxDecoration(
-                color: tokens.elevated,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              foregroundDecoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (var i = 0; i < filteredWatches.length; i++) ...[
-                    if (i > 0) const AppDivider(),
-                    _WatchRow(
-                      watch: filteredWatches[i],
-                      ownerLabel: _ownerLabel(
-                        plans,
-                        filteredWatches[i].ownerKind,
-                        filteredWatches[i].ownerId,
-                      ),
-                      isCancelling: widget.cancellingWatchKeys.contains(
-                        filteredWatches[i].cancelKey,
-                      ),
-                      onOpenOwner:
-                          _canOpenOwner(
-                            filteredWatches[i].ownerKind,
-                            filteredWatches[i].ownerId,
-                          )
-                          ? () => _openOwner(
-                              context,
-                              filteredWatches[i].ownerKind,
-                              filteredWatches[i].ownerId,
-                            )
-                          : null,
-                      onCancel: () =>
-                          widget.onCancelWatch(filteredWatches[i].id),
-                    ),
-                  ],
-                ],
-              ),
-            ),
           ],
         ],
       ],
@@ -359,6 +322,7 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
 
 class _WakeupRow extends StatelessWidget {
   final ScheduledWakeupView wakeup;
+  final bool reducedMotion;
   final String scheduleLabel;
   final String ownerLabel;
   final bool isCancelling;
@@ -367,6 +331,7 @@ class _WakeupRow extends StatelessWidget {
 
   const _WakeupRow({
     required this.wakeup,
+    required this.reducedMotion,
     required this.scheduleLabel,
     required this.ownerLabel,
     required this.isCancelling,
@@ -376,25 +341,22 @@ class _WakeupRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
+    final t = context.saTokens;
     return Padding(
       key: Key('shell.cron.wakeup.${wakeup.id}'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: tokens.softCard,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: SaStatusDot(
+              kind: SaStatusKind.pending,
+              size: 7,
+              reducedMotionOverride: reducedMotion,
             ),
-            alignment: Alignment.center,
-            child: Icon(LucideIcons.clock, size: 18, color: tokens.textPrimary),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -406,28 +368,38 @@ class _WakeupRow extends StatelessWidget {
                   children: [
                     Text(
                       wakeup.wakeKey,
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: SaTypography.weightMedium,
+                        color: t.onSurface,
+                        height: 1.35,
                       ),
                     ),
-                    _SubtleTag(label: '一次性复查'),
+                    const SaBadge(
+                      label: '一次性复查',
+                      variant: SaBadgeVariant.neutral,
+                    ),
                     if (wakeup.autoChainCount > 1)
-                      _SubtleTag(label: '第 ${wakeup.autoChainCount} 轮'),
+                      SaBadge(
+                        label: '第 ${wakeup.autoChainCount} 轮',
+                        variant: SaBadgeVariant.neutral,
+                      ),
                   ],
                 ),
                 if (wakeup.about.isNotEmpty) ...[
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
                     wakeup.about,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.textSecondary,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: t.onSurfaceVariant,
+                      height: 1.35,
                     ),
                   ),
                 ],
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
@@ -435,16 +407,16 @@ class _WakeupRow extends StatelessWidget {
                   children: [
                     Text(
                       scheduleLabel,
-                      style: theme.typography.body.xs.copyWith(
+                      style: buildMonoTextStyle(
                         fontSize: 11.5,
-                        color: tokens.textTertiary,
+                        color: t.onSurfaceVariant,
                       ),
                     ),
                     Text(
                       '·',
-                      style: theme.typography.body.xs.copyWith(
+                      style: buildMonoTextStyle(
                         fontSize: 11.5,
-                        color: tokens.textTertiary,
+                        color: t.onSurfaceVariant,
                       ),
                     ),
                     _OwnerLink(
@@ -479,6 +451,7 @@ class _WakeupRow extends StatelessWidget {
 
 class _WatchRow extends StatelessWidget {
   final ExternalWatchView watch;
+  final bool reducedMotion;
   final String ownerLabel;
   final bool isCancelling;
   final VoidCallback? onOpenOwner;
@@ -486,6 +459,7 @@ class _WatchRow extends StatelessWidget {
 
   const _WatchRow({
     required this.watch,
+    required this.reducedMotion,
     required this.ownerLabel,
     required this.isCancelling,
     required this.onOpenOwner,
@@ -494,32 +468,24 @@ class _WatchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
+    final t = context.saTokens;
     final tokens = context.visualTokens;
     final hasError = watch.lastError != null && watch.lastError!.isNotEmpty;
     return Padding(
       key: Key('shell.cron.watch.${watch.id}'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: tokens.softCard,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              watch.mode == 'mcp_poll'
-                  ? LucideIcons.refreshCw
-                  : LucideIcons.bellRing,
-              size: 18,
-              color: hasError ? tokens.dangerText : tokens.textPrimary,
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: SaStatusDot(
+              kind: hasError ? SaStatusKind.blocked : SaStatusKind.running,
+              size: 7,
+              reducedMotionOverride: reducedMotion,
             ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -531,36 +497,48 @@ class _WatchRow extends StatelessWidget {
                   children: [
                     Text(
                       watch.label,
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: SaTypography.weightMedium,
+                        color: t.onSurface,
+                        height: 1.35,
                       ),
                     ),
-                    _SubtleTag(label: watchModeLabel(watch.mode)),
-                    _SubtleTag(label: watchTriggerModeLabel(watch.triggerMode)),
+                    SaBadge(
+                      label: watchModeLabel(watch.mode),
+                      variant: SaBadgeVariant.neutral,
+                    ),
+                    SaBadge(
+                      label: watchTriggerModeLabel(watch.triggerMode),
+                      variant: SaBadgeVariant.neutral,
+                    ),
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 2),
                 Text(
                   '来源：${watch.integrationId}${watch.mode == 'mcp_poll' ? ' · 每 ${watch.intervalSec} 秒检测' : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textSecondary,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: t.onSurfaceVariant,
+                    height: 1.35,
                   ),
                 ),
                 if (hasError) ...[
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
                     '最近异常：${watch.lastError}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
+                    style: TextStyle(
+                      fontSize: 12,
                       color: tokens.dangerText,
+                      height: 1.35,
                     ),
                   ),
                 ],
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
@@ -569,16 +547,16 @@ class _WatchRow extends StatelessWidget {
                     if (watch.lastPolledAt != null) ...[
                       Text(
                         '上次检测 ${formatTimestampShort(watch.lastPolledAt!)}',
-                        style: theme.typography.body.xs.copyWith(
+                        style: buildMonoTextStyle(
                           fontSize: 11.5,
-                          color: tokens.textTertiary,
+                          color: t.onSurfaceVariant,
                         ),
                       ),
                       Text(
                         '·',
-                        style: theme.typography.body.xs.copyWith(
+                        style: buildMonoTextStyle(
                           fontSize: 11.5,
-                          color: tokens.textTertiary,
+                          color: t.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -610,32 +588,6 @@ class _WatchRow extends StatelessWidget {
   }
 }
 
-class _SubtleTag extends StatelessWidget {
-  final String label;
-
-  const _SubtleTag({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(
-        color: tokens.softCard,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-      ),
-      child: Text(
-        label,
-        style: theme.typography.body.xs.copyWith(
-          fontSize: 10.5,
-          color: tokens.textSecondary,
-        ),
-      ),
-    );
-  }
-}
-
 class _OwnerLink extends StatelessWidget {
   final Key controlKey;
   final String label;
@@ -649,15 +601,12 @@ class _OwnerLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final tokens = context.visualTokens;
+    final t = context.saTokens;
     if (onTap == null) {
       return Text(
         label,
-        style: theme.typography.body.xs.copyWith(
-          fontSize: 11.5,
-          color: tokens.textTertiary,
-        ),
+        style: buildMonoTextStyle(fontSize: 11.5, color: t.onSurfaceVariant),
       );
     }
     return FocusableInteractiveControl(
@@ -676,10 +625,11 @@ class _OwnerLink extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.xs.copyWith(
+                  style: TextStyle(
                     fontSize: 11.5,
                     color: tokens.link,
                     fontWeight: FontWeight.w500,
+                    height: 1.3,
                   ),
                 ),
               ),
