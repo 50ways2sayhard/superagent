@@ -719,29 +719,29 @@ void main() {
             findsOneWidget,
           );
 
+          expect(
+            find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+            findsOneWidget,
+          );
+          await tester.tap(
+            find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('shell.gitDiff.openInIdeButton')),
+            findsOneWidget,
+          );
           if (width < kDockToolbarCompactBreakpoint) {
-            expect(
-              find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
-              findsOneWidget,
-            );
-            await tester.tap(
-              find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
-            );
-            await tester.pumpAndSettle();
-            expect(
-              find.byKey(const Key('shell.gitDiff.openInIdeButton')),
-              findsOneWidget,
-            );
             await tester.tap(
               find.byKey(const Key('shell.gitDiff.openInIdeButton')),
             );
             await tester.pumpAndSettle();
             expect(fakeEditor.openedPaths, isNotEmpty);
           } else {
-            expect(
-              find.byKey(const Key('shell.gitDiff.openInIdeButton')),
-              findsOneWidget,
+            await tester.tap(
+              find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
             );
+            await tester.pumpAndSettle();
           }
 
           // Open the changed file in narrow mode to inspect the file header.

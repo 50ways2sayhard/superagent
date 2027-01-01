@@ -2,6 +2,7 @@ import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/platform/system_fonts.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -71,6 +72,7 @@ class GitPrActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sa = context.saTokens;
     final tokens = context.visualTokens;
     final theme = context.theme;
     final branch =
@@ -108,6 +110,55 @@ class GitPrActionBar extends StatelessWidget {
     final commitPushDisabled =
         mutationBusy || (uncommittedCount == 0 && isDetachedHead);
     final effectiveCanMutate = canMutate && !isCrossBranchReadOnly;
+    final prActionItems = <SaMenuEntry>[
+      if (hasExternalPr && onOpenExternalPr != null)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.openExternalPrButton'),
+          icon: const Icon(LucideIcons.externalLink, size: 14),
+          label: '打开 PR/MR',
+          onSelected: onOpenExternalPr!,
+        ),
+      if (effectiveCanMutate)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.commitPushButton'),
+          icon: const Icon(LucideIcons.gitCommitHorizontal, size: 14),
+          label: commitPushLabel,
+          enabled: !commitPushDisabled,
+          onSelected: onCommitOrPush,
+        ),
+      if (effectiveCanMutate && pr == null && ghReady && !isDetachedHead)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.createPrButton'),
+          icon: const Icon(LucideIcons.gitPullRequestCreate, size: 14),
+          label: '创建 PR',
+          enabled: !mutationBusy,
+          onSelected: onCreatePr,
+        ),
+      if (pr != null && pr.hasFailingChecks)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.fixChecksButton'),
+          icon: const Icon(LucideIcons.wrench, size: 14),
+          label: '修复检查',
+          destructive: true,
+          enabled: !mutationBusy,
+          onSelected: onFixChecks,
+        ),
+      if (pr != null)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.openPrButton'),
+          icon: const Icon(LucideIcons.externalLink, size: 14),
+          label: '打开 PR',
+          onSelected: onOpenPr,
+        ),
+      if (effectiveCanMutate && pr != null && pr.isOpen)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.mergePrButton'),
+          icon: const Icon(LucideIcons.gitMerge, size: 14),
+          label: '合并 PR',
+          enabled: !mutationBusy && !pr.hasMergeConflicts,
+          onSelected: onMergePr,
+        ),
+    ];
 
     return Column(
       key: const Key('shell.gitDiff.prBar'),
@@ -115,197 +166,216 @@ class GitPrActionBar extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: tokens.panel,
-            border: Border(bottom: BorderSide(color: tokens.hairline)),
+            color: sa.surfaceContainerLow,
+            border: Border(bottom: BorderSide(color: sa.outlineVariant)),
           ),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Row(
             children: [
-              // Left status cluster: branch, uncommitted count, PR badge, CI pill
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        LucideIcons.gitBranch,
-                        size: 14,
-                        color: tokens.textSecondary,
+              // Left status cluster: branch, icon counts, PR badge, CI pill
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.gitBranch,
+                          size: 13,
+                          color: sa.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          headerBranchLabel,
+                          key: const Key('shell.gitDiff.branchName'),
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
+                            fontSize: 11.5,
+                            color: sa.onSurface,
+                          ).copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                    if (isCrossBranchReadOnly) ...[
+                      _StatusPill(
+                        key: const Key('shell.gitDiff.readOnlyCompareBadge'),
+                        icon: LucideIcons.eye,
+                        label: '只读审查（当前: $branch）',
+                        bgColor: tokens.statusInfoSurface,
+                        borderColor: tokens.statusInfoBorder,
+                        fgColor: tokens.statusInfo,
                       ),
-                      const SizedBox(width: 5),
-                      Text(
-                        headerBranchLabel,
-                        key: const Key('shell.gitDiff.branchName'),
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textPrimary,
+                      if (diffFileCount > 0)
+                        AppTooltip(
+                          message: '$diffFileCount 个差异文件',
+                          excludeFromSemantics: true,
+                          child: Semantics(
+                            label: '$diffFileCount 个差异文件',
+                            excludeSemantics: true,
+                            child: _StatusPill(
+                              key: const Key('shell.gitDiff.diffCountBadge'),
+                              icon: LucideIcons.fileDiff,
+                              label: '$diffFileCount',
+                              bgColor: sa.surface,
+                              borderColor: sa.outlineVariant,
+                              fgColor: sa.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      if (uncommittedCount > 0 || workingTreeDirty)
+                        _StatusPill(
+                          label: status.uncommittedCount != null
+                              ? '工作区另有 $uncommittedCount 个未提交改动'
+                              : '工作区另有未提交改动',
+                          bgColor: tokens.statusWarningSurface,
+                          borderColor: tokens.statusWarningBorder,
+                          fgColor: tokens.statusWarning,
+                        ),
+                    ],
+                    if (!isCrossBranchReadOnly &&
+                        isBranchDiffScope &&
+                        diffFileCount > 0)
+                      AppTooltip(
+                        message: '$diffFileCount 个差异文件',
+                        excludeFromSemantics: true,
+                        child: Semantics(
+                          label: '$diffFileCount 个差异文件',
+                          excludeSemantics: true,
+                          child: _StatusPill(
+                            key: const Key('shell.gitDiff.diffCountBadge'),
+                            icon: LucideIcons.fileDiff,
+                            label: '$diffFileCount',
+                            bgColor: sa.surface,
+                            borderColor: sa.outlineVariant,
+                            fgColor: sa.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ],
-                  ),
-                  if (isCrossBranchReadOnly) ...[
-                    _StatusPill(
-                      key: const Key('shell.gitDiff.readOnlyCompareBadge'),
-                      icon: LucideIcons.eye,
-                      label: '只读审查（当前: $branch）',
-                      bgColor: tokens.statusInfoSurface,
-                      borderColor: tokens.statusInfoBorder,
-                      fgColor: tokens.statusInfo,
-                    ),
-                    if (diffFileCount > 0)
-                      _StatusPill(
-                        key: const Key('shell.gitDiff.diffCountBadge'),
-                        label: '$diffFileCount 个差异文件',
-                        bgColor: tokens.hover,
-                        borderColor: tokens.borderSubtle,
-                        fgColor: tokens.textSecondary,
+                    if (!isCrossBranchReadOnly && uncommittedCount > 0)
+                      AppTooltip(
+                        message: '$uncommittedCount 个未提交变更',
+                        excludeFromSemantics: true,
+                        child: Semantics(
+                          label: '$uncommittedCount 个未提交变更',
+                          excludeSemantics: true,
+                          child: _StatusPill(
+                            key: const Key('shell.gitDiff.uncommittedBadge'),
+                            icon: LucideIcons.filePenLine,
+                            label: '$uncommittedCount',
+                            bgColor: sa.surface,
+                            borderColor: sa.outlineVariant,
+                            fgColor: sa.onSurfaceVariant,
+                          ),
+                        ),
                       ),
-                    if (uncommittedCount > 0 || workingTreeDirty)
-                      _StatusPill(
-                        label: status.uncommittedCount != null
-                            ? '工作区另有 $uncommittedCount 个未提交改动'
-                            : '工作区另有未提交改动',
-                        bgColor: tokens.statusWarningSurface,
-                        borderColor: tokens.statusWarningBorder,
-                        fgColor: tokens.statusWarning,
+                    if (pr != null) ...[
+                      FocusableInteractiveControl(
+                        key: const Key('shell.gitDiff.prBadge'),
+                        semanticLabel: '打开 PR #${pr.number}',
+                        onTap: onOpenPr,
+                        borderRadius: BorderRadius.circular(
+                          SaTokens.radiusFull,
+                        ),
+                        child: _StatusPill(
+                          label: pr.isDraft
+                              ? 'PR #${pr.number} · 草稿'
+                              : pr.isOpen
+                              ? 'PR #${pr.number}'
+                              : 'PR #${pr.number} · ${pr.state}',
+                          bgColor: sa.surface,
+                          borderColor: sa.outlineVariant,
+                          fgColor: sa.onSurface,
+                        ),
+                      ),
+                      _buildChecksPill(context, pr),
+                      if (pr.hasMergeConflicts)
+                        _StatusPill(
+                          key: const Key('shell.gitDiff.conflictBadge'),
+                          icon: LucideIcons.triangleAlert,
+                          label: '存在冲突',
+                          bgColor: tokens.dangerSurface,
+                          borderColor: tokens.alertBorder,
+                          fgColor: tokens.dangerText,
+                        ),
+                      if (pr.changesRequested)
+                        _StatusPill(
+                          key: const Key('shell.gitDiff.changesRequestedBadge'),
+                          icon: LucideIcons.messageSquareWarning,
+                          label: '需修改',
+                          bgColor: tokens.statusWarningSurface,
+                          borderColor: tokens.statusWarningBorder,
+                          fgColor: tokens.statusWarning,
+                        ),
+                    ] else if (prLoading)
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.5,
+                          color: sa.outline,
+                        ),
                       ),
                   ],
-                  if (!isCrossBranchReadOnly &&
-                      isBranchDiffScope &&
-                      diffFileCount > 0)
-                    _StatusPill(
-                      key: const Key('shell.gitDiff.diffCountBadge'),
-                      label: '$diffFileCount 个差异文件',
-                      bgColor: tokens.hover,
-                      borderColor: tokens.borderSubtle,
-                      fgColor: tokens.textSecondary,
-                    ),
-                  if (!isCrossBranchReadOnly && uncommittedCount > 0)
-                    _StatusPill(
-                      key: const Key('shell.gitDiff.uncommittedBadge'),
-                      label: '$uncommittedCount 个未提交变更',
-                      bgColor: tokens.hover,
-                      borderColor: tokens.borderSubtle,
-                      fgColor: tokens.textSecondary,
-                    ),
-                  if (pr != null) ...[
-                    FocusableInteractiveControl(
-                      key: const Key('shell.gitDiff.prBadge'),
-                      semanticLabel: '打开 PR #${pr.number}',
-                      onTap: onOpenPr,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusFull,
-                      ),
-                      child: _StatusPill(
-                        label: pr.isDraft
-                            ? 'PR #${pr.number} · 草稿'
-                            : pr.isOpen
-                            ? 'PR #${pr.number}'
-                            : 'PR #${pr.number} · ${pr.state}',
-                        bgColor: tokens.hover,
-                        borderColor: tokens.borderSubtle,
-                        fgColor: tokens.textPrimary,
-                      ),
-                    ),
-                    _buildChecksPill(context, pr),
-                    if (pr.hasMergeConflicts)
-                      _StatusPill(
-                        key: const Key('shell.gitDiff.conflictBadge'),
-                        icon: LucideIcons.triangleAlert,
-                        label: '存在冲突',
-                        bgColor: tokens.dangerSurface,
-                        borderColor: tokens.alertBorder,
-                        fgColor: tokens.dangerText,
-                      ),
-                    if (pr.changesRequested)
-                      _StatusPill(
-                        key: const Key('shell.gitDiff.changesRequestedBadge'),
-                        icon: LucideIcons.messageSquareWarning,
-                        label: '需修改',
-                        bgColor: tokens.statusWarningSurface,
-                        borderColor: tokens.statusWarningBorder,
-                        fgColor: tokens.statusWarning,
-                      ),
-                  ] else if (prLoading)
-                    SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.5,
-                        color: tokens.textTertiary,
-                      ),
-                    ),
-                ],
+                ),
               ),
-              // Right action buttons cluster
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (hasExternalPr && onOpenExternalPr != null)
-                    _ActionBarButton(
-                      key: const Key('shell.gitDiff.openExternalPrButton'),
-                      label: '打开 PR/MR',
-                      primary: false,
-                      disabled: false,
-                      onTap: onOpenExternalPr!,
-                    ),
-                  if (effectiveCanMutate)
-                    _ActionBarButton(
-                      key: const Key('shell.gitDiff.commitPushButton'),
-                      label: commitPushLabel,
-                      primary: false,
-                      disabled: commitPushDisabled,
-                      onTap: onCommitOrPush,
-                    ),
-                  if (effectiveCanMutate &&
-                      pr == null &&
-                      ghReady &&
-                      !isDetachedHead)
-                    _ActionBarButton(
-                      key: const Key('shell.gitDiff.createPrButton'),
-                      label: '创建 PR',
-                      primary: true,
-                      disabled: mutationBusy,
-                      onTap: onCreatePr,
-                    ),
-                  if (pr != null && pr.hasFailingChecks)
-                    _ActionBarButton(
-                      key: const Key('shell.gitDiff.fixChecksButton'),
-                      label: '修复检查',
-                      primary: false,
-                      danger: true,
-                      disabled: mutationBusy,
-                      onTap: onFixChecks,
-                    ),
-                  if (pr != null)
-                    _ActionBarButton(
-                      key: const Key('shell.gitDiff.openPrButton'),
-                      label: '打开 PR',
-                      primary: false,
-                      disabled: false,
-                      onTap: onOpenPr,
-                    ),
-                  if (effectiveCanMutate && pr != null && pr.isOpen)
-                    _ActionBarButton(
-                      key: const Key('shell.gitDiff.mergePrButton'),
-                      label: '合并 PR',
-                      primary: true,
-                      disabled: mutationBusy || pr.hasMergeConflicts,
-                      onTap: onMergePr,
-                    ),
-                ],
-              ),
+              if (prActionItems.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                SaMenu(
+                  alignEnd: true,
+                  popupGap: 4,
+                  entriesBuilder: (_) => prActionItems,
+                  triggerBuilder: (ctx, _, toggle) =>
+                      FocusableInteractiveControl(
+                        key: const Key('shell.gitDiff.prActionsMenu'),
+                        semanticLabel: 'Git 与 PR 操作',
+                        onTap: toggle,
+                        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                        builder: (ctx, hovered, _) => Container(
+                          height: 24,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: hovered
+                                ? sa.surfaceContainerHigh
+                                : sa.surface,
+                            borderRadius: BorderRadius.circular(
+                              SaTokens.radiusSm,
+                            ),
+                            border: Border.all(color: sa.outlineVariant),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '操作',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  height: 1.0,
+                                  fontWeight: FontWeight.w500,
+                                  color: hovered
+                                      ? sa.onSurface
+                                      : sa.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(width: 3),
+                              Icon(
+                                LucideIcons.chevronDown,
+                                size: 12,
+                                color: hovered
+                                    ? sa.onSurface
+                                    : sa.onSurfaceVariant,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                ),
+              ],
             ],
           ),
         ),
@@ -535,73 +605,10 @@ class _StatusPill extends StatelessWidget {
               fontSize: 11,
               fontWeight: FontWeight.w500,
               color: fgColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ActionBarButton extends StatelessWidget {
-  final String label;
-  final bool primary;
-  final bool danger;
-  final bool disabled;
-  final VoidCallback onTap;
-
-  const _ActionBarButton({
-    super.key,
-    required this.label,
-    required this.primary,
-    this.danger = false,
-    required this.disabled,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    final theme = context.theme;
-    final bg = disabled
-        ? tokens.actionDisabledBg
-        : primary
-        ? tokens.actionBg
-        : danger
-        ? tokens.dangerSurface
-        : tokens.canvas;
-    final fg = disabled
-        ? tokens.actionDisabledFg
-        : primary
-        ? tokens.actionFg
-        : danger
-        ? tokens.dangerText
-        : tokens.textPrimary;
-    final border = primary
-        ? Colors.transparent
-        : danger
-        ? tokens.alertBorder
-        : tokens.borderSubtle;
-
-    return FocusableInteractiveControl(
-      semanticLabel: label,
-      onTap: disabled ? null : onTap,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-          border: Border.all(color: border),
-        ),
-        child: Text(
-          label,
-          style: theme.typography.body.xs.copyWith(
-            fontSize: 11.5,
-            fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
-            color: fg,
-          ),
-        ),
       ),
     );
   }

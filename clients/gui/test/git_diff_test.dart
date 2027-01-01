@@ -294,11 +294,15 @@ void main() {
         expect(find.text('right_dock_cubit.dart'), findsWidgets);
         expect(find.text('workspace.ts'), findsOneWidget);
         expect(
-          find.byKey(const Key('shell.gitDiff.viewModeToggle')),
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
           findsOneWidget,
         );
 
-        // Toggle Split view at >= 640px
+        // Toggle Split view at >= 640px via unified toolbar dropdown
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(
@@ -307,6 +311,10 @@ void main() {
         );
 
         // Switch back to Unified view
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.unified')));
         await tester.pumpAndSettle();
         expect(
@@ -353,6 +361,8 @@ void main() {
         repoRoot: projPath,
         files: [],
       );
+      await tester.tap(find.byKey(const Key('shell.gitDiff.toolbarOverflow')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shell.gitDiff.refreshButton')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.gitDiff.notGitRepo')), findsOneWidget);
@@ -456,7 +466,11 @@ void main() {
         expect(quotedText, contains('L15'));
         expect(quotedText, contains('final String activeTabId;'));
 
-        // Click Open in IDE in toolbar
+        // Click Open in IDE in toolbar dropdown menu
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.openInIdeButton')),
         );
@@ -915,7 +929,11 @@ index 3333333..4444444 100644
           },
         );
 
-        // Switch to Split view
+        // Switch to Split view via toolbar dropdown menu
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
 
@@ -989,6 +1007,8 @@ index 3333333..4444444 100644
         expect(find.text('检查通过 (4/4)'), findsOneWidget);
 
         // Open PR
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.openPrButton')));
         await tester.pumpAndSettle();
         expect(launchedUrls, [
@@ -996,6 +1016,8 @@ index 3333333..4444444 100644
         ]);
 
         // Commit & Push dialog
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
         );
@@ -1016,6 +1038,8 @@ index 3333333..4444444 100644
         expect(fakePassing.calls.any((c) => c.startsWith('gitPush:')), isTrue);
 
         // Merge PR confirmation dialog
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mergePrButton')));
         await tester.pumpAndSettle();
         await tester.tap(
@@ -1080,6 +1104,8 @@ index 3333333..4444444 100644
           },
         );
         expect(find.text('检查失败 (1/2)'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.fixChecksButton')),
         );
@@ -1103,6 +1129,8 @@ index 3333333..4444444 100644
           ),
         );
         await pumpDiffTab(tester, fake: fakeNoPr);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.createPrButton')));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -1132,6 +1160,8 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
           findsOneWidget,
         );
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
           findsOneWidget,
@@ -1246,6 +1276,9 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.revertFileButton')),
           findsNothing,
         );
+        // Open PR (read-only) and skipped checks label still render
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
           findsNothing,
@@ -1254,7 +1287,6 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.mergePrButton')),
           findsNothing,
         );
-        // Open PR (read-only) and skipped checks label still render
         expect(
           find.byKey(const Key('shell.gitDiff.openPrButton')),
           findsOneWidget,
@@ -1994,14 +2026,6 @@ index 3333333..4444444 100644
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('shell.gitDiff.compareMode.threeDot')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('shell.gitDiff.compareMode.twoDot')),
-          findsOneWidget,
-        );
-        expect(
           find.byKey(const Key('shell.gitDiff.repoSection.svc-a')),
           findsOneWidget,
         );
@@ -2009,6 +2033,22 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.repoSection.svc-b')),
           findsOneWidget,
         );
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.compareMode.threeDot')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.compareMode.twoDot')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
 
         // Cross-branch read-only hides write buttons & ghNoticeBanner, shows external PR button
         expect(
@@ -2016,15 +2056,17 @@ index 3333333..4444444 100644
           findsOneWidget,
         );
         expect(
+          find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
+        expect(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
           findsNothing,
         );
         expect(
           find.byKey(const Key('shell.gitDiff.createPrButton')),
-          findsNothing,
-        );
-        expect(
-          find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
           findsNothing,
         );
         expect(
@@ -2235,13 +2277,24 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.diffCountBadge')),
           findsOneWidget,
         );
-        expect(find.text('1 个差异文件'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffCountBadge')),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('1 个差异文件'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
           findsNothing,
         );
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(find.text('推送'), findsOneWidget);
         expect(find.text('提交并推送'), findsNothing);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
 
         // 2. Dirty working tree with 2 uncommitted changes + 1 diff file
         await tester.pumpWidget(
@@ -2262,12 +2315,28 @@ index 3333333..4444444 100644
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('1 个差异文件'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffCountBadge')),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('1 个差异文件'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
           findsOneWidget,
         );
-        expect(find.text('2 个未提交变更'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('2 个未提交变更'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(find.text('提交并推送'), findsOneWidget);
       },
     );
@@ -2816,6 +2885,8 @@ index 3333333..4444444 100644
         await tester.pumpAndSettle();
 
         // 1. Without an active ticket selected -> workbench CI repair toast copy
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.fixChecksButton')),
         );
@@ -2835,6 +2906,8 @@ index 3333333..4444444 100644
         dock.openDiffTab(rootPath: projPath, projectName: 'superagent');
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.fixChecksButton')),
         );
@@ -3094,6 +3167,10 @@ index 3333333..4444444 100644
 
         // Switch to split mode and verify virtualization + zero IntrinsicHeight
         unifiedLinesBuilt = 0;
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
 
@@ -3428,6 +3505,10 @@ index 1111111..2222222 100644
         expect(highlightCalls, equals(callsAfterInitial));
 
         // Switching to split mode on the same diff also reuses cached spans
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(highlightCalls, equals(callsAfterInitial));
@@ -3745,6 +3826,14 @@ index 1111111..2222222 100644
 
         // Hover line 5 and open InlineReviewCommentEditor, then type draft text
         final line5 = find.byKey(const Key('shell.gitDiff.line.5'));
+        final diffScrollable = find
+            .descendant(
+              of: find.byKey(const Key('shell.gitDiff.unifiedScroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(line5, 80, scrollable: diffScrollable);
+        await tester.pumpAndSettle();
         final gesture = await tester.createGesture(
           kind: PointerDeviceKind.mouse,
         );
@@ -3766,7 +3855,11 @@ index 1111111..2222222 100644
         final deleteFirstFinder = find.byKey(
           Key('shell.gitDiff.commentDelete.$firstCommentId'),
         );
-        await tester.ensureVisible(deleteFirstFinder);
+        await tester.scrollUntilVisible(
+          deleteFirstFinder,
+          -80,
+          scrollable: diffScrollable,
+        );
         await tester.pumpAndSettle();
         await tester.tap(deleteFirstFinder);
         await tester.pumpAndSettle();
@@ -3794,6 +3887,10 @@ index 1111111..2222222 100644
         expect(find.text('Edited card draft text'), findsOneWidget);
 
         // Toggle Unified -> Split -> drafts must also survive mode switch
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(find.text('Unsaved inline editor draft'), findsOneWidget);
@@ -3956,6 +4053,10 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(
@@ -4183,12 +4284,20 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         await tester.pumpAndSettle();
 
         // Toggle Unified -> Split -> Unified; the unsaved card edit must survive.
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(
           find.text('Unsaved card edit after same-file tap'),
           findsOneWidget,
         );
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.unified')));
         await tester.pumpAndSettle();
         expect(
@@ -4217,6 +4326,10 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         await tester.pumpAndSettle();
 
         // Toggle to split mode and verify the draft text did not vanish.
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(find.text('Draft kept on same-line re-tap'), findsOneWidget);

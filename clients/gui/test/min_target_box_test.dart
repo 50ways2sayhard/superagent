@@ -2041,6 +2041,12 @@ index 1111111..2222222 100644
         await tester.pumpAndSettle();
 
         // Toolbar & file header controls.
+        final toolbarOverflow = find.byKey(
+          const Key('shell.gitDiff.toolbarOverflow'),
+        );
+        _expectMinTarget(tester, toolbarOverflow, 'gitDiff.toolbarOverflow');
+        await tester.tap(toolbarOverflow);
+        await tester.pumpAndSettle();
         final modeUnified = find.byKey(const Key('shell.gitDiff.mode.unified'));
         final modeSplit = find.byKey(const Key('shell.gitDiff.mode.split'));
         _expectMinTarget(tester, modeUnified, 'gitDiff.mode.unified');
@@ -2051,6 +2057,8 @@ index 1111111..2222222 100644
           'gitDiff.mode.unified',
           'gitDiff.mode.split',
         );
+        await tester.tap(toolbarOverflow);
+        await tester.pumpAndSettle();
         _expectMinTarget(
           tester,
           find.byKey(const Key('shell.gitDiff.repoSelector')),
@@ -2105,6 +2113,8 @@ index 1111111..2222222 100644
         );
 
         // Switch to Split mode and verify split gutter button >= 24x24px.
+        await tester.tap(toolbarOverflow);
+        await tester.pumpAndSettle();
         await tester.tap(modeSplit);
         await tester.pumpAndSettle();
         final splitAddBtn = find.byKey(

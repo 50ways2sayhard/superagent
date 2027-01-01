@@ -256,6 +256,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   final FocusNode _tabFocusNode = FocusNode(debugLabel: 'shell.gitDiff.focus');
   final DiffHighlightCache _highlightCache = DiffHighlightCache();
   bool _narrowShowingDiff = false;
+  String? _repoFilterId;
   _ActiveCommentAnchor? _editingAnchor;
   String _editorDraftText = '';
   final Map<String, String> _editingCardDrafts = {};
@@ -776,11 +777,18 @@ class _GitDiffTabState extends State<GitDiffTab> {
     required String? currentValue,
     required GitDiffTargetEntry entry,
     required ValueChanged<String> onSelected,
+    bool isSource = false,
   }) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final display = (currentValue != null && currentValue.trim().isNotEmpty)
         ? currentValue.trim()
         : placeholder;
+    final borderColor = isSource
+        ? Color.lerp(sa.outlineVariant, sa.secondary, 0.40)!
+        : sa.outlineVariant;
+    final fgColor = (currentValue != null && currentValue.isNotEmpty)
+        ? (isSource ? sa.secondary : sa.onSurface)
+        : sa.outline;
     return SaPopover(
       alignEnd: false,
       popupGap: 4,
@@ -804,22 +812,22 @@ class _GitDiffTabState extends State<GitDiffTab> {
           }
           toggle();
         },
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        borderRadius: BorderRadius.circular(SaTokens.radiusXs),
         child: Container(
           constraints: const BoxConstraints(maxWidth: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: tokens.canvas,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            border: Border.all(color: tokens.borderSubtle),
+            color: sa.surface,
+            borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+            border: Border.all(color: borderColor),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 LucideIcons.gitBranch,
-                size: 12,
-                color: tokens.textSecondary,
+                size: 11,
+                color: isSource ? sa.secondary : sa.onSurfaceVariant,
               ),
               const SizedBox(width: 4),
               Flexible(
@@ -827,24 +835,58 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   display,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: _monoStyle(
-                    ctx,
-                    fontSize: 11.5,
-                    color: (currentValue != null && currentValue.isNotEmpty)
-                        ? tokens.textPrimary
-                        : tokens.textTertiary,
-                  ),
+                  style: _monoStyle(ctx, fontSize: 10.5, color: fgColor),
                 ),
               ),
               const SizedBox(width: 3),
               Icon(
                 LucideIcons.chevronDown,
-                size: 12,
-                color: tokens.textSecondary,
+                size: 11,
+                color: isSource ? sa.secondary : sa.onSurfaceVariant,
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRepoPillsBar(BuildContext context, GitDiffState state) {
+    final sa = context.saTokens;
+    final effectiveFilterId = state.entries.any((e) => e.id == _repoFilterId)
+        ? _repoFilterId
+        : null;
+    return Container(
+      key: const Key('shell.gitDiff.repoPills'),
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+      decoration: BoxDecoration(
+        color: sa.surface,
+        border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          _DiffRepoPill(
+            key: const Key('shell.gitDiff.repoPill.all'),
+            label: '全部仓库 (${state.entries.length})',
+            active: effectiveFilterId == null,
+            onTap: () => setState(() => _repoFilterId = null),
+          ),
+          for (final entry in state.entries)
+            _DiffRepoPill(
+              key: Key('shell.gitDiff.repoPill.${entry.id}'),
+              label: entry.target.displayName,
+              active: effectiveFilterId == entry.id,
+              onTap: () {
+                setState(() => _repoFilterId = entry.id);
+                if (state.activeEntry?.id != entry.id) {
+                  _resetFileEditStateIfNeeded();
+                  _cubit.selectTarget(entry.id);
+                }
+              },
+            ),
+        ],
       ),
     );
   }
@@ -854,7 +896,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     GitDiffState state,
     GitDiffTargetEntry activeEntry,
   ) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final theme = context.theme;
     final currentTarget =
         activeEntry.status?.targetRef ?? activeEntry.target.targetRef;
@@ -865,16 +907,23 @@ class _GitDiffTabState extends State<GitDiffTab> {
     );
     return Container(
       key: const Key('shell.gitDiff.compareBar'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: tokens.panel,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
+        color: sa.surfaceContainerLow,
+        border: Border(bottom: BorderSide(color: sa.outlineVariant)),
       ),
       child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
+        spacing: 5,
+        runSpacing: 5,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
+          Text(
+            '目标',
+            style: theme.typography.body.xs.copyWith(
+              fontSize: 10,
+              color: sa.onSurfaceVariant,
+            ),
+          ),
           _buildRefPickerButton(
             context,
             buttonKey: const Key('shell.gitDiff.targetRefButton'),
@@ -887,7 +936,14 @@ class _GitDiffTabState extends State<GitDiffTab> {
               unawaited(_cubit.updateActiveCompare(targetRef: ref));
             },
           ),
-          Icon(LucideIcons.arrowLeft, size: 13, color: tokens.textTertiary),
+          Icon(LucideIcons.arrowLeft, size: 12, color: sa.onSurfaceVariant),
+          Text(
+            '原分支',
+            style: theme.typography.body.xs.copyWith(
+              fontSize: 10,
+              color: sa.onSurfaceVariant,
+            ),
+          ),
           _buildRefPickerButton(
             context,
             buttonKey: const Key('shell.gitDiff.sourceRefButton'),
@@ -895,6 +951,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
             placeholder: 'HEAD',
             currentValue: currentSource,
             entry: activeEntry,
+            isSource: true,
             onSelected: (ref) {
               _resetFileEditStateIfNeeded();
               unawaited(_cubit.updateActiveCompare(sourceRef: ref));
@@ -911,61 +968,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
             },
             child: const Icon(LucideIcons.arrowLeftRight, size: 13),
           ),
-          Container(
-            key: const Key('shell.gitDiff.compareModeToggle'),
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: tokens.hover,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              border: Border.all(color: tokens.hairline),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _ModeSegmentButton(
-                  key: const Key('shell.gitDiff.compareMode.threeDot'),
-                  label: '... 三点',
-                  active: activeEntry.compareMode == GitCompareMode.threeDot,
-                  onTap: () {
-                    if (activeEntry.compareMode != GitCompareMode.threeDot) {
-                      _resetFileEditStateIfNeeded();
-                    }
-                    unawaited(
-                      _cubit.updateActiveCompare(
-                        compareMode: GitCompareMode.threeDot,
-                      ),
-                    );
-                  },
-                ),
-                _ModeSegmentButton(
-                  key: const Key('shell.gitDiff.compareMode.twoDot'),
-                  label: '.. 两点',
-                  active: activeEntry.compareMode == GitCompareMode.twoDot,
-                  onTap: () {
-                    if (activeEntry.compareMode != GitCompareMode.twoDot) {
-                      _resetFileEditStateIfNeeded();
-                    }
-                    unawaited(
-                      _cubit.updateActiveCompare(
-                        compareMode: GitCompareMode.twoDot,
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
           if (isExternal && activeEntry.effectiveRepoPath.isNotEmpty)
             AppTooltip(
               message: activeEntry.effectiveRepoPath,
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 220),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: tokens.hover,
-                  borderRadius: BorderRadius.circular(
-                    AppVisualTokens.radius2xs,
-                  ),
+                  color: sa.surface,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                  border: Border.all(color: sa.outlineVariant),
                 ),
                 child: Text(
                   activeEntry.effectiveRepoPath,
@@ -974,7 +986,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   style: buildMonoTextStyle(
                     base: theme.typography.body.xs,
                     fontSize: 10.5,
-                    color: tokens.textSecondary,
+                    color: sa.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -1066,6 +1078,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           isWide: isWide,
                           isAdmin: isAdmin,
                         ),
+                        if (state.isMultiRepo)
+                          _buildRepoPillsBar(context, state),
                         if (activeEntry != null &&
                             activeEntry.scope == GitDiffScope.compare)
                           _buildCompareBar(context, state, activeEntry),
@@ -1145,7 +1159,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     required bool isWide,
     required bool isAdmin,
   }) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final theme = context.theme;
     final ideTarget =
         state.selectedFile?.absolutePath ??
@@ -1168,7 +1182,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     return DockToolbar(
       key: const Key('shell.gitDiff.toolbar'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      backgroundColor: sa.surface,
+      showBottomBorder: !state.isMultiRepo,
+      padding: EdgeInsets.fromLTRB(10, 6, 10, state.isMultiRepo ? 4 : 6),
       leading: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1298,19 +1314,20 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 key: const Key('shell.gitDiff.repoSelector'),
                 semanticLabel: '切换仓库：$repoButtonLabel',
                 onTap: toggle,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
                 child: Container(
-                  constraints: const BoxConstraints(maxWidth: 160),
+                  constraints: const BoxConstraints(
+                    maxWidth: 160,
+                    minHeight: 28,
+                  ),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 5,
+                    horizontal: 8,
+                    vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: tokens.canvas,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
-                    ),
-                    border: Border.all(color: tokens.borderSubtle),
+                    color: sa.surface,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    border: Border.all(color: sa.outlineVariant),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1318,18 +1335,18 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       Icon(
                         LucideIcons.folderGit2,
                         size: 13,
-                        color: tokens.textSecondary,
+                        color: sa.onSurfaceVariant,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 5),
                       Flexible(
                         child: Text(
                           repoButtonLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.typography.body.xs.copyWith(
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w500,
-                            color: tokens.textPrimary,
+                            color: sa.onSurface,
                           ),
                         ),
                       ),
@@ -1337,7 +1354,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       Icon(
                         LucideIcons.chevronDown,
                         size: 12,
-                        color: tokens.textSecondary,
+                        color: sa.onSurfaceVariant,
                       ),
                     ],
                   ),
@@ -1375,18 +1392,17 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 key: const Key('shell.gitDiff.scopeButton'),
                 semanticLabel: '切换对比范围：$scopeLabel',
                 onTap: toggle,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
                 child: Container(
+                  constraints: const BoxConstraints(minHeight: 28),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
-                    vertical: 5,
+                    vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: tokens.canvas,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
-                    ),
-                    border: Border.all(color: tokens.borderSubtle),
+                    color: sa.surface,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    border: Border.all(color: sa.outlineVariant),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1396,18 +1412,18 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           scopeLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: tokens.textPrimary,
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
+                            fontSize: 11.5,
+                            color: sa.onSurface,
                           ),
                         ),
                       ),
                       const SizedBox(width: 4),
                       Icon(
                         LucideIcons.chevronDown,
-                        size: 13,
-                        color: tokens.textSecondary,
+                        size: 12,
+                        color: sa.onSurfaceVariant,
                       ),
                     ],
                   ),
@@ -1417,80 +1433,135 @@ class _GitDiffTabState extends State<GitDiffTab> {
           ),
         ],
       ),
-      center: isWide
-          ? Container(
-              key: const Key('shell.gitDiff.viewModeToggle'),
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: tokens.hover,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                border: Border.all(color: tokens.hairline),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _ModeSegmentButton(
-                    key: const Key('shell.gitDiff.mode.unified'),
-                    label: '统一',
-                    active: state.viewMode == GitDiffViewMode.unified,
-                    onTap: () => _cubit.setViewMode(GitDiffViewMode.unified),
-                  ),
-                  _ModeSegmentButton(
-                    key: const Key('shell.gitDiff.mode.split'),
-                    label: '分栏',
-                    active: state.viewMode == GitDiffViewMode.split,
-                    onTap: () => _cubit.setViewMode(GitDiffViewMode.split),
-                  ),
-                ],
-              ),
-            )
-          : null,
-      trailingBuilder: isWide
-          ? (context, _) => Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _ToolbarTextButton(
-                  key: const Key('shell.gitDiff.refreshButton'),
-                  icon: LucideIcons.refreshCw,
-                  label: '刷新',
-                  onTap: state.statusLoading ? null : () => _cubit.refreshAll(),
+      trailingBuilder: (context, _) => SaMenu(
+        alignEnd: true,
+        popupGap: 4,
+        entriesBuilder: (_) {
+          final entries = <SaMenuEntry>[];
+          if (isWide) {
+            entries.add(
+              SaMenuItem(
+                key: const Key('shell.gitDiff.mode.unified'),
+                icon: Icon(
+                  state.viewMode == GitDiffViewMode.unified
+                      ? LucideIcons.check
+                      : LucideIcons.alignJustify,
+                  size: 14,
                 ),
-                if (hasIdeAction) ...[
-                  const SizedBox(width: 4),
-                  _ToolbarTextButton(
-                    key: const Key('shell.gitDiff.openInIdeButton'),
-                    icon: LucideIcons.externalLink,
-                    label: '在 IDE 中打开',
-                    onTap: () => _openInIde(ideTarget),
-                  ),
-                ],
-              ],
-            )
-          : null,
-      trailingActions: isWide
-          ? const []
-          : [
-              DockToolbarAction(
-                key: const Key('shell.gitDiff.refreshButton'),
-                icon: LucideIcons.refreshCw,
-                label: '刷新',
-                semanticLabel: '刷新 Git 变更',
-                onPress: state.statusLoading ? null : () => _cubit.refreshAll(),
+                label: '统一视图',
+                onSelected: () => _cubit.setViewMode(GitDiffViewMode.unified),
               ),
-            ],
-      overflowActions: isWide || !hasIdeAction
-          ? const []
-          : [
-              DockToolbarAction(
+            );
+            entries.add(
+              SaMenuItem(
+                key: const Key('shell.gitDiff.mode.split'),
+                icon: Icon(
+                  state.viewMode == GitDiffViewMode.split
+                      ? LucideIcons.check
+                      : LucideIcons.columns2,
+                  size: 14,
+                ),
+                label: '分栏视图',
+                onSelected: () => _cubit.setViewMode(GitDiffViewMode.split),
+              ),
+            );
+          }
+          if (activeEntry != null &&
+              activeEntry.scope == GitDiffScope.compare) {
+            if (entries.isNotEmpty) entries.add(const SaMenuDivider());
+            entries.add(
+              SaMenuItem(
+                key: const Key('shell.gitDiff.compareMode.threeDot'),
+                icon: Icon(
+                  activeEntry.compareMode == GitCompareMode.threeDot
+                      ? LucideIcons.check
+                      : LucideIcons.gitCompareArrows,
+                  size: 14,
+                ),
+                label: '... 三点对比',
+                onSelected: () {
+                  if (activeEntry.compareMode != GitCompareMode.threeDot) {
+                    _resetFileEditStateIfNeeded();
+                  }
+                  unawaited(
+                    _cubit.updateActiveCompare(
+                      compareMode: GitCompareMode.threeDot,
+                    ),
+                  );
+                },
+              ),
+            );
+            entries.add(
+              SaMenuItem(
+                key: const Key('shell.gitDiff.compareMode.twoDot'),
+                icon: Icon(
+                  activeEntry.compareMode == GitCompareMode.twoDot
+                      ? LucideIcons.check
+                      : LucideIcons.gitCompare,
+                  size: 14,
+                ),
+                label: '.. 两点对比',
+                onSelected: () {
+                  if (activeEntry.compareMode != GitCompareMode.twoDot) {
+                    _resetFileEditStateIfNeeded();
+                  }
+                  unawaited(
+                    _cubit.updateActiveCompare(
+                      compareMode: GitCompareMode.twoDot,
+                    ),
+                  );
+                },
+              ),
+            );
+          }
+          if (entries.isNotEmpty) entries.add(const SaMenuDivider());
+          entries.add(
+            SaMenuItem(
+              key: const Key('shell.gitDiff.refreshButton'),
+              icon: const Icon(LucideIcons.refreshCw, size: 14),
+              label: '刷新',
+              enabled: !state.statusLoading,
+              onSelected: () => unawaited(_cubit.refreshAll()),
+            ),
+          );
+          if (hasIdeAction) {
+            entries.add(
+              SaMenuItem(
                 key: const Key('shell.gitDiff.openInIdeButton'),
-                icon: LucideIcons.externalLink,
+                icon: const Icon(LucideIcons.externalLink, size: 14),
                 label: '在 IDE 中打开',
-                semanticLabel: '在 IDE 中打开',
-                onPress: () => _openInIde(ideTarget),
+                onSelected: () => _openInIde(ideTarget),
               ),
-            ],
-      inlineOverflowWhenRegular: true,
-      overflowButtonKey: const Key('shell.gitDiff.toolbarOverflow'),
+            );
+          }
+          return entries;
+        },
+        triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
+          key: const Key('shell.gitDiff.toolbarOverflow'),
+          semanticLabel: '更多操作',
+          onTap: toggle,
+          borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+          builder: (ctx, hovered, _) => AppTooltip(
+            message: '更多操作',
+            excludeFromSemantics: true,
+            child: Container(
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: hovered ? sa.surfaceContainerHigh : sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                border: Border.all(color: sa.outlineVariant),
+              ),
+              child: Icon(
+                LucideIcons.ellipsis,
+                size: 14,
+                color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1577,7 +1648,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
             width: 210,
             child: _buildFilesSidebar(context, state, isWide: true),
           ),
-          Container(width: 1, color: context.visualTokens.hairline),
+          Container(width: 1, color: context.saTokens.outlineVariant),
           Expanded(
             child: _buildDiffPane(
               context,
@@ -1608,42 +1679,52 @@ class _GitDiffTabState extends State<GitDiffTab> {
     GitDiffState state, {
     required bool isWide,
   }) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final theme = context.theme;
     final selectedPath = state.selectedFilePath;
     final activeEntryId = state.activeEntry?.id ?? '';
 
     if (state.isMultiRepo) {
+      final effectiveFilterId = state.entries.any((e) => e.id == _repoFilterId)
+          ? _repoFilterId
+          : null;
+      final visibleEntries = effectiveFilterId == null
+          ? state.entries
+          : state.entries.where((e) => e.id == effectiveFilterId).toList();
       var totalFiles = 0;
-      for (final e in state.entries) {
+      for (final e in visibleEntries) {
         totalFiles += e.status?.files.length ?? 0;
       }
       return ColoredBox(
         key: const Key('shell.gitDiff.fileList'),
-        color: tokens.panel,
+        color: sa.surfaceContainerLow,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: tokens.hairline)),
+                border: Border(bottom: BorderSide(color: sa.outlineVariant)),
               ),
               child: Text(
-                '变更仓库 (${state.entries.length}) · $totalFiles 文件',
+                effectiveFilterId == null
+                    ? '变更仓库 (${visibleEntries.length}) · $totalFiles 文件'
+                    : '${visibleEntries.first.target.displayName} · $totalFiles 文件',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.typography.body.xs.copyWith(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w500,
-                  color: tokens.textSecondary,
+                  color: sa.onSurfaceVariant,
                 ),
               ),
             ),
             Expanded(
               child: ListView(
                 controller: _filesScrollController,
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 children: [
-                  for (final entry in state.entries)
+                  for (final entry in visibleEntries)
                     _buildRepoGroupSection(
                       context,
                       state,
@@ -1663,21 +1744,21 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final files = state.status?.files ?? const <GitChangedFileView>[];
     return ColoredBox(
       key: const Key('shell.gitDiff.fileList'),
-      color: tokens.panel,
+      color: sa.surfaceContainerLow,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: tokens.hairline)),
+              border: Border(bottom: BorderSide(color: sa.outlineVariant)),
             ),
             child: Text(
               '变更文件 (${files.length})',
               style: theme.typography.body.xs.copyWith(
-                fontSize: 12,
+                fontSize: 11.5,
                 fontWeight: FontWeight.w500,
-                color: tokens.textSecondary,
+                color: sa.onSurfaceVariant,
               ),
             ),
           ),
@@ -1728,6 +1809,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     required String activeEntryId,
     required String? selectedPath,
   }) {
+    final sa = context.saTokens;
     final tokens = context.visualTokens;
     final theme = context.theme;
     final status = entry.status;
@@ -1748,15 +1830,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
           FocusableInteractiveControl(
             semanticLabel: '切换仓库分组 ${entry.target.displayName}',
             onTap: () => _cubit.toggleTargetCollapsed(entry.id),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+            borderRadius: BorderRadius.circular(SaTokens.radiusSm),
             builder: (context, hovered, _) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               decoration: BoxDecoration(
-                color: hovered ? tokens.active : tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                border: Border.all(
-                  color: isActiveRepo ? tokens.borderSubtle : tokens.hairline,
-                ),
+                color: hovered ? sa.hoverOverlay : Colors.transparent,
+                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
               ),
               child: Row(
                 children: [
@@ -1765,63 +1844,76 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         ? LucideIcons.chevronRight
                         : LucideIcons.chevronDown,
                     size: 13,
-                    color: tokens.textSecondary,
+                    color: sa.onSurfaceVariant,
                   ),
                   const SizedBox(width: 4),
-                  Icon(
-                    LucideIcons.folderGit2,
-                    size: 13,
-                    color: isActiveRepo
-                        ? tokens.textPrimary
-                        : tokens.textSecondary,
-                  ),
-                  const SizedBox(width: 6),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          entry.target.displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 12,
-                            height: 1.25,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textPrimary,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                entry.target.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11.5,
+                                  height: 1.25,
+                                  fontWeight: FontWeight.w600,
+                                  color: sa.onSurface,
+                                ),
+                              ),
+                            ),
+                            if (status != null &&
+                                status.isGitRepo &&
+                                files.isNotEmpty) ...[
+                              const SizedBox(width: 5),
+                              Text(
+                                '${files.length}',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: sa.onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         if (branchHint != null && branchHint.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            branchHint,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: buildMonoTextStyle(
-                              base: theme.typography.body.xs,
-                              fontSize: 10,
-                              height: 1.25,
-                              color: tokens.textTertiary,
+                          const SizedBox(height: 3),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: sa.surface,
+                              borderRadius: BorderRadius.circular(
+                                SaTokens.radiusFull,
+                              ),
+                              border: Border.all(color: sa.outlineVariant),
+                            ),
+                            child: Text(
+                              branchHint,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: buildMonoTextStyle(
+                                base: theme.typography.body.xs,
+                                fontSize: 10,
+                                height: 1.4,
+                                color: sa.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ],
                       ],
                     ),
                   ),
-                  if (status != null &&
-                      status.isGitRepo &&
-                      files.isNotEmpty) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      '${files.length}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textTertiary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
                   if (repoCommentCount > 0) ...[
                     const SizedBox(width: 4),
                     Container(
@@ -1830,9 +1922,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         vertical: 1,
                       ),
                       decoration: BoxDecoration(
-                        color: tokens.actionBg,
+                        color: sa.primary,
                         borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusFull,
+                          SaTokens.radiusFull,
                         ),
                       ),
                       child: Text(
@@ -1840,7 +1932,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w600,
-                          color: tokens.actionFg,
+                          color: sa.onPrimary,
                         ),
                       ),
                     ),
@@ -1858,7 +1950,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     child: Icon(
                       LucideIcons.x,
                       size: 11,
-                      color: tokens.textTertiary,
+                      color: sa.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -1867,11 +1959,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
           ),
           if (!entry.collapsed)
             Container(
-              margin: const EdgeInsets.only(left: 12, top: 5),
-              padding: const EdgeInsets.only(left: 8),
+              margin: const EdgeInsets.only(left: 10, top: 4),
+              padding: const EdgeInsets.only(left: 6),
               decoration: BoxDecoration(
                 border: Border(
-                  left: BorderSide(color: tokens.borderSubtle, width: 1),
+                  left: BorderSide(color: sa.outlineVariant, width: 1),
                 ),
               ),
               child: Column(
@@ -1990,6 +2082,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     required GitDiffViewMode effectiveMode,
     required bool canMutate,
   }) {
+    final sa = context.saTokens;
     final tokens = context.visualTokens;
     final theme = context.theme;
     final file = state.selectedFile;
@@ -2003,14 +2096,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     Widget buildFileHeader({int selectedCount = 0}) => DockToolbar(
       key: const Key('shell.gitDiff.fileHeader'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      backgroundColor: sa.surfaceContainer,
+      minHeight: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       leadingBuilder: (context, isCompact) => Row(
         children: [
           if (!isWide) ...[
             AppIconButton.compact(
               key: const Key('shell.gitDiff.narrowBackButton'),
               semanticLabel: '返回变更文件列表',
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              borderRadius: BorderRadius.circular(SaTokens.radiusSm),
               onPress: () => setState(() => _narrowShowingDiff = false),
               child: const Icon(LucideIcons.arrowLeft, size: 14),
             ),
@@ -2027,7 +2122,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       style: _monoStyle(
                         context,
                         fontSize: 12,
-                        color: tokens.textPrimary,
+                        color: sa.onSurface,
                       ).copyWith(fontWeight: FontWeight.w500),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -2038,7 +2133,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     '+$addedCount',
                     style: _monoStyle(
                       context,
-                      fontSize: 11,
+                      fontSize: 11.5,
                       color: tokens.diffAddedMarker,
                     ),
                   ),
@@ -2047,7 +2142,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     '-$removedCount',
                     style: _monoStyle(
                       context,
-                      fontSize: 11,
+                      fontSize: 11.5,
                       color: tokens.diffRemovedMarker,
                     ),
                   ),
@@ -2107,27 +2202,25 @@ class _GitDiffTabState extends State<GitDiffTab> {
                                 );
                               }
                             },
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
+                      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 7,
-                          vertical: 4,
+                          vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: tokens.canvas,
+                          color: sa.surface,
                           borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
+                            SaTokens.radiusSm,
                           ),
-                          border: Border.all(color: tokens.borderSubtle),
+                          border: Border.all(color: sa.outlineVariant),
                         ),
                         child: Text(
                           canUnstage ? '取消暂存' : '暂存',
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 11,
                             fontWeight: FontWeight.w500,
-                            color: tokens.textPrimary,
+                            color: sa.onSurfaceVariant,
                           ),
                         ),
                       ),
@@ -2164,28 +2257,30 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             ? '引用已选 $selectedCount 行到对话'
                             : '引用到对话',
                         onTap: () => _quoteSelectedOrActiveDiff(_cubit.state),
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusXs,
-                        ),
+                        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+                            horizontal: 7,
+                            vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: hasSelection ? tokens.active : tokens.canvas,
+                            color: hasSelection
+                                ? sa.surfaceContainerHigh
+                                : sa.surface,
                             borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusXs,
+                              SaTokens.radiusSm,
                             ),
-                            border: Border.all(color: tokens.borderSubtle),
+                            border: Border.all(color: sa.outlineVariant),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 LucideIcons.quote,
-                                size: 13,
-                                color: tokens.textPrimary,
+                                size: 12,
+                                color: hasSelection
+                                    ? sa.onSurface
+                                    : sa.onSurfaceVariant,
                               ),
                               const SizedBox(width: 4),
                               Text(
@@ -2193,7 +2288,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                                 style: theme.typography.body.xs.copyWith(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w500,
-                                  color: tokens.textPrimary,
+                                  color: hasSelection
+                                      ? sa.onSurface
+                                      : sa.onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -2287,38 +2384,52 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     return ColoredBox(
       key: const Key('shell.gitDiff.diffPane'),
-      color: tokens.canvas,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Slim file header
-          if (isWide)
-            buildFileHeader()
-          else
-            BlocSelector<GitDiffCubit, GitDiffState, int>(
-              selector: (s) => s.selectedLineCount,
-              builder: (context, selectedCount) =>
-                  buildFileHeader(selectedCount: selectedCount),
-            ),
-          Expanded(
-            child: QuoteIntentScope(
-              handleQuote: (selectedText, {target}) {
-                final p = fullPath;
-                if (p == null || p.isEmpty) return;
-                widget.onQuoteFromFile?.call(
-                  selectedText,
-                  filePath: p,
-                  projectName: _projectNameForPath(p),
-                );
-              },
-              child: _buildDiffContent(
-                context,
-                state,
-                effectiveMode: effectiveMode,
-              ),
-            ),
+      color: sa.surface,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: isWide ? 8 : 6,
+          vertical: isWide ? 6 : 4,
+        ),
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: sa.surface,
+            borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+            border: Border.all(color: sa.outlineVariant),
           ),
-        ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Slim file card header
+              if (isWide)
+                buildFileHeader()
+              else
+                BlocSelector<GitDiffCubit, GitDiffState, int>(
+                  selector: (s) => s.selectedLineCount,
+                  builder: (context, selectedCount) =>
+                      buildFileHeader(selectedCount: selectedCount),
+                ),
+              Expanded(
+                child: QuoteIntentScope(
+                  handleQuote: (selectedText, {target}) {
+                    final p = fullPath;
+                    if (p == null || p.isEmpty) return;
+                    widget.onQuoteFromFile?.call(
+                      selectedText,
+                      filePath: p,
+                      projectName: _projectNameForPath(p),
+                    );
+                  },
+                  child: _buildDiffContent(
+                    context,
+                    state,
+                    effectiveMode: effectiveMode,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -3272,12 +3383,12 @@ class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
   }
 }
 
-class _ModeSegmentButton extends StatelessWidget {
+class _DiffRepoPill extends StatelessWidget {
   final String label;
   final bool active;
   final VoidCallback onTap;
 
-  const _ModeSegmentButton({
+  const _DiffRepoPill({
     super.key,
     required this.label,
     required this.active,
@@ -3286,67 +3397,34 @@ class _ModeSegmentButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final theme = context.theme;
     return FocusableInteractiveControl(
       semanticLabel: label,
       selected: active,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
-      child: Container(
+      borderRadius: BorderRadius.circular(SaTokens.radiusFull),
+      builder: (context, hovered, _) => Container(
+        constraints: const BoxConstraints(minHeight: 24),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         decoration: BoxDecoration(
-          color: active ? tokens.canvas : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
+          color: active
+              ? sa.primary
+              : (hovered ? sa.surfaceContainerLow : sa.surface),
+          borderRadius: BorderRadius.circular(SaTokens.radiusFull),
+          border: Border.all(color: active ? sa.primary : sa.outlineVariant),
         ),
         child: Text(
           label,
-          style: theme.typography.body.xs.copyWith(
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: buildMonoTextStyle(
+            base: theme.typography.body.xs,
             fontSize: 11,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            color: active ? tokens.textPrimary : tokens.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolbarTextButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  const _ToolbarTextButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    final theme = context.theme;
-    return FocusableInteractiveControl(
-      semanticLabel: label,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: tokens.textSecondary),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 12,
-                color: tokens.textSecondary,
-              ),
-            ),
-          ],
+            color: active
+                ? sa.onPrimary
+                : (hovered ? sa.onSurface : sa.onSurfaceVariant),
+          ).copyWith(fontWeight: active ? FontWeight.w500 : FontWeight.w400),
         ),
       ),
     );
@@ -3369,26 +3447,30 @@ class _ChangedFileTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sa = context.saTokens;
     final tokens = context.visualTokens;
     final theme = context.theme;
     final statusColor = switch (file.status) {
       'A' || '?' => tokens.diffAddedMarker,
       'D' => tokens.diffRemovedMarker,
-      _ => tokens.textSecondary,
+      _ => sa.onSurfaceVariant,
     };
 
     return Material(
       color: Colors.transparent,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        hoverColor: tokens.hover,
+        hoverColor: sa.hoverOverlay,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
-            color: active ? tokens.active : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+            color: active ? sa.surfaceContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+            border: Border.all(
+              color: active ? sa.outlineVariant : Colors.transparent,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3398,14 +3480,17 @@ class _ChangedFileTile extends StatelessWidget {
                   Expanded(
                     child: Text(
                       file.fileName,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11.5,
-                        height: 1.25,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                        color: active
-                            ? tokens.textPrimary
-                            : tokens.textSecondary,
-                      ),
+                      style:
+                          buildMonoTextStyle(
+                            base: theme.typography.body.xs,
+                            fontSize: 11.5,
+                            height: 1.25,
+                            color: active ? sa.onSurface : sa.onSurfaceVariant,
+                          ).copyWith(
+                            fontWeight: active
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -3413,12 +3498,12 @@ class _ChangedFileTile extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     file.status,
-                    style: theme.typography.body.xs.copyWith(
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       fontSize: 10.5,
                       height: 1.2,
-                      fontWeight: FontWeight.w600,
                       color: statusColor,
-                    ),
+                    ).copyWith(fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -3426,10 +3511,11 @@ class _ChangedFileTile extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   file.directoryPath!,
-                  style: theme.typography.body.xs.copyWith(
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.xs,
                     fontSize: 10,
                     height: 1.2,
-                    color: tokens.textTertiary,
+                    color: sa.outline,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -3441,27 +3527,30 @@ class _ChangedFileTile extends StatelessWidget {
                   if (file.binary)
                     Text(
                       'BIN',
-                      style: theme.typography.body.xs.copyWith(
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
                         fontSize: 10,
-                        color: tokens.textTertiary,
+                        color: sa.outline,
                       ),
                     )
                   else ...[
                     Text(
                       '+${file.added}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11,
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
+                        fontSize: 10.5,
                         color: tokens.diffAddedMarker,
                       ),
                     ),
                     const SizedBox(width: 6),
                     Text(
                       '-${file.removed}',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11,
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
+                        fontSize: 10.5,
                         color: file.removed > 0
                             ? tokens.diffRemovedMarker
-                            : tokens.textTertiary,
+                            : sa.outline,
                       ),
                     ),
                   ],
@@ -3473,9 +3562,9 @@ class _ChangedFileTile extends StatelessWidget {
                         vertical: 1,
                       ),
                       decoration: BoxDecoration(
-                        color: tokens.actionBg,
+                        color: sa.primary,
                         borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusFull,
+                          SaTokens.radiusFull,
                         ),
                       ),
                       child: Text(
@@ -3483,7 +3572,7 @@ class _ChangedFileTile extends StatelessWidget {
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w600,
-                          color: tokens.actionFg,
+                          color: sa.onPrimary,
                         ),
                       ),
                     ),
@@ -3506,10 +3595,10 @@ class _HunkHeaderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 3),
-      color: tokens.panel,
+      color: sa.surfaceContainerLow,
       child: Row(
         children: [
           SizedBox(
@@ -3523,12 +3612,12 @@ class _HunkHeaderRow extends StatelessWidget {
                 softWrap: false,
                 style: baseStyle.copyWith(
                   fontSize: (baseStyle.fontSize ?? 12) - 1,
-                  color: tokens.textTertiary,
+                  color: sa.outline,
                 ),
               ),
             ),
           ),
-          Container(width: 1, height: 18, color: tokens.hairline),
+          Container(width: 1, height: 18, color: sa.outlineVariant),
           SizedBox(
             width: 40,
             child: Padding(
@@ -3540,17 +3629,17 @@ class _HunkHeaderRow extends StatelessWidget {
                 softWrap: false,
                 style: baseStyle.copyWith(
                   fontSize: (baseStyle.fontSize ?? 12) - 1,
-                  color: tokens.textTertiary,
+                  color: sa.outline,
                 ),
               ),
             ),
           ),
-          Container(width: 1, height: 18, color: tokens.hairline),
+          Container(width: 1, height: 18, color: sa.outlineVariant),
           const SizedBox(width: 10),
           Flexible(
             child: Text(
               header,
-              style: baseStyle.copyWith(color: tokens.textSecondary),
+              style: baseStyle.copyWith(color: sa.onSurfaceVariant),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -3608,6 +3697,7 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
     final selected = context.select<GitDiffCubit, bool>(
       (c) => c.state.isLineSelected(line.flatIndex),
     );
+    final sa = context.saTokens;
     final tokens = widget.tokens;
     final baseStyle = widget.baseStyle;
     final bgColor = switch (line.kind) {
@@ -3621,19 +3711,19 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
     final markerColor = switch (line.kind) {
       DiffLineKind.added => tokens.diffAddedMarker,
       DiffLineKind.removed => tokens.diffRemovedMarker,
-      DiffLineKind.context => tokens.textTertiary,
+      DiffLineKind.context => sa.outline,
     };
     final oldNumStyle = baseStyle.copyWith(
       fontSize: (baseStyle.fontSize ?? 12) - 1,
       color: line.kind == DiffLineKind.removed
           ? tokens.diffRemovedMarker
-          : tokens.textTertiary,
+          : sa.outline,
     );
     final newNumStyle = baseStyle.copyWith(
       fontSize: (baseStyle.fontSize ?? 12) - 1,
       color: line.kind == DiffLineKind.added
           ? tokens.diffAddedMarker
-          : tokens.textTertiary,
+          : sa.outline,
     );
 
     return MouseRegion(
@@ -3692,7 +3782,7 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
               Container(
                 width: 1,
                 height: widget.dividerHeight,
-                color: tokens.hairline,
+                color: sa.outlineVariant,
               ),
               SizedBox(
                 width: 40,
@@ -3708,7 +3798,7 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
               Container(
                 width: 1,
                 height: widget.dividerHeight,
-                color: tokens.hairline,
+                color: sa.outlineVariant,
               ),
               SizedBox(
                 width: 20,
@@ -3782,6 +3872,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
 
   @override
   Widget build(BuildContext context) {
+    final sa = context.saTokens;
     final current = widget.line;
     final tokens = widget.tokens;
     final baseStyle = widget.baseStyle;
@@ -3789,7 +3880,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
       (c) => current != null && c.state.isLineSelected(current.flatIndex),
     );
     if (current == null) {
-      return ColoredBox(color: tokens.panelSubtle);
+      return ColoredBox(color: sa.surfaceContainerLow);
     }
 
     final bgColor = switch (current.kind) {
@@ -3804,7 +3895,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
     final numColor = switch (current.kind) {
       DiffLineKind.added => tokens.diffAddedMarker,
       DiffLineKind.removed => tokens.diffRemovedMarker,
-      DiffLineKind.context => tokens.textTertiary,
+      DiffLineKind.context => sa.outline,
     };
 
     return MouseRegion(
@@ -3867,7 +3958,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
               Container(
                 width: 1,
                 height: widget.dividerHeight,
-                color: tokens.hairline,
+                color: sa.outlineVariant,
               ),
               SizedBox(
                 width: 16,
