@@ -223,8 +223,17 @@ export function bareMirrorDirFor(workRoot: string, gitUrl: string): string {
   return join(workRoot, 'repos', `${slug}-${hash}.git`)
 }
 
+const SAFE_GIT_CONFIG_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'protocol.ext.allow=never',
+] as const
+
 async function runGit(args: string[], cwd?: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', [...SAFE_GIT_CONFIG_ARGS, ...args], {
     ...(cwd ? { cwd } : {}),
     env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: '0' },
   })

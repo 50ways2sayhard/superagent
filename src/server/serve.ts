@@ -191,11 +191,24 @@ export async function serve(
   const repoRoot = resolve(import.meta.dirname, '..', '..')
   const git = (args: string[]): string => {
     try {
-      return execFileSync('git', args, {
-        cwd: repoRoot,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim()
+      return execFileSync(
+        'git',
+        [
+          '--no-optional-locks',
+          '-c',
+          'core.fsmonitor=false',
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'protocol.ext.allow=never',
+          ...args,
+        ],
+        {
+          cwd: repoRoot,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        },
+      ).trim()
     } catch {
       return ''
     }

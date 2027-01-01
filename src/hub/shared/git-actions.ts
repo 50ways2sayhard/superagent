@@ -15,6 +15,7 @@ import {
   detectRepoRoot,
   isValidGitRef,
   resolveDirectoryAccess,
+  SAFE_GIT_CONFIG_ARGS,
   SENSITIVE_FILE_BLOCKED,
   toPosixPath,
 } from './git-diff.ts'
@@ -120,16 +121,33 @@ const CMD_MAX_BUFFER = 2 * 1024 * 1024
 
 const VALID_MERGE_METHODS = new Set(['merge', 'squash', 'rebase'])
 
+const HOOK_AWARE_GIT_SUBCOMMANDS = new Set(['commit', 'push'])
+const SAFE_GIT_HOOK_PRESERVING_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'protocol.ext.allow=never',
+] as const
+
 export function defaultExecCommand(
   binary: 'git' | 'gh',
   cwd: string,
   args: string[],
   timeoutMs = LOCAL_GIT_TIMEOUT_MS,
 ): Promise<ExecCommandResult> {
+  const effectiveArgs =
+    binary === 'git'
+      ? [
+          ...(HOOK_AWARE_GIT_SUBCOMMANDS.has(args[0] ?? '')
+            ? SAFE_GIT_HOOK_PRESERVING_ARGS
+            : SAFE_GIT_CONFIG_ARGS),
+          ...args,
+        ]
+      : args
   return new Promise((resolvePromise) => {
     execFile(
       binary,
-      args,
+      effectiveArgs,
       {
         cwd,
         timeout: timeoutMs,

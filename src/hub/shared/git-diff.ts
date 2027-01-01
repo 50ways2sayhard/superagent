@@ -187,8 +187,17 @@ export function verifyGitDiffTargetsSync(rawTargets: unknown): {
   return { verified, errors }
 }
 
+export const SAFE_GIT_CONFIG_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'protocol.ext.allow=never',
+] as const
+
 export function buildReadOnlyGitArgs(args: string[]): string[] {
-  return ['--no-optional-locks', ...args]
+  return ['--no-optional-locks', ...SAFE_GIT_CONFIG_ARGS, ...args]
 }
 
 function runGit(
