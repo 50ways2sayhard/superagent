@@ -172,7 +172,7 @@ async function runGitWithStdin(
   timeoutMs = GIT_STDIN_TIMEOUT_MS,
 ): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn('git', ['-C', cwd, ...args], {
+    const child = spawn('git', ['-C', cwd, ...SAFE_GIT_CONFIG_ARGS, ...args], {
       env: gitEnv(envExtra),
       stdio: ['pipe', 'pipe', 'pipe'],
     })
