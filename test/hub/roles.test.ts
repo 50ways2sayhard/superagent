@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -15,6 +16,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import * as openaiCompletions from '@earendil-works/pi-ai/api/openai-completions'
@@ -25,6 +27,8 @@ import { reopenTicket } from '../../src/hub/engine/assignments.ts'
 import type { Ctx } from '../../src/hub/engine/context.ts'
 import {
   isPoisonedRoleSessionError,
+  reportFileLinks,
+  reportFileLinksAsync,
   type RoleCard,
   type RoleEngine,
   type RoleSessions,
@@ -201,7 +205,7 @@ test('solo role enforces one spawn per ticket and relays its report through Rout
   const main = new ScriptedMainSession()
   main.routeRole = 'researcher'
   let secondSpawnError = ''
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const ctx = engine.ticketContext(card.ticketId)
       assert.ok(!('error' in ctx))
@@ -215,7 +219,7 @@ test('solo role enforces one spawn per ticket and relays its report through Rout
       assert.ok(!('error' in rep))
       if (!('error' in rep)) {
         assert.equal(rep.summary, 'Worker findings')
-        const reported = engine.report(card.ticketId, card.role, {
+        const reported = await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: `Verified: ${rep.summary}`,
         })
@@ -250,7 +254,7 @@ test('spawn rejects a worker/profile name passed as capability and lists the val
   main.routeRole = 'researcher'
   let badError = ''
   let goodSpawned = false
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       // The production failure mode: the role passes the only identifier it knows — a worker
       // profile id — as the capability class.
@@ -294,11 +298,11 @@ test('handback is visible in the origin ticket conversation and its accept close
   main.routeRole = 'researcher'
   let reportOk = false
   let handbackOk = false
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'followup') {
       // The contract: in-scope answers go out via report; handback carries only the out-of-scope
       // routing. Both in one turn must compose.
-      const rep = engine.report(card.ticketId, card.role, {
+      const rep = await engine.report(card.ticketId, card.role, {
         status: 'waiting',
         summary: 'Answers to the in-scope questions',
       })
@@ -359,7 +363,7 @@ test('role ask_user_question lands as a questionCard and settles in-place withou
   let askRes: ReturnType<NonNullable<RoleEngine['askUserQuestion']>> | undefined
   let followupSeen = false
   let followupText = ''
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' && !originTicketId) {
       originTicketId = card.ticketId
       askRes = engine.askUserQuestion!(card.ticketId, card.role, {
@@ -470,7 +474,7 @@ test('delegate role can spawn multiple tasks, enforces max_rework on steer, hand
   let firstAssignmentId = ''
   let steered = false
   let reportsSeen = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const s1 = engine.spawn(card.ticketId, card.role, { prompt: 'Part 1' })
       const s2 = engine.spawn(card.ticketId, card.role, { prompt: 'Part 2' })
@@ -494,7 +498,7 @@ test('delegate role can spawn multiple tasks, enforces max_rework on steer, hand
         assert.equal(r2.ok, false)
         if (!r2.ok) reworkRejected = r2.error
       } else if (steered && reportsSeen >= 3) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           needsDecision: true,
           summary: 'Both parts finished',
@@ -542,13 +546,13 @@ test('review role hosts §10 cross-review loop through reviewer role, enforces v
   const PR = 'https://github.com/acme/app/pull/456'
   let prematureVerdictError = ''
   const roleCards: string[] = []
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     roleCards.push(`${card.kind}:${card.role}`)
     if (card.kind === 'dispatch') {
       assert.equal(engine.spawn(card.ticketId, card.role, { prompt: 'Implement the fix' }).ok, true)
     } else if (card.kind === 'review_request') {
       // Host guard: reviewer cannot report a verdict before spawning and getting a review worker ready report.
-      const bad = engine.report(card.ticketId, card.role, {
+      const bad = await engine.report(card.ticketId, card.role, {
         status: 'ready',
         verdict: 'approve',
         summary: 'rubber stamp',
@@ -567,7 +571,7 @@ test('review role hosts §10 cross-review loop through reviewer role, enforces v
       assert.ok(!('error' in rep))
       if ('error' in rep) return
       if (card.role === 'reviewer') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           verdict: rep.verdict ?? 'approve',
           summary: rep.summary,
@@ -576,7 +580,7 @@ test('review role hosts §10 cross-review loop through reviewer role, enforces v
         // Coder receives final worker_report only after §10 review loop finishes.
         assert.equal(card.review?.status, 'approved')
         assert.equal(card.review?.rounds, 2)
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           pr: rep.pr,
           summary: `Reviewed & shipped: ${rep.summary}`,
@@ -643,7 +647,7 @@ test('a ticket echoes the worker that actually ran its latest run, work and revi
   const main = new ScriptedMainSession()
   let hub: ReturnType<typeof setup>['hub'] | undefined
   const seen: unknown[] = []
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     seen.push(hub?.tickets().find((t) => t.id === card.ticketId)?.worker)
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Implement the fix' })
@@ -653,13 +657,13 @@ test('a ticket echoes the worker that actually ran its latest run, work and revi
       const rep = engine.readReport(card.reportId)
       if ('error' in rep) return
       if (card.role === 'reviewer')
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           verdict: rep.verdict ?? 'approve',
           summary: rep.summary,
         })
       else
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           pr: rep.pr,
           summary: rep.summary,
@@ -705,7 +709,7 @@ test('PiRoleSessions isolates per-(role, ticket) durable storage, dedupes cards 
     readReport: () => ({ error: 'unused' }),
     spawn: () => ({ ok: true }),
     steer: () => ({ ok: true }),
-    report: () => ({ ok: true }),
+    report: async () => ({ ok: true }),
     handback: () => ({ ok: true }),
   }
 
@@ -813,7 +817,7 @@ test('role.report rejects premature waiting while a worker is still pending/runn
   assert.equal(spawned.ok, true)
 
   // Worker assignment is pending/running before drain(): premature waiting must be rejected.
-  const premature = capturedEngine.report(ticketId, 'coder', {
+  const premature = await capturedEngine.report(ticketId, 'coder', {
     status: 'waiting',
     summary: 'Spawned worker, waiting for report.',
   })
@@ -824,7 +828,7 @@ test('role.report rejects premature waiting while a worker is still pending/runn
   await hub.drain()
 
   // After worker ends needing clarification, role may genuinely report waiting to the person.
-  const validWaiting = capturedEngine.report(ticketId, 'coder', {
+  const validWaiting = await capturedEngine.report(ticketId, 'coder', {
     status: 'waiting',
     summary: 'Which environment should I target?',
   })
@@ -859,7 +863,8 @@ test('role.report transitions ordinary ready to ended, needsDecision=true to per
   await s2.hub.drain()
   const t1 = s2.hub.tickets().at(-1)!.id
   assert.equal(
-    capturedEngine.report(t1, 'researcher', { status: 'ready', summary: 'plain summary' }).ok,
+    (await capturedEngine.report(t1, 'researcher', { status: 'ready', summary: 'plain summary' }))
+      .ok,
     true,
   )
   assert.equal(s2.hub.tickets().find((x) => x.id === t1)?.phase, 'ended')
@@ -869,11 +874,13 @@ test('role.report transitions ordinary ready to ended, needsDecision=true to per
   await s2.hub.drain()
   const t2 = s2.hub.tickets().at(-1)!.id
   assert.equal(
-    capturedEngine.report(t2, 'researcher', {
-      status: 'ready',
-      needsDecision: true,
-      summary: 'pick option 1 or 2',
-    }).ok,
+    (
+      await capturedEngine.report(t2, 'researcher', {
+        status: 'ready',
+        needsDecision: true,
+        summary: 'pick option 1 or 2',
+      })
+    ).ok,
     true,
   )
   assert.equal(s2.hub.tickets().find((x) => x.id === t2)?.phase, 'person/review')
@@ -883,7 +890,7 @@ test('role.report transitions ordinary ready to ended, needsDecision=true to per
   await s2.hub.drain()
   const t3 = s2.hub.tickets().at(-1)!.id
   assert.equal(
-    capturedEngine.report(t3, 'researcher', { status: 'dropped', summary: 'no-op' }).ok,
+    (await capturedEngine.report(t3, 'researcher', { status: 'dropped', summary: 'no-op' })).ok,
     true,
   )
   const droppedTicket = s2.hub.tickets({ includeArchived: true }).find((x) => x.id === t3)!
@@ -1540,7 +1547,7 @@ test('environment worker errors skip retry backoff, echo worker_report failed to
   const main = new ScriptedMainSession()
   main.routeRole = 'coder'
   const roleCards: string[] = []
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     roleCards.push(`${card.kind}:${card.role}`)
     if (card.kind === 'dispatch') {
       const res = engine.spawn(card.ticketId, card.role, { prompt: 'Adjust shimmer duration' })
@@ -1551,7 +1558,7 @@ test('environment worker errors skip retry backoff, echo worker_report failed to
       assert.ok(!('error' in rep))
       if (!('error' in rep)) {
         assert.match(rep.summary ?? '', /no longer available/)
-        const reported = engine.report(card.ticketId, card.role, {
+        const reported = await engine.report(card.ticketId, card.role, {
           status: 'failed',
           summary: `Worker failed: ${rep.summary}`,
         })
@@ -1587,7 +1594,7 @@ test('solo role can respawn after an unaccepted worker failure on follow-up, whi
   const main = new ScriptedMainSession()
   main.routeRole = 'researcher'
   let secondSpawnError = ''
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' || card.kind === 'followup') {
       const res = engine.spawn(card.ticketId, card.role, { prompt: 'Run task' })
       assert.equal(res.ok, true)
@@ -1596,13 +1603,13 @@ test('solo role can respawn after an unaccepted worker failure on follow-up, whi
       assert.ok(!('error' in rep))
       if (!('error' in rep)) {
         if (rep.status === 'failed') {
-          engine.report(card.ticketId, card.role, { status: 'failed', summary: rep.summary })
+          await engine.report(card.ticketId, card.role, { status: 'failed', summary: rep.summary })
         } else {
           const extra = engine.spawn(card.ticketId, card.role, {
             prompt: 'Second spawn should fail',
           })
           if (!extra.ok) secondSpawnError = extra.error
-          engine.report(card.ticketId, card.role, { status: 'ready', summary: rep.summary })
+          await engine.report(card.ticketId, card.role, { status: 'ready', summary: rep.summary })
         }
       }
     }
@@ -1651,7 +1658,7 @@ test('sessionEnded falls back to person/failed and notifies user when role drops
   const main = new ScriptedMainSession()
   main.routeRole = 'coder'
   let capturedEngine!: RoleEngine
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     capturedEngine = engine
     if (card.kind === 'dispatch') {
       assert.equal(engine.spawn(card.ticketId, card.role, { prompt: 'Do work' }).ok, true)
@@ -1761,7 +1768,7 @@ test('solo work role with workers: [] executes directly without spawning, expose
   main.routeRole = 'coder'
   let seenWorkspaceDir: string | undefined
   let spawnErr = ''
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const ctx = engine.ticketContext(card.ticketId)
       assert.ok(!('error' in ctx))
@@ -1769,13 +1776,13 @@ test('solo work role with workers: [] executes directly without spawning, expose
       const sp = engine.spawn(card.ticketId, card.role, { prompt: 'No workers configured' })
       assert.equal(sp.ok, false)
       if (!sp.ok) spawnErr = sp.error
-      const rep = engine.report(card.ticketId, card.role, {
+      const rep = await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: 'Direct solo change applied',
       })
       assert.equal(rep.ok, true)
     } else if (card.kind === 'followup') {
-      const rep = engine.report(card.ticketId, card.role, {
+      const rep = await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: 'Direct solo follow-up applied',
       })
@@ -1838,12 +1845,12 @@ test('solo work role with workers: [] executes directly without spawning, expose
 test('solo work role can fall back to direct report(ready) after a spawned worker fails, while delegate and reviewer keep worker ready guards', async (t) => {
   const main = new ScriptedMainSession()
   main.routeRole = 'researcher'
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const sp = engine.spawn(card.ticketId, card.role, { prompt: 'Try worker first' })
       assert.equal(sp.ok, true)
     } else if (card.kind === 'worker_report') {
-      const rep = engine.report(card.ticketId, card.role, {
+      const rep = await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: 'Solo role took over directly after worker 502',
       })
@@ -1874,17 +1881,17 @@ test('solo work role can fall back to direct report(ready) after a spawned worke
   main2.routeRole = 'coder'
   let delegateErr = ''
   const delRoles: RoleConfig[] = [{ ...ROLES[0], collaboration: 'delegate' }, ROLES[1], ROLES[2]]
-  const delSessions = new ScriptedRoleSessions((engine, card) => {
+  const delSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       assert.equal(engine.spawn(card.ticketId, card.role, { prompt: 'Delegate task' }).ok, true)
     } else if (card.kind === 'worker_report') {
-      const res = engine.report(card.ticketId, card.role, {
+      const res = await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: 'Should be blocked',
       })
       assert.equal(res.ok, false)
       if (!res.ok) delegateErr = res.error
-      engine.report(card.ticketId, card.role, { status: 'failed', summary: 'Worker failed' })
+      await engine.report(card.ticketId, card.role, { status: 'failed', summary: 'Worker failed' })
     }
   })
   const { hub: hub2 } = setup(
@@ -2143,7 +2150,7 @@ test('E4 Lead-First: role answers worker waiting via steer, enforces maxLeadAnsw
     },
   ]
   const seenWaitingCards: RoleCard[] = []
-  const sessions1 = new ScriptedRoleSessions((engine, card) => {
+  const sessions1 = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'implement feature' })
     } else if (card.kind === 'worker_report' && card.status === 'waiting') {
@@ -2154,7 +2161,7 @@ test('E4 Lead-First: role answers worker waiting via steer, enforces maxLeadAnsw
       })
       assert.equal(res.ok, true)
     } else if (card.kind === 'worker_report' && card.status === 'ready') {
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'All done.' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'All done.' })
     }
   })
   const { hub: hub1, github: gh1 } = setup(
@@ -2187,7 +2194,7 @@ test('E4 Lead-First: role answers worker waiting via steer, enforces maxLeadAnsw
   })
   const cappedRoles: RoleConfig[] = [{ ...delegateRoles[0], maxLeadAnswers: 1 }]
   let waitingCardsSeen2 = 0
-  const sessions2 = new ScriptedRoleSessions((engine, card) => {
+  const sessions2 = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'implement feature' })
     } else if (card.kind === 'worker_report' && card.status === 'waiting') {
@@ -2223,7 +2230,7 @@ test('E4 Lead-First: role answers worker waiting via steer, enforces maxLeadAnsw
   ])
   const disabledRoles: RoleConfig[] = [{ ...delegateRoles[0], leadFirstAnswer: false }]
   let waitingCardsSeen3 = 0
-  const sessions3 = new ScriptedRoleSessions((engine, card) => {
+  const sessions3 = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'implement feature' })
     } else if (card.kind === 'worker_report' && card.status === 'waiting') {
@@ -2258,7 +2265,7 @@ test('E4 Lead-First: role answers worker waiting via steer, enforces maxLeadAnsw
   ])
   let pendingSilentCard: RoleCard | undefined
   let capturedEngine4!: RoleEngine
-  const sessions4 = new ScriptedRoleSessions((engine, card) => {
+  const sessions4 = new ScriptedRoleSessions(async (engine, card) => {
     capturedEngine4 = engine
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'implement feature' })
@@ -2358,7 +2365,7 @@ test('reopened ended role ticket stays working during async followup and does no
   ]
   let capturedEngine!: RoleEngine
   let followupCard: RoleCard | undefined
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     capturedEngine = engine
     if (card.kind === 'dispatch') {
       engine.sessionStarted?.(card.ticketId, card.role, card)
@@ -2366,7 +2373,10 @@ test('reopened ended role ticket stays working during async followup and does no
       engine.sessionEnded?.(card.ticketId, card.role, card)
     } else if (card.kind === 'worker_report') {
       engine.sessionStarted?.(card.ticketId, card.role, card)
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Initial work done' })
+      await engine.report(card.ticketId, card.role, {
+        status: 'ready',
+        summary: 'Initial work done',
+      })
       engine.sessionEnded?.(card.ticketId, card.role, card)
     } else if (card.kind === 'followup') {
       // Simulate PiRoleSessions.submitCard: mark session active and return before LLM calls spawn/steer.
@@ -2462,12 +2472,12 @@ test('role report clears role_session_active immediately, followup/reopen clear 
   ]
   let capturedEngine!: RoleEngine
   let followupCount = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     capturedEngine = engine
     if (card.kind === 'dispatch') {
       engine.sessionStarted?.(card.ticketId, card.role, card)
       // Report waiting without calling sessionEnded yet — phase must immediately become person/answer.
-      const rep = engine.report(card.ticketId, card.role, {
+      const rep = await engine.report(card.ticketId, card.role, {
         status: 'waiting',
         summary: 'Need clarification',
       })
@@ -2476,7 +2486,7 @@ test('role report clears role_session_active immediately, followup/reopen clear 
       followupCount++
       engine.sessionStarted?.(card.ticketId, card.role, card)
       if (followupCount === 2) {
-        const rep = engine.report(card.ticketId, card.role, {
+        const rep = await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Finished',
         })
@@ -2571,13 +2581,13 @@ test('automated retry of a crashed worker clears a stale blocked final report in
   const github = new FakeGitHub()
   const main = new ScriptedMainSession()
   main.routeRole = 'coder'
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const res = engine.spawn(card.ticketId, card.role, { prompt: 'Do the work' })
       assert.equal(res.ok, true)
     } else if (card.kind === 'worker_report') {
       assert.equal(card.status, 'blocked')
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'blocked',
         summary: 'Cannot proceed without input',
       })
@@ -2728,7 +2738,7 @@ test('Role-bound local skills: validateRoles, saveRoles/loadRoles, Worker inject
       assert.match(bound.content, /Always write a failing test first/)
       assert.equal(engine.spawn(card.ticketId, card.role, { prompt: 'Do work' }).ok, true)
     } else if (card.kind === 'worker_report') {
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Done' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Done' })
     }
   })
 
@@ -2775,11 +2785,11 @@ test('role report rejects all statuses while an active work assignment has not y
   main.routeRole = 'coder'
   const rejectedInitial: string[] = []
   const rejectedReopened: string[] = []
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       assert.equal(engine.spawn(card.ticketId, card.role, { prompt: 'First pass' }).ok, true)
       for (const status of ['blocked', 'failed', 'waiting', 'ready', 'dropped'] as const) {
-        const res = engine.report(card.ticketId, card.role, { status, summary: '占位' })
+        const res = await engine.report(card.ticketId, card.role, { status, summary: '占位' })
         assert.equal(res.ok, false)
         if (!res.ok) rejectedInitial.push(`${status}:${res.error}`)
       }
@@ -2787,7 +2797,7 @@ test('role report rejects all statuses while an active work assignment has not y
       assert.equal(engine.spawn(card.ticketId, card.role, { prompt: 'Follow-up pass' }).ok, true)
       // Even though an earlier ended assignment already reported ready, the new pending work assignment blocks reporting.
       for (const status of ['blocked', 'failed', 'waiting', 'ready', 'dropped'] as const) {
-        const res = engine.report(card.ticketId, card.role, { status, summary: '占位' })
+        const res = await engine.report(card.ticketId, card.role, { status, summary: '占位' })
         assert.equal(res.ok, false)
         if (!res.ok) rejectedReopened.push(`${status}:${res.error}`)
       }
@@ -2795,7 +2805,7 @@ test('role report rejects all statuses while an active work assignment has not y
       const rep = engine.readReport(card.reportId)
       assert.ok(!('error' in rep))
       if (!('error' in rep)) {
-        const res = engine.report(card.ticketId, card.role, {
+        const res = await engine.report(card.ticketId, card.role, {
           status: rep.status === 'blocked' ? 'blocked' : 'ready',
           summary: rep.summary ?? 'Done',
         })
@@ -2881,7 +2891,7 @@ test('work-mode role create_plan/update_plan/submit_plan: binds planningTicketId
   let nonDraftingPatchErr = ''
   let nonDraftingSubmitErr = ''
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       workTicketId = card.ticketId
       const created = engine.createPlan!(card.ticketId, card.role, {
@@ -2929,18 +2939,22 @@ test('work-mode role create_plan/update_plan/submit_plan: binds planningTicketId
       if (!sub2.ok) nonDraftingSubmitErr = sub2.error
 
       assert.equal(
-        engine.report(card.ticketId, card.role, {
-          status: 'ready',
-          summary: 'Saved plan for review',
-        }).ok,
+        (
+          await engine.report(card.ticketId, card.role, {
+            status: 'ready',
+            summary: 'Saved plan for review',
+          })
+        ).ok,
         true,
       )
     } else if (card.kind === 'followup') {
       assert.equal(
-        engine.report(card.ticketId, card.role, {
-          status: 'ready',
-          summary: 'Follow-up without new plan',
-        }).ok,
+        (
+          await engine.report(card.ticketId, card.role, {
+            status: 'ready',
+            summary: 'Follow-up without new plan',
+          })
+        ).ok,
         true,
       )
     }
@@ -3042,7 +3056,7 @@ test('work-mode submit_plan hands the plan to its PlanSession and ends the ticke
   let createdPlanId = 0
   const planCards: { kind: string; planId: number; ticketId?: string; version?: number }[] = []
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     workTicketId = card.ticketId
     const created = engine.createPlan!(card.ticketId, card.role, {
@@ -3056,8 +3070,12 @@ test('work-mode submit_plan hands the plan to its PlanSession and ends the ticke
     assert.equal(engine.submitPlan!(card.ticketId, card.role).ok, true)
     // The role may still report on this turn: `report` requires a live ticket.
     assert.equal(
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Saved plan for review' })
-        .ok,
+      (
+        await engine.report(card.ticketId, card.role, {
+          status: 'ready',
+          summary: 'Saved plan for review',
+        })
+      ).ok,
       true,
     )
     // The real RoleSession calls this when the turn goes idle.
@@ -3106,7 +3124,7 @@ test('work-mode submit_plan with PlanSession rejects subsequent ask_user_questio
   let workTicketId = ''
   let createdPlanId = 0
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     workTicketId = card.ticketId
     const created = engine.createPlan!(card.ticketId, card.role, {
@@ -3134,10 +3152,12 @@ test('work-mode submit_plan with PlanSession rejects subsequent ask_user_questio
       assert.match(qRes.error, /PlanSession|submit_plan|handed over/i)
     }
     assert.equal(
-      engine.report(card.ticketId, card.role, {
-        status: 'waiting',
-        summary: 'Submitted plan for approval',
-      }).ok,
+      (
+        await engine.report(card.ticketId, card.role, {
+          status: 'waiting',
+          summary: 'Submitted plan for approval',
+        })
+      ).ok,
       true,
     )
     engine.sessionEnded?.(card.ticketId, card.role, card)
@@ -3213,7 +3233,7 @@ test('Role read-only governance tools (read_roles, read_executors, read_projects
     observedProjects = engine.readProjects?.()
     observedProjectSingle = engine.readProjects?.({ name: '@demo' })
     observedSkills = await engine.readSkills?.()
-    engine.report(card.ticketId, card.role, {
+    await engine.report(card.ticketId, card.role, {
       status: 'ready',
       summary: 'inspected governance configs',
     })
@@ -3377,7 +3397,7 @@ test('handback with deliverable keeps origin ticket live (working/handback_routi
     async relay() {},
   }
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     originTicketId = card.ticketId
     // Even if a role passes endTicket: true alongside a deliverable, host refuses premature close.
@@ -3460,10 +3480,10 @@ test('a role report that names an existing workspace file attaches open_file chi
   const main = new ScriptedMainSession()
   main.routeRole = 'researcher'
   let ticketId = ''
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     ticketId = card.ticketId
-    const res = engine.report(card.ticketId, card.role, {
+    const res = await engine.report(card.ticketId, card.role, {
       status: 'ready',
       summary: '完整诊断已落 `plans/T-1-diag.md`；另见 `plans/absent.md` 与 `nope/x.md`。',
     })
@@ -3515,9 +3535,9 @@ test('a role report that names an existing workspace file attaches open_file chi
 test('a forwarded role reply records the person message it answers, even when two tickets interleave', async (t) => {
   const main = new ScriptedMainSession()
   main.routeRole = 'researcher'
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' || card.kind === 'followup') {
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'waiting',
         summary: `Answered ${card.ticketId}`,
       })
@@ -4010,7 +4030,7 @@ test('role-owned quota wait emits taskCard conversation notice with retryAt and 
   const resetCalls: { ticketId: string; role: string }[] = []
   let spawnedCount = 0
   const roleSessions: RoleSessions = Object.assign(
-    new ScriptedRoleSessions((engine, card) => {
+    new ScriptedRoleSessions(async (engine, card) => {
       if (card.kind === 'dispatch' && spawnedCount === 0) {
         spawnedCount++
         const res = engine.spawn(card.ticketId, card.role, { prompt: 'Build feature' })
@@ -4020,7 +4040,10 @@ test('role-owned quota wait emits taskCard conversation notice with retryAt and 
         const res = engine.spawn(card.ticketId, card.role, { prompt: 'Build feature (retry)' })
         assert.equal(res.ok, true)
       } else if (card.kind === 'worker_report' && card.status === 'ready') {
-        engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Retried cleanly' })
+        await engine.report(card.ticketId, card.role, {
+          status: 'ready',
+          summary: 'Retried cleanly',
+        })
       }
     }),
     {
@@ -4094,7 +4117,7 @@ test('role-owned ticket --profile switch resets role session without --fresh and
   main.routeRole = 'coder'
   const resetCalls: { ticketId: string; role: string }[] = []
   const roleSessions: RoleSessions = Object.assign(
-    new ScriptedRoleSessions((engine, card) => {
+    new ScriptedRoleSessions(async (engine, card) => {
       if (card.role !== 'coder') return
       if (card.kind === 'dispatch') {
         const res = engine.spawn(card.ticketId, card.role, { prompt: 'Run first attempt' })
@@ -4103,7 +4126,7 @@ test('role-owned ticket --profile switch resets role session without --fresh and
       }
       // Manual retry followup resolves directly without spawning a worker.
       if (card.kind === 'followup') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'waiting',
           summary: 'Need clarification before relaunching',
         })
@@ -4194,7 +4217,7 @@ test('role report persists multi-repo diffTargets onto DeliverableView, emits op
   main.routeRole = 'coder'
   let invalidReportRes: { ok: boolean; error?: string } | undefined
   let validReportRes: { ok: boolean; error?: string } | undefined
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.role !== 'coder') return
     if (card.kind === 'dispatch') {
       const res = engine.spawn(card.ticketId, card.role, { prompt: 'Run multi-repo change' })
@@ -4202,12 +4225,12 @@ test('role report persists multi-repo diffTargets onto DeliverableView, emits op
       return
     }
     if (card.kind === 'worker_report') {
-      invalidReportRes = engine.report(card.ticketId, card.role, {
+      invalidReportRes = await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: 'bad diff',
         diffTargets: [{ repoPath: nonGit, scope: 'compare', sourceRef: 'feat', targetRef: 'main' }],
       })
-      validReportRes = engine.report(card.ticketId, card.role, {
+      validReportRes = await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: 'Multi-repo changes ready',
         deliverable: {
@@ -4278,4 +4301,154 @@ test('role report persists multi-repo diffTargets onto DeliverableView, emits op
   const openDiffLink = linkMsg.uiLinks!.find((l) => l.kind === 'open_diff')!
   assert.equal((openDiffLink.payload.targets as unknown[]).length, 2)
   assert.equal(openDiffLink.payload.rootPath, realA)
+})
+
+test('reportFileLinksAsync rejects symlink escapes, ignores missing/dir paths, deduplicates, and caps at 3 links', async (t) => {
+  const projectRoot = mkdtempSync(join(tmpdir(), 'sa-report-links-proj-'))
+  const outsideRoot = mkdtempSync(join(tmpdir(), 'sa-report-links-out-'))
+  t.after(() => {
+    rmSync(projectRoot, { recursive: true, force: true })
+    rmSync(outsideRoot, { recursive: true, force: true })
+  })
+
+  mkdirSync(join(projectRoot, 'docs'), { recursive: true })
+  mkdirSync(join(projectRoot, 'docs', 'subdir.md'), { recursive: true })
+  writeFileSync(join(projectRoot, 'docs', 'a.md'), '# a\n')
+  writeFileSync(join(projectRoot, 'docs', 'b.md'), '# b\n')
+  writeFileSync(join(projectRoot, 'docs', 'c.md'), '# c\n')
+  writeFileSync(join(projectRoot, 'docs', 'd.md'), '# d\n')
+  writeFileSync(join(outsideRoot, 'secret.txt'), 'top-secret\n')
+  symlinkSync(join(outsideRoot, 'secret.txt'), join(projectRoot, 'docs', 'escape.txt'))
+
+  const absA = join(projectRoot, 'docs', 'a.md')
+  const reportText = [
+    'See `docs/escape.txt` (symlink escape), `docs/missing.md`, `docs/subdir.md` (directory),',
+    `valid \`docs/a.md\` and duplicate \`${absA}\`, plus \`docs/b.md\`, \`docs/c.md\`, and \`docs/d.md\`.`,
+  ].join(' ')
+
+  const ctx = { projects: [{ name: 'acme', kind: 'local' as const, path: projectRoot }] }
+  const placement = {
+    project: 'acme',
+    role: 'researcher',
+    capability: 'coder.high',
+    dataClass: 'public' as const,
+    initiator: 'alice',
+    source: 'gui',
+  }
+
+  const syncLinks = reportFileLinks(ctx, placement, reportText)
+  const asyncLinks = await reportFileLinksAsync(ctx, placement, reportText)
+
+  assert.deepEqual(asyncLinks, syncLinks)
+  assert.equal(asyncLinks.length, 3)
+  assert.deepEqual(
+    asyncLinks.map((l) => l.label),
+    ['docs/a.md', 'docs/b.md', 'docs/c.md'],
+  )
+})
+
+test('engine.report precomputes file links once without duplicating open_file chips or admitting symlink escapes', async (t) => {
+  const projectRoot = mkdtempSync(join(tmpdir(), 'sa-report-single-scan-'))
+  const outsideRoot = mkdtempSync(join(tmpdir(), 'sa-report-outside-'))
+  t.after(() => {
+    rmSync(projectRoot, { recursive: true, force: true })
+    rmSync(outsideRoot, { recursive: true, force: true })
+  })
+
+  mkdirSync(join(projectRoot, 'plans'), { recursive: true })
+  writeFileSync(join(projectRoot, 'plans', 'design.md'), '# design\n')
+  writeFileSync(join(outsideRoot, 'leak.txt'), 'nope\n')
+  symlinkSync(join(outsideRoot, 'leak.txt'), join(projectRoot, 'plans', 'leak.txt'))
+
+  const main = new ScriptedMainSession()
+  main.routeRole = 'researcher'
+  let ticketId = ''
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
+    if (card.kind !== 'dispatch') return
+    ticketId = card.ticketId
+    const res = await engine.report(card.ticketId, card.role, {
+      status: 'ready',
+      summary:
+        'Output in `plans/design.md`, repeated `plans/design.md`, symlink `plans/leak.txt`, missing `plans/nope.md`.',
+    })
+    assert.equal(res.ok, true)
+  })
+  const agent = new ScriptedAgent(() => [])
+  const { hub, dbPath } = setup(
+    roleSessions,
+    { 'w-coder': agent, 'w-rev': agent, 'w-res': agent },
+    {
+      mainSession: main,
+      settings: { ...SETTINGS, review: undefined },
+      projects: [{ name: 'acme', kind: 'local', path: projectRoot }],
+    },
+  )
+  t.after(() => hub.close())
+
+  hub.receive(issueComment({ commentId: 7309, body: '@superagent @acme check single scan' }))
+  await hub.drain()
+  assert.ok(ticketId)
+
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const rows = db
+    .prepare(
+      "SELECT body FROM conversation WHERE json_extract(body, '$.ticketId') = ? AND json_extract(body, '$.to') = 'main' ORDER BY id",
+    )
+    .all(ticketId) as { body: string }[]
+  const roleItem = rows
+    .map(
+      (r) =>
+        JSON.parse(r.body) as {
+          speaker: string
+          uiLinks?: { kind: string; label: string; payload: Record<string, unknown> }[]
+        },
+    )
+    .find((i) => i.speaker === 'role')
+  assert.ok(roleItem)
+  const fileLinks = (roleItem.uiLinks ?? []).filter((l) => l.kind === 'open_file')
+  assert.equal(fileLinks.length, 1)
+  assert.equal(fileLinks[0].label, 'plans/design.md')
+})
+
+test('reportFileLinksAsync avoids blocking the event loop on large reports with many missing path tokens', async (t) => {
+  const projectRoot = mkdtempSync(join(tmpdir(), 'sa-report-eld-'))
+  t.after(() => rmSync(projectRoot, { recursive: true, force: true }))
+  mkdirSync(join(projectRoot, 'docs'), { recursive: true })
+  writeFileSync(join(projectRoot, 'docs', 'final.md'), '# ok\n')
+
+  const missingTokens = Array.from({ length: 400 }, (_, i) => `missing/dir_${i}/file_${i}.md`).join(
+    ' ',
+  )
+  const largeReport = `${missingTokens} docs/final.md`
+  const ctx = { projects: [{ name: 'acme', kind: 'local' as const, path: projectRoot }] }
+  const placement = {
+    project: 'acme',
+    role: 'researcher',
+    capability: 'coder.high',
+    dataClass: 'public' as const,
+    initiator: 'alice',
+    source: 'gui',
+  }
+
+  const syncH = monitorEventLoopDelay({ resolution: 1 })
+  syncH.enable()
+  const syncLinks = reportFileLinks(ctx, placement, largeReport)
+  syncH.disable()
+
+  let yieldedDuringAsync = false
+  const probe = setImmediate(() => {
+    yieldedDuringAsync = true
+  })
+  const asyncH = monitorEventLoopDelay({ resolution: 1 })
+  asyncH.enable()
+  const asyncLinks = await reportFileLinksAsync(ctx, placement, largeReport)
+  asyncH.disable()
+  clearImmediate(probe)
+
+  assert.deepEqual(asyncLinks, syncLinks)
+  assert.equal(asyncLinks.length, 1)
+  assert.equal(asyncLinks[0].label, 'docs/final.md')
+  assert.equal(yieldedDuringAsync, true)
+  assert.ok(Number.isFinite(syncH.max) && Number.isFinite(asyncH.max))
 })

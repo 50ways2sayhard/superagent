@@ -32,9 +32,10 @@ import { formatReviewUnplacedNotice } from '../engine/copy.ts'
 import { resetAutoWakeupChain } from '../services/wakeups.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
 import { basename, resolve, sep } from 'node:path'
 import type { GitDiffTarget } from '../../protocol/git-diff.ts'
-import { verifyGitDiffTargetsSync } from '../shared/git-diff.ts'
+import { verifyGitDiffTargets } from '../shared/git-diff.ts'
 import { expandHome } from '../../config/path.ts'
 import type { Trigger } from '../../domain/trigger.ts'
 import {
@@ -453,7 +454,7 @@ export interface RoleEngine {
       diffTargets?: GitDiffTarget[]
       verdict?: 'approve' | 'changes'
     },
-  ): RoleToolResult
+  ): Promise<RoleToolResult>
   handback(
     ticketId: string,
     role: string,
@@ -724,6 +725,19 @@ function resolveLocalWorkspaceDir(
   return dir
 }
 
+async function resolveLocalWorkspaceDirAsync(
+  p: Pick<TicketPlacement, 'workspace'> | undefined,
+): Promise<string | undefined> {
+  if (p?.workspace?.kind !== 'local') return undefined
+  const dir = resolve(expandHome(p.workspace.path))
+  try {
+    const st = await stat(dir)
+    return st.isDirectory() ? dir : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const RELATIVE_FILE_TOKEN = /^[\w.@%+-]+(?:\/[\w.@%+-]+)+\.[A-Za-z0-9]{1,8}$/
 const MAX_REPORT_FILE_LINKS = 3
 
@@ -737,7 +751,7 @@ function isPathInsideRoot(target: string, root: string): boolean {
 // so the person can open it in the GUI's file browser instead of hunting the directory.
 // Only code-built candidates (existing file, realpath-contained in a known root) become links,
 // so model text cannot point the GUI at arbitrary host paths or symlink escapes.
-function reportFileLinks(
+export function reportFileLinks(
   c: Pick<Ctx, 'projects'>,
   p: TicketPlacement | null,
   text: string,
@@ -785,6 +799,81 @@ function reportFileLinks(
         realTarget = realpathSync(target)
         if (!isPathInsideRoot(realTarget, realRoot)) continue
         isFile = statSync(realTarget).isFile()
+      } catch {
+        continue
+      }
+      if (!isFile || seen.has(realTarget)) continue
+      seen.add(realTarget)
+      const outPath = isPathInsideRoot(target, root) ? target : realTarget
+      let label = token
+      if (absolute) {
+        const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`
+        const realPrefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`
+        label = outPath.startsWith(rootPrefix)
+          ? outPath.slice(rootPrefix.length)
+          : realTarget.slice(realPrefix.length)
+      }
+      links.push({
+        kind: 'open_file',
+        label,
+        payload: { path: outPath, ...(p.project ? { project: p.project } : {}) },
+      })
+      break
+    }
+  }
+  return links
+}
+
+export async function reportFileLinksAsync(
+  c: Pick<Ctx, 'projects'>,
+  p: TicketPlacement | null,
+  text: string,
+): Promise<UiActionLink[]> {
+  if (!p) return []
+  const roots: string[] = []
+  const workspaceDir = await resolveLocalWorkspaceDirAsync(p)
+  if (workspaceDir) roots.push(workspaceDir)
+  const project = resolveTicketProject(c, p)
+  if (project?.kind === 'local' && project.path) {
+    const dir = resolve(expandHome(project.path))
+    try {
+      if ((await stat(dir)).isDirectory()) roots.push(dir)
+    } catch {}
+  }
+  const verifiedRoots: { root: string; realRoot: string }[] = []
+  for (const root of roots) {
+    try {
+      const realRoot = await realpath(root)
+      if ((await stat(realRoot)).isDirectory()) verifiedRoots.push({ root, realRoot })
+    } catch {}
+  }
+  if (verifiedRoots.length === 0) return []
+
+  const links: UiActionLink[] = []
+  const seen = new Set<string>()
+  for (const raw of text.split(/[\s`"'()[\]<>，。、；：（）]+/)) {
+    if (links.length >= MAX_REPORT_FILE_LINKS) break
+    const token = raw.replace(/[.,;:!?]+$/, '')
+    const absolute = token.startsWith('/')
+    if (absolute ? !/\.[A-Za-z0-9]{1,8}$/.test(token) : !RELATIVE_FILE_TOKEN.test(token)) continue
+    for (const { root, realRoot } of verifiedRoots) {
+      const resolvedToken = absolute ? resolve(token) : undefined
+      if (
+        absolute &&
+        resolvedToken !== undefined &&
+        !isPathInsideRoot(resolvedToken, root) &&
+        !isPathInsideRoot(resolvedToken, realRoot)
+      ) {
+        continue
+      }
+      const target = absolute ? resolvedToken! : resolve(root, token)
+      if (!isPathInsideRoot(target, root) && !isPathInsideRoot(target, realRoot)) continue
+      let realTarget: string
+      let isFile = false
+      try {
+        realTarget = await realpath(target)
+        if (!isPathInsideRoot(realTarget, realRoot)) continue
+        isFile = (await stat(realTarget)).isFile()
       } catch {
         continue
       }
@@ -929,12 +1018,14 @@ function appendRoleOutcomeConversation(
     phaseHint?: string
     planCard?: PlanCardPayload
     uiLinks?: UiActionLink[]
+    fileLinks?: UiActionLink[]
     notifyMainWhenPlanStep?: boolean
     preserveMainText?: boolean
   },
 ) {
   const uiLinksField = (() => {
-    const uiLinks = [...(opts.uiLinks ?? []), ...reportFileLinks(c, p, opts.fullText)]
+    const fileLinks = opts.fileLinks ?? reportFileLinks(c, p, opts.fullText)
+    const uiLinks = [...(opts.uiLinks ?? []), ...fileLinks]
     return uiLinks.length ? { uiLinks } : {}
   })()
   // What this reply answers, resolved from the ticket's inputs: a client cannot derive it.
@@ -1974,7 +2065,47 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
       })
     },
 
-    report(ticketId: string, role: string, args): RoleToolResult {
+    async report(ticketId: string, role: string, args): Promise<RoleToolResult> {
+      if (!liveTicket(c, ticketId)) return { ok: false, error: `ticket ${ticketId} is not live` }
+      const initialPlacement = ticketPlacement(c, ticketId)
+      if (!initialPlacement) return { ok: false, error: `no placement for ${ticketId}` }
+      const initialRevName = reviewRoleName(c)
+
+      let precomputedReviewFileLinks: UiActionLink[] | undefined
+      let precomputedReportFileLinks: UiActionLink[] | undefined
+      let precomputedDiffCheck: { verified: GitDiffTarget[]; errors: string[] } | undefined
+
+      if (role === initialRevName && initialPlacement.role !== role) {
+        if (args.status === 'ready') {
+          const verdict = args.verdict ?? 'approve'
+          const reviewText = args.summary ?? verdict
+          precomputedReviewFileLinks = await reportFileLinksAsync(c, initialPlacement, reviewText)
+        }
+      } else if (initialPlacement.role === role) {
+        const initialPlanScoped = isPlanScopedPlacement(initialPlacement)
+        const initialHasPlanSession = Boolean(
+          initialPlanScoped && c.planSessions && typeof initialPlacement.planId === 'number',
+        )
+        const initialNormalizedDeliverable = args.deliverable
+          ? {
+              ...args.deliverable,
+              ...(initialHasPlanSession && !args.deliverable.kind
+                ? { kind: 'handoff' as const }
+                : {}),
+            }
+          : undefined
+        const initialFullText = initialNormalizedDeliverable
+          ? renderDeliverable(initialNormalizedDeliverable)
+          : (args.summary ?? `${ticketId} is ${args.status}.`)
+        precomputedReportFileLinks =
+          (args.status as string) === 'progress'
+            ? []
+            : await reportFileLinksAsync(c, initialPlacement, initialFullText)
+        if (Array.isArray(args.diffTargets) && args.diffTargets.length > 0) {
+          precomputedDiffCheck = await verifyGitDiffTargets(args.diffTargets)
+        }
+      }
+
       return tx(c.db, () => {
         if (!liveTicket(c, ticketId)) return { ok: false, error: `ticket ${ticketId} is not live` }
         const p = ticketPlacement(c, ticketId)
@@ -2043,6 +2174,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
               needsPerson: reviewBlocked,
               phaseHint: reviewBlocked ? 'person/review' : undefined,
               notifyMainWhenPlanStep: false,
+              fileLinks: precomputedReviewFileLinks,
             })
           } else {
             const text = (args.summary ?? `Round ${cycle.round} review requested changes`)
@@ -2101,6 +2233,18 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         if (!canDirectComplete && !latestWorkId)
           return { ok: false, error: `no worker assignment for ${ticketId}` }
 
+        let verifiedDiffTargets: GitDiffTarget[] = []
+        if (Array.isArray(args.diffTargets) && args.diffTargets.length > 0) {
+          const diffCheck = precomputedDiffCheck ?? { verified: [], errors: [] }
+          if (diffCheck.verified.length === 0) {
+            return {
+              ok: false,
+              error: `invalid diffTargets: ${diffCheck.errors.join('; ') || 'check repoPath and branch refs'}`,
+            }
+          }
+          verifiedDiffTargets = diffCheck.verified
+        }
+
         const pending = workInputsPending(c, ticketId)
         const needsDirectAssignment =
           canDirectComplete &&
@@ -2148,21 +2292,10 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
           ? renderDeliverable(normalizedDeliverable)
           : (args.summary ?? `${ticketId} is ${args.status}.`)
         const reportFileUiLinks =
-          (args.status as string) === 'progress' ? [] : reportFileLinks(c, p, fullText)
+          (args.status as string) === 'progress' ? [] : (precomputedReportFileLinks ?? [])
         const reportFiles = reportFileUiLinks
           .map((link) => (typeof link.payload.path === 'string' ? link.payload.path : ''))
           .filter(Boolean)
-        let verifiedDiffTargets: GitDiffTarget[] = []
-        if (Array.isArray(args.diffTargets) && args.diffTargets.length > 0) {
-          const diffCheck = verifyGitDiffTargetsSync(args.diffTargets)
-          if (diffCheck.verified.length === 0) {
-            return {
-              ok: false,
-              error: `invalid diffTargets: ${diffCheck.errors.join('; ') || 'check repoPath and branch refs'}`,
-            }
-          }
-          verifiedDiffTargets = diffCheck.verified
-        }
         const reportDiffUiLinks =
           (args.status as string) === 'progress'
             ? []
@@ -2312,6 +2445,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
               needsPerson: stepNeedsAttention,
               phaseHint,
               uiLinks: outcomeUiLinks,
+              fileLinks: reportFileUiLinks,
               notifyMainWhenPlanStep: hasPlanSession ? false : stepNeedsAttention,
             })
             if (hasPlanSession) {
@@ -2356,6 +2490,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
               phaseHint,
               planCard,
               uiLinks: outcomeUiLinks,
+              fileLinks: reportFileUiLinks,
             })
             if (keptQuiet) {
               journal(
@@ -2398,6 +2533,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
                 needsPerson: stepNeedsAttention,
                 phaseHint,
                 uiLinks: outcomeUiLinks,
+                fileLinks: reportFileUiLinks,
               })
             }
             if (shortSoloGui || urgentGui) {
@@ -2423,6 +2559,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
             phaseHint,
             planCard,
             uiLinks: outcomeUiLinks,
+            fileLinks: reportFileUiLinks,
             notifyMainWhenPlanStep: hasPlanSession ? false : true,
           })
           if (hasPlanSession) {
@@ -3494,7 +3631,7 @@ export class AutoRoleSessions implements RoleSessions {
       if (!res.ok) {
         const roleCfg = this.roles.find((r) => r.name === card.role)
         if (roleCfg && roleCfg.workers.length === 0) {
-          engine.report(card.ticketId, card.role, { status: 'blocked', summary: res.error })
+          await engine.report(card.ticketId, card.role, { status: 'blocked', summary: res.error })
         }
       }
       return
@@ -3514,7 +3651,7 @@ export class AutoRoleSessions implements RoleSessions {
       if (!res.ok) {
         const roleCfg = this.roles.find((r) => r.name === card.role)
         if (roleCfg && roleCfg.workers.length === 0) {
-          engine.report(card.ticketId, card.role, { status: 'blocked', summary: res.error })
+          await engine.report(card.ticketId, card.role, { status: 'blocked', summary: res.error })
         }
       }
       return
@@ -3535,7 +3672,7 @@ export class AutoRoleSessions implements RoleSessions {
       const rep = engine.readReport(card.reportId)
       if ('error' in rep) return
       if (rep.kind === 'review') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: rep.status === 'ready' ? 'ready' : (rep.status as 'blocked' | 'failed'),
           ...(rep.status === 'ready' ? { verdict: rep.verdict ?? 'approve' } : {}),
           summary: rep.summary,
@@ -3568,7 +3705,7 @@ export class AutoRoleSessions implements RoleSessions {
           .join('\n\n')
           .trim()
       }
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: rep.status as 'ready' | 'waiting' | 'blocked' | 'failed' | 'dropped',
         summary,
         ...(rep.verdict ? { verdict: rep.verdict } : {}),

@@ -460,7 +460,7 @@ export function planExtension(
     }),
     replay: 'safe',
     execute: async (args) => ({
-      output: [{ type: 'text', text: JSON.stringify(engine.publishArtifact(planId, args)) }],
+      output: [{ type: 'text', text: JSON.stringify(await engine.publishArtifact(planId, args)) }],
     }),
   })
 

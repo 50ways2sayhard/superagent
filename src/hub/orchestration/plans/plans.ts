@@ -2,12 +2,13 @@
 // DAG-validated structured steps (`plan_step` + `plan_step_dep`), atomic ticket expansion
 // (`auto` / `backlog`), aggregated detail views, context injection, and Markdown export.
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
 import { basename, resolve, sep } from 'node:path'
 import { expandHome } from '../../../config/path.ts'
 import type { ContextItem, DeliverableKind, Report } from '../../../protocol/assignment.ts'
 import { diffTargetDedupeKey, type GitDiffTarget } from '../../../protocol/git-diff.ts'
-import { verifyGitDiffTargetsSync } from '../../shared/git-diff.ts'
+import { verifyGitDiffTargets } from '../../shared/git-diff.ts'
 import type {
   HookRunView,
   PlanTargetRecord,
@@ -2816,11 +2817,11 @@ function collectPlanDiffTargetsFromDb(
   return mergeDiffTargets(curatedRows, executionArtifacts)
 }
 
-export function publishPlanArtifact(
+export async function publishPlanArtifact(
   c: Ctx,
   planId: number,
   args: PublishPlanArtifactInput & { byRole?: string },
-): { ok: true; artifact: PlanArtifactRecord } | { ok: false; error: string } {
+): Promise<{ ok: true; artifact: PlanArtifactRecord } | { ok: false; error: string }> {
   const plan = getPlanById(c.db, planId)
   if (!plan) return { ok: false, error: `no such plan ${planId}` }
   const planStatus = planStatusFromCode(plan.status)
@@ -2925,18 +2926,23 @@ export function publishPlanArtifact(
     const candidate = rawFile.startsWith('/') ? resolve(rawFile) : resolve(allowedRoots[0], rawFile)
     let isRegularFile = false
     try {
-      isRegularFile = statSync(candidate).isFile()
+      isRegularFile = (await stat(candidate)).isFile()
     } catch {
       isRegularFile = false
     }
     if (!isRegularFile) {
       return { ok: false, error: `file not found or not a regular file: ${args.filePath.trim()}` }
     }
-    const realTarget = realpathSync(candidate)
+    let realTarget: string
+    try {
+      realTarget = await realpath(candidate)
+    } catch {
+      return { ok: false, error: `file not found or not a regular file: ${args.filePath.trim()}` }
+    }
     let contained = false
     for (const root of allowedRoots) {
       try {
-        const realRoot = realpathSync(root)
+        const realRoot = await realpath(root)
         if (realTarget === realRoot || realTarget.startsWith(realRoot + sep)) {
           contained = true
           break
@@ -2959,7 +2965,7 @@ export function publishPlanArtifact(
     ...(Array.isArray(args.diffs) ? args.diffs : []),
     ...reportDiffTargets,
   ]
-  const verifiedDiffRes = verifyGitDiffTargetsSync(rawDiffList)
+  const verifiedDiffRes = await verifyGitDiffTargets(rawDiffList)
   const verifiedDiffs = verifiedDiffRes.verified
   if (rawDiffList.length > 0 && verifiedDiffs.length === 0) {
     return {
@@ -3045,7 +3051,16 @@ export function publishPlanArtifact(
   }
 
   const role = ticketRole ?? args.byRole ?? plan.orchestratorRole ?? plan.authorRole ?? null
-  const artifact = tx(c.db, () => {
+  return tx(c.db, () => {
+    const latestPlan = getPlanById(c.db, planId)
+    if (!latestPlan) return { ok: false as const, error: `no such plan ${planId}` }
+    const latestStatus = planStatusFromCode(latestPlan.status)
+    if (latestStatus === 'cancelled' || latestStatus === 'archived') {
+      return {
+        ok: false as const,
+        error: `cannot publish artifact on ${latestStatus} plan ${planId}`,
+      }
+    }
     const at = c.now()
     const record = upsertPlanArtifact(c.db, {
       planId,
@@ -3069,9 +3084,8 @@ export function publishPlanArtifact(
       { planId, key, kind, ...(sourceReportId !== undefined ? { reportId: sourceReportId } : {}) },
     )
     c.notifyChange?.({ kind: 'plan', planId })
-    return record
+    return { ok: true as const, artifact: record }
   })
-  return { ok: true, artifact }
 }
 
 export function removePlanArtifact(
