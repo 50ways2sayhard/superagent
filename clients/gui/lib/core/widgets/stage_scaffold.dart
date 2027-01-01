@@ -8,6 +8,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../theme/app_visual_tokens.dart';
 import 'async_state_widgets.dart';
 import 'live_status_region.dart';
+import 'list_page_scaffold.dart';
 import 'search_result_status.dart';
 import 'semantic_heading.dart';
 
@@ -417,6 +418,7 @@ class StageEmptyCard extends StatelessWidget {
   final String? description;
   final Widget? action;
   final bool liveStatus;
+  final bool borderless;
 
   const StageEmptyCard({
     super.key,
@@ -426,6 +428,7 @@ class StageEmptyCard extends StatelessWidget {
     this.description,
     this.action,
     this.liveStatus = false,
+    this.borderless = false,
   });
 
   /// Role-aware empty card that requires separate [adminDescription] and
@@ -442,11 +445,23 @@ class StageEmptyCard extends StatelessWidget {
     Widget? adminAction,
     Widget? readOnlyAction,
     this.liveStatus = false,
+    this.borderless = false,
   }) : description = isAdmin ? adminDescription : readOnlyDescription,
        action = isAdmin ? adminAction : readOnlyAction;
 
   @override
   Widget build(BuildContext context) {
+    if (borderless) {
+      final body = ListPageEmptyState(
+        key: cardKey,
+        title: title,
+        description: description,
+        action: action,
+      );
+      return liveStatus
+          ? SearchResultStatus(message: title, child: body)
+          : body;
+    }
     final theme = context.theme;
     final tokens = context.visualTokens;
     final trimmedDescription = description?.trim();
