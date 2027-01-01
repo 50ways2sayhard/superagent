@@ -102,8 +102,8 @@ npm run superagent -- <args>                  # 从源码直接运行 CLI
 以下根脚本通过 `scripts/run-flutter.mjs` / `scripts/run-dart.mjs` 自动按 `FLUTTER_BIN`/`DART_BIN` → `fvm` → `~/fvm/versions/3.47.9/bin/` → `PATH` 顺序解析 SDK；当 `clients/gui/.dart_tool/package_config.json` 缺失时自动先执行 `pub get --enforce-lockfile`，已存在时保持 `--no-pub` 支持离线快速校验：
 
 ```bash
-npm run gui:format                            # 格式化 GUI Dart 代码（dart format lib test）
-npm run gui:format:check                      # 严格检查 GUI Dart 格式（dart format --output=none --set-exit-if-changed lib test）
+npm run gui:format                            # 格式化 GUI Dart 代码（dart format lib test tool）
+npm run gui:format:check                      # 严格检查 GUI Dart 格式（dart format --output=none --set-exit-if-changed lib test tool）
 npm run gui:analyze                           # 静态分析与 Lint 检查（支持干净检出自动 pub get --enforce-lockfile）
 npm run gui:test                              # 全量 Flutter 单测与 Widget 测试
 npm run gui:test -- --plain-name "xxx"        # 运行匹配用例
@@ -122,7 +122,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 
 - **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`
 - **GUI 并行作业**（`ubuntu-latest`，默认工作目录 `clients/gui`，共享复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml) 从根目录 `.fvmrc` 动态读取 Flutter 版本 / Dart `^3.13.7`、启用 `subosito/flutter-action` 内置缓存并执行 `flutter pub get --enforce-lockfile`）：
-  - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
+  - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test tool` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
   - **`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按 `find test -type f -name '*_test.dart' | sort` 索引取模确定性分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`（本地复现：`npm run gui:test`）
   - **`gui-web-build`**：`flutter build web --release --no-pub` 并校验 `build/web/index.html` 与 `build/web/main.dart.js`（本地复现：`npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`）
 - **`gui-verify`**（轻量聚合门禁，`needs: [gui-static, gui-test, gui-web-build]`，`if: always()`）：仅当上述全部 GUI 作业（含所有分片）均为 `success` 时通过，否则失败，保持对外统一状态检查名称。

@@ -65,7 +65,7 @@ jobs:
         uses: ./.github/actions/setup-flutter
 
       - name: Format Flutter GUI
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format --output=none --set-exit-if-changed lib test tool
 
       - name: Analyze Flutter GUI
         run: flutter analyze --no-pub
