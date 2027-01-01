@@ -1095,10 +1095,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                   controller: _controller,
                   hint: widget.hint,
                   onTap: _handleFieldTap,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 7,
-                  ),
+                  contentPadding: const EdgeInsets.fromLTRB(10, 2, 4, 2),
                   leading: Icon(
                     LucideIcons.search,
                     size: 14,

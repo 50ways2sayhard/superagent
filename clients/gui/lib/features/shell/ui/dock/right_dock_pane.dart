@@ -357,8 +357,8 @@ class _DockTabChipState extends State<_DockTabChip> {
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       onTap: () => cubit.selectTab(tab.id),
       builder: (context, hovered, _) => Container(
-        constraints: const BoxConstraints(minHeight: 32),
-        padding: EdgeInsets.fromLTRB(9, 6, tab.pinned ? 9 : 4, 6),
+        constraints: const BoxConstraints(minHeight: 30),
+        padding: EdgeInsets.fromLTRB(9, 3, tab.pinned ? 9 : 3, 3),
         decoration: BoxDecoration(
           color: active
               ? context.visualTokens.active
@@ -431,7 +431,7 @@ class _DockTabChipState extends State<_DockTabChip> {
           }
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 9),
           child: chip,
         ),
       ),
