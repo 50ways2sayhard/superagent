@@ -23,7 +23,7 @@ import {
   writeLaunchConfig,
 } from '../../src/config/launch.ts'
 import { isAllowedConfiguredPreviewUrl, isLoopbackUrl } from '../../src/protocol/preview.ts'
-import { DevServerSupervisor } from '../../src/adapters/preview/supervisor.ts'
+import { DevServerSupervisor, probeHttpReady } from '../../src/adapters/preview/supervisor.ts'
 import {
   createChromePreviewVerifier,
   findChromeBinary,
@@ -151,6 +151,229 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(dupName.ok, false)
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('validateLaunchConfig rejects non-path readyPath values and accepts valid relative paths', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-launch-ready-'))
+  try {
+    const makeConfig = (readyPath?: string) => ({
+      version: 1,
+      autoVerify: false,
+      servers: [
+        {
+          name: 'web',
+          framework: 'node',
+          command: 'npm run dev',
+          cwd: '.',
+          port: 3000,
+          url: 'http://localhost:3000',
+          ...(readyPath !== undefined ? { readyPath } : {}),
+        },
+      ],
+    })
+
+    const rejected = [
+      '//127.0.0.2/health',
+      '/\\127.0.0.2/health',
+      '\\\\127.0.0.2/health',
+      '\\example.invalid',
+      '  //127.0.0.2/health  ',
+      '///127.0.0.2/health',
+      '//@127.0.0.2/health',
+      '/health\r\nX-Injected: 1',
+      '/health\x00',
+      '\n/health',
+    ]
+    for (const readyPath of rejected) {
+      const res = validateLaunchConfig(makeConfig(readyPath), dir)
+      assert.equal(res.ok, false, `expected readyPath ${JSON.stringify(readyPath)} to be rejected`)
+    }
+
+    const accepted: Array<[string | undefined, string]> = [
+      [undefined, '/'],
+      ['/', '/'],
+      ['/health', '/health'],
+      ['health', '/health'],
+      ['  /health  ', '/health'],
+      ['/api/ready?check=1', '/api/ready?check=1'],
+      ['/app#section', '/app#section'],
+    ]
+    for (const [input, expected] of accepted) {
+      const res = validateLaunchConfig(makeConfig(input), dir)
+      assert.equal(res.ok, true, `expected readyPath ${JSON.stringify(input)} to be accepted`)
+      if (res.ok) {
+        assert.equal(res.config.servers[0]?.readyPath, expected)
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('probeHttpReady, startServer, and preview/save-config never probe non-loopback or cross-origin hosts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ssrf-'))
+  let canaryHits = 0
+  let otherOriginHits = 0
+  let devHits = 0
+
+  const canaryServer = createServer((_req, res) => {
+    canaryHits++
+    res.writeHead(200)
+    res.end('canary')
+  })
+  const otherOriginServer = createServer((_req, res) => {
+    otherOriginHits++
+    res.writeHead(200)
+    res.end('other')
+  })
+  const devServer = createServer((_req, res) => {
+    devHits++
+    res.writeHead(200)
+    res.end('dev')
+  })
+
+  await new Promise<void>((r) => canaryServer.listen(0, '127.0.0.2', () => r()))
+  await new Promise<void>((r) => otherOriginServer.listen(0, '127.0.0.1', () => r()))
+  await new Promise<void>((r) => devServer.listen(0, '127.0.0.1', () => r()))
+
+  const canaryPort = (canaryServer.address() as { port: number }).port
+  const otherPort = (otherOriginServer.address() as { port: number }).port
+  const devPort = (devServer.address() as { port: number }).port
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 1000 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [{ id: 'demo', name: 'demo', kind: 'local', path: dir }],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const apiServer = createServer(clientApi)
+  await new Promise<void>((r) => apiServer.listen(0, '127.0.0.1', () => r()))
+  const apiPort = (apiServer.address() as { port: number }).port
+
+  try {
+    // 1. Direct probeHttpReady checks: never send fetch to non-loopback or different-origin hosts
+    assert.equal(
+      await probeHttpReady(
+        `http://localhost:${devPort}`,
+        `//127.0.0.2:${canaryPort}/ssrf`,
+        devPort,
+      ),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(
+        `http://localhost:${devPort}`,
+        `/\\127.0.0.2:${canaryPort}/ssrf`,
+        devPort,
+      ),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(
+        `http://localhost:${devPort}`,
+        `http://127.0.0.2:${canaryPort}/ssrf`,
+        devPort,
+      ),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, `//127.0.0.1:${otherPort}/ssrf`, devPort),
+      false,
+    )
+    assert.equal(await probeHttpReady(`http://127.0.0.2:${canaryPort}`, '/', canaryPort), false)
+    assert.equal(canaryHits, 0)
+    assert.equal(otherOriginHits, 0)
+
+    // Valid same-origin path succeeds against the configured loopback dev server
+    assert.equal(await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health', devPort), true)
+    assert.equal(devHits, 1)
+
+    // 2. HTTP API preview/save-config rejects protocol-relative readyPath with 400
+    const saveRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/preview/save-config`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        project: 'demo',
+        confirmed: true,
+        config: {
+          version: 1,
+          autoVerify: false,
+          servers: [
+            {
+              name: 'web',
+              framework: 'node',
+              command: 'node -e "setTimeout(()=>{}, 5000)"',
+              cwd: '.',
+              port: devPort,
+              url: `http://localhost:${devPort}`,
+              readyPath: `//127.0.0.2:${canaryPort}/ssrf-canary`,
+              readyTimeoutMs: 4000,
+            },
+          ],
+        },
+      }),
+    })
+    assert.equal(saveRes.status, 400)
+    assert.equal(canaryHits, 0)
+
+    // 3. Hand-edited launch.json with malicious readyPath is rejected by startServer without probing
+    mkdirSync(join(dir, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(dir, '.superagent', 'launch.json'),
+      JSON.stringify({
+        version: 1,
+        autoVerify: false,
+        servers: [
+          {
+            name: 'web',
+            framework: 'node',
+            command: 'node -e "setTimeout(()=>{}, 5000)"',
+            cwd: '.',
+            port: devPort,
+            url: `http://localhost:${devPort}`,
+            readyPath: `//127.0.0.2:${canaryPort}/ssrf-canary`,
+            readyTimeoutMs: 2000,
+          },
+        ],
+      }),
+      'utf8',
+    )
+    const startRes = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(startRes.ok, false)
+    assert.equal(canaryHits, 0)
+  } finally {
+    canaryServer.closeAllConnections()
+    otherOriginServer.closeAllConnections()
+    devServer.closeAllConnections()
+    apiServer.closeAllConnections()
+    await Promise.all([
+      new Promise<void>((r) => canaryServer.close(() => r())),
+      new Promise<void>((r) => otherOriginServer.close(() => r())),
+      new Promise<void>((r) => devServer.close(() => r())),
+      new Promise<void>((r) => apiServer.close(() => r())),
+    ])
+    await supervisor.close()
+    await hub.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

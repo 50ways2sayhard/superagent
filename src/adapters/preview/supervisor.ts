@@ -13,6 +13,7 @@ import {
 } from '../../config/launch.ts'
 import {
   isAllowedConfiguredPreviewUrl,
+  isLoopbackUrl,
   type DetectedLaunchServer,
   type LaunchConfigFile,
   type LaunchServerConfig,
@@ -108,11 +109,26 @@ async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): 
   })
 }
 
-async function probeHttpReady(url: string, readyPath: string, port: number): Promise<boolean> {
+export async function probeHttpReady(
+  url: string,
+  readyPath: string,
+  port: number,
+): Promise<boolean> {
+  let target: string
+  try {
+    const base = new URL(url)
+    if (!isLoopbackUrl(base.toString())) return false
+    const resolved = new URL(readyPath, base)
+    if (!isLoopbackUrl(resolved.toString()) || resolved.origin !== base.origin) {
+      return false
+    }
+    target = resolved.toString()
+  } catch {
+    return false
+  }
   const tcpUp = (await probeTcpPort(port, '127.0.0.1')) || (await probeTcpPort(port, '::1'))
   if (!tcpUp) return false
   try {
-    const target = new URL(readyPath, url).toString()
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 1500)
     try {

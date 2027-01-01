@@ -33,6 +33,14 @@ function isInsideRoot(root: string, candidate: string): boolean {
   return rel === '' || (!rel.startsWith('..') && rel !== '..' && !rel.startsWith(sep))
 }
 
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 export function validateLaunchConfig(
   raw: unknown,
   workspaceRoot: string,
@@ -116,12 +124,39 @@ export function validateLaunchConfig(
       }
     }
 
-    const readyPath =
-      typeof s.readyPath === 'string' && s.readyPath.trim()
-        ? s.readyPath.trim().startsWith('/')
-          ? s.readyPath.trim()
-          : `/${s.readyPath.trim()}`
-        : '/'
+    if (typeof s.readyPath === 'string' && hasAsciiControlChar(s.readyPath)) {
+      return {
+        ok: false,
+        error: `servers[${i}].readyPath must not contain ASCII control characters`,
+      }
+    }
+    const rawReadyPath = typeof s.readyPath === 'string' ? s.readyPath.trim() : ''
+    const readyPath = rawReadyPath
+      ? rawReadyPath.startsWith('/')
+        ? rawReadyPath
+        : `/${rawReadyPath}`
+      : '/'
+    if (readyPath.startsWith('//') || readyPath.includes('\\') || hasAsciiControlChar(readyPath)) {
+      return {
+        ok: false,
+        error: `servers[${i}].readyPath must be a same-origin relative path`,
+      }
+    }
+    try {
+      const base = new URL(rawUrl)
+      const resolved = new URL(readyPath, base)
+      if (resolved.origin !== base.origin || !isLoopbackUrl(resolved.toString())) {
+        return {
+          ok: false,
+          error: `servers[${i}].readyPath must resolve to the same loopback origin as servers[${i}].url`,
+        }
+      }
+    } catch {
+      return {
+        ok: false,
+        error: `servers[${i}].readyPath must be a valid relative path`,
+      }
+    }
     const rawTimeout = s.readyTimeoutMs
     const readyTimeoutMs =
       typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout >= 500
