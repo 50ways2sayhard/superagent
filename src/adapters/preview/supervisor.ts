@@ -87,8 +87,13 @@ export interface DevServerSupervisorOptions {
   stopGraceMs?: number
 }
 
-function commandSignature(server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'command'>): string {
-  return `${server.name}\0${server.cwd}\0${server.command}`
+function commandSignature(
+  server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'command' | 'env'>,
+): string {
+  const canonicalEnv = JSON.stringify(
+    Object.entries(server.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  )
+  return `${server.name}\0${server.cwd}\0${server.command}\0${canonicalEnv}`
 }
 
 async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): Promise<boolean> {
@@ -553,8 +558,17 @@ export class DevServerSupervisor implements PreviewManagerPort {
       }
     }
 
+    const sig = commandSignature(cfg)
     if (opts?.approve) {
-      ws.approvedCommands.add(commandSignature(cfg))
+      ws.approvedCommands.add(sig)
+    } else if (!ws.approvedCommands.has(sig)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CONFIRMATION_REQUIRED',
+        error:
+          'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+      }
     }
 
     const existing = ws.servers.get(cfg.name)
@@ -709,12 +723,51 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async restartServer(
     workspaceRoot: string,
     serverName: string,
+    opts?: { approve?: boolean },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
   > {
+    if (this.#closed) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'CLOSED',
+        error: 'Preview supervisor is shutting down',
+      }
+    }
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const read = await this.#readConfigOrDefault(root)
+    if (!read.config) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NO_LAUNCH_CONFIG',
+        error: read.error ?? 'No .superagent/launch.json found in workspace',
+      }
+    }
+    const cfg = read.config.servers.find((s) => s.name === serverName)
+    if (!cfg) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: `Unknown server "${serverName}" in .superagent/launch.json`,
+      }
+    }
+    const sig = commandSignature(cfg)
+    if (!opts?.approve && !ws.approvedCommands.has(sig)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CONFIRMATION_REQUIRED',
+        error:
+          'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+      }
+    }
     await this.stopServer(workspaceRoot, serverName)
-    return this.startServer(workspaceRoot, serverName, { approve: true })
+    return this.startServer(workspaceRoot, serverName, opts)
   }
 
   getLogs(

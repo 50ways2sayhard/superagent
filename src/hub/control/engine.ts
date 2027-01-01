@@ -1454,6 +1454,44 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             receipt,
           }
         }
+        if (prop.action === 'restart') {
+          const serverName = String(p.server ?? '')
+          const restarted = await deps.preview.restartServer(workspaceRoot, serverName, {
+            approve: true,
+          })
+          if (!restarted.ok) {
+            return {
+              ok: false,
+              status: restarted.status,
+              code: restarted.code,
+              error: restarted.error,
+            }
+          }
+          deps.uiActions?.dispatch({
+            login: prop.actor,
+            ...(prop.clientSessionId ? { clientSessionId: prop.clientSessionId } : {}),
+            kind: 'open_preview',
+            label: `打开预览 ${restarted.server.name}`,
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              url: restarted.server.url,
+              server: restarted.server.name,
+            },
+          })
+          const receipt: ControlActionReceipt = {
+            domain: 'preview',
+            action: 'restart',
+            target: `${project ?? basename(workspaceRoot)} · ${restarted.server.name}`,
+            summary: `已重启开发服务 ${restarted.server.name} (${restarted.server.url})`,
+            proposalId: prop.id,
+          }
+          return {
+            ok: true,
+            result: { server: restarted.server, snapshot: restarted.snapshot },
+            receipt,
+          }
+        }
       }
 
       if (prop.domain === 'integrations') {
@@ -6119,10 +6157,58 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (!adminAuth.ok) return { ...adminAuth }
         const serverName = args.server?.trim()
         if (!serverName) return { ok: false, error: 'server is required' }
+        const approved = await deps.preview.isServerCommandApproved(workspaceRoot, serverName)
+        if (!approved) {
+          const snap = await deps.preview.getSnapshot(workspaceRoot)
+          const targetServer = snap.servers.find((s) => s.name === serverName)
+          if (!targetServer) {
+            return {
+              ok: false,
+              status: 404,
+              code: 'NOT_FOUND',
+              error: `Unknown server "${serverName}" in .superagent/launch.json`,
+            }
+          }
+          return createProposalResponse(adminAuth.caller, triggerId, {
+            domain: 'preview',
+            action: 'restart',
+            riskLevel: 'L2',
+            summary: `首次重启开发服务 ${targetServer.name}：${targetServer.command}`,
+            diff: {
+              items: [
+                { field: 'server', after: targetServer.name },
+                { field: 'command', after: targetServer.command },
+                { field: 'url', after: targetServer.url },
+              ],
+              warnings: ['确认后 Hub 将重启该本地开发服务进程并打开嵌入式预览'],
+              before: null,
+              after: {
+                workspaceRoot,
+                server: targetServer.name,
+                command: targetServer.command,
+                url: targetServer.url,
+              },
+            },
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              server: targetServer.name,
+            },
+          })
+        }
         const restarted = await deps.preview.restartServer(workspaceRoot, serverName)
-        return restarted.ok
-          ? { ok: true, server: restarted.server, snapshot: restarted.snapshot }
-          : { ...restarted }
+        if (!restarted.ok) return { ...restarted }
+        deps.uiActions?.recordLink(triggerId, {
+          kind: 'open_preview',
+          label: `Open Preview · ${restarted.server.name}`,
+          payload: {
+            workspaceRoot,
+            ...(project ? { project } : {}),
+            url: restarted.server.url,
+            server: restarted.server.name,
+          },
+        })
+        return { ok: true, server: restarted.server, snapshot: restarted.snapshot }
       }
 
       if (args.action === 'set_auto_verify') {

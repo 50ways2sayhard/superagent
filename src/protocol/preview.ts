@@ -183,6 +183,7 @@ export interface PreviewManagerPort {
   restartServer(
     workspaceRoot: string,
     serverName: string,
+    opts?: { approve?: boolean },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
