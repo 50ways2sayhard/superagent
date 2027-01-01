@@ -6,11 +6,17 @@ import 'package:forui/forui.dart';
 
 import 'app_icon_button.dart';
 
-/// Copies [text] to the clipboard; the icon flips to a check briefly as feedback.
+/// Copies [text] (or the lazily computed [textBuilder] result) to the
+/// clipboard; the icon flips to a check briefly as feedback.
 class CopyButton extends StatefulWidget {
-  final String text;
+  final String? text;
+  final ValueGetter<String>? textBuilder;
 
-  const CopyButton({super.key, required this.text});
+  const CopyButton({super.key, this.text, this.textBuilder})
+    : assert(
+        text != null || textBuilder != null,
+        'Either text or textBuilder must be provided.',
+      );
 
   @override
   State<CopyButton> createState() => _CopyButtonState();
@@ -27,7 +33,8 @@ class _CopyButtonState extends State<CopyButton> {
   }
 
   void _copy() {
-    Clipboard.setData(ClipboardData(text: widget.text));
+    final value = widget.textBuilder?.call() ?? widget.text ?? '';
+    Clipboard.setData(ClipboardData(text: value));
     setState(() => _copied = true);
     _revertTimer?.cancel();
     _revertTimer = Timer(const Duration(seconds: 2), () {
