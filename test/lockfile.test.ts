@@ -14,9 +14,14 @@ interface DependencySections {
   optionalDependencies?: Record<string, string>
 }
 
+interface PackageLockEntry extends DependencySections {
+  version?: string
+  hasInstallScript?: boolean
+}
+
 interface PackageLock {
   lockfileVersion?: number
-  packages?: Record<string, DependencySections>
+  packages?: Record<string, PackageLockEntry>
 }
 
 interface Pubspec {
@@ -97,6 +102,13 @@ const NEED_OUTPUT_EXPR_RE = /^\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-
 const INPUT_EXPR_RE = /^\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}$/
 const FVMRC_WIRING_HINT =
   'Read `.flutter` from `.fvmrc` into `$GITHUB_OUTPUT` and pass `${{ steps.<id>.outputs.<key> }}` or `${{ needs.<job>.outputs.<key> }}` to `flutter-version`.'
+const ALLOWED_INSTALL_SCRIPT_PACKAGES = new Set<string>([
+  'node_modules/node-pty',
+  'node_modules/protobufjs',
+])
+const NPM_CI_COMMAND_RE = /(?:^|\s)npm(?:\s+[^\s]+)*\s+ci(?:\s|$)/
+const IGNORE_SCRIPTS_FLAG_RE = /(?:^|\s)--ignore-scripts(?:=true)?(?:\s|$)/
+const IGNORE_SCRIPTS_FALSE_RE = /(?:^|\s)--ignore-scripts=false(?:\s|$)/
 
 function validateFvmrc(fvmrcContent: string): string {
   let parsed: unknown
@@ -478,6 +490,121 @@ function validateDependabotConfig(dependabotContent: string): void {
   }
 }
 
+function validatePackageLockInstallScripts(
+  lock: PackageLock,
+  allowedPackages: ReadonlySet<string> = ALLOWED_INSTALL_SCRIPT_PACKAGES,
+): string[] {
+  assert.ok(
+    lock.packages && typeof lock.packages === 'object',
+    'package-lock.json must define a packages map',
+  )
+
+  const found: string[] = []
+  const unreviewed: string[] = []
+  for (const [pkgPath, entry] of Object.entries(lock.packages)) {
+    if (pkgPath === '' || entry?.hasInstallScript !== true) continue
+    found.push(pkgPath)
+    if (!allowedPackages.has(pkgPath)) {
+      const label =
+        typeof entry.version === 'string' && entry.version.length > 0
+          ? `${pkgPath}@${entry.version}`
+          : pkgPath
+      unreviewed.push(label)
+    }
+  }
+
+  unreviewed.sort()
+  assert.deepEqual(
+    unreviewed,
+    [],
+    `package-lock.json contains unreviewed package(s) with hasInstallScript: true: ${unreviewed.join(', ')}. Review their lifecycle scripts (CI blocks them via \`npm ci --ignore-scripts\`) and either remove the dependency or add the reviewed path to ALLOWED_INSTALL_SCRIPT_PACKAGES in test/lockfile.test.ts.`,
+  )
+
+  return found.sort()
+}
+
+function splitShellCommands(runScript: string): string[] {
+  const withoutContinuations = runScript.replace(/\\\r?\n/g, ' ')
+  const lines = withoutContinuations
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*#.*$/, '').trim())
+    .filter((line) => line.length > 0)
+
+  const segments: string[] = []
+  for (const line of lines) {
+    for (const segment of line.split(/&&|\|\||[;|]/)) {
+      const trimmed = segment.trim()
+      if (trimmed.length > 0) {
+        segments.push(trimmed)
+      }
+    }
+  }
+  return segments
+}
+
+function assertRunScriptNpmCiIgnoreScripts(sourceLabel: string, runScript: string): number {
+  let count = 0
+  for (const command of splitShellCommands(runScript)) {
+    if (!NPM_CI_COMMAND_RE.test(command)) continue
+    count += 1
+    assert.ok(
+      IGNORE_SCRIPTS_FLAG_RE.test(command) && !IGNORE_SCRIPTS_FALSE_RE.test(command),
+      `${sourceLabel} runs \`${command}\` without \`--ignore-scripts\`. Use \`npm ci --ignore-scripts\` to prevent third-party lifecycle scripts from executing on CI/release runners.`,
+    )
+  }
+  return count
+}
+
+function validateWorkflowNpmCiIgnoreScripts(
+  workflowPath: string,
+  workflowContent: string,
+  resolveLocalAction: LocalActionResolver = resolveLocalCompositeAction,
+): number {
+  const workflow = parseYaml(workflowContent) as WorkflowDocument | null
+  assert.ok(
+    workflow && typeof workflow === 'object' && workflow.jobs && typeof workflow.jobs === 'object',
+    `${workflowPath} must be a valid workflow YAML defining a jobs map`,
+  )
+
+  let npmCiCount = 0
+  for (const [jobId, job] of Object.entries(workflow.jobs)) {
+    const steps = Array.isArray(job?.steps) ? (job.steps as WorkflowStep[]) : []
+    for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      const step = steps[stepIndex]
+      const stepLabel = typeof step?.name === 'string' ? step.name : `step #${stepIndex + 1}`
+
+      if (typeof step?.run === 'string') {
+        npmCiCount += assertRunScriptNpmCiIgnoreScripts(
+          `${workflowPath} job "${jobId}" (${stepLabel})`,
+          step.run,
+        )
+      }
+
+      if (typeof step?.uses === 'string' && step.uses.startsWith('./')) {
+        const localAction = resolveLocalAction(step.uses)
+        if (!localAction) continue
+        const actionDoc = parseYaml(localAction.content) as CompositeActionDocument | null
+        if (actionDoc?.runs?.using !== 'composite' || !Array.isArray(actionDoc.runs.steps)) {
+          continue
+        }
+        const actionSteps = actionDoc.runs.steps as WorkflowStep[]
+        for (let actionStepIndex = 0; actionStepIndex < actionSteps.length; actionStepIndex += 1) {
+          const actionStep = actionSteps[actionStepIndex]
+          if (typeof actionStep?.run !== 'string') continue
+          const actionStepLabel =
+            typeof actionStep.name === 'string' ? actionStep.name : `step #${actionStepIndex + 1}`
+          npmCiCount += assertRunScriptNpmCiIgnoreScripts(
+            `${localAction.actionPath} (${actionStepLabel}, used by ${workflowPath} job "${jobId}")`,
+            actionStep.run,
+          )
+        }
+      }
+    }
+  }
+
+  return npmCiCount
+}
+
 function validateFlutterLockfile(pubspecContent: string, lockfileContent: string): void {
   const pubspec = parseYaml(pubspecContent) as Pubspec | null
   const lockfile = parseYaml(lockfileContent) as PubspecLock | null
@@ -827,5 +954,143 @@ runs:
         content: hardcodedCompositeAction,
       })),
     /\.github\/actions\/setup-flutter\/action\.yml.*hardcodes or uses an unsupported flutter-version value "3\.47\.9".*\.fvmrc/,
+  )
+})
+
+test('GitHub Actions workflows pass --ignore-scripts to every npm ci invocation', () => {
+  const workflowsDir = resolve(ROOT, '.github/workflows')
+  const workflowFiles = readdirSync(workflowsDir)
+    .filter((file) => file.endsWith('.yml') || file.endsWith('.yaml'))
+    .sort()
+
+  assert.ok(workflowFiles.length > 0, '.github/workflows must contain at least one workflow file')
+
+  const npmCiStepsByWorkflow = new Map<string, number>()
+  let totalNpmCiSteps = 0
+  for (const file of workflowFiles) {
+    const workflowContent = readFileSync(resolve(workflowsDir, file), 'utf8')
+    const count = validateWorkflowNpmCiIgnoreScripts(`.github/workflows/${file}`, workflowContent)
+    npmCiStepsByWorkflow.set(file, count)
+    totalNpmCiSteps += count
+  }
+
+  assert.ok(
+    totalNpmCiSteps >= 2,
+    'expected npm ci --ignore-scripts steps across .github/workflows/*.{yml,yaml}',
+  )
+  assert.ok(
+    (npmCiStepsByWorkflow.get('ci.yml') ?? 0) >= 1,
+    'expected .github/workflows/ci.yml to run npm ci --ignore-scripts',
+  )
+  assert.ok(
+    (npmCiStepsByWorkflow.get('release.yml') ?? 0) >= 1,
+    'expected .github/workflows/release.yml to run npm ci --ignore-scripts',
+  )
+})
+
+test('validateWorkflowNpmCiIgnoreScripts fails with an actionable error on bare or unguarded npm ci', () => {
+  const bareWorkflow = `
+name: Bare CI
+on: push
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install dependencies
+        run: npm ci
+`
+  assert.throws(
+    () => validateWorkflowNpmCiIgnoreScripts('.github/workflows/bare.yml', bareWorkflow),
+    /without `--ignore-scripts`.*npm ci --ignore-scripts/,
+  )
+
+  const disabledFlagWorkflow = `
+name: Disabled Flag
+on: push
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install dependencies
+        run: npm ci --ignore-scripts=false
+`
+  assert.throws(
+    () =>
+      validateWorkflowNpmCiIgnoreScripts('.github/workflows/disabled.yml', disabledFlagWorkflow),
+    /without `--ignore-scripts`.*npm ci --ignore-scripts/,
+  )
+
+  const chainedWorkflow = `
+name: Chained
+on: push
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install and test
+        run: |
+          set -euo pipefail
+          # npm ci in comment is ignored
+          npm ci --no-audit && npm test
+`
+  assert.throws(
+    () => validateWorkflowNpmCiIgnoreScripts('.github/workflows/chained.yml', chainedWorkflow),
+    /without `--ignore-scripts`.*npm ci --ignore-scripts/,
+  )
+
+  const guardedWorkflow = `
+name: Guarded
+on: push
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install and test
+        run: |
+          set -euo pipefail
+          # npm ci in comment should not trigger
+          npm ci --ignore-scripts --no-audit && npm test
+`
+  assert.equal(
+    validateWorkflowNpmCiIgnoreScripts('.github/workflows/guarded.yml', guardedWorkflow),
+    1,
+  )
+})
+
+test('package-lock.json only allows reviewed packages with hasInstallScript: true', () => {
+  const lock = JSON.parse(readFileSync(resolve(ROOT, 'package-lock.json'), 'utf8')) as PackageLock
+  const found = validatePackageLockInstallScripts(lock)
+
+  assert.deepEqual(found, ['node_modules/node-pty', 'node_modules/protobufjs'])
+})
+
+test('validatePackageLockInstallScripts fails with an actionable error for unreviewed install scripts', () => {
+  const lockWithUnreviewed: PackageLock = {
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        dependencies: {},
+      },
+      'node_modules/node-pty': {
+        version: '1.1.0',
+        hasInstallScript: true,
+      },
+      'node_modules/protobufjs': {
+        version: '7.6.6',
+        hasInstallScript: true,
+      },
+      'node_modules/evil-pkg': {
+        version: '0.1.0',
+        hasInstallScript: true,
+      },
+      'node_modules/safe-pkg': {
+        version: '1.0.0',
+      },
+    },
+  }
+
+  assert.throws(
+    () => validatePackageLockInstallScripts(lockWithUnreviewed),
+    /unreviewed package\(s\) with hasInstallScript: true: node_modules\/evil-pkg@0\.1\.0.*ALLOWED_INSTALL_SCRIPT_PACKAGES/,
   )
 })

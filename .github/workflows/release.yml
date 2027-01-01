@@ -134,7 +134,7 @@ jobs:
           cache: true
 
       - name: Install Node.js dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Install Flutter dependencies
         run: npm run gui:pub-get -- --enforce-lockfile
