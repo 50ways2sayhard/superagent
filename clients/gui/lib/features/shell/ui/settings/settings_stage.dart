@@ -194,7 +194,9 @@ class SettingsStage extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: guardCtx.visualTokens.sidebar,
                     border: Border(
-                      bottom: BorderSide(color: guardCtx.visualTokens.hairline),
+                      bottom: BorderSide(
+                        color: guardCtx.saTokens.outlineVariant,
+                      ),
                     ),
                   ),
                   child: SingleChildScrollView(
@@ -249,7 +251,7 @@ class SettingsStage extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: guardCtx.visualTokens.sidebar,
                   border: BorderDirectional(
-                    end: BorderSide(color: guardCtx.visualTokens.hairline),
+                    end: BorderSide(color: guardCtx.saTokens.outlineVariant),
                   ),
                 ),
                 child: ListView(
@@ -316,6 +318,7 @@ class _SettingsNavGroupLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final sa = context.saTokens;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: Text(
@@ -323,7 +326,7 @@ class _SettingsNavGroupLabel extends StatelessWidget {
         style: theme.typography.body.xs.copyWith(
           fontSize: 11.5,
           fontWeight: FontWeight.w500,
-          color: context.visualTokens.textTertiary,
+          color: sa.onSurfaceVariant,
         ),
       ),
     );
@@ -349,10 +352,10 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final selected = widget.selected;
     final item = widget.item;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusMd);
+    final radius = BorderRadius.circular(SaTokens.radiusDefault);
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: FocusableInteractiveControl(
@@ -363,22 +366,22 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
         borderRadius: radius,
         builder: (context, hovered, focused) {
           return SaAnimatedSurface(
-            baseColor: tokens.sidebar,
+            baseColor: context.visualTokens.sidebar,
             color: selected
-                ? tokens.active
+                ? sa.surfaceContainer
                 : hovered
-                ? tokens.hover
+                ? sa.hoverOverlay
                 : null,
             borderWidth: 0,
             borderRadius: radius,
-            constraints: const BoxConstraints(minHeight: 36),
+            constraints: const BoxConstraints(minHeight: 34),
             padding: const EdgeInsetsDirectional.fromSTEB(9, 6, 10, 6),
             child: Row(
               children: [
                 Icon(
                   item.icon,
-                  size: 18,
-                  color: selected ? tokens.textPrimary : tokens.textSecondary,
+                  size: 16,
+                  color: selected ? sa.onSurface : sa.onSurfaceVariant,
                 ),
                 const SizedBox(width: 9),
                 Expanded(
@@ -388,10 +391,9 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
                     softWrap: false,
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.sm.copyWith(
+                      fontSize: 13.5,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected
-                          ? tokens.textPrimary
-                          : tokens.textSecondary,
+                      color: selected ? sa.onSurface : sa.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -466,9 +468,12 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
     return StageScrollBody(
       scrollKey: const Key('shell.appearanceSettingsStage'),
       controller: widget.scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        const _SettingsSectionHeader('外观主题'),
+        const _SettingsSectionHeader(
+          '外观主题',
+          description: '统一的双模式设计令牌与代码/终端等宽字体配置。',
+        ),
         // Row 1: theme mode selector.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -654,9 +659,9 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: context.visualTokens.codeBg,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                  border: Border.all(color: context.visualTokens.hairline),
+                  color: context.saTokens.codeBg,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  border: Border.all(color: context.saTokens.outlineVariant),
                 ),
                 child: Text(
                   'const ok = "中文对齐 0O1lI -> =>";',
@@ -856,29 +861,12 @@ class _NotificationsSettingsStageState
     return StageScrollBody(
       scrollKey: const Key('shell.notificationsSettingsStage'),
       controller: widget.scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        SemanticHeading(
-          level: 2,
-          child: Text(
-            '通知',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: tokens.textPrimary,
-            ),
-          ),
+        const _SettingsSectionHeader(
+          '通知',
+          description: '当后台任务完成或需要你决策，且 SuperAgent 处于后台时及时提醒。',
         ),
-        const SizedBox(height: 6),
-        Text(
-          '当后台任务完成或需要你决策，且 SuperAgent 处于后台时及时提醒。',
-          style: theme.typography.body.xs.copyWith(
-            fontSize: 12.5,
-            color: tokens.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 12),
-        const AppDivider(),
         // Row 1: macOS Notification Permission status + action.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1093,9 +1081,12 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
     return StageScrollBody(
       scrollKey: const Key('shell.generalSettingsStage'),
       controller: scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        const _SettingsSectionHeader('账号与 Hub 连接'),
+        const _SettingsSectionHeader(
+          '账号与 Hub 连接',
+          description: '当前控制面身份、连接状态与会话操作。',
+        ),
         // Row 1: account + hub status.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1411,9 +1402,12 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
     return StageScrollBody(
       scrollKey: const Key('shell.hubServiceSettingsStage'),
       controller: scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        const _SettingsSectionHeader('工作台与归档策略'),
+        const _SettingsSectionHeader(
+          '工作台与归档策略',
+          description: '单节点 v0.6 控制面归档策略、对话变更确认与本机服务管理。',
+        ),
         if (_hubSettingsError != null && !_loadedHubSettings)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1838,15 +1832,17 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
   }
 }
 
-/// Frameless section header (DESIGN.md ChatGPT-style settings): 16px w600
-/// title with a crisp 1px hairline divider underneath.
+/// Frameless section header aligned with `.settings-section-head`: 24px w600
+/// title, optional muted subtitle, and a crisp 1px `outlineVariant` hairline.
 class _SettingsSectionHeader extends StatelessWidget {
   final String title;
+  final String? description;
 
-  const _SettingsSectionHeader(this.title);
+  const _SettingsSectionHeader(this.title, {this.description});
 
   @override
   Widget build(BuildContext context) {
+    final sa = context.saTokens;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1855,14 +1851,27 @@ class _SettingsSectionHeader extends StatelessWidget {
           child: Text(
             title,
             style: TextStyle(
-              fontSize: 16,
+              fontSize: 24,
               fontWeight: FontWeight.w600,
-              color: context.visualTokens.textPrimary,
+              height: 1.25,
+              letterSpacing: -0.36,
+              color: sa.onSurface,
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        const AppDivider(),
+        if (description != null && description!.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            description!,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.45,
+              color: sa.onSurfaceVariant,
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Divider(height: 1, thickness: 1, color: sa.outlineVariant),
       ],
     );
   }
@@ -1891,20 +1900,20 @@ class _CompactNavPill extends StatefulWidget {
 class _CompactNavPillState extends State<_CompactNavPill> {
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final selected = widget.selected;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+    final radius = BorderRadius.circular(SaTokens.radiusSm);
     return FocusableInteractiveControl(
       onTap: widget.onTap,
       selected: selected,
       semanticLabel: widget.label,
       borderRadius: radius,
       builder: (context, hovered, focused) => SaAnimatedSurface(
-        baseColor: tokens.sidebar,
+        baseColor: context.visualTokens.sidebar,
         color: selected
-            ? tokens.active
+            ? sa.surfaceContainer
             : hovered
-            ? tokens.hover
+            ? sa.hoverOverlay
             : null,
         borderWidth: 0,
         borderRadius: radius,
@@ -1915,7 +1924,7 @@ class _CompactNavPillState extends State<_CompactNavPill> {
             Icon(
               widget.icon,
               size: 14,
-              color: selected ? tokens.textPrimary : tokens.textSecondary,
+              color: selected ? sa.onSurface : sa.onSurfaceVariant,
             ),
             const SizedBox(width: 5),
             Text(
@@ -1923,7 +1932,7 @@ class _CompactNavPillState extends State<_CompactNavPill> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? tokens.textPrimary : tokens.textSecondary,
+                color: selected ? sa.onSurface : sa.onSurfaceVariant,
               ),
             ),
           ],

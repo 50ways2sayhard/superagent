@@ -5,7 +5,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
@@ -92,7 +91,6 @@ class _ProjectsSectionState extends State<ProjectsSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
     final conn = widget.conn;
     final gov = widget.gov;
     final isAdmin = conn.user?.admin == true;
@@ -126,21 +124,15 @@ class _ProjectsSectionState extends State<ProjectsSection> {
         ],
         const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              child: Text(
-                countLabel,
-                key: const Key('shell.projects.countPill'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
-                ),
+            Text(
+              countLabel,
+              key: const Key('shell.projects.countPill'),
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: context.saTokens.onSurfaceVariant,
               ),
             ),
             const SizedBox(width: 12),
@@ -175,47 +167,23 @@ class _ProjectsSectionState extends State<ProjectsSection> {
             child: Center(child: AsyncLoadingIndicator(label: '正在加载项目列表…')),
           )
         else if (gov.projects.isEmpty)
-          SaCard(
-            padding: EdgeInsets.zero,
-            key: const Key('shell.projects.emptyCard'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: Column(
-                children: [
-                  Icon(
-                    LucideIcons.folderGit2,
-                    size: 28,
-                    color: theme.colors.mutedForeground,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    '暂未配置项目',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '添加本地目录或远程 Git 仓库，即可在对话中通过 @项目名 自动补全，并由指定的项目负责人优先处理。',
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  if (isAdmin) ...[
-                    const SizedBox(height: 12),
-                    SaButton.custom(
-                      key: const Key('shell.projects.emptyCreateButton'),
-                      variant: SaButtonVariant.outline,
-                      size: SaButtonSize.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      leading: const Icon(LucideIcons.plus, size: 14),
-                      onPressed: _openEditor,
-                      child: const Text('新建项目'),
-                    ),
-                  ],
-                ],
-              ),
+          StageEmptyCard.roleAware(
+            cardKey: const Key('shell.projects.emptyCard'),
+            icon: LucideIcons.folderGit2,
+            title: '暂未配置项目',
+            isAdmin: isAdmin,
+            borderless: true,
+            adminDescription:
+                '添加本地目录或远程 Git 仓库，即可在对话中通过 @项目名 自动补全，并由指定的项目负责人优先处理。',
+            readOnlyDescription: '暂未配置项目，请联系管理员添加。',
+            adminAction: SaButton.custom(
+              key: const Key('shell.projects.emptyCreateButton'),
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.sm,
+              mainAxisSize: MainAxisSize.min,
+              leading: const Icon(LucideIcons.plus, size: 14),
+              onPressed: _openEditor,
+              child: const Text('新建项目'),
             ),
           )
         else if (filtered.isEmpty)
@@ -225,6 +193,7 @@ class _ProjectsSectionState extends State<ProjectsSection> {
             title: '没有匹配的项目',
             description: '当前筛选条件下未找到匹配的项目，可清除筛选条件后重试。',
             liveStatus: true,
+            borderless: true,
             action: SaButton.custom(
               key: const Key('shell.projects.clearFilters'),
               variant: SaButtonVariant.outline,

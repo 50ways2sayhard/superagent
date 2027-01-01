@@ -236,26 +236,15 @@ class _HooksStageState extends State<HooksStage> {
                 : MediaQuery.sizeOf(context).width;
             final compactToolbar = effectiveWidth < 520;
             return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.softCard,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusLg,
-                    ),
-                  ),
-                  child: Text(
-                    countLabel,
-                    key: const Key('shell.hooks.countPill'),
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textPrimary,
-                    ),
+                Text(
+                  countLabel,
+                  key: const Key('shell.hooks.countPill'),
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: context.saTokens.onSurfaceVariant,
                   ),
                 ),
                 SizedBox(width: compactToolbar ? 8 : 12),
@@ -356,22 +345,34 @@ class _HooksStageState extends State<HooksStage> {
                     child: const Text('清除筛选'),
                   ),
                 )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final hook in filtered)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Container(
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: context.saTokens.outlineVariant),
+                      bottom: BorderSide(
+                        color: context.saTokens.outlineVariant,
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final (idx, hook) in filtered.indexed)
+                        Container(
                           key: Key('shell.hooks.card.${hook.id}'),
-                          padding: const EdgeInsets.all(14),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 14,
+                          ),
                           decoration: BoxDecoration(
-                            color: tokens.panel,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusMd,
-                            ),
-                            border: Border.all(color: tokens.borderSubtle),
+                            border: idx > 0
+                                ? Border(
+                                    top: BorderSide(
+                                      color: context.saTokens.outlineVariant,
+                                    ),
+                                  )
+                                : null,
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -515,8 +516,8 @@ class _HooksStageState extends State<HooksStage> {
                             ],
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
         ),
         const SizedBox(height: 20),
@@ -590,61 +591,58 @@ class _HooksStageState extends State<HooksStage> {
                 ),
         ),
     ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        key: Key('shell.hooks.run.${run.id}'),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: tokens.panel,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          border: Border.all(color: tokens.borderSubtle),
+    return Container(
+      key: Key('shell.hooks.run.${run.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: context.saTokens.outlineVariant),
         ),
-        child: CompactActionCluster(
-          collapseBelowWidth: 420,
-          overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
-          leading: Row(
-            children: [
-              SaBadge.custom(
-                variant: run.status == 'failed' || run.status == 'timed_out'
-                    ? SaBadgeVariant.error
-                    : run.status == 'succeeded'
-                    ? SaBadgeVariant.neutral
-                    : SaBadgeVariant.outline,
-                child: Text(run.statusLabel),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+      ),
+      child: CompactActionCluster(
+        collapseBelowWidth: 420,
+        overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
+        leading: Row(
+          children: [
+            SaBadge.custom(
+              variant: run.status == 'failed' || run.status == 'timed_out'
+                  ? SaBadgeVariant.error
+                  : run.status == 'succeeded'
+                  ? SaBadgeVariant.neutral
+                  : SaBadgeVariant.outline,
+              child: Text(run.statusLabel),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (run.durationMs != null || run.error != null)
                     Text(
-                      '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+                      [
+                        if (run.durationMs != null)
+                          '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
+                        if (run.error != null) run.error!,
+                      ].join(' · '),
                       style: theme.typography.body.xs.copyWith(
-                        fontWeight: FontWeight.w600,
+                        color: theme.colors.mutedForeground,
                       ),
                     ),
-                    if (run.durationMs != null || run.error != null)
-                      Text(
-                        [
-                          if (run.durationMs != null)
-                            '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
-                          if (run.error != null) run.error!,
-                        ].join(' · '),
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
-                  ],
-                ),
+                ],
               ),
-            ],
-          ),
-          primaryAction: runActions.isNotEmpty ? runActions.first : null,
-          secondaryActions: runActions.length > 1
-              ? runActions.sublist(1)
-              : const [],
+            ),
+          ],
         ),
+        primaryAction: runActions.isNotEmpty ? runActions.first : null,
+        secondaryActions: runActions.length > 1
+            ? runActions.sublist(1)
+            : const [],
       ),
     );
   }

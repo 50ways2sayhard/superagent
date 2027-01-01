@@ -62,7 +62,7 @@ class StageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final displayTitle = itemCount == null
         ? title
         : (itemCountFormatter != null
@@ -71,8 +71,11 @@ class StageHeader extends StatelessWidget {
     final effectiveTitleStyle =
         titleStyle ??
         theme.typography.body.lg.copyWith(
+          fontSize: 24,
+          height: 1.25,
+          letterSpacing: -0.36,
           fontWeight: FontWeight.w600,
-          color: tokens.textPrimary,
+          color: sa.onSurface,
         );
 
     final hasActions =
@@ -141,7 +144,9 @@ class StageHeader extends StatelessWidget {
           Text(
             trimmedSubtitle,
             style: theme.typography.body.xs.copyWith(
-              color: theme.colors.mutedForeground,
+              fontSize: 13,
+              height: 1.45,
+              color: sa.onSurfaceVariant,
             ),
           ),
         ],
@@ -324,19 +329,20 @@ class StageReadOnlyBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: tokens.card,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-        border: Border.all(color: tokens.borderSubtle),
+        color: sa.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: sa.outlineVariant),
       ),
       child: Text(
         message,
         style: theme.typography.body.xs.copyWith(
-          color: theme.colors.mutedForeground,
+          fontSize: 12.5,
+          color: sa.onSurfaceVariant,
         ),
       ),
     );
@@ -364,12 +370,13 @@ class StageWarningBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: tokens.statusWarningSurface,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        color: sa.calloutTertiaryWash,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
         border: Border.all(color: tokens.statusWarningBorder),
       ),
       child: Row(

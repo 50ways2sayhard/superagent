@@ -3125,13 +3125,7 @@ class _CompactViewModeToggle extends StatelessWidget {
           width: 26,
           height: 24,
           boxShadow: isSelected && !t.isDark
-              ? const <BoxShadow>[
-                  BoxShadow(
-                    color: Color(0x0F000000),
-                    blurRadius: 3,
-                    offset: Offset(0, 1),
-                  ),
-                ]
+              ? context.visualTokens.segmentShadow
               : null,
           child: Center(
             child: Icon(

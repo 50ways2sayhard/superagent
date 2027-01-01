@@ -227,11 +227,7 @@ class _PlansStageState extends State<PlansStage> {
                   ),
                 ),
                 const SizedBox(width: 3),
-                Icon(
-                  LucideIcons.chevronDown,
-                  size: 12,
-                  color: tokens.actionFg.withValues(alpha: 0.78),
-                ),
+                Icon(LucideIcons.chevronDown, size: 12, color: tokens.actionFg),
               ],
             ),
           ),

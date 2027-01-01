@@ -5,7 +5,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
@@ -126,7 +125,6 @@ class _RolesSectionState extends State<RolesSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
     final gov = widget.gov;
     final isAdmin = widget.conn.user?.admin == true;
     final parsedQuery = parseRoleSearchQuery(_searchQuery);
@@ -158,21 +156,15 @@ class _RolesSectionState extends State<RolesSection> {
         ],
         const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              child: Text(
-                countLabel,
-                key: const Key('shell.roles.countPill'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
-                ),
+            Text(
+              countLabel,
+              key: const Key('shell.roles.countPill'),
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: context.saTokens.onSurfaceVariant,
               ),
             ),
             const SizedBox(width: 12),
@@ -212,6 +204,7 @@ class _RolesSectionState extends State<RolesSection> {
             icon: LucideIcons.users,
             title: '暂未配置团队角色',
             isAdmin: isAdmin,
+            borderless: true,
             adminDescription: '点击右上角「新建角色」配置团队协作角色与职责分工。',
             readOnlyDescription: '暂未配置团队角色，请联系管理员添加。',
           )
@@ -222,6 +215,7 @@ class _RolesSectionState extends State<RolesSection> {
             title: '没有匹配的团队角色',
             description: '当前筛选条件下未找到匹配的角色，可清除筛选条件后重试。',
             liveStatus: true,
+            borderless: true,
             action: SaButton.custom(
               key: const Key('shell.roles.clearFilters'),
               variant: SaButtonVariant.outline,

@@ -94,11 +94,7 @@ class ListPagePrimaryButton extends StatelessWidget {
             ),
             if (trailingIcon != null) ...[
               const SizedBox(width: 3),
-              Icon(
-                trailingIcon,
-                size: 12,
-                color: tokens.actionFg.withValues(alpha: 0.78),
-              ),
+              Icon(trailingIcon, size: 12, color: tokens.actionFg),
             ],
           ],
         ),

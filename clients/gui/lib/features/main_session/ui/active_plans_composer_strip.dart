@@ -190,21 +190,21 @@ class _ActivePlanRow extends StatelessWidget {
 
     // Nearest Material is the rounded, clipped pill itself so row hover/ripple
     // ink stays clipped inside the chip border (matches `.plan-chip`).
-    return AppTooltip(
-      message: '${plan.title} · ${plan.status.label}',
-      excludeFromSemantics: true,
-      child: Material(
-        color: sa.surfaceContainerLow,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-          side: BorderSide(color: sa.outlineVariant),
-        ),
-        child: InkWell(
-          key: Key('shell.composer.activePlan.${plan.slug}'),
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-          hoverColor: sa.surfaceContainer,
-          onTap: onOpen,
+    return Material(
+      color: sa.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+        side: BorderSide(color: sa.outlineVariant),
+      ),
+      child: InkWell(
+        key: Key('shell.composer.activePlan.${plan.slug}'),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+        hoverColor: sa.surfaceContainer,
+        onTap: onOpen,
+        child: AppTooltip(
+          message: '${plan.title} · ${plan.status.label}',
+          excludeFromSemantics: true,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 28),
             child: Padding(

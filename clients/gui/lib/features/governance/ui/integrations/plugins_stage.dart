@@ -7,7 +7,6 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
@@ -698,25 +697,16 @@ class _PluginsStageState extends State<PluginsStage> {
             const SizedBox(height: 12),
           ],
 
-          // Toolbar: Installed count pill + GitHub-style search box
+          // Toolbar: quiet count summary + GitHub-style search box
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.softCard,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                ),
-                child: Text(
-                  countLabel,
-                  style: theme.typography.body.xs.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: tokens.textPrimary,
-                  ),
+              Text(
+                countLabel,
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: context.saTokens.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 12),
@@ -776,43 +766,35 @@ class _PluginsStageState extends State<PluginsStage> {
               readOnlyDescription: '暂未安装插件，请联系管理员从来源安装。',
             ),
             contentBuilder: (_) => filtered.isEmpty
-                ? Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: tokens.softCard,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusLg,
-                      ),
-                      border: Border.all(color: tokens.borderSubtle),
-                    ),
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(
                       child: SearchResultStatus(
                         message: '未找到匹配的插件',
                         style: theme.typography.body.xs.copyWith(
-                          color: tokens.textTertiary,
+                          color: context.saTokens.onSurfaceVariant,
                         ),
                       ),
                     ),
                   )
-                : Container(
+                : DecoratedBox(
                     decoration: BoxDecoration(
-                      color: tokens.elevated,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusLg,
+                      border: Border(
+                        top: BorderSide(color: context.saTokens.outlineVariant),
+                        bottom: BorderSide(
+                          color: context.saTokens.outlineVariant,
+                        ),
                       ),
                     ),
-                    foregroundDecoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusLg,
-                      ),
-                      border: Border.all(color: tokens.borderSubtle),
-                    ),
-                    clipBehavior: Clip.antiAlias,
                     child: Column(
                       children: [
                         for (var i = 0; i < filtered.length; i++) ...[
-                          if (i > 0) const AppDivider(),
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              thickness: 1,
+                              color: context.saTokens.outlineVariant,
+                            ),
                           _PluginRow(
                             entry: filtered[i],
                             statusHint: _statusHint(filtered[i], tokens),
