@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/utils/external_url.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
@@ -377,7 +378,9 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                                     semanticLabel:
                                         'PR (${f.closed ? "已关闭" : "进行中"})',
                                     onTap: () async {
-                                      final uri = Uri.tryParse(f.url);
+                                      final uri = parseAllowedExternalUri(
+                                        f.url,
+                                      );
                                       final ok = uri != null
                                           ? await launchUrl(
                                               uri,

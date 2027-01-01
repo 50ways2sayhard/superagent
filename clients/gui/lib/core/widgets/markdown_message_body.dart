@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../theme/app_material_theme.dart';
 import '../theme/app_visual_tokens.dart';
+import '../utils/external_url.dart';
 import 'action_feedback.dart';
 import 'mermaid_code_block.dart';
 import 'semantic_heading.dart';
@@ -254,7 +255,7 @@ class MarkdownMessageBody extends StatelessWidget {
     BuildContext context,
     String url,
   ) async {
-    final uri = Uri.tryParse(url);
+    final uri = parseAllowedExternalUri(url);
     bool launched = false;
     if (uri != null) {
       try {
