@@ -582,4 +582,385 @@ void main() {
       expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
     });
   });
+
+  group('PreviewCubit tab visibility gating', () {
+    test('pauses WS streaming on setTabActive(false) with zero hidden emissions/RPCs and backfills via afterSeq on setTabActive(true)', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 1',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+      expect(cubit.state.lastLogSeq, 1);
+
+      // Hide tab: tears down transport, unsubscribes, and preserves logs/seq.
+      transport.calls.clear();
+      cubit.setTabActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(cubit.state.logsOpen, isTrue);
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+      expect(cubit.state.lastLogSeq, 1);
+      expect(transport.calls, contains('preview/logs/unsubscribe'));
+
+      // Measure background activity while hidden: zero RPCs and zero state emissions.
+      transport.calls.clear();
+      var hiddenEmissions = 0;
+      final sub = cubit.stream.listen((_) => hiddenEmissions++);
+      addTearDown(sub.cancel);
+
+      transport.emitPreviewLog(
+        '/repo/web',
+        const PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'line 2 while hidden',
+          at: 1700000000002,
+        ),
+      );
+      transport.emitPreviewLog(
+        '/repo/web',
+        const PreviewLogEntryView(
+          seq: 3,
+          server: 'web',
+          stream: 'stderr',
+          line: 'line 3 while hidden',
+          at: 1700000000003,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      final hiddenLogRpcs = transport.calls
+          .where((c) => c.startsWith('preview/logs'))
+          .length;
+      expect(hiddenEmissions, 0);
+      expect(hiddenLogRpcs, 0);
+
+      // Reactivate tab: resubscribes and backfills missed lines via afterSeq == 1.
+      transport.currentPreviewLogs = const [
+        PreviewLogEntryView(
+          seq: 1,
+          server: 'web',
+          stream: 'stdout',
+          line: 'line 1',
+          at: 1700000000001,
+        ),
+        PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'line 2 while hidden',
+          at: 1700000000002,
+        ),
+        PreviewLogEntryView(
+          seq: 3,
+          server: 'web',
+          stream: 'stderr',
+          line: 'line 3 while hidden',
+          at: 1700000000003,
+        ),
+      ];
+      transport.previewLogsAfterSeqs.clear();
+      cubit.setTabActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(transport.previewLogsAfterSeqs, contains(1));
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3]);
+      expect(cubit.state.lastLogSeq, 3);
+    });
+
+    test('pauses polling fallback on setTabActive(false) with zero hidden logs RPCs and emissions, then resumes with afterSeq backfill', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'polled line 1',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+      transport.previewLogStreamingSupported = false;
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+        logPollFallbackInterval: const Duration(milliseconds: 25),
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+
+      // Hide tab: stops polling timer and emits idle.
+      cubit.setTabActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+
+      // Wait across multiple poll intervals while hidden: zero RPCs and zero state emissions.
+      transport.calls.clear();
+      transport.currentPreviewLogs = const [
+        PreviewLogEntryView(
+          seq: 1,
+          server: 'web',
+          stream: 'stdout',
+          line: 'polled line 1',
+          at: 1700000000001,
+        ),
+        PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'polled line 2 while hidden',
+          at: 1700000000002,
+        ),
+      ];
+      var hiddenEmissions = 0;
+      final sub = cubit.stream.listen((_) => hiddenEmissions++);
+      addTearDown(sub.cancel);
+
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final hiddenLogsRpcs = transport.calls
+          .where((c) => c.startsWith('preview/logs'))
+          .length;
+      expect(hiddenLogsRpcs, 0);
+      expect(hiddenEmissions, 0);
+
+      // Reactivate tab: resumes polling and backfills via afterSeq == 1.
+      transport.previewLogsAfterSeqs.clear();
+      cubit.setTabActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+      expect(transport.previewLogsAfterSeqs, contains(1));
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2]);
+      expect(cubit.state.lastLogSeq, 2);
+    });
+
+    test('ignores WS drop and reconnect while hidden and cleanly starts polling or streaming on reactivation', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 1',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+        logPollFallbackInterval: const Duration(milliseconds: 30),
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+
+      // Hide tab.
+      cubit.setTabActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+
+      transport.calls.clear();
+      var hiddenLogEmissions = 0;
+      var prevLogs = cubit.state.logs;
+      var prevTransportMode = cubit.state.logTransportMode;
+      final sub = cubit.stream.listen((s) {
+        if (s.logs != prevLogs || s.logTransportMode != prevTransportMode) {
+          hiddenLogEmissions++;
+          prevLogs = s.logs;
+          prevTransportMode = s.logTransportMode;
+        }
+      });
+      addTearDown(sub.cancel);
+
+      // WS drops then reconnects while hidden -> no transport restart or log emissions.
+      transport.setWebSocketState(WebSocketConnectionState.disconnected);
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      transport.setWebSocketState(WebSocketConnectionState.connected);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/logs')),
+        isEmpty,
+      );
+      expect(hiddenLogEmissions, 0);
+
+      // WS drops again while hidden -> reactivating should start polling cleanly.
+      transport.setWebSocketState(WebSocketConnectionState.disconnected);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+
+      cubit.setTabActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+
+      // Hide again, reconnect WS while hidden, then reactivate -> resubscribes over WS.
+      cubit.setTabActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+
+      transport.calls.clear();
+      transport.setWebSocketState(WebSocketConnectionState.connected);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/logs')),
+        isEmpty,
+      );
+
+      cubit.setTabActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(
+        transport.calls.any((c) => c.startsWith('preview/logs/subscribe:')),
+        isTrue,
+      );
+    });
+
+    test('unsubscribes on server when tab hides while subscribeLogs is in flight', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+      );
+      addTearDown(conn.close);
+
+      final subscribeCompleter = Completer<bool>();
+      transport.onPreviewSubscribeLogs = ({String? project, String? path}) =>
+          subscribeCompleter.future;
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // Open drawer -> subscribeLogs is in flight.
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(
+        transport.calls.any((c) => c.startsWith('preview/logs/subscribe:')),
+        isTrue,
+      );
+
+      // Hide tab before subscribeLogs resolves.
+      cubit.setTabActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(transport.calls, isNot(contains('preview/logs/unsubscribe')));
+
+      // Late subscribe resolution triggers cleanup unsubscribe and keeps idle.
+      subscribeCompleter.complete(true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(transport.calls, contains('preview/logs/unsubscribe'));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+    });
+
+    test('starts idle when constructed with isActive: false and activates when shown', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 1',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+        isActive: false,
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      transport.calls.clear();
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      expect(cubit.state.logsOpen, isTrue);
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/logs')),
+        isEmpty,
+      );
+
+      cubit.setTabActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+    });
+  });
 }

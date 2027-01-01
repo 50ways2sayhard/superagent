@@ -266,6 +266,7 @@ class PreviewCubit extends Cubit<PreviewState> {
   bool _wasWsConnected = false;
   bool _wsLogSubscribed = false;
   bool _wsSubscribeDesired = false;
+  bool _tabActive;
   bool _manualLoopbackPreferred = false;
 
   // Saved parameters for retryLastFailure().
@@ -278,8 +279,10 @@ class PreviewCubit extends Cubit<PreviewState> {
     String? projectName,
     String? rootPath,
     String? initialUrl,
+    bool isActive = true,
     this.logPollFallbackInterval = defaultLogPollFallbackInterval,
   }) : _connection = connection,
+       _tabActive = isActive,
        super(
          _initialState(
            projectName: projectName,
@@ -380,12 +383,15 @@ class PreviewCubit extends Cubit<PreviewState> {
     final prevWs = _wasWsConnected;
     _wasWsConnected = session.isWebSocketConnected;
     if (!session.isConnected) return;
-    if (!prevWs && session.isWebSocketConnected && state.logsOpen) {
+    if (prevWs && !session.isWebSocketConnected) {
+      _wsLogSubscribed = false;
+    }
+    if (!_tabActive || !state.logsOpen) return;
+    if (!prevWs && session.isWebSocketConnected) {
       // WebSocket reconnected: re-subscribe and backfill missed log lines.
       unawaited(_syncLogTransport(forceResubscribe: true, backfill: true));
-    } else if (prevWs && !session.isWebSocketConnected && state.logsOpen) {
+    } else if (prevWs && !session.isWebSocketConnected) {
       // WebSocket dropped: fall back smoothly to polling.
-      _wsLogSubscribed = false;
       unawaited(_syncLogTransport(backfill: false));
     }
   }
@@ -946,6 +952,12 @@ class PreviewCubit extends Cubit<PreviewState> {
     unawaited(_syncLogTransport(backfill: next));
   }
 
+  void setTabActive(bool active) {
+    if (isClosed || _tabActive == active) return;
+    _tabActive = active;
+    unawaited(_syncLogTransport(backfill: active && state.logsOpen));
+  }
+
   void setViewport(PreviewViewportPreset preset) {
     if (state.viewport == preset) return;
     emit(state.copyWith(viewport: preset));
@@ -1073,6 +1085,7 @@ class PreviewCubit extends Cubit<PreviewState> {
     final session = _connection.currentSession;
     final repo = _repo;
     final shouldStream =
+        _tabActive &&
         state.logsOpen &&
         state.hasWorkspaceContext &&
         session.isConnected &&

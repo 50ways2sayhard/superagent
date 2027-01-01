@@ -25,6 +25,7 @@ import 'server_logs_drawer.dart';
 /// embedded webview viewport, and drag-resizable Server Logs split pane.
 class PreviewTab extends StatelessWidget {
   final String tabId;
+  final bool isActive;
   final String? rootPath;
   final String? projectName;
   final String? initialUrl;
@@ -36,6 +37,7 @@ class PreviewTab extends StatelessWidget {
   const PreviewTab({
     super.key,
     required this.tabId,
+    this.isActive = true,
     this.rootPath,
     this.projectName,
     this.initialUrl,
@@ -53,8 +55,10 @@ class PreviewTab extends StatelessWidget {
         projectName: projectName,
         rootPath: rootPath,
         initialUrl: initialUrl,
+        isActive: isActive,
       ),
       child: _PreviewTabView(
+        isActive: isActive,
         rootPath: rootPath,
         projectName: projectName,
         initialUrl: initialUrl,
@@ -68,6 +72,7 @@ class PreviewTab extends StatelessWidget {
 }
 
 class _PreviewTabView extends StatefulWidget {
+  final bool isActive;
   final String? rootPath;
   final String? projectName;
   final String? initialUrl;
@@ -77,6 +82,7 @@ class _PreviewTabView extends StatefulWidget {
   final void Function(String path, {String? projectName})? onOpenFile;
 
   const _PreviewTabView({
+    this.isActive = true,
     this.rootPath,
     this.projectName,
     this.initialUrl,
@@ -108,6 +114,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
   @override
   void didUpdateWidget(covariant _PreviewTabView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isActive != oldWidget.isActive) {
+      context.read<PreviewCubit>().setTabActive(widget.isActive);
+    }
     if (widget.rootPath != oldWidget.rootPath ||
         widget.projectName != oldWidget.projectName ||
         widget.openSeq != oldWidget.openSeq) {

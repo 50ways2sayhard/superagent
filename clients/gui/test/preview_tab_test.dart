@@ -10,6 +10,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/preview/state/preview_cubit.dart';
 import 'package:superagent_gui/features/preview/ui/detect_servers_dialog.dart';
 import 'package:superagent_gui/features/preview/ui/preview_tab.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
@@ -1252,6 +1253,126 @@ void main() {
         find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
       );
       expect(autoVerifySwitch.enabled, isFalse);
+    },
+  );
+
+  testWidgets(
+    'PreviewTab pauses log transport when isActive becomes false and resumes with backfill when true',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'initial active log',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final activeNotifier = ValueNotifier<bool>(true);
+      addTearDown(activeNotifier.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: activeNotifier,
+            builder: (context, isActive, _) => PreviewTab(
+              key: const ValueKey('preview-visibility'),
+              tabId: 'preview-visibility',
+              isActive: isActive,
+              rootPath: '/repo/web',
+              projectName: 'web-app',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Server Logs drawer while active -> streaming mode starts.
+      await tester.tap(find.byKey(const Key('preview.logs.toggle')));
+      await tester.pumpAndSettle();
+
+      final cubit = tester
+          .element(find.byKey(const Key('preview.toolbar')))
+          .read<PreviewCubit>();
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(find.textContaining('initial active log'), findsOneWidget);
+
+      // Hide tab -> unsubscribes and transitions to idle without losing logs.
+      transport.calls.clear();
+      activeNotifier.value = false;
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(cubit.state.logsOpen, isTrue);
+      expect(transport.calls, contains('preview/logs/unsubscribe'));
+
+      // Pushed WS logs while hidden produce zero RPCs and zero state emissions.
+      transport.calls.clear();
+      var hiddenEmissions = 0;
+      final sub = cubit.stream.listen((_) => hiddenEmissions++);
+      addTearDown(sub.cancel);
+
+      transport.emitPreviewLog(
+        '/repo/web',
+        const PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'missed while hidden',
+          at: 1700000000002,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(hiddenEmissions, 0);
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/logs')),
+        isEmpty,
+      );
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+
+      // Reactivate tab -> resubscribes and backfills missed log via afterSeq.
+      transport.currentPreviewLogs = const [
+        PreviewLogEntryView(
+          seq: 1,
+          server: 'web',
+          stream: 'stdout',
+          line: 'initial active log',
+          at: 1700000000001,
+        ),
+        PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'missed while hidden',
+          at: 1700000000002,
+        ),
+      ];
+      transport.previewLogsAfterSeqs.clear();
+      activeNotifier.value = true;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(transport.previewLogsAfterSeqs, contains(1));
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2]);
+      expect(find.textContaining('missed while hidden'), findsOneWidget);
     },
   );
 }

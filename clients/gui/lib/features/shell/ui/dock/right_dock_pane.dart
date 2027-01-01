@@ -266,6 +266,7 @@ class RightDockPane extends StatelessWidget {
                                 builder: (ctx, font) => PreviewTab(
                                   key: ValueKey('preview-${tab.id}'),
                                   tabId: tab.id,
+                                  isActive: tab.id == dock.activeTabId,
                                   rootPath: tab.rootPath,
                                   projectName: tab.projectName,
                                   initialUrl: tab.previewUrl,
