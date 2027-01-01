@@ -184,6 +184,8 @@ class ListPageScaffold extends StatelessWidget {
   final Widget? toolbarTrailingCompact;
   final Widget Function(BuildContext context, ListPageLayout layout)?
   tableHeaderBuilder;
+  final Widget Function(BuildContext context, ListPageLayout layout)?
+  subHeaderBuilder;
   final Widget Function(BuildContext context, ListPageLayout layout)
   bodyBuilder;
 
@@ -202,6 +204,7 @@ class ListPageScaffold extends StatelessWidget {
     this.toolbarTrailing,
     this.toolbarTrailingCompact,
     this.tableHeaderBuilder,
+    this.subHeaderBuilder,
     required this.bodyBuilder,
   }) : assert(
          header != null || title != null,
@@ -395,6 +398,7 @@ class ListPageScaffold extends StatelessWidget {
             innerWidth: innerWidth,
           );
           final tableHeader = tableHeaderBuilder?.call(context, layout);
+          final subHeader = subHeaderBuilder?.call(context, layout);
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -448,6 +452,7 @@ class ListPageScaffold extends StatelessWidget {
                   ),
                 ),
               ),
+              ?subHeader,
               if (tableHeader != null)
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: outerPad),

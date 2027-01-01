@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -22,10 +20,10 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/list_page_scaffold.dart';
 import '../../../core/widgets/motion_preferences.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../../core/widgets/search_result_status.dart';
-import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/structured_search_bar.dart';
 import 'plan_detail_view.dart';
 import 'plan_editor_dialog.dart';
@@ -138,7 +136,6 @@ class _PlansStageState extends State<PlansStage> {
       );
     }
 
-    final theme = context.theme;
     final tokens = context.visualTokens;
     final sa = context.saTokens;
     final reducedMotion = !shouldRunRepeatingMotion(context);
@@ -248,41 +245,6 @@ class _PlansStageState extends State<PlansStage> {
       color: sa.onSurfaceVariant,
     );
 
-    Widget metric(
-      SaStatusKind? dotKind,
-      int n,
-      String label,
-      Color countColor,
-    ) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (dotKind != null) ...[
-          SaStatusDot(
-            kind: dotKind,
-            size: 7,
-            reducedMotionOverride: reducedMotion,
-          ),
-          const SizedBox(width: 5),
-        ],
-        Text(
-          '$n',
-          style: buildMonoTextStyle(fontSize: 12.5, color: countColor).copyWith(
-            fontWeight: SaTypography.weightMedium,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            color: sa.onSurfaceVariant,
-            height: 1.3,
-          ),
-        ),
-      ],
-    );
-
     final searchBar = StructuredSearchBar(
       query: plansState.searchQuery,
       schema: kPlanSearchSchema,
@@ -357,453 +319,276 @@ class _PlansStageState extends State<PlansStage> {
       ),
     );
 
-    return ColoredBox(
+    final headerStyle = SaTypography.labelSm.copyWith(
+      fontSize: 12,
+      color: sa.onSurfaceVariant,
+      fontWeight: SaTypography.weightMedium,
+    );
+    const colArtifactsWidth = 96.0;
+    const colUpdatedWidth = 84.0;
+    const colGap = 16.0;
+
+    return ListPageScaffold(
       key: const Key('shell.plansStage'),
-      color: sa.surface,
-      child: LayoutBuilder(
-        builder: (context, stageConstraints) {
-          final outerPad = stageConstraints.maxWidth < 500 ? 16.0 : 24.0;
-          final innerWidth = math.min(
-            1020.0,
-            math.max(0.0, stageConstraints.maxWidth - outerPad * 2),
-          );
-          final wideToolbar = innerWidth >= 720;
-          final compactPhone = innerWidth < 500;
-          final showArtifactsAndUpdated = innerWidth >= 840;
-          final showRoles = innerWidth >= 661;
-          final showHeaderAndProgress = innerWidth >= 501;
-
-          final colStatusWidth = innerWidth >= 840
-              ? 104.0
-              : (innerWidth >= 661 ? 96.0 : 92.0);
-          final colProgressWidth = innerWidth >= 840
-              ? 120.0
-              : (innerWidth >= 661 ? 112.0 : 104.0);
-          final colRolesWidth = innerWidth >= 840 ? 136.0 : 124.0;
-          const colArtifactsWidth = 96.0;
-          const colUpdatedWidth = 84.0;
-          const colGap = 16.0;
-
-          final headerStyle = SaTypography.labelSm.copyWith(
-            fontSize: 12,
-            color: sa.onSurfaceVariant,
-            fontWeight: SaTypography.weightMedium,
-          );
-
-          Widget centeredBody(Widget child) => Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1020),
-              child: child,
-            ),
-          );
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Pinned top chrome matching Tasks (`BoardStage`) & demo `#view-plans`
-              Padding(
-                padding: EdgeInsets.fromLTRB(outerPad, outerPad, outerPad, 0),
-                child: centeredBody(
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // 1. Page Header
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SemanticHeading(
-                                  level: 1,
-                                  child: Text(
-                                    '计划',
-                                    style: TextStyle(
-                                      fontSize: 24,
-                                      fontWeight: SaTypography.weightSemibold,
-                                      height: 30 / 24,
-                                      letterSpacing: -0.36,
-                                      color: sa.onSurface,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '等待验证或人工确认的多步骤执行计划。',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    height: 20 / 13,
-                                    color: sa.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          buildCreateMenu(),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-
-                      // 2. Quiet single-line status summary
-                      Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: sa.outlineVariant),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Wrap(
-                                spacing: 16,
-                                runSpacing: 6,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  metric(
-                                    runningCount > 0
-                                        ? SaStatusKind.running
-                                        : SaStatusKind.idle,
-                                    runningCount,
-                                    '进行中',
-                                    sa.secondary,
-                                  ),
-                                  metric(
-                                    SaStatusKind.pending,
-                                    pendingCount,
-                                    '待确认',
-                                    sa.tertiary,
-                                  ),
-                                  metric(null, attentionCount, '待介入', sa.error),
-                                  metric(
-                                    null,
-                                    completedCount,
-                                    '已完成',
-                                    sa.onSurface,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (hasAnyFilter)
-                              SearchResultStatus(
-                                message:
-                                    '筛选 ${visiblePlans.length} / $totalScopeCount 项',
-                                child: Text(
-                                  '筛选 ${visiblePlans.length} / $totalScopeCount 项',
-                                  key: const Key('plans.searchChip'),
-                                  style: monoMuted.copyWith(
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              )
-                            else
-                              Text(
-                                '共 ${filtered.length} 项',
-                                style: monoMuted.copyWith(
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      // 3. Single-row Toolbar (no duplicate result count)
-                      if (wideToolbar)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Flexible(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  minWidth: 160,
-                                  maxWidth: 300,
-                                ),
-                                child: searchBar,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            statusFilterBar,
-                            const Spacer(),
-                          ],
-                        )
-                      else if (!compactPhone)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(flex: 3, child: searchBar),
-                            const SizedBox(width: 8),
-                            Flexible(flex: 4, child: statusFilterBar),
-                          ],
-                        )
-                      else
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            searchBar,
-                            const SizedBox(height: 8),
-                            statusFilterBar,
-                          ],
-                        ),
-                      const SizedBox(height: 16),
-                    ],
-                  ),
+      title: '计划',
+      subtitle: '等待验证或人工确认的多步骤执行计划。',
+      headerTrailing: buildCreateMenu(),
+      metrics: [
+        ListPageMetric(
+          dotKind: runningCount > 0 ? SaStatusKind.running : SaStatusKind.idle,
+          count: runningCount,
+          label: '进行中',
+          countColor: sa.secondary,
+        ),
+        ListPageMetric(
+          dotKind: SaStatusKind.pending,
+          count: pendingCount,
+          label: '待确认',
+          countColor: sa.tertiary,
+        ),
+        ListPageMetric(
+          count: attentionCount,
+          label: '待介入',
+          countColor: sa.error,
+        ),
+        ListPageMetric(
+          count: completedCount,
+          label: '已完成',
+          countColor: sa.onSurface,
+        ),
+      ],
+      summaryTrailing: hasAnyFilter
+          ? SearchResultStatus(
+              message: '筛选 ${visiblePlans.length} / $totalScopeCount 项',
+              child: Text(
+                '筛选 ${visiblePlans.length} / $totalScopeCount 项',
+                key: const Key('plans.searchChip'),
+                style: monoMuted.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
+            )
+          : Text(
+              '共 ${filtered.length} 项',
+              style: monoMuted.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+      searchBar: searchBar,
+      filterBar: statusFilterBar,
+      tableHeaderBuilder: (_, layout) {
+        if (plansState.loading && plansState.plans.isEmpty ||
+            visiblePlans.isEmpty ||
+            !layout.showHeaderAndPrimaryCol) {
+          return const SizedBox.shrink();
+        }
+        final colStatusWidth = layout.innerWidth >= 840
+            ? 104.0
+            : (layout.innerWidth >= 661 ? 96.0 : 92.0);
+        final colProgressWidth = layout.innerWidth >= 840
+            ? 120.0
+            : (layout.innerWidth >= 661 ? 112.0 : 104.0);
+        final colRolesWidth = layout.innerWidth >= 840 ? 136.0 : 124.0;
+        return Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+          ),
+          child: Row(
+            children: [
+              Expanded(child: Text('计划', style: headerStyle)),
+              const SizedBox(width: colGap),
+              SizedBox(
+                width: colStatusWidth,
+                child: Text('状态', style: headerStyle),
+              ),
+              const SizedBox(width: colGap),
+              SizedBox(
+                width: colProgressWidth,
+                child: Text('进度', style: headerStyle),
+              ),
+              if (layout.showSecondaryCol) ...[
+                const SizedBox(width: colGap),
+                SizedBox(
+                  width: colRolesWidth,
+                  child: Text('角色', style: headerStyle),
+                ),
+              ],
+              if (layout.showMetaCols) ...[
+                const SizedBox(width: colGap),
+                SizedBox(
+                  width: colArtifactsWidth,
+                  child: Text('产物', style: headerStyle),
+                ),
+                const SizedBox(width: colGap),
+                SizedBox(
+                  width: colUpdatedWidth,
+                  child: Text(
+                    '更新',
+                    textAlign: TextAlign.right,
+                    style: headerStyle,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+      bodyBuilder: (_, layout) {
+        final colStatusWidth = layout.innerWidth >= 840
+            ? 104.0
+            : (layout.innerWidth >= 661 ? 96.0 : 92.0);
+        final colProgressWidth = layout.innerWidth >= 840
+            ? 120.0
+            : (layout.innerWidth >= 661 ? 112.0 : 104.0);
+        final colRolesWidth = layout.innerWidth >= 840 ? 136.0 : 124.0;
 
-              // Scrollable body
-              Expanded(
-                child: plansState.loading && plansState.plans.isEmpty
-                    ? const Center(
-                        child: AsyncLoadingIndicator(label: '正在加载计划…'),
-                      )
-                    : plansState.loadError != null && plansState.plans.isEmpty
-                    ? ListView(
-                        controller: widget.scrollController,
-                        padding: EdgeInsets.fromLTRB(
-                          outerPad,
-                          0,
-                          outerPad,
-                          outerPad,
-                        ),
-                        children: [
-                          centeredBody(
-                            AsyncErrorCard(
-                              key: const Key('plans.list.errorCard'),
-                              title: '加载计划列表失败',
-                              message: plansState.loadError!,
-                              retryLabel: '重试',
-                              retryButtonKey: const Key('plans.list.retry'),
-                              onRetry: () => context.read<PlansBloc>().add(
-                                const PlansRequested(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : visiblePlans.isEmpty
-                    ? ListView(
-                        controller: widget.scrollController,
-                        padding: EdgeInsets.fromLTRB(
-                          outerPad,
-                          0,
-                          outerPad,
-                          outerPad,
-                        ),
-                        children: [
-                          centeredBody(
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (plansState.loadError != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: AsyncErrorCard(
-                                      key: const Key('plans.list.errorCard'),
-                                      title: '加载计划列表失败',
-                                      message: plansState.loadError!,
-                                      inlineAction: true,
-                                      retryLabel: '重试',
-                                      retryButtonKey: const Key(
-                                        'plans.list.retry',
-                                      ),
-                                      onRetry: () => context
-                                          .read<PlansBloc>()
-                                          .add(const PlansRequested()),
-                                    ),
-                                  ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 36,
-                                    horizontal: 12,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (hasAnyFilter)
-                                        SearchResultStatus(
-                                          message: '没有匹配当前筛选条件的计划',
-                                          style: theme.typography.body.md
-                                              .copyWith(
-                                                fontWeight: FontWeight.w500,
-                                                color: sa.onSurfaceVariant,
-                                              ),
-                                        )
-                                      else
-                                        Text(
-                                          '暂无计划',
-                                          style: theme.typography.body.md
-                                              .copyWith(
-                                                fontWeight: FontWeight.w600,
-                                                color: sa.onSurface,
-                                              ),
-                                        ),
-                                      const SizedBox(height: 8),
-                                      if (hasAnyFilter)
-                                        SaButton.custom(
-                                          key: const Key('plans.clearFilters'),
-                                          variant: SaButtonVariant.outline,
-                                          size: SaButtonSize.xs,
-                                          mainAxisSize: MainAxisSize.min,
-                                          onPressed: clearAllFilters,
-                                          child: const Text('清除筛选'),
-                                        )
-                                      else
-                                        Text(
-                                          '可在主会话输入 /plan 起草计划，或点右上角「新建」手动创建。',
-                                          textAlign: TextAlign.center,
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                color: sa.onSurfaceVariant,
-                                              ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      )
-                    : ListView(
-                        controller: widget.scrollController,
-                        padding: EdgeInsets.fromLTRB(
-                          outerPad,
-                          0,
-                          outerPad,
-                          outerPad,
-                        ),
-                        children: [
-                          centeredBody(
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (plansState.loadError != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: AsyncErrorCard(
-                                      key: const Key('plans.list.errorCard'),
-                                      title: '加载计划列表失败',
-                                      message: plansState.loadError!,
-                                      inlineAction: true,
-                                      retryLabel: '重试',
-                                      retryButtonKey: const Key(
-                                        'plans.list.retry',
-                                      ),
-                                      onRetry: () => context
-                                          .read<PlansBloc>()
-                                          .add(const PlansRequested()),
-                                    ),
-                                  ),
-                                if (showHeaderAndProgress)
-                                  Container(
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      border: Border(
-                                        bottom: BorderSide(
-                                          color: sa.outlineVariant,
-                                        ),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text('计划', style: headerStyle),
-                                        ),
-                                        const SizedBox(width: colGap),
-                                        SizedBox(
-                                          width: colStatusWidth,
-                                          child: Text('状态', style: headerStyle),
-                                        ),
-                                        const SizedBox(width: colGap),
-                                        SizedBox(
-                                          width: colProgressWidth,
-                                          child: Text('进度', style: headerStyle),
-                                        ),
-                                        if (showRoles) ...[
-                                          const SizedBox(width: colGap),
-                                          SizedBox(
-                                            width: colRolesWidth,
-                                            child: Text(
-                                              '角色',
-                                              style: headerStyle,
-                                            ),
-                                          ),
-                                        ],
-                                        if (showArtifactsAndUpdated) ...[
-                                          const SizedBox(width: colGap),
-                                          SizedBox(
-                                            width: colArtifactsWidth,
-                                            child: Text(
-                                              '产物',
-                                              style: headerStyle,
-                                            ),
-                                          ),
-                                          const SizedBox(width: colGap),
-                                          SizedBox(
-                                            width: colUpdatedWidth,
-                                            child: Text(
-                                              '更新',
-                                              textAlign: TextAlign.right,
-                                              style: headerStyle,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                for (final plan in visiblePlans)
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      border: Border(
-                                        bottom: BorderSide(
-                                          color: sa.outlineVariant,
-                                        ),
-                                      ),
-                                    ),
-                                    child: _PlanListCard(
-                                      plan: plan,
-                                      selected: selectedPlanId == plan.id,
-                                      reducedMotion: reducedMotion,
-                                      colStatusWidth: colStatusWidth,
-                                      colProgressWidth: colProgressWidth,
-                                      colRolesWidth: colRolesWidth,
-                                      colArtifactsWidth: colArtifactsWidth,
-                                      colUpdatedWidth: colUpdatedWidth,
-                                      colGap: colGap,
-                                      showProgress: showHeaderAndProgress,
-                                      showRoles: showRoles,
-                                      showArtifactsAndUpdated:
-                                          showArtifactsAndUpdated,
-                                      pendingQuestions: plansState
-                                          .pendingHumanQuestionsFor(plan.id),
-                                      onOpen: () => context
-                                          .read<PlansBloc>()
-                                          .add(PlanSelected(plan.id)),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+        if (plansState.loading && plansState.plans.isEmpty) {
+          return const Center(child: AsyncLoadingIndicator(label: '正在加载计划…'));
+        }
+        if (plansState.loadError != null && plansState.plans.isEmpty) {
+          return ListView(
+            controller: widget.scrollController,
+            padding: EdgeInsets.fromLTRB(
+              layout.outerPad,
+              0,
+              layout.outerPad,
+              layout.outerPad,
+            ),
+            children: [
+              ListPageScaffold.centered(
+                1020,
+                AsyncErrorCard(
+                  key: const Key('plans.list.errorCard'),
+                  title: '加载计划列表失败',
+                  message: plansState.loadError!,
+                  retryLabel: '重试',
+                  retryButtonKey: const Key('plans.list.retry'),
+                  onRetry: () =>
+                      context.read<PlansBloc>().add(const PlansRequested()),
+                ),
               ),
             ],
           );
-        },
-      ),
+        }
+        if (visiblePlans.isEmpty) {
+          return ListView(
+            controller: widget.scrollController,
+            padding: EdgeInsets.fromLTRB(
+              layout.outerPad,
+              0,
+              layout.outerPad,
+              layout.outerPad,
+            ),
+            children: [
+              ListPageScaffold.centered(
+                1020,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (plansState.loadError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: AsyncErrorCard(
+                          key: const Key('plans.list.errorCard'),
+                          title: '加载计划列表失败',
+                          message: plansState.loadError!,
+                          inlineAction: true,
+                          retryLabel: '重试',
+                          retryButtonKey: const Key('plans.list.retry'),
+                          onRetry: () => context.read<PlansBloc>().add(
+                            const PlansRequested(),
+                          ),
+                        ),
+                      ),
+                    hasAnyFilter
+                        ? SearchResultStatus(
+                            message: '没有匹配当前筛选条件的计划',
+                            child: ListPageEmptyState(
+                              title: '没有匹配当前筛选条件的计划',
+                              action: SaButton.custom(
+                                key: const Key('plans.clearFilters'),
+                                variant: SaButtonVariant.outline,
+                                size: SaButtonSize.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPressed: clearAllFilters,
+                                child: const Text('清除筛选'),
+                              ),
+                            ),
+                          )
+                        : const ListPageEmptyState(
+                            title: '暂无计划',
+                            description: '可在主会话输入 /plan 起草计划，或点右上角「新建」手动创建。',
+                          ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+        return ListView(
+          controller: widget.scrollController,
+          padding: EdgeInsets.fromLTRB(
+            layout.outerPad,
+            0,
+            layout.outerPad,
+            layout.outerPad,
+          ),
+          children: [
+            ListPageScaffold.centered(
+              1020,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (plansState.loadError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: AsyncErrorCard(
+                        key: const Key('plans.list.errorCard'),
+                        title: '加载计划列表失败',
+                        message: plansState.loadError!,
+                        inlineAction: true,
+                        retryLabel: '重试',
+                        retryButtonKey: const Key('plans.list.retry'),
+                        onRetry: () => context.read<PlansBloc>().add(
+                          const PlansRequested(),
+                        ),
+                      ),
+                    ),
+                  for (final plan in visiblePlans)
+                    Container(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: sa.outlineVariant),
+                        ),
+                      ),
+                      child: _PlanListCard(
+                        plan: plan,
+                        selected: selectedPlanId == plan.id,
+                        reducedMotion: reducedMotion,
+                        colStatusWidth: colStatusWidth,
+                        colProgressWidth: colProgressWidth,
+                        colRolesWidth: colRolesWidth,
+                        colArtifactsWidth: colArtifactsWidth,
+                        colUpdatedWidth: colUpdatedWidth,
+                        colGap: colGap,
+                        showProgress: layout.showHeaderAndPrimaryCol,
+                        showRoles: layout.showSecondaryCol,
+                        showArtifactsAndUpdated: layout.showMetaCols,
+                        pendingQuestions: plansState.pendingHumanQuestionsFor(
+                          plan.id,
+                        ),
+                        onOpen: () => context.read<PlansBloc>().add(
+                          PlanSelected(plan.id),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -36,6 +36,7 @@ import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/list_page_scaffold.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/motion_preferences.dart';
 import '../../../../core/widgets/role_avatar.dart';
@@ -1123,41 +1124,6 @@ class _BoardStageState extends State<BoardStage> {
       color: sa.onSurfaceVariant,
     );
 
-    Widget metric(
-      SaStatusKind? dotKind,
-      int n,
-      String label,
-      Color countColor,
-    ) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (dotKind != null) ...[
-          SaStatusDot(
-            kind: dotKind,
-            size: 7,
-            reducedMotionOverride: reducedMotion,
-          ),
-          const SizedBox(width: 5),
-        ],
-        Text(
-          '$n',
-          style: buildMonoTextStyle(fontSize: 12.5, color: countColor).copyWith(
-            fontWeight: SaTypography.weightMedium,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            color: sa.onSurfaceVariant,
-            height: 1.3,
-          ),
-        ),
-      ],
-    );
-
     final searchBar = StructuredSearchBar(
       query: board.searchQuery,
       schema: kTicketSearchSchema,
@@ -1342,299 +1308,148 @@ class _BoardStageState extends State<BoardStage> {
       );
     }
 
-    return ColoredBox(
+    final wideViewModeToggle = SegmentedPillControl<String>(
+      items: const [
+        SegmentedPillItem<String>(
+          value: 'list',
+          label: '列表',
+          key: Key('shell.board.view.list'),
+        ),
+        SegmentedPillItem<String>(
+          value: 'kanban',
+          label: '看板',
+          key: Key('shell.board.view.kanban'),
+        ),
+      ],
+      selected: effectiveViewMode,
+      onSelected: selectViewMode,
+    );
+    final compactViewModeToggle = _CompactViewModeToggle(
+      selected: effectiveViewMode,
+      onSelected: selectViewMode,
+    );
+
+    return ListPageScaffold(
       key: const Key('shell.boardStage'),
-      color: sa.surface,
-      child: LayoutBuilder(
-        builder: (context, stageConstraints) {
-          final outerPad = stageConstraints.maxWidth < 500 ? 16.0 : 24.0;
-          final innerWidth = math.min(
-            1020.0,
-            math.max(0.0, stageConstraints.maxWidth - outerPad * 2),
-          );
-          final wideToolbar = innerWidth >= 720;
-          final compactPhone = innerWidth < 500;
-          final viewModeToggle = wideToolbar
-              ? SegmentedPillControl<String>(
-                  items: const [
-                    SegmentedPillItem<String>(
-                      value: 'list',
-                      label: '列表',
-                      key: Key('shell.board.view.list'),
-                    ),
-                    SegmentedPillItem<String>(
-                      value: 'kanban',
-                      label: '看板',
-                      key: Key('shell.board.view.kanban'),
-                    ),
-                  ],
-                  selected: effectiveViewMode,
-                  onSelected: selectViewMode,
-                )
-              : _CompactViewModeToggle(
-                  selected: effectiveViewMode,
-                  onSelected: selectViewMode,
-                );
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Shared pinned top chrome across BOTH list & kanban views
-              Padding(
-                padding: EdgeInsets.fromLTRB(outerPad, outerPad, outerPad, 0),
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1020),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 1. Page Header
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SemanticHeading(
-                                    level: 1,
-                                    child: Text(
-                                      '任务',
-                                      style: TextStyle(
-                                        fontSize: 24,
-                                        fontWeight: SaTypography.weightSemibold,
-                                        height: 30 / 24,
-                                        letterSpacing: -0.36,
-                                        color: sa.onSurface,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '从主会话与事件源派发的并行任务，待处理事项优先置顶。',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      height: 20 / 13,
-                                      color: sa.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            _BoardPrimaryButton(
-                              key: const Key('shell.board.createTaskButton'),
-                              icon: LucideIcons.plus,
-                              label: '新建任务',
-                              onTap: () => showBoardCreateTaskDialog(
-                                context,
-                                gov: gov,
-                                existingTickets: board.tickets,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
-
-                        // Attention overflow banners
-                        if (hiddenSearchAttentionCount > 0 ||
-                            hiddenOtherProjectAttentionCount > 0) ...[
-                          WorkAttentionOverflowBanners(
-                            hiddenSearchAttentionCount:
-                                hiddenSearchAttentionCount,
-                            hiddenOtherProjectAttentionCount:
-                                hiddenOtherProjectAttentionCount,
-                            onClearSearch: () => _onSearchChanged(context, ''),
-                            onClearProjectScope: () => context
-                                .read<TicketBoardCubit>()
-                                .projectScopeChanged(null),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-
-                        // 2. Quiet single-line status summary
-                        Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(color: sa.outlineVariant),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Wrap(
-                                  spacing: 16,
-                                  runSpacing: 6,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    metric(
-                                      SaStatusKind.pending,
-                                      needsYouCount,
-                                      '待处理',
-                                      sa.tertiary,
-                                    ),
-                                    metric(
-                                      workingCount > 0
-                                          ? SaStatusKind.running
-                                          : SaStatusKind.idle,
-                                      workingCount,
-                                      '执行中',
-                                      sa.secondary,
-                                    ),
-                                    metric(
-                                      null,
-                                      queuedCount,
-                                      '排队 / 空闲',
-                                      sa.onSurface,
-                                    ),
-                                    metric(
-                                      null,
-                                      endedCount,
-                                      '已结束',
-                                      sa.onSurface,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (hasAnyFilter)
-                                SearchResultStatus(
-                                  message:
-                                      '筛选 $resultCount / $totalScopeCount 项',
-                                  child: Text(
-                                    '筛选 $resultCount / $totalScopeCount 项',
-                                    key: const Key('shell.board.searchChip'),
-                                    style: monoMuted.copyWith(
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                )
-                              else
-                                Text(
-                                  '共 ${activeFiltered.length} 项',
-                                  style: monoMuted.copyWith(
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-
-                        // 3. Single-row Toolbar: List/Board stays pinned right (icon-only when narrow);
-                        // low-frequency display prefs live in the tune popover button to its left.
-                        if (wideToolbar)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Flexible(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    minWidth: 160,
-                                    maxWidth: 280,
-                                  ),
-                                  child: searchBar,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              phaseFilterBar,
-                              const Spacer(),
-                              const SizedBox(width: 12),
-                              buildDisplayPrefsButton(),
-                              const SizedBox(width: 8),
-                              viewModeToggle,
-                            ],
-                          )
-                        else if (!compactPhone)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(flex: 3, child: searchBar),
-                              const SizedBox(width: 8),
-                              Flexible(flex: 4, child: phaseFilterBar),
-                              const SizedBox(width: 8),
-                              buildDisplayPrefsButton(),
-                              const SizedBox(width: 6),
-                              viewModeToggle,
-                            ],
-                          )
-                        else
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Expanded(child: searchBar),
-                                  const SizedBox(width: 8),
-                                  buildDisplayPrefsButton(),
-                                  const SizedBox(width: 6),
-                                  viewModeToggle,
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              phaseFilterBar,
-                            ],
-                          ),
-                        const SizedBox(height: 16),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (isKanban && board.selectedTicketIds.isNotEmpty)
-                _BulkTriageActionBar(
-                  selectedCount: board.selectedTicketIds.length,
-                  busy: _bulkActionInProgress,
-                  canSnooze: snoozeableSelectedIds.isNotEmpty,
-                  onSnooze: (duration) => _runBulkAction(
-                    context,
-                    actionLabel: '暂缓',
-                    targetIds: snoozeableSelectedIds,
-                    action: (ids) =>
-                        context.read<TicketBoardCubit>().bulkSnoozeTickets(
-                          ids,
-                          snoozedUntil: DateTime.now()
-                              .add(duration)
-                              .millisecondsSinceEpoch,
-                        ),
-                  ),
-                  onClose: () => _bulkCloseSelected(context),
-                  onArchive: () => _bulkArchiveSelected(context),
-                  onClear: () =>
-                      context.read<TicketBoardCubit>().clearTicketSelection(),
-                ),
-              // Swappable body ONLY — header & toolbar stay mounted and steady
-              Expanded(
-                child: effectiveViewMode == 'list'
-                    ? _BoardListView(
-                        activeTickets: visibleActive,
-                        archivedTickets: visibleArchived,
-                        hasFilter:
-                            board.searchQuery.trim().isNotEmpty ||
-                            _phaseFilter != 'all',
-                        board: board,
-                        showTokens: showTokens,
-                        selectedTicketId: selectedTicketId,
-                        onOpenTicket: (t) => _openTicket(context, t),
-                        onStartBacklog: (t) => _startBacklogTicket(context, t),
-                      )
-                    : buildKanbanBody(),
-              ),
-            ],
-          );
-        },
+      title: '任务',
+      subtitle: '从主会话与事件源派发的并行任务，待处理事项优先置顶。',
+      headerTrailing: ListPagePrimaryButton(
+        key: const Key('shell.board.createTaskButton'),
+        icon: LucideIcons.plus,
+        label: '新建任务',
+        onTap: () => showBoardCreateTaskDialog(
+          context,
+          gov: gov,
+          existingTickets: board.tickets,
+        ),
       ),
+      banners:
+          (hiddenSearchAttentionCount > 0 ||
+              hiddenOtherProjectAttentionCount > 0)
+          ? WorkAttentionOverflowBanners(
+              hiddenSearchAttentionCount: hiddenSearchAttentionCount,
+              hiddenOtherProjectAttentionCount:
+                  hiddenOtherProjectAttentionCount,
+              onClearSearch: () => _onSearchChanged(context, ''),
+              onClearProjectScope: () =>
+                  context.read<TicketBoardCubit>().projectScopeChanged(null),
+            )
+          : null,
+      metrics: [
+        ListPageMetric(
+          dotKind: SaStatusKind.pending,
+          count: needsYouCount,
+          label: '待处理',
+          countColor: sa.tertiary,
+        ),
+        ListPageMetric(
+          dotKind: workingCount > 0 ? SaStatusKind.running : SaStatusKind.idle,
+          count: workingCount,
+          label: '执行中',
+          countColor: sa.secondary,
+        ),
+        ListPageMetric(
+          count: queuedCount,
+          label: '排队 / 空闲',
+          countColor: sa.onSurface,
+        ),
+        ListPageMetric(
+          count: endedCount,
+          label: '已结束',
+          countColor: sa.onSurface,
+        ),
+      ],
+      summaryTrailing: hasAnyFilter
+          ? SearchResultStatus(
+              message: '筛选 $resultCount / $totalScopeCount 项',
+              child: Text(
+                '筛选 $resultCount / $totalScopeCount 项',
+                key: const Key('shell.board.searchChip'),
+                style: monoMuted.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            )
+          : Text(
+              '共 ${activeFiltered.length} 项',
+              style: monoMuted.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+      searchBar: searchBar,
+      filterBar: phaseFilterBar,
+      toolbarTrailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          buildDisplayPrefsButton(),
+          const SizedBox(width: 8),
+          wideViewModeToggle,
+        ],
+      ),
+      toolbarTrailingCompact: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          buildDisplayPrefsButton(),
+          const SizedBox(width: 6),
+          compactViewModeToggle,
+        ],
+      ),
+      subHeaderBuilder: (context, _) {
+        if (!(isKanban && board.selectedTicketIds.isNotEmpty)) {
+          return const SizedBox.shrink();
+        }
+        return _BulkTriageActionBar(
+          selectedCount: board.selectedTicketIds.length,
+          busy: _bulkActionInProgress,
+          canSnooze: snoozeableSelectedIds.isNotEmpty,
+          onSnooze: (duration) => _runBulkAction(
+            context,
+            actionLabel: '暂缓',
+            targetIds: snoozeableSelectedIds,
+            action: (ids) => context.read<TicketBoardCubit>().bulkSnoozeTickets(
+              ids,
+              snoozedUntil: DateTime.now().add(duration).millisecondsSinceEpoch,
+            ),
+          ),
+          onClose: () => _bulkCloseSelected(context),
+          onArchive: () => _bulkArchiveSelected(context),
+          onClear: () =>
+              context.read<TicketBoardCubit>().clearTicketSelection(),
+        );
+      },
+      bodyBuilder: (_, _) => effectiveViewMode == 'list'
+          ? _BoardListView(
+              activeTickets: visibleActive,
+              archivedTickets: visibleArchived,
+              hasFilter:
+                  board.searchQuery.trim().isNotEmpty || _phaseFilter != 'all',
+              board: board,
+              showTokens: showTokens,
+              selectedTicketId: selectedTicketId,
+              onOpenTicket: (t) => _openTicket(context, t),
+              onStartBacklog: (t) => _startBacklogTicket(context, t),
+            )
+          : buildKanbanBody(),
     );
   }
 }
@@ -3263,60 +3078,6 @@ class _CompactWorkingSpinnerState extends State<_CompactWorkingSpinner>
     final icon = Icon(LucideIcons.loaderCircle, size: 12, color: widget.color);
     if (!_shouldAnimate(context)) return icon;
     return RotationTransition(turns: _controller, child: icon);
-  }
-}
-
-/// High-contrast monochrome primary CTA button matching the crisp `+ Task`
-/// button in dark/light mode (`tokens.actionBg` / `tokens.actionFg`).
-class _BoardPrimaryButton extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  const _BoardPrimaryButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  State<_BoardPrimaryButton> createState() => _BoardPrimaryButtonState();
-}
-
-class _BoardPrimaryButtonState extends State<_BoardPrimaryButton> {
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
-    return FocusableInteractiveControl(
-      onTap: widget.onTap,
-      semanticLabel: widget.label,
-      borderRadius: radius,
-      builder: (context, hovered, focused) => SaAnimatedSurface(
-        baseColor: tokens.actionBg,
-        color: hovered ? tokens.actionBgHover : tokens.actionBg,
-        borderWidth: 0,
-        borderRadius: radius,
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(widget.icon, size: 13.5, color: tokens.actionFg),
-            const SizedBox(width: 5),
-            Text(
-              widget.label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: tokens.actionFg,
-                height: 1.2,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 
