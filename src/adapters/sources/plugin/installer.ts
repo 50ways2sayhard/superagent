@@ -10,9 +10,11 @@ import {
   appendFile,
   copyFile,
   cp,
+  lstat,
   mkdir,
   open,
   readdir,
+  readFile,
   realpath,
   rename,
   rm,
@@ -21,6 +23,8 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+import { gunzip } from 'node:zlib'
 import { expandHome } from '../../../config/path.ts'
 import type {
   InstalledPluginManifest,
@@ -59,6 +63,8 @@ const SAFE_NPM_SPEC_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+(?:@[A-Za-z0-9._+-]+)
 const DEFAULT_STEP_TIMEOUT_SEC = 180
 const DEFAULT_LOG_TAIL_BYTES = 16 * 1024
 const SKIP_CHECKSUM_NAMES = new Set(['install.json', 'install.log', '.git', 'node_modules'])
+const COPY_SKIP_NAMES = new Set(['.git', 'install.json', 'install.log'])
+const gunzipAsync = promisify(gunzip)
 
 function isTarballPath(p: string): boolean {
   const lower = p.toLowerCase()
@@ -169,7 +175,10 @@ export async function computePluginChecksum(dir: string): Promise<string> {
       if (SKIP_CHECKSUM_NAMES.has(name)) continue
       const full = join(cur, name)
       const rel = relBase ? `${relBase}/${name}` : name
-      const st = await stat(full)
+      const st = await lstat(full)
+      if (st.isSymbolicLink()) {
+        throw new Error(`plugin contains disallowed symbolic link: ${rel}`)
+      }
       if (st.isDirectory()) {
         hash.update(`D:${rel}\0`)
         await walk(full, rel)
@@ -179,11 +188,219 @@ export async function computePluginChecksum(dir: string): Promise<string> {
           hash.update(chunk)
         }
         hash.update('\0')
+      } else {
+        throw new Error(`plugin contains unsupported non-regular file: ${rel}`)
       }
     }
   }
   await walk(dir, '')
   return `sha256:${hash.digest('hex')}`
+}
+
+async function assertNoSymlinks(dir: string, skipNames?: ReadonlySet<string>): Promise<void> {
+  const walk = async (cur: string, relBase: string): Promise<void> => {
+    const entries = await readdir(cur)
+    for (const name of entries) {
+      if (skipNames?.has(name)) continue
+      const full = join(cur, name)
+      const rel = relBase ? `${relBase}/${name}` : name
+      const st = await lstat(full)
+      if (st.isSymbolicLink()) {
+        throw new Error(`plugin contains disallowed symbolic link: ${rel}`)
+      }
+      if (st.isDirectory()) {
+        await walk(full, rel)
+      } else if (!st.isFile()) {
+        throw new Error(`plugin contains unsupported non-regular file: ${rel}`)
+      }
+    }
+  }
+  await walk(dir, '')
+}
+
+function readTarString(buf: Buffer, start: number, len: number): string {
+  let end = start
+  const limit = start + len
+  while (end < limit && buf[end] !== 0) end += 1
+  return buf.subarray(start, end).toString('utf8')
+}
+
+function readTarNumber(buf: Buffer, start: number, len: number): number {
+  if ((buf[start] & 0x80) !== 0) {
+    // GNU base-256 big-endian encoding
+    if ((buf[start] & 0x40) !== 0) return Number.NaN // negative sizes are invalid
+    let value = buf[start] & 0x7f
+    for (let i = start + 1; i < start + len; i += 1) {
+      value = value * 256 + buf[i]
+      if (!Number.isSafeInteger(value)) return Number.NaN
+    }
+    return value
+  }
+  const raw = readTarString(buf, start, len).trim()
+  if (!raw) return 0
+  if (!/^[0-7]+$/.test(raw)) return Number.NaN
+  return Number.parseInt(raw, 8)
+}
+
+function isZeroTarBlock(buf: Buffer, offset: number): boolean {
+  for (let i = 0; i < 512; i += 1) {
+    if (buf[offset + i] !== 0) return false
+  }
+  return true
+}
+
+function verifyTarHeaderChecksum(buf: Buffer, offset: number): boolean {
+  const expected = readTarNumber(buf, offset + 148, 8)
+  if (!Number.isFinite(expected)) return false
+  let unsignedSum = 0
+  let signedSum = 0
+  for (let i = 0; i < 512; i += 1) {
+    const byte = i >= 148 && i < 156 ? 0x20 : buf[offset + i]
+    unsignedSum += byte
+    signedSum += byte > 127 ? byte - 256 : byte
+  }
+  return unsignedSum === expected || signedSum === expected
+}
+
+function parsePaxRecords(data: Buffer): Map<string, string> {
+  const out = new Map<string, string>()
+  let pos = 0
+  while (pos < data.length) {
+    const spaceIdx = data.indexOf(0x20, pos)
+    if (spaceIdx <= pos) break
+    const lenStr = data.subarray(pos, spaceIdx).toString('ascii')
+    const recLen = Number.parseInt(lenStr, 10)
+    if (!Number.isFinite(recLen) || recLen <= 0 || pos + recLen > data.length) break
+    const record = data.subarray(spaceIdx + 1, pos + recLen).toString('utf8')
+    const trimmed = record.endsWith('\n') ? record.slice(0, -1) : record
+    const eqIdx = trimmed.indexOf('=')
+    if (eqIdx > 0) {
+      out.set(trimmed.slice(0, eqIdx), trimmed.slice(eqIdx + 1))
+    }
+    pos += recLen
+  }
+  return out
+}
+
+function assertSafeArchiveEntryPath(archivePath: string, entryPath: string): void {
+  if (!entryPath) {
+    throw new Error(`archive "${archivePath}" contains entry with empty path`)
+  }
+  if (entryPath.includes('\0')) {
+    throw new Error(`archive "${archivePath}" contains invalid NUL byte in entry path`)
+  }
+  if (entryPath.startsWith('/') || entryPath.startsWith('\\') || /^[A-Za-z]:/.test(entryPath)) {
+    throw new Error(`archive "${archivePath}" contains disallowed absolute path: ${entryPath}`)
+  }
+  const segments = entryPath.split(/[\\/]/)
+  if (segments.some((seg) => seg === '..')) {
+    throw new Error(`archive "${archivePath}" contains disallowed path traversal: ${entryPath}`)
+  }
+}
+
+async function validateTarballArchive(archivePath: string): Promise<void> {
+  const raw = await readFile(archivePath)
+  let tarBuf: Buffer
+  if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
+    try {
+      tarBuf = await gunzipAsync(raw)
+    } catch (err) {
+      throw new Error(
+        `failed to inspect archive "${archivePath}": ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  } else {
+    tarBuf = raw
+  }
+
+  let offset = 0
+  let globalPax = new Map<string, string>()
+  let nextPax: Map<string, string> | undefined
+  let nextGnuLongName: string | undefined
+
+  while (offset < tarBuf.length) {
+    if (offset + 512 > tarBuf.length) {
+      const rest = tarBuf.subarray(offset)
+      if (rest.every((b) => b === 0)) break
+      throw new Error(`archive "${archivePath}" is truncated or malformed`)
+    }
+    if (isZeroTarBlock(tarBuf, offset)) {
+      break
+    }
+    if (!verifyTarHeaderChecksum(tarBuf, offset)) {
+      throw new Error(`archive "${archivePath}" has an invalid tar header`)
+    }
+
+    const name = readTarString(tarBuf, offset, 100)
+    const magic = readTarString(tarBuf, offset + 257, 6)
+    const prefix = magic.startsWith('ustar') ? readTarString(tarBuf, offset + 345, 155) : ''
+    const headerSize = readTarNumber(tarBuf, offset + 124, 12)
+    const typeByte = tarBuf[offset + 156]
+    const typeFlag = typeByte === 0 ? '0' : String.fromCharCode(typeByte)
+
+    const paxSizeRaw = nextPax?.get('size') ?? globalPax.get('size')
+    const entrySize =
+      paxSizeRaw !== undefined && /^\d+$/.test(paxSizeRaw)
+        ? Number.parseInt(paxSizeRaw, 10)
+        : headerSize
+    if (!Number.isSafeInteger(entrySize) || entrySize < 0) {
+      throw new Error(`archive "${archivePath}" contains entry with invalid size`)
+    }
+
+    const dataStart = offset + 512
+    const dataEnd = dataStart + entrySize
+    if (dataEnd > tarBuf.length) {
+      throw new Error(`archive "${archivePath}" is truncated`)
+    }
+    const nextOffset = dataStart + Math.ceil(entrySize / 512) * 512
+
+    if (typeFlag === 'x') {
+      const parsed = parsePaxRecords(tarBuf.subarray(dataStart, dataEnd))
+      nextPax = nextPax ? new Map([...nextPax, ...parsed]) : parsed
+      offset = nextOffset
+      continue
+    }
+    if (typeFlag === 'g') {
+      const parsed = parsePaxRecords(tarBuf.subarray(dataStart, dataEnd))
+      globalPax = new Map([...globalPax, ...parsed])
+      offset = nextOffset
+      continue
+    }
+    if (typeFlag === 'L') {
+      nextGnuLongName = tarBuf.subarray(dataStart, dataEnd).toString('utf8').replace(/\0+$/, '')
+      offset = nextOffset
+      continue
+    }
+
+    const entryPath =
+      nextPax?.get('path') ??
+      nextGnuLongName ??
+      globalPax.get('path') ??
+      (prefix ? `${prefix}/${name}` : name)
+    nextPax = undefined
+    nextGnuLongName = undefined
+
+    if (typeFlag === '2') {
+      throw new Error(`archive "${archivePath}" contains disallowed symbolic link: ${entryPath}`)
+    }
+    if (typeFlag === '1' || typeFlag === 'K') {
+      throw new Error(`archive "${archivePath}" contains disallowed hard link: ${entryPath}`)
+    }
+    if (typeFlag === '3' || typeFlag === '4') {
+      throw new Error(`archive "${archivePath}" contains disallowed device node: ${entryPath}`)
+    }
+    if (typeFlag === '6') {
+      throw new Error(`archive "${archivePath}" contains disallowed FIFO entry: ${entryPath}`)
+    }
+    if (typeFlag !== '0' && typeFlag !== '5') {
+      throw new Error(
+        `archive "${archivePath}" contains unsupported entry type "${typeFlag}": ${entryPath}`,
+      )
+    }
+
+    assertSafeArchiveEntryPath(archivePath, entryPath)
+    offset = nextOffset
+  }
 }
 
 export type ExecCommandFn = (
@@ -257,11 +474,12 @@ async function findUnwrappedPackageDir(extractRoot: string): Promise<string> {
 }
 
 async function copyFilteredPluginDir(srcDir: string, destDir: string): Promise<void> {
+  await assertNoSymlinks(srcDir, COPY_SKIP_NAMES)
   await cp(srcDir, destDir, {
     recursive: true,
     filter: (src) => {
       const name = src.split(/[\\/]/).pop() ?? ''
-      return name !== '.git' && name !== 'install.json' && name !== 'install.log'
+      return !COPY_SKIP_NAMES.has(name)
     },
   })
 }
@@ -343,6 +561,7 @@ export class PluginInstaller {
       if (!(await isFile(spec.path))) {
         throw new Error(`plugin archive does not exist: ${spec.path}`)
       }
+      await validateTarballArchive(spec.path)
       const extractDir = await this.makeTempDir('extract')
       cleanupDirs.push(extractDir)
       const res = await this.execCmd('tar', ['-xzf', spec.path, '-C', extractDir], {
@@ -354,6 +573,7 @@ export class PluginInstaller {
           `failed to extract archive "${spec.path}": ${res.stderr || res.stdout || `exit ${res.exitCode}`}`,
         )
       }
+      await assertNoSymlinks(extractDir)
       const pkgDir = await findUnwrappedPackageDir(extractDir)
       if (!(await hasManifest(pkgDir))) {
         throw new Error(`archive "${spec.path}" does not contain plugin.yaml`)
@@ -380,6 +600,7 @@ export class PluginInstaller {
           `failed to clone ${url}: ${res.stderr || res.stdout || `exit ${res.exitCode}`}`,
         )
       }
+      await assertNoSymlinks(cloneDir, new Set(['.git']))
       const pkgDir = spec.subdir ? join(cloneDir, spec.subdir) : cloneDir
       if (!(await isDirectory(pkgDir)) || !(await hasManifest(pkgDir))) {
         throw new Error(`github source "${spec.raw}" does not contain plugin.yaml`)
@@ -409,6 +630,7 @@ export class PluginInstaller {
       throw new Error(`npm pack "${spec.packageSpec}" produced no archive`)
     }
     const tarballPath = join(packDir, tarballs[0])
+    await validateTarballArchive(tarballPath)
     const extractDir = await this.makeTempDir('npm-extract')
     cleanupDirs.push(extractDir)
     const tarRes = await this.execCmd('tar', ['-xzf', tarballPath, '-C', extractDir], {
@@ -420,6 +642,7 @@ export class PluginInstaller {
         `failed to extract npm archive "${tarballs[0]}": ${tarRes.stderr || tarRes.stdout}`,
       )
     }
+    await assertNoSymlinks(extractDir)
     const pkgDir = await findUnwrappedPackageDir(extractDir)
     if (!(await hasManifest(pkgDir))) {
       throw new Error(`npm package "${spec.packageSpec}" does not contain plugin.yaml`)

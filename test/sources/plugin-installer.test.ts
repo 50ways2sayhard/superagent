@@ -8,13 +8,16 @@ import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { resolvePluginEntryDir } from '../../src/adapters/sources/plugin/discovery.ts'
 import {
   PluginConfirmationRequiredError,
@@ -1189,4 +1192,206 @@ entry:
   assert.equal(existsSync(confirmedCanary), false)
   assert.equal(setupRes.prerequisites.find((p) => p.id === 'demo-ver')?.detectedVersion, '1.5.0')
   assert.equal(setupRes.prerequisites.find((p) => p.id === 'probe')?.status, 'error')
+})
+
+function buildMinimalTarGz(
+  entries: Array<{ name: string; content?: string; typeFlag?: string }>,
+): Buffer {
+  const blocks: Buffer[] = []
+  for (const entry of entries) {
+    const contentBuf = Buffer.from(entry.content ?? '', 'utf8')
+    const header = Buffer.alloc(512, 0)
+    header.write(entry.name, 0, 100, 'utf8')
+    header.write('0000644\0', 100, 8, 'ascii')
+    header.write('0000000\0', 108, 8, 'ascii')
+    header.write('0000000\0', 116, 8, 'ascii')
+    header.write(`${contentBuf.length.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii')
+    header.write('00000000000\0', 136, 12, 'ascii')
+    header.fill(0x20, 148, 156)
+    header.write(entry.typeFlag ?? '0', 156, 1, 'ascii')
+    header.write('ustar\0', 257, 6, 'ascii')
+    header.write('00', 263, 2, 'ascii')
+    let sum = 0
+    for (let i = 0; i < 512; i += 1) sum += header[i]
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
+    blocks.push(header)
+    if (contentBuf.length > 0) {
+      const paddedLen = Math.ceil(contentBuf.length / 512) * 512
+      const dataBlock = Buffer.alloc(paddedLen, 0)
+      contentBuf.copy(dataBlock)
+      blocks.push(dataBlock)
+    }
+  }
+  blocks.push(Buffer.alloc(1024, 0))
+  return gzipSync(Buffer.concat(blocks))
+}
+
+test('Hub /api/v1/plugins/preview and /install reject symlinked plugin.yaml and symlink loops with HTTP 400', async (t) => {
+  const root = tempDir('sa-plug-symlink-api-')
+  const outsideCanary = join(root, 'outside-secret.txt')
+  const canarySecret = 'SUPER_SECRET_CANARY_TOKEN_98765'
+  writeFileSync(outsideCanary, `id: [not-yaml ${canarySecret}\n`, 'utf8')
+
+  // Tarball 1: symlinked plugin.yaml -> outside canary file
+  const tar1Stage = join(root, 'tar1-stage')
+  mkdirSync(tar1Stage, { recursive: true })
+  symlinkSync(outsideCanary, join(tar1Stage, 'plugin.yaml'))
+  const tar1Path = join(root, 'symlink-manifest.tgz')
+  execFileSync('tar', ['-czf', tar1Path, '-C', tar1Stage, 'plugin.yaml'])
+
+  // Tarball 2: valid plugin.yaml + symlink loop -> .
+  const tar2Stage = join(root, 'tar2-stage')
+  writeVersionedPlugin(tar2Stage, {
+    id: 'loop-plug',
+    version: '1.0.0',
+    sourceName: 'loopplug',
+  })
+  symlinkSync('.', join(tar2Stage, 'loop'))
+  const tar2Path = join(root, 'symlink-loop.tgz')
+  execFileSync('tar', ['-czf', tar2Path, '-C', tar2Stage, '.'])
+
+  const running = await serve(
+    {
+      port: 0,
+      publicUrl: 'http://127.0.0.1:0',
+      db: join(root, 'hub.db'),
+      admin: { login: 'admin' },
+      allowlist: ['admin'],
+    },
+    () => {},
+  )
+  t.after(() => running.close())
+  const token = running.hub.users.add('admin-cli', { admin: true })
+  const addr = running.server.address()
+  assert.ok(addr && typeof addr === 'object')
+  const baseUrl = `http://127.0.0.1:${addr.port}`
+
+  // Tarball 1: preview must reject with HTTP 400 and never leak outside canary text
+  const previewRes = await fetch(`${baseUrl}/api/v1/plugins/preview`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ source: tar1Path }),
+  })
+  const previewBody = await previewRes.text()
+  assert.equal(previewRes.status, 400)
+  assert.match(previewBody, /symbolic link/i)
+  assert.equal(previewBody.includes(canarySecret), false)
+
+  // Tarball 2: install must reject with HTTP 400 and never hit ELOOP / ENAMETOOLONG
+  const installRes = await fetch(`${baseUrl}/api/v1/plugins/install`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      source: tar2Path,
+      skipSelfCheck: true,
+      runSetup: false,
+      runPrerequisites: false,
+    }),
+  })
+  const installBody = await installRes.text()
+  assert.equal(installRes.status, 400)
+  assert.match(installBody, /symbolic link/i)
+  assert.equal(installBody.includes('ELOOP'), false)
+  assert.equal(installBody.includes('ENAMETOOLONG'), false)
+})
+
+test('PluginInstaller and computePluginChecksum reject symlinks, hard links, and unsafe archive paths while preserving node_modules skips', async () => {
+  const root = tempDir('sa-plug-symlink-unit-')
+  const pluginsDir = join(root, 'plugins')
+  const outsideFile = join(root, 'outside.txt')
+  writeFileSync(outsideFile, 'OUTSIDE_SECRET_CONTENT\n', 'utf8')
+
+  const installer = new PluginInstaller({ pluginsDir, hubVersion: '0.6.0', platform: 'linux' })
+
+  // 1) Local source with nested symlink is rejected on install
+  const localSymDir = join(root, 'local-sym')
+  writeVersionedPlugin(localSymDir, {
+    id: 'local-sym',
+    version: '1.0.0',
+    sourceName: 'localsym',
+  })
+  symlinkSync(outsideFile, join(localSymDir, 'leak.txt'))
+  await assert.rejects(
+    () => installer.install({ source: localSymDir, skipSelfCheck: true }),
+    /symbolic link/i,
+  )
+
+  // 2) Local source with symlinked plugin.yaml is rejected on preview without leaking content
+  const localManifestSymDir = join(root, 'local-manifest-sym')
+  mkdirSync(localManifestSymDir, { recursive: true })
+  symlinkSync(outsideFile, join(localManifestSymDir, 'plugin.yaml'))
+  await assert.rejects(
+    () => installer.previewInstall({ source: localManifestSymDir }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /symbolic link/i)
+      assert.equal(err.message.includes('OUTSIDE_SECRET_CONTENT'), false)
+      return true
+    },
+  )
+
+  // 3) Tarball with hard link is rejected
+  const hardlinkStage = join(root, 'hardlink-stage')
+  writeVersionedPlugin(hardlinkStage, {
+    id: 'hardlink-plug',
+    version: '1.0.0',
+    sourceName: 'hardlinkplug',
+  })
+  linkSync(join(hardlinkStage, 'index.mjs'), join(hardlinkStage, 'index-hardlink.mjs'))
+  const hardlinkTar = join(root, 'hardlink.tgz')
+  execFileSync('tar', ['-czf', hardlinkTar, '-C', hardlinkStage, '.'])
+  await assert.rejects(() => installer.previewInstall({ source: hardlinkTar }), /hard link/i)
+
+  // 4) Tarball with path traversal (..) and absolute path entries are rejected
+  const traversalTar = join(root, 'traversal.tgz')
+  writeFileSync(traversalTar, buildMinimalTarGz([{ name: '../escape.txt', content: 'x' }]))
+  await assert.rejects(() => installer.previewInstall({ source: traversalTar }), /path traversal/i)
+
+  const absoluteTar = join(root, 'absolute.tgz')
+  writeFileSync(absoluteTar, buildMinimalTarGz([{ name: '/etc/evil', content: 'x' }]))
+  await assert.rejects(() => installer.previewInstall({ source: absoluteTar }), /absolute path/i)
+
+  // 5) GitHub source with symlink created by clone is rejected
+  const ghInstaller = new PluginInstaller({
+    pluginsDir,
+    hubVersion: '0.6.0',
+    platform: 'linux',
+    execCmd: async (cmd, args) => {
+      if (cmd === 'git' && args[0] === 'clone') {
+        const dest = args[args.length - 1]
+        writeVersionedPlugin(dest, { id: 'gh-sym', version: '1.0.0', sourceName: 'ghsym' })
+        symlinkSync(outsideFile, join(dest, 'linked.txt'))
+        return { exitCode: 0, stdout: '', stderr: '' }
+      }
+      return { exitCode: 1, stdout: '', stderr: `unexpected command: ${cmd}` }
+    },
+  })
+  await assert.rejects(
+    () => ghInstaller.install({ source: 'github:acme/gh-sym', skipSelfCheck: true }),
+    /symbolic link/i,
+  )
+
+  // 6) computePluginChecksum rejects symlinks and directory loops (loop -> .)
+  const loopDir = join(root, 'checksum-loop')
+  writeVersionedPlugin(loopDir, { id: 'cs-loop', version: '1.0.0', sourceName: 'csloop' })
+  symlinkSync('.', join(loopDir, 'loop'))
+  await assert.rejects(
+    () => computePluginChecksum(loopDir),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /symbolic link/i)
+      assert.equal(err.message.includes('ELOOP'), false)
+      return true
+    },
+  )
+
+  // 7) computePluginChecksum preserves SKIP_CHECKSUM_NAMES (node_modules/.bin symlinks are allowed)
+  const nmDir = join(root, 'checksum-nm')
+  writeVersionedPlugin(nmDir, { id: 'cs-nm', version: '1.0.0', sourceName: 'csnm' })
+  mkdirSync(join(nmDir, 'node_modules', '.bin'), { recursive: true })
+  mkdirSync(join(nmDir, 'node_modules', 'demo-tool'), { recursive: true })
+  writeFileSync(join(nmDir, 'node_modules', 'demo-tool', 'cli.js'), '#!/usr/bin/env node\n', 'utf8')
+  symlinkSync('../demo-tool/cli.js', join(nmDir, 'node_modules', '.bin', 'demo-tool'))
+  const checksum = await computePluginChecksum(nmDir)
+  assert.match(checksum, /^sha256:/)
 })

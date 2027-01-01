@@ -1,12 +1,16 @@
 // Unit tests for local plugin manifest discovery (`<hubDir>/plugins/<id>/plugin.yaml`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   discoverInstalledPlugins,
   discoverInstalledPluginsAsync,
+  loadPluginManifest,
+  loadPluginManifestAsync,
+  readPluginInstallMetadata,
+  readPluginInstallMetadataAsync,
 } from '../../src/adapters/sources/plugin/discovery.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
 import type { InstalledPluginManifest } from '../../src/domain/integration.ts'
@@ -399,4 +403,54 @@ entry:
   await registry.close()
   await registry.installedPlugins()
   assert.equal(calls, 7)
+})
+
+test('manifest and install.json readers reject symlinks and allow link mode under symlinked parent paths', async () => {
+  const root = tempDir('sa-discovery-symlinks-')
+  const outsideFile = join(root, 'outside.txt')
+  writeFileSync(outsideFile, 'id: leaked\nentry:\n  command: node\n', 'utf8')
+  const outsideMeta = join(root, 'outside-install.json')
+  writeFileSync(outsideMeta, '{"mode":"managed"}\n', 'utf8')
+
+  // 1) Symlinked plugin.yaml
+  const symYamlDir = join(root, 'sym-yaml')
+  mkdirSync(symYamlDir, { recursive: true })
+  symlinkSync(outsideFile, join(symYamlDir, 'plugin.yaml'))
+  assert.throws(() => loadPluginManifest(symYamlDir), /symbolic link/i)
+  await assert.rejects(() => loadPluginManifestAsync(symYamlDir), /symbolic link/i)
+
+  // 2) Symlinked plugin.yml
+  const symYmlDir = join(root, 'sym-yml')
+  mkdirSync(symYmlDir, { recursive: true })
+  symlinkSync(outsideFile, join(symYmlDir, 'plugin.yml'))
+  assert.throws(() => loadPluginManifest(symYmlDir), /symbolic link/i)
+  await assert.rejects(() => loadPluginManifestAsync(symYmlDir), /symbolic link/i)
+
+  // 3) Symlinked install.json
+  const symMetaDir = join(root, 'sym-meta')
+  mkdirSync(symMetaDir, { recursive: true })
+  symlinkSync(outsideMeta, join(symMetaDir, 'install.json'))
+  assert.throws(() => readPluginInstallMetadata(symMetaDir), /symbolic link/i)
+  await assert.rejects(() => readPluginInstallMetadataAsync(symMetaDir), /symbolic link/i)
+
+  // 4) mode: 'link' where sourceDir lives under a symlinked parent path continues to work
+  const realParent = join(root, 'real-parent')
+  writeMinimalPlugin(realParent, 'dev-plug', '1.0.0')
+  const symlinkedParent = join(root, 'symlinked-parent')
+  symlinkSync(realParent, symlinkedParent)
+
+  const linkEntryDir = join(root, 'plugins', 'dev-plug')
+  mkdirSync(linkEntryDir, { recursive: true })
+  writeFileSync(
+    join(linkEntryDir, 'install.json'),
+    JSON.stringify({ mode: 'link', sourceDir: join(symlinkedParent, 'dev-plug') }),
+    'utf8',
+  )
+
+  const syncManifest = loadPluginManifest(linkEntryDir)
+  assert.equal(syncManifest.id, 'dev-plug')
+  assert.equal(syncManifest.installMeta?.mode, 'link')
+  const asyncManifest = await loadPluginManifestAsync(linkEntryDir)
+  assert.equal(asyncManifest.id, 'dev-plug')
+  assert.equal(asyncManifest.installMeta?.mode, 'link')
 })
