@@ -164,7 +164,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 
 ### Release 构建、AOT 冒烟与校验（与 [`../../.github/workflows/release.yml`](../../.github/workflows/release.yml) 同步）
 
-正式发布由 `v*.*.*` 标签触发（`workflow_dispatch` 干跑在只读 `package-checksums` 作业完成产物校验与 `SHA256SUMS.txt` 上传后结束，跳过 `publish` 作业、不创建 GitHub Release），`verify`（`npm run gui:pub-get -- --enforce-lockfile`）、`build-macos` 与 `build-web`（`flutter pub get --enforce-lockfile`）均严格按 `pubspec.lock` 安装依赖，使用 Flutter `3.47.9` 并通过 `lib/core/build_info.dart` 注入 `SA_COMMIT` 与 `SA_DIRTY=clean`：
+正式发布由 `v*.*.*` 标签触发（`workflow_dispatch` 干跑在只读 `package-checksums` 作业完成产物校验与 `SHA256SUMS.txt` 上传后结束，跳过 `publish` 作业、不创建 GitHub Release），`verify-gui-static`、`verify-gui-test`（通过 `./.github/actions/setup-flutter`）、`build-macos` 与 `build-web` 均严格执行 `flutter pub get --enforce-lockfile` 按 `pubspec.lock` 安装依赖，使用 Flutter `3.47.9` 并通过 `lib/core/build_info.dart` 注入 `SA_COMMIT` 与 `SA_DIRTY=clean`：
 
 ```bash
 # 在 clients/gui/ 目录执行（示例标签 v0.6.0 → build-name 0.6.0, build-number 6000）
