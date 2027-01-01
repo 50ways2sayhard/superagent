@@ -1468,7 +1468,8 @@ void main() {
             baseUrl.contains('7788') ? hubA : hubB,
         storage: storage,
       );
-      final govBloc = GovernanceBloc(connection: connBloc);
+      final govBloc = GovernanceBloc(connection: connBloc)
+        ..add(const GovernanceSlicesActivated({GovernanceSlice.cron}));
       addTearDown(() async {
         if (!hubACompleter.isCompleted) {
           hubACompleter.complete((triggerId: 'a', job: 'daily-digest'));

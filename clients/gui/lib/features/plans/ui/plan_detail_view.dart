@@ -77,6 +77,7 @@ class PlanDetailPaneData {
 }
 
 class _PlanDetailPaneState extends State<PlanDetailPane> {
+  static const _requiredSlices = {GovernanceSlice.watches};
   late _PlanDetailMode _mode;
   String? _selectedStepKey;
   bool _metaExpanded = false;
@@ -86,6 +87,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   final GlobalKey _hooksSectionKey = GlobalKey();
   int _hooksScrollRequestId = 0;
   Timer? _hooksScrollFollowupTimer;
+  GovernanceBloc? _govBloc;
+  bool _slicesActivated = false;
 
   static bool _hasCompletionSummary(PlanDetailView plan) =>
       plan.status == PlanStatus.pendingAcceptance ||
@@ -106,6 +109,17 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     _mode = _leadsWithSummary(widget.data.detail)
         ? _PlanDetailMode.blueprint
         : _PlanDetailMode.execute;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bloc = context.read<GovernanceBloc?>();
+    _govBloc = bloc;
+    if (!_slicesActivated && bloc != null) {
+      _slicesActivated = true;
+      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
+    }
   }
 
   @override
@@ -130,6 +144,10 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
 
   @override
   void dispose() {
+    final bloc = _govBloc;
+    if (_slicesActivated && bloc != null && !bloc.isClosed) {
+      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
+    }
     _hooksScrollFollowupTimer?.cancel();
     _blueprintScrollController.dispose();
     super.dispose();

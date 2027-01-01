@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -123,6 +124,9 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
   String? _formError;
   late _RoleFormSnapshot _baselineSnapshot;
   GovernanceEditorDirtyRegistry? _dirtyRegistry;
+  GovernanceBloc? _govBloc;
+  bool _slicesActivated = false;
+  static const _requiredSlices = {GovernanceSlice.integrations};
 
   bool _checkDirty() => _isDirty;
 
@@ -190,6 +194,12 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final bloc = context.read<GovernanceBloc?>();
+    _govBloc = bloc;
+    if (!_slicesActivated && bloc != null) {
+      _slicesActivated = true;
+      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
+    }
     final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
     if (!identical(_dirtyRegistry, nextRegistry)) {
       _dirtyRegistry?.unregister(_checkDirty);
@@ -254,6 +264,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
 
   @override
   void dispose() {
+    final bloc = _govBloc;
+    if (_slicesActivated && bloc != null && !bloc.isClosed) {
+      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
+    }
     _dirtyRegistry?.unregister(_checkDirty);
     _nameController.dispose();
     _avatarController.dispose();

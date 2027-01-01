@@ -45,10 +45,16 @@ class PluginsStage extends StatefulWidget {
 }
 
 class _PluginsStageState extends State<PluginsStage> {
+  static const _requiredSlices = {
+    GovernanceSlice.integrations,
+    GovernanceSlice.watches,
+  };
   String _searchQuery = '';
   String? _selectedPluginId;
   bool _enableAfterSave = false;
   late final IntegrationStageFeedbackTracker _feedback;
+  GovernanceBloc? _govBloc;
+  bool _slicesActivated = false;
 
   static bool _isPluginItem(IntegrationView item) => !item.isMcp;
 
@@ -56,6 +62,26 @@ class _PluginsStageState extends State<PluginsStage> {
   void initState() {
     super.initState();
     _feedback = IntegrationStageFeedbackTracker.fromState(widget.gov);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bloc = context.read<GovernanceBloc?>();
+    _govBloc = bloc;
+    if (!_slicesActivated && bloc != null) {
+      _slicesActivated = true;
+      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
+    }
+  }
+
+  @override
+  void dispose() {
+    final bloc = _govBloc;
+    if (_slicesActivated && bloc != null && !bloc.isClosed) {
+      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
+    }
+    super.dispose();
   }
 
   void _reconcileGovernance(GovernanceState next) {

@@ -399,7 +399,14 @@ void main() {
       final conn = ConnectionBloc(
         clientFactory: ({required baseUrl, required token}) => transport,
       );
-      final gov = GovernanceBloc(connection: conn);
+      final gov = GovernanceBloc(connection: conn)
+        ..add(
+          const GovernanceSlicesActivated({
+            GovernanceSlice.hooks,
+            GovernanceSlice.integrations,
+            GovernanceSlice.cron,
+          }),
+        );
       addTearDown(() async {
         await gov.close();
         await conn.close();
@@ -441,7 +448,8 @@ void main() {
         final conn = ConnectionBloc(
           clientFactory: ({required baseUrl, required token}) => transport,
         );
-        final gov = GovernanceBloc(connection: conn);
+        final gov = GovernanceBloc(connection: conn)
+          ..add(const GovernanceSlicesActivated({GovernanceSlice.hooks}));
         addTearDown(() async {
           await gov.close();
           await conn.close();
@@ -507,10 +515,16 @@ void main() {
 
       final repos = HubRepositories.fromTransport(transport);
       final port = FakeConnectionSessionPort(repositories: repos);
-      final gov = GovernanceBloc(
-        connection: port,
-        remoteChangeDebounce: Duration.zero,
-      );
+      final gov =
+          GovernanceBloc(connection: port, remoteChangeDebounce: Duration.zero)
+            ..add(
+              const GovernanceSlicesActivated({
+                GovernanceSlice.hooks,
+                GovernanceSlice.hookRuns,
+                GovernanceSlice.watches,
+                GovernanceSlice.integrations,
+              }),
+            );
       addTearDown(() async {
         await gov.close();
         await port.dispose();

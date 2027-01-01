@@ -57,7 +57,10 @@ class TicketInspectorPane extends StatefulWidget {
 }
 
 class _TicketInspectorPaneState extends State<TicketInspectorPane> {
+  static const _requiredSlices = {GovernanceSlice.watches};
   TicketDetailBloc? _detailBloc;
+  GovernanceBloc? _govBloc;
+  bool _slicesActivated = false;
   bool _reportedExecutionVisible = false;
 
   void _syncExecutionVisibility() {
@@ -72,6 +75,12 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _detailBloc = context.read<TicketDetailBloc?>();
+    final govBloc = context.read<GovernanceBloc?>();
+    _govBloc = govBloc;
+    if (!_slicesActivated && govBloc != null) {
+      _slicesActivated = true;
+      govBloc.add(const GovernanceSlicesActivated(_requiredSlices));
+    }
     _syncExecutionVisibility();
   }
 
@@ -83,6 +92,10 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
 
   @override
   void dispose() {
+    final govBloc = _govBloc;
+    if (_slicesActivated && govBloc != null && !govBloc.isClosed) {
+      govBloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
+    }
     if (_reportedExecutionVisible) {
       _reportedExecutionVisible = false;
       final detailBloc = _detailBloc;

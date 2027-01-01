@@ -2957,7 +2957,8 @@ void main() {
       final connBloc = ConnectionBloc(
         clientFactory: ({required baseUrl, required token}) => fake,
       );
-      final govBloc = GovernanceBloc(connection: connBloc);
+      final govBloc = GovernanceBloc(connection: connBloc)
+        ..add(const GovernanceSlicesActivated({GovernanceSlice.hooks}));
       addTearDown(() {
         unawaited(govBloc.close());
         unawaited(connBloc.close());

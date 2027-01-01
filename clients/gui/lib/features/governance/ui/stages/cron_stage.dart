@@ -175,6 +175,10 @@ class CronStage extends StatefulWidget {
 }
 
 class _CronStageState extends State<CronStage> {
+  static const _requiredSlices = {
+    GovernanceSlice.cron,
+    GovernanceSlice.watches,
+  };
   late CronStageTab _activeTab;
   String _searchQuery = '';
   String? _selectedJobName;
@@ -182,12 +186,34 @@ class _CronStageState extends State<CronStage> {
   String? _pendingFormSaveTargetId;
   bool _creatingNew = false;
   late final CronStageFeedbackTracker _feedbackTracker;
+  GovernanceBloc? _govBloc;
+  bool _slicesActivated = false;
 
   @override
   void initState() {
     super.initState();
     _activeTab = widget.initialTab;
     _feedbackTracker = CronStageFeedbackTracker.fromState(widget.gov);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bloc = context.read<GovernanceBloc?>();
+    _govBloc = bloc;
+    if (!_slicesActivated && bloc != null) {
+      _slicesActivated = true;
+      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
+    }
+  }
+
+  @override
+  void dispose() {
+    final bloc = _govBloc;
+    if (_slicesActivated && bloc != null && !bloc.isClosed) {
+      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
+    }
+    super.dispose();
   }
 
   void _reconcileGovernance(GovernanceState next) {

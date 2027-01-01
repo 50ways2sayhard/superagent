@@ -38,8 +38,34 @@ class HooksStage extends StatefulWidget {
 }
 
 class _HooksStageState extends State<HooksStage> {
+  static const _requiredSlices = {
+    GovernanceSlice.hooks,
+    GovernanceSlice.hookRuns,
+  };
   String _searchQuery = '';
   String? _testedHookId;
+  GovernanceBloc? _govBloc;
+  bool _slicesActivated = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bloc = context.read<GovernanceBloc?>();
+    _govBloc = bloc;
+    if (!_slicesActivated && bloc != null) {
+      _slicesActivated = true;
+      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
+    }
+  }
+
+  @override
+  void dispose() {
+    final bloc = _govBloc;
+    if (_slicesActivated && bloc != null && !bloc.isClosed) {
+      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
+    }
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant HooksStage oldWidget) {
