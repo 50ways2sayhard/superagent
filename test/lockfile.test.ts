@@ -829,3 +829,97 @@ runs:
     /\.github\/actions\/setup-flutter\/action\.yml.*hardcodes or uses an unsupported flutter-version value "3\.47\.9".*\.fvmrc/,
   )
 })
+
+function validateWorkflowNpmAuditGate(
+  workflowPath: string,
+  jobName: string,
+  workflowContent: string,
+): void {
+  const workflow = parseYaml(workflowContent) as WorkflowDocument | null
+  const job = workflow?.jobs?.[jobName]
+  assert.ok(job && typeof job === 'object', `${workflowPath} must define job "${jobName}"`)
+
+  const steps = Array.isArray(job.steps) ? (job.steps as WorkflowStep[]) : []
+  const installIdx = steps.findIndex(
+    (step) => typeof step?.run === 'string' && /(?:^|\s)npm ci(?:\s|$)/.test(step.run),
+  )
+  assert.ok(
+    installIdx >= 0,
+    `${workflowPath} job "${jobName}" must run \`npm ci\` before auditing dependencies`,
+  )
+
+  const auditIdx = steps.findIndex(
+    (step) => typeof step?.run === 'string' && /(?:^|\s)npm run audit:deps(?:\s|$)/.test(step.run),
+  )
+  assert.ok(
+    auditIdx >= 0,
+    `${workflowPath} job "${jobName}" must invoke \`npm run audit:deps\` to gate high/critical production vulnerabilities`,
+  )
+  assert.ok(
+    auditIdx > installIdx,
+    `${workflowPath} job "${jobName}" must run \`npm run audit:deps\` after \`npm ci\``,
+  )
+}
+
+test('CI and release workflows invoke npm run audit:deps after npm ci', () => {
+  const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>
+  }
+  assert.equal(
+    pkg.scripts?.['audit:deps'],
+    'npm audit --omit=dev --audit-level=high',
+    'package.json must define scripts["audit:deps"] as "npm audit --omit=dev --audit-level=high"',
+  )
+
+  const ciContent = readFileSync(resolve(ROOT, '.github/workflows/ci.yml'), 'utf8')
+  validateWorkflowNpmAuditGate('.github/workflows/ci.yml', 'backend-verify', ciContent)
+
+  const releaseContent = readFileSync(resolve(ROOT, '.github/workflows/release.yml'), 'utf8')
+  validateWorkflowNpmAuditGate('.github/workflows/release.yml', 'verify', releaseContent)
+})
+
+test('validateWorkflowNpmAuditGate fails when audit:deps is missing or runs before npm ci', () => {
+  const missingAuditWorkflow = `
+name: CI
+on: push
+jobs:
+  backend-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install dependencies
+        run: npm ci
+      - name: Test
+        run: npm test
+`
+  assert.throws(
+    () =>
+      validateWorkflowNpmAuditGate(
+        '.github/workflows/ci.yml',
+        'backend-verify',
+        missingAuditWorkflow,
+      ),
+    /must invoke `npm run audit:deps`/,
+  )
+
+  const misorderedAuditWorkflow = `
+name: Release
+on: push
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Audit dependencies
+        run: npm run audit:deps
+      - name: Install Node.js dependencies
+        run: npm ci
+`
+  assert.throws(
+    () =>
+      validateWorkflowNpmAuditGate(
+        '.github/workflows/release.yml',
+        'verify',
+        misorderedAuditWorkflow,
+      ),
+    /must run `npm run audit:deps` after `npm ci`/,
+  )
+})

@@ -12,6 +12,7 @@
     "test": "node --test --test-timeout=10000 --test-reporter=spec 'test/**/*.test.ts'",
     "typecheck": "tsc",
     "lint": "oxlint --deny-warnings src clients/cli plugins scripts test",
+    "audit:deps": "npm audit --omit=dev --audit-level=high",
     "format:ts": "oxfmt src clients/cli plugins scripts test",
     "format:ts:check": "oxfmt --check src clients/cli plugins scripts test",
     "gui:format": "node scripts/run-dart.mjs format lib test",
