@@ -71,13 +71,12 @@ class RoleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final t = context.saTokens;
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? tokens.panel
-            : tokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
-        border: Border.all(color: tokens.borderSubtle),
+        color: t.surface,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: t.outlineVariant),
       ),
       key: Key('shell.roles.card.${role.name}'),
       child: Padding(

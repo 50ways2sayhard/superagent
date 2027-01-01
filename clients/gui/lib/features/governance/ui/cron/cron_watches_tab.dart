@@ -254,6 +254,9 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
               decoration: BoxDecoration(
                 color: tokens.elevated,
                 borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              ),
+              foregroundDecoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
                 border: Border.all(color: tokens.borderSubtle),
               ),
               clipBehavior: Clip.antiAlias,
@@ -308,6 +311,9 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
             Container(
               decoration: BoxDecoration(
                 color: tokens.elevated,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              ),
+              foregroundDecoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
                 border: Border.all(color: tokens.borderSubtle),
               ),

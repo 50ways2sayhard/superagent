@@ -433,6 +433,11 @@ class _McpStageState extends State<McpStage> {
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusLg,
                       ),
+                    ),
+                    foregroundDecoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
                       border: Border.all(color: tokens.borderSubtle),
                     ),
                     clipBehavior: Clip.antiAlias,

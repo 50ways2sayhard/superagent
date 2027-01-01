@@ -699,6 +699,11 @@ class _CronStageState extends State<CronStage> {
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusLg,
                         ),
+                      ),
+                      foregroundDecoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusLg,
+                        ),
                         border: Border.all(color: tokens.borderSubtle),
                       ),
                       clipBehavior: Clip.antiAlias,

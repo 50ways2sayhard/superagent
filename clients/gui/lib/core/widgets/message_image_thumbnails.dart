@@ -149,6 +149,9 @@ class _ImageThumb extends StatelessWidget {
         decoration: BoxDecoration(
           color: backgroundColor,
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        ),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           border: Border.all(color: borderColor),
         ),
         child: ClipRRect(

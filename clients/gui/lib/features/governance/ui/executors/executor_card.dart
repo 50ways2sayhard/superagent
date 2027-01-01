@@ -110,13 +110,12 @@ class ExecutorCard extends StatelessWidget {
       if (profile.args.isNotEmpty) '附加参数：${profile.args.join(" ")}',
     ];
 
+    final t = context.saTokens;
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? context.visualTokens.panel
-            : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
-        border: Border.all(color: context.visualTokens.borderSubtle),
+        color: t.surface,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: t.outlineVariant),
       ),
       key: Key('shell.executors.card.${profile.id}'),
       child: Padding(

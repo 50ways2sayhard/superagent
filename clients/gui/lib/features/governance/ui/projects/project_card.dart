@@ -38,13 +38,12 @@ class ProjectCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final t = context.saTokens;
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? context.visualTokens.panel
-            : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
-        border: Border.all(color: context.visualTokens.borderSubtle),
+        color: t.surface,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: t.outlineVariant),
       ),
       key: Key('shell.projects.card.${project.name}'),
       child: Padding(

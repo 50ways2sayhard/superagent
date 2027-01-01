@@ -801,6 +801,11 @@ class _PluginsStageState extends State<PluginsStage> {
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusLg,
                       ),
+                    ),
+                    foregroundDecoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
                       border: Border.all(color: tokens.borderSubtle),
                     ),
                     clipBehavior: Clip.antiAlias,

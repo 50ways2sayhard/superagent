@@ -1448,8 +1448,11 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         decoration: BoxDecoration(
           color: isDark ? tokens.card : tokens.elevated,
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-          border: Border.all(color: tokens.borderSubtle),
           boxShadow: tokens.popoverShadow,
+        ),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+          border: Border.all(color: tokens.borderSubtle),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),

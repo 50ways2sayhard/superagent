@@ -399,15 +399,12 @@ class _PlanListCard extends StatelessWidget {
       key: Key('plans.item.${plan.slug}'),
       onTap: onOpen,
       borderRadius: cardRadius,
-      builder: (context, hovered, _) => AnimatedContainer(
-        duration: SaMotion.navRow,
-        curve: SaMotion.linear,
+      builder: (context, hovered, _) => SaAnimatedSurface(
+        baseColor: t.surface,
+        color: hovered ? t.surfaceContainerLow : t.surface,
+        borderColor: hovered ? t.outline : t.outlineVariant,
+        borderRadius: cardRadius,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: hovered ? t.surfaceContainerLow : t.surface,
-          borderRadius: cardRadius,
-          border: Border.all(color: hovered ? t.outline : t.outlineVariant),
-        ),
         child: SelectionContainer.disabled(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

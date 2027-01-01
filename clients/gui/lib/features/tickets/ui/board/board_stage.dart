@@ -2878,13 +2878,12 @@ class _BoardPrimaryButtonState extends State<_BoardPrimaryButton> {
       onTap: widget.onTap,
       semanticLabel: widget.label,
       borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: tokens.actionBg,
+        color: hovered ? tokens.actionBgHover : tokens.actionBg,
+        borderWidth: 0,
+        borderRadius: radius,
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: hovered ? tokens.actionBgHover : tokens.actionBg,
-          borderRadius: radius,
-        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -3011,15 +3010,12 @@ class _BoardCardSurfaceState extends State<_BoardCardSurface> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        duration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 140),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-          border: Border.all(color: border),
-        ),
+      child: SaAnimatedSurface(
+        baseColor: tokens.elevated,
+        color: bg,
+        borderColor: border,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        reducedMotionOverride: reduceMotion,
         child: widget.child,
       ),
     );
