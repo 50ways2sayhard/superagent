@@ -164,6 +164,21 @@ jobs:
         working-directory: clients/gui
         run: flutter pub get --enforce-lockfile
 
+      - name: Build macOS Debug app
+        working-directory: clients/gui
+        run: flutter build macos --debug --no-pub
+
+      - name: Run macOS RunnerTests
+        working-directory: clients/gui/macos
+        run: |
+          set -euo pipefail
+          xcodebuild test \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Build macOS Release app
         working-directory: clients/gui
         env:
@@ -174,6 +189,7 @@ jobs:
           set -euo pipefail
           flutter build macos \
             --release \
+            --no-pub \
             --build-name="$BUILD_NAME" \
             --build-number="$BUILD_NUMBER" \
             --dart-define="SA_COMMIT=$COMMIT_SHA" \
@@ -199,6 +215,7 @@ jobs:
           echo "$APP_BIN_INFO" | grep -q "Mach-O"
           echo "$APP_BIN_INFO" | grep -q "arm64"
 
+          plutil -lint "$APP_BUNDLE/Contents/Info.plist"
           ACTUAL_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist")"
           ACTUAL_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_BUNDLE/Contents/Info.plist")"
           test "$ACTUAL_VERSION" = "$BUILD_NAME"
@@ -260,6 +277,7 @@ jobs:
           set -euo pipefail
           flutter build web \
             --release \
+            --no-pub \
             --build-name="$BUILD_NAME" \
             --build-number="$BUILD_NUMBER" \
             --dart-define="SA_COMMIT=$COMMIT_SHA" \
