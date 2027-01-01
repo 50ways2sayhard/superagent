@@ -81,7 +81,7 @@ if [ -n "$FORMAT_TS_FILES" ]; then
   elif command -v oxfmt >/dev/null 2>&1; then
     OXFMT_BIN="oxfmt"
   else
-    printf '%s\n' 'Error: oxfmt not found. Run `npm install` to install devDependencies.' >&2
+    printf '%s\n' "Error: oxfmt not found. Run \`npm install\` to install devDependencies." >&2
     exit 1
   fi
 
@@ -98,7 +98,7 @@ if [ -n "$LINT_TS_FILES" ]; then
   elif command -v oxlint >/dev/null 2>&1; then
     OXLINT_BIN="oxlint"
   else
-    printf '%s\n' 'Error: oxlint not found. Run `npm install` to install devDependencies.' >&2
+    printf '%s\n' "Error: oxlint not found. Run \`npm install\` to install devDependencies." >&2
     exit 1
   fi
 
@@ -150,7 +150,7 @@ if [ -n "$DART_FILES" ]; then
       if [ -n "$FVM_VERSION" ]; then
         printf '%s\n' "Error: Could not find \`fvm\` or \`dart\` on PATH (Flutter $FVM_VERSION pinned in .fvmrc). Install via \`fvm install $FVM_VERSION\`, add \`dart\` to PATH, or set DART_BIN." >&2
       else
-        printf '%s\n' 'Error: Could not find `fvm` or `dart` on PATH. Install Flutter/Dart or set DART_BIN.' >&2
+        printf '%s\n' "Error: Could not find \`fvm\` or \`dart\` on PATH. Install Flutter/Dart or set DART_BIN." >&2
       fi
       exit 1
     fi
