@@ -2528,11 +2528,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   : '说说你想做什么（Enter 发送 · Shift+Enter 换行）…'));
 
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final dropEnabled = !sending && _isCurrentRoute && !_isBackgroundBlocked;
     final showDropOverlay = _isDraggingFiles && dropEnabled;
-    final borderColor = showDropOverlay
-        ? tokens.statusInfoBorder
-        : (_isFocused ? tokens.borderFocus : tokens.borderSubtle);
 
     final horizontalPadding = MediaQuery.sizeOf(context).width < 600
         ? 14.0
@@ -2544,6 +2542,14 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final showDestinationChrome =
         (destinationBadge != null && destinationBadge.isNotEmpty) ||
         (destinationNote != null && destinationNote.isNotEmpty);
+    final cardRadius = showDestinationChrome
+        ? SaTokens.radiusLg
+        : AppVisualTokens.radius2xl;
+    final borderColor = showDropOverlay
+        ? tokens.statusInfoBorder
+        : showDestinationChrome
+        ? (_isFocused ? sa.outline : sa.outlineVariant)
+        : (_isFocused ? tokens.borderFocus : tokens.borderSubtle);
     return Container(
       padding: EdgeInsets.fromLTRB(horizontalPadding, 4, horizontalPadding, 14),
       child: Align(
@@ -2554,73 +2560,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (showDestinationChrome)
-                Padding(
-                  key: const Key('shell.composerDestinationBar'),
-                  // Keep flush with the composer card edges so the trailing note
-                  // right-aligns with the input box.
-                  padding: const EdgeInsets.fromLTRB(0, 6, 0, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            if (destinationBadge != null &&
-                                destinationBadge.isNotEmpty) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: context.theme.colors.secondary,
-                                  borderRadius: BorderRadius.circular(
-                                    AppVisualTokens.radiusXs,
-                                  ),
-                                ),
-                                child: Text(
-                                  destinationBadge,
-                                  style: buildMonoTextStyle(
-                                    base: context.theme.typography.body.xs,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              if (destinationMeta != null &&
-                                  destinationMeta.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    '· $destinationMeta',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.theme.typography.body.xs
-                                        .copyWith(
-                                          fontSize: 11,
-                                          color: context
-                                              .theme
-                                              .colors
-                                              .mutedForeground,
-                                        ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ],
-                        ),
-                      ),
-                      if (destinationNote != null && destinationNote.isNotEmpty)
-                        Text(
-                          destinationNote,
-                          textAlign: TextAlign.right,
-                          style: context.theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: tokens.textTertiary,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
               if (mentionCandidates.isNotEmpty ||
                   _searchingMentionFiles ||
                   activeFileMentionError != null ||
@@ -2672,22 +2611,20 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                         key: const Key('shell.composerCard'),
                         duration: const Duration(milliseconds: 140),
                         decoration: BoxDecoration(
-                          color: tokens.elevated,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radius2xl,
-                          ),
-                          boxShadow: tokens.floatingShadow,
+                          color: showDestinationChrome
+                              ? sa.surface
+                              : tokens.elevated,
+                          borderRadius: BorderRadius.circular(cardRadius),
+                          boxShadow: showDestinationChrome
+                              ? null
+                              : tokens.floatingShadow,
                         ),
                         foregroundDecoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radius2xl,
-                          ),
+                          borderRadius: BorderRadius.circular(cardRadius),
                           border: Border.all(color: borderColor),
                         ),
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radius2xl,
-                          ),
+                          borderRadius: BorderRadius.circular(cardRadius),
                           child: Stack(
                             children: [
                               AnimatedOpacity(
@@ -2700,6 +2637,103 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
+                                      if (showDestinationChrome)
+                                        Container(
+                                          key: const Key(
+                                            'shell.composerDestinationBar',
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 7,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: sa.surfaceContainer,
+                                            border: Border(
+                                              bottom: BorderSide(
+                                                color: sa.outlineVariant,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Row(
+                                                  children: [
+                                                    if (destinationBadge !=
+                                                            null &&
+                                                        destinationBadge
+                                                            .isNotEmpty) ...[
+                                                      Flexible(
+                                                        flex: 2,
+                                                        child: Text(
+                                                          destinationBadge,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style:
+                                                              buildMonoTextStyle(
+                                                                fontSize: 12,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w500,
+                                                                color: sa
+                                                                    .onSurface,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      if (destinationMeta !=
+                                                              null &&
+                                                          destinationMeta
+                                                              .isNotEmpty) ...[
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        Text(
+                                                          '·',
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            color: sa
+                                                                .onSurfaceVariant,
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        Flexible(
+                                                          child: Text(
+                                                            destinationMeta,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: buildMonoTextStyle(
+                                                              fontSize: 12,
+                                                              color: sa
+                                                                  .onSurfaceVariant,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                              if (destinationNote != null &&
+                                                  destinationNote
+                                                      .isNotEmpty) ...[
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  destinationNote,
+                                                  textAlign: TextAlign.right,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: sa.onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
                                       if (target != null)
                                         _ComposerReplyHeader(
                                           target: target,
@@ -2792,26 +2826,42 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                             onSubmitted: _handleComposerSubmit,
                                             hint: hint,
                                             contentPadding:
-                                                const EdgeInsets.fromLTRB(
-                                                  18,
-                                                  14,
-                                                  18,
-                                                  8,
-                                                ),
-                                            textStyle: const TextStyle(
-                                              fontSize: 14.5,
+                                                showDestinationChrome
+                                                ? const EdgeInsets.fromLTRB(
+                                                    12,
+                                                    10,
+                                                    12,
+                                                    8,
+                                                  )
+                                                : const EdgeInsets.fromLTRB(
+                                                    18,
+                                                    14,
+                                                    18,
+                                                    8,
+                                                  ),
+                                            textStyle: TextStyle(
+                                              fontSize: showDestinationChrome
+                                                  ? 13.5
+                                                  : 14.5,
                                               height: 1.5,
                                             ),
                                           ),
                                         ),
                                       ),
                                       Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          10,
-                                          4,
-                                          10,
-                                          10,
-                                        ),
+                                        padding: showDestinationChrome
+                                            ? const EdgeInsets.fromLTRB(
+                                                8,
+                                                2,
+                                                8,
+                                                8,
+                                              )
+                                            : const EdgeInsets.fromLTRB(
+                                                10,
+                                                4,
+                                                10,
+                                                10,
+                                              ),
                                         child: Row(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.center,

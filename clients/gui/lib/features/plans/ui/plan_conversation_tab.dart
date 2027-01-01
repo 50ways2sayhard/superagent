@@ -585,6 +585,67 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
     if (!_expandedTurns.remove(itemId)) _expandedTurns.add(itemId);
   });
 
+  Widget _buildApprovalGateCallout(BuildContext context, PlanDetailView plan) {
+    final sa = context.saTokens;
+    final stepCount = plan.steps.where((s) => s.ticketId == null).length;
+    final desc = stepCount > 0
+        ? '计划尚未经过人工审批；批准后将按步骤开始派发 $stepCount 个待执行步骤。'
+        : '计划尚未经过人工审批；批准后将按步骤开始派发任务。';
+    return Container(
+      key: const Key('plans.detail.conversation.approvalGate'),
+      margin: const EdgeInsets.only(top: 4, bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: sa.calloutTertiaryWash,
+        borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+        border: Border(left: BorderSide(color: sa.tertiary, width: 3)),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 14,
+        runSpacing: 10,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 220, maxWidth: 520),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '审批门禁 · 待确认 → 执行中',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
+                    color: sa.tertiary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  desc,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: sa.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SaButton.custom(
+            key: const Key('plans.detail.conversation.approvalGate.approve'),
+            variant: SaButtonVariant.primary,
+            size: SaButtonSize.sm,
+            mainAxisSize: MainAxisSize.min,
+            onPressed: widget.sending ? null : widget.onApproveReapproval,
+            child: const Text('批准并执行'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildItem(
     BuildContext context,
     ConversationItemView item, {
@@ -884,9 +945,11 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final plan = widget.plan;
     final items = widget.items;
     final activities = widget.activities;
+    final padH = MediaQuery.sizeOf(context).width < 500 ? 16.0 : 24.0;
     final reapprovalReason = plan.pendingReapprovalReason?.trim() ?? '';
     final showReapprovalBanner =
         plan.status == PlanStatus.pendingReview && reapprovalReason.isNotEmpty;
@@ -935,6 +998,11 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
       sessionWorking: sessionWorking,
       turnPlanActivities: turnPlanActivities,
     );
+    final showApprovalGate =
+        plan.status == PlanStatus.pendingReview &&
+        plan.hasUnexpandedSteps &&
+        !showReapprovalBanner &&
+        widget.onApproveReapproval != null;
     final bottomFooter =
         liveFooter ??
         (planTurns.trailing.isNotEmpty
@@ -950,72 +1018,82 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                       setState(() => _trailingExpanded = !_trailingExpanded),
                 ),
               )
-            : null);
+            : (showApprovalGate
+                  ? _buildApprovalGateCallout(context, plan)
+                  : null));
 
     return Column(
       key: Key('plans.detail.conversationView.${plan.slug}'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (showReapprovalBanner)
-          ErrorCallout.custom(
-            key: const Key('plans.detail.reapprovalBanner'),
-            margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            padding: const EdgeInsets.all(12),
-            borderRadius: AppVisualTokens.radiusMd,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 780 + padH * 2),
+              child: ErrorCallout.custom(
+                key: const Key('plans.detail.reapprovalBanner'),
+                margin: EdgeInsets.fromLTRB(padH, 16, padH, 0),
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                borderRadius: SaTokens.radiusXs,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: ExcludeSemantics(
-                        child: Row(
-                          children: [
-                            Icon(
-                              LucideIcons.triangleAlert,
-                              size: 15,
-                              color: tokens.dangerText,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                '重大变更待重审',
-                                style: theme.typography.body.sm.copyWith(
-                                  fontWeight: FontWeight.w700,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ExcludeSemantics(
+                            child: Row(
+                              children: [
+                                Icon(
+                                  LucideIcons.triangleAlert,
+                                  size: 15,
                                   color: tokens.dangerText,
                                 ),
-                              ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    '重大变更待重审',
+                                    style: theme.typography.body.sm.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.dangerText,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
+                        ),
+                        if (widget.onApproveReapproval != null)
+                          SaButton.custom(
+                            key: const Key(
+                              'plans.detail.reapprovalBanner.approve',
+                            ),
+                            variant: SaButtonVariant.primary,
+                            size: SaButtonSize.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPressed: widget.sending
+                                ? null
+                                : widget.onApproveReapproval,
+                            child: const Text('批准变更并继续'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    LiveStatusRegion(
+                      label: '重大变更待重审：$reapprovalReason',
+                      kind: LiveStatusKind.alert,
+                      child: Text(
+                        reapprovalReason,
+                        style: theme.typography.body.xs.copyWith(
+                          color: sa.onSurface,
+                          height: 1.45,
                         ),
                       ),
                     ),
-                    if (widget.onApproveReapproval != null)
-                      SaButton.custom(
-                        key: const Key('plans.detail.reapprovalBanner.approve'),
-                        variant: SaButtonVariant.primary,
-                        size: SaButtonSize.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPressed: widget.sending
-                            ? null
-                            : widget.onApproveReapproval,
-                        child: const Text('批准变更并继续'),
-                      ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                LiveStatusRegion(
-                  label: '重大变更待重审：$reapprovalReason',
-                  kind: LiveStatusKind.alert,
-                  child: Text(
-                    reapprovalReason,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.textPrimary,
-                      height: 1.45,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         Expanded(
@@ -1030,6 +1108,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
             onQuote: _handleQuote,
             isMounted: () => mounted,
             isLoadingInitial: widget.loading && items.isEmpty,
+            maxContentWidth: 780,
             emptyPlaceholder: liveFooter != null
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1044,16 +1123,11 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                   )
                 : Builder(builder: _buildEmpty),
             bottomFooter: bottomFooter,
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            padding: EdgeInsets.fromLTRB(padH, 24, padH, 20),
           ),
         ),
-        Container(
-          decoration: BoxDecoration(
-            color: context.visualTokens.card,
-            border: Border(
-              top: BorderSide(color: context.visualTokens.hairline),
-            ),
-          ),
+        ColoredBox(
+          color: sa.surface,
           child: Builder(
             builder: (composerCtx) {
               final connSlice = composerCtx.select(
@@ -1102,8 +1176,8 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                       ),
                 session: const MainSessionState(),
                 plans: PlansState(plans: plansList),
-                // Match the plan pane width so the composer is not a narrow island.
-                maxWidth: double.infinity,
+                // Match .pchat-composer-inner (780px) aligned with the stream.
+                maxWidth: 780,
                 destinationBadge: '@plan:${plan.slug}',
                 destinationMeta: plan.project,
                 destinationNote: '仅发送至本计划频道',

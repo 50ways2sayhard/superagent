@@ -8,7 +8,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
@@ -483,7 +482,7 @@ class PlanHooksPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final isMutating = context.select((PlansBloc b) => b.state.mutating);
     final hooks = plan.hooks;
     final targets = plan.targets;
@@ -558,9 +557,9 @@ class PlanHooksPanel extends StatelessWidget {
               key: Key('plans.hooks.item.${h.id}'),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                border: Border.all(color: tokens.borderSubtle),
+                color: sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                border: Border.all(color: sa.outlineVariant),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -679,9 +678,9 @@ class PlanHooksPanel extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                border: Border.all(color: tokens.borderSubtle),
+                color: sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                border: Border.all(color: sa.outlineVariant),
               ),
               child: CompactActionCluster(
                 collapseBelowWidth: 360,
@@ -765,9 +764,9 @@ class PlanHooksPanel extends StatelessWidget {
               key: Key('plans.hooks.run.${run.id}'),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                border: Border.all(color: tokens.borderSubtle),
+                color: sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                border: Border.all(color: sa.outlineVariant),
               ),
               child: CompactActionCluster(
                 collapseBelowWidth: 360,
