@@ -27,6 +27,7 @@ import {
   getAssignmentStatusAndRole,
   getDeliverableReportRowById,
   getLatestAssignmentSummary,
+  getReportsStatusAndDataByIds,
   hasActiveAssignment,
   listDeliverableReportRows,
   listDeliverableReportRowsForPlans,
@@ -58,6 +59,7 @@ import {
 } from '../repos/journal.ts'
 import { getState, getStatesByKeys, hasState, listStateByPrefixes } from '../repos/kv.ts'
 import {
+  getPlanArtifactBodiesByIds,
   getPlanArtifactById,
   listAllPlanArtifacts,
   listPlanArtifactDedupRefs,
@@ -1196,11 +1198,84 @@ function cloneDeliverableView(item: DeliverableView): DeliverableView {
   return copy
 }
 
+function deliverableMetaKey(item: DeliverableView): string {
+  return `${item.ticketId}|${item.title ?? ''}|${item.links.join(',')}|${item.files?.join(',') ?? ''}`
+}
+
 function deliverableContentKey(item: DeliverableView): string {
   const bodyKey = item.body
     ? hashDeliverableBody(item.body)
-    : (deliverableBodyDigests.get(item) ?? '')
+    : (deliverableBodyDigests.get(item) ?? (item.hasBody ? '__has_body__' : ''))
   return `${item.ticketId}|${item.title ?? ''}|${bodyKey}|${item.links.join(',')}|${item.files?.join(',') ?? ''}`
+}
+
+function resolveCollidingDeliverableBodyDigests(
+  items: readonly DeliverableView[],
+  db: InspectCtx['db'],
+): void {
+  const groups = new Map<string, DeliverableView[]>()
+  for (const item of items) {
+    if (item.pr || !item.hasBody) continue
+    const key = deliverableMetaKey(item)
+    let list = groups.get(key)
+    if (!list) {
+      list = []
+      groups.set(key, list)
+    }
+    list.push(item)
+  }
+
+  const unresolvedReports: DeliverableView[] = []
+  const unresolvedCurated: DeliverableView[] = []
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    for (const item of group) {
+      if (item.body !== undefined || deliverableBodyDigests.has(item)) continue
+      if (item.reportId > 0) {
+        unresolvedReports.push(item)
+      } else if (item.curated && item.reportId <= -1_000_000) {
+        unresolvedCurated.push(item)
+      }
+    }
+  }
+
+  if (unresolvedReports.length > 0) {
+    const reportsById = getReportsStatusAndDataByIds(
+      db,
+      unresolvedReports.map((item) => item.reportId),
+    )
+    for (const item of unresolvedReports) {
+      const raw = reportsById.get(item.reportId)
+      let digest = ''
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw.data) as Report
+          const delivBody =
+            typeof parsed.deliverable?.body === 'string' && parsed.deliverable.body.trim()
+              ? parsed.deliverable.body.trim()
+              : undefined
+          if (delivBody) digest = hashDeliverableBody(delivBody)
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+      deliverableBodyDigests.set(item, digest)
+    }
+  }
+
+  if (unresolvedCurated.length > 0) {
+    const artifactsById = getPlanArtifactBodiesByIds(
+      db,
+      unresolvedCurated.map((item) => -item.reportId - 1_000_000),
+    )
+    for (const item of unresolvedCurated) {
+      const art = artifactsById.get(-item.reportId - 1_000_000)
+      const resolvedBody = art
+        ? (art.body ?? (art.filePath ? `\`${art.filePath}\`` : undefined))
+        : undefined
+      deliverableBodyDigests.set(item, resolvedBody ? hashDeliverableBody(resolvedBody) : '')
+    }
+  }
 }
 
 function mergeDeliverableInto(target: DeliverableView, source: DeliverableView): void {
@@ -1216,7 +1291,13 @@ function mergeDeliverableInto(target: DeliverableView, source: DeliverableView):
   target.sourceSession ??= source.sourceSession
 }
 
-export function mergeDeliverablesByPr(items: DeliverableView[]): DeliverableView[] {
+export function mergeDeliverablesByPr(
+  items: DeliverableView[],
+  opts?: { db?: InspectCtx['db'] },
+): DeliverableView[] {
+  if (opts?.db) {
+    resolveCollidingDeliverableBodyDigests(items, opts.db)
+  }
   const out: DeliverableView[] = []
   const byPr = new Map<string, DeliverableView>()
   const seenContent = new Set<string>()
@@ -1317,7 +1398,10 @@ function parseDeliverableFields(
       ? parsed.summary.trim()
       : undefined
   const rawBody = delivBody ?? summary
-  const hasBody = rawBody !== undefined
+  const projectedHasDelivBody = (deliv as { hasBody?: unknown } | undefined)?.hasBody === true
+  const projectedHasSummary =
+    allowHandoffWithoutPr && (parsed as { hasSummary?: unknown }).hasSummary === true
+  const hasBody = rawBody !== undefined || projectedHasDelivBody || projectedHasSummary
   const body = omitBody ? undefined : rawBody
   const bodyDigest = omitBody && rawBody !== undefined ? hashDeliverableBody(rawBody) : undefined
   const links = Array.isArray(deliv?.links)
@@ -1428,6 +1512,7 @@ function buildDeliverableView(
   ticketTitle: string,
   allowHandoffWithoutPr: boolean,
   meta?: DeliverableMeta,
+  omitBody = false,
 ): DeliverableView | null {
   let parsed: Report
   try {
@@ -1435,7 +1520,7 @@ function buildDeliverableView(
   } catch {
     return null
   }
-  const fields = parseDeliverableFields(parsed, allowHandoffWithoutPr)
+  const fields = parseDeliverableFields(parsed, allowHandoffWithoutPr, omitBody)
   if (!fields) return null
   return buildDeliverableViewFromFields(row, fields, role, ticketTitle, meta)
 }
@@ -1475,8 +1560,11 @@ export function planArtifactToDeliverableView(
         ? titleState.get(`ticket_title:${row.sourceTicketId}`)
         : getState(db, `ticket_title:${row.sourceTicketId}`)) ?? row.sourceTicketId)
     : planMeta.title
-  const body = row.body ?? (row.filePath ? `\`${row.filePath}\`` : undefined)
-  const hasBody = Boolean(body?.trim())
+  const bodyOmitted = row.hasBody !== undefined
+  const body = bodyOmitted
+    ? undefined
+    : (row.body ?? (row.filePath ? `\`${row.filePath}\`` : undefined))
+  const hasBody = bodyOmitted ? Boolean(row.hasBody || row.filePath) : Boolean(body?.trim())
   const project = planMeta.project?.trim() || undefined
   const projectId = planMeta.projectId?.trim() || undefined
   const sourceSession: DeliverableSourceSession = row.sourceTicketId
@@ -1513,13 +1601,9 @@ export function combineCuratedAndTicketDeliverables(
   curatedRows: PlanArtifactRecord[],
   curatedViews: DeliverableView[],
   ticketDeliverables: DeliverableView[],
-  opts: { curatedHidesUntyped: boolean },
+  opts: { curatedHidesUntyped: boolean; db?: InspectCtx['db'] },
 ): DeliverableView[] {
-  const curatedClones = curatedViews.map((v) => ({
-    ...v,
-    links: [...v.links],
-    ...(v.files ? { files: [...v.files] } : {}),
-  }))
+  const curatedClones = curatedViews.map(cloneDeliverableView)
   const curatedByReportId = new Map<number, DeliverableView>()
   const curatedByPr = new Map<string, DeliverableView>()
   for (let i = 0; i < curatedRows.length; i++) {
@@ -1559,7 +1643,7 @@ export function combineCuratedAndTicketDeliverables(
 
   const combined = [...curatedClones, ...remaining]
   combined.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
-  return mergeDeliverablesByPr(combined)
+  return mergeDeliverablesByPr(combined, opts.db ? { db: opts.db } : undefined)
 }
 
 interface AuthoritativeTicketRows {
@@ -1759,7 +1843,10 @@ function extractDeliverablesWithPendingPr(
   }
 
   collected.sort(compareDeliverablesDesc)
-  return { deliverables: mergeDeliverablesByPr(collected), ticketsMissingPr }
+  return {
+    deliverables: mergeDeliverablesByPr(collected, omitBody ? { db: c.db } : undefined),
+    ticketsMissingPr,
+  }
 }
 
 function extractDeliverablesFromRows(
@@ -3248,8 +3335,19 @@ export function deliverables(
   )
 }
 
-export function deliverablesForTickets(c: InspectCtx, ticketIds: string[]): DeliverableView[] {
-  return extractDeliverablesFromRows(c, listDeliverableReportRowsForTickets(c.db, ticketIds))
+export function deliverablesForTickets(
+  c: InspectCtx,
+  ticketIds: string[],
+  opts?: { includeBody?: boolean },
+): DeliverableView[] {
+  const includeBody = opts?.includeBody !== false
+  return extractDeliverablesFromRows(
+    c,
+    listDeliverableReportRowsForTickets(c.db, ticketIds, { includeBody }),
+    undefined,
+    undefined,
+    !includeBody,
+  )
 }
 
 export interface DeliverableCountItem {
@@ -3424,21 +3522,33 @@ export function stepReportsForTickets(
   ticketIds: string[],
   opts?: { excludeReportIds?: Set<number>; excludePrUrls?: Set<string>; includeBody?: boolean },
 ): DeliverableView[] {
+  const includeBody = opts?.includeBody !== false
+  const excludeReportIds = opts?.excludeReportIds?.size ? [...opts.excludeReportIds] : undefined
   const collected: DeliverableView[] = []
   for (const ticket of collectAuthoritativeTicketRows(
     c,
-    listStepProcessReportRowsForTickets(c.db, ticketIds),
+    listStepProcessReportRowsForTickets(c.db, ticketIds, {
+      excludeReportIds,
+      includeBody,
+    }),
   )) {
     for (const row of ticket.rows) {
       if (opts?.excludeReportIds?.has(row.id)) continue
-      const view = buildDeliverableView(row, ticket.role, ticket.ticketTitle, true, ticket.meta)
+      const view = buildDeliverableView(
+        row,
+        ticket.role,
+        ticket.ticketTitle,
+        true,
+        ticket.meta,
+        !includeBody,
+      )
       if (!view) continue
       if (view.pr && opts?.excludePrUrls?.has(normalizePrUrl(view.pr))) continue
       collected.push(view)
     }
   }
   collected.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
-  return projectDeliverableViews(collected, opts?.includeBody !== false)
+  return projectDeliverableViews(collected, includeBody)
 }
 
 export function fallbackTitle(rawText: string, shortName: string, ticketId: string): string {

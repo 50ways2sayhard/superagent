@@ -3105,7 +3105,8 @@ function collectPlanExecutionArtifacts(
   curatedRowsArg?: PlanArtifactRecord[],
   opts?: { includeBody?: boolean },
 ): DeliverableView[] {
-  const curatedRows = curatedRowsArg ?? listPlanArtifacts(c.db, row.id)
+  const includeBody = opts?.includeBody !== false
+  const curatedRows = curatedRowsArg ?? listPlanArtifacts(c.db, row.id, { includeBody })
   const titleKeys = curatedRows
     .map((r) => r.sourceTicketId)
     .filter((id): id is string => Boolean(id))
@@ -3126,12 +3127,13 @@ function collectPlanExecutionArtifacts(
       titleState,
     ),
   )
-  const ticketDeliverables = deliverablesForTickets(c, execTicketIds)
+  const ticketDeliverables = deliverablesForTickets(c, execTicketIds, { includeBody })
   return projectDeliverableViews(
     combineCuratedAndTicketDeliverables(curatedRows, curatedViews, ticketDeliverables, {
       curatedHidesUntyped: true,
+      db: includeBody ? undefined : c.db,
     }),
-    opts?.includeBody !== false,
+    includeBody,
   )
 }
 
@@ -3402,7 +3404,7 @@ export function getPlanDetail(
     ? ticketRows.filter((t) => t.id !== row.planningTicketId)
     : ticketRows
   const execTicketIds = execRows.map((t) => t.id)
-  const curatedRows = listPlanArtifacts(c.db, planId)
+  const curatedRows = listPlanArtifacts(c.db, planId, { includeBody: includeArtifactBodies })
   const executionArtifacts = collectPlanExecutionArtifacts(c, row, execTicketIds, curatedRows, {
     includeBody: includeArtifactBodies,
   })
