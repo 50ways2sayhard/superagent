@@ -9,6 +9,7 @@ import '../../../../core/theme/app_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/ui_action_coordinator.dart';
 import '../../../../core/widgets/action_feedback.dart';
@@ -167,6 +168,18 @@ String? _deliverableKindLabel(String? kind) => switch (kind) {
   _ => null,
 };
 
+/// Visual layout variant for [ArtifactListRow].
+enum ArtifactListRowStyle {
+  /// Default bordered card used inside the Right Dock Inspector.
+  card,
+
+  /// Single focal bordered row used for the pinned top artifact in Plan Output.
+  pinned,
+
+  /// Borderless hairline-separated row matching `.artifact-row` in Plan Output.
+  hairline,
+}
+
 /// Compact clickable list item representing a deliverable/artifact.
 /// Clicking opens [showArtifactDetailDialog] instead of expanding inline.
 class ArtifactListRow extends StatelessWidget {
@@ -174,6 +187,7 @@ class ArtifactListRow extends StatelessWidget {
   final bool showTicketId;
   final bool muted;
   final bool matchedByBody;
+  final ArtifactListRowStyle style;
   final ValueChanged<String>? onOpenFilePath;
   final VoidCallback? onJumpToSource;
   final VoidCallback onTap;
@@ -184,6 +198,7 @@ class ArtifactListRow extends StatelessWidget {
     this.showTicketId = false,
     this.muted = false,
     this.matchedByBody = false,
+    this.style = ArtifactListRowStyle.card,
     this.onOpenFilePath,
     this.onJumpToSource,
     required this.onTap,
@@ -192,6 +207,7 @@ class ArtifactListRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final sa = context.saTokens;
     final d = deliverable;
     final files = d.allFilePaths;
     final statusBadge = d.status != 'ready' ? _statusBadgeInfo(d.status) : null;
@@ -226,12 +242,194 @@ class ArtifactListRow extends StatelessWidget {
             d.kind == 'plan_doc' ||
             d.kind == 'document' ||
             d.kind == 'report')) {
-      trailBadge = SaBadge.custom(
-        variant: SaBadgeVariant.outline,
-        child: Text(kindLabel),
-      );
+      trailBadge = style == ArtifactListRowStyle.card
+          ? SaBadge.custom(
+              variant: SaBadgeVariant.outline,
+              child: Text(kindLabel),
+            )
+          : Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: sa.surfaceContainer,
+                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+              ),
+              child: Text(
+                style == ArtifactListRowStyle.pinned
+                    ? '$kindLabel ›'
+                    : kindLabel,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: sa.onSurfaceVariant,
+                  height: 1.2,
+                ),
+              ),
+            );
     }
     final showFolderButton = files.isNotEmpty && onOpenFilePath != null;
+
+    if (style != ArtifactListRowStyle.card) {
+      final isPinned = style == ArtifactListRowStyle.pinned;
+      final rowRadius = BorderRadius.circular(
+        isPinned ? SaTokens.radiusDefault : SaTokens.radiusXs,
+      );
+      final compactContent = Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(_deliverableIcon(d), size: 14, color: sa.onSurfaceVariant),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  d.title ?? '产物 #${d.reportId}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: isPinned
+                        ? FontWeight.w600
+                        : (muted ? FontWeight.w400 : FontWeight.w500),
+                    color: muted ? sa.onSurfaceVariant : sa.onSurface,
+                    height: 1.3,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (subtitleParts.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitleParts.join(' · '),
+                    style: buildMonoTextStyle(
+                      fontSize: 11,
+                      color: sa.onSurfaceVariant,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (statusBadge != null) ...[
+            const SizedBox(width: 6),
+            SaBadge.custom(
+              variant: statusBadge.$2,
+              child: Text(statusBadge.$1),
+            ),
+          ],
+          if (trailLabelText != null) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: sa.surfaceContainer,
+                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    trailLabelText,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: sa.onSurfaceVariant,
+                      height: 1.2,
+                    ),
+                  ),
+                  if (d.hasDiffTargets) ...[
+                    const SizedBox(width: 2),
+                    AppIconButton(
+                      key: Key(
+                        'shell.inspector.deliverable.${d.reportId}.openDiff',
+                      ),
+                      semanticLabel: '查看代码变更',
+                      tooltip: d.diffTargets.length > 1
+                          ? '打开 ${d.diffTargets.length} 个仓库 Diff'
+                          : '打开 ${d.diffTargets.first.displayName} Diff',
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      onPress: () => openArtifactPrInDiffPanel(
+                        context,
+                        d,
+                        project: d.project,
+                      ),
+                      child: const Icon(LucideIcons.fileDiff, size: 12),
+                    ),
+                  ],
+                  if (showFolderButton) ...[
+                    const SizedBox(width: 2),
+                    AppIconButton(
+                      key: Key(
+                        'shell.inspector.deliverable.${d.reportId}.openFile',
+                      ),
+                      semanticLabel: '打开关联文件',
+                      tooltip: '在右侧面板打开 ${artifactFileBasename(files.first)}',
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      onPress: () => onOpenFilePath!(files.first),
+                      child: const Icon(LucideIcons.folderOpen, size: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ] else if (trailBadge != null) ...[
+            const SizedBox(width: 6),
+            trailBadge,
+          ],
+          if (onJumpToSource != null) ...[
+            const SizedBox(width: 4),
+            AppIconButton(
+              key: Key(
+                'shell.inspector.deliverable.${d.reportId}.jumpToSource',
+              ),
+              semanticLabel: d.hasSourceTicket ? '跳转到原任务会话' : '跳转到所属计划',
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
+              onPress: onJumpToSource,
+              child: const Icon(LucideIcons.arrowUpRight, size: 12),
+            ),
+          ],
+        ],
+      );
+      if (isPinned) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: FocusableInteractiveControl(
+            key: Key('shell.inspector.deliverable.${d.reportId}'),
+            borderRadius: rowRadius,
+            onTap: onTap,
+            builder: (_, hovered, _) => SaAnimatedSurface(
+              baseColor: sa.surface,
+              color: hovered ? sa.surfaceContainerLow : sa.surface,
+              borderColor: hovered ? sa.outline : sa.outlineVariant,
+              borderRadius: rowRadius,
+              padding: const EdgeInsets.all(10),
+              child: compactContent,
+            ),
+          ),
+        );
+      }
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+        ),
+        child: FocusableInteractiveControl(
+          key: Key('shell.inspector.deliverable.${d.reportId}'),
+          borderRadius: rowRadius,
+          onTap: onTap,
+          builder: (_, hovered, _) => SaAnimatedSurface.overlay(
+            washColor: sa.hoverOverlay,
+            active: hovered,
+            borderRadius: rowRadius,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+            child: compactContent,
+          ),
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),

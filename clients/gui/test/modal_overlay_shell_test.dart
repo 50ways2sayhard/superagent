@@ -803,6 +803,10 @@ void main() {
                 .first,
           ),
         ).requestFocus();
+        // Match plans.detail.backButton below: FocusManager commits primary
+        // focus on the first pump and FocusableActionDetector updates
+        // highlight state on the following frame.
+        await tester.pump();
         await tester.pump();
 
         final dockRing = _findForegroundFocusRing(tester, contextTabFinder);
