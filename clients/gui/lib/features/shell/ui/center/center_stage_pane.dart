@@ -198,26 +198,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
     return false;
   }
 
-  /// Horizontal padding framing the centered reading column, matching the
-  /// `compact` / `medium` / `expanded` spacing scale from DESIGN.md.
-  double get _readingColumnPadding =>
-      ConversationScrollFrame.horizontalMarginFor(widget.sizeClass);
-
-  Widget _centeredReadingColumn(Widget child) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: AppVisualTokens.readingMaxWidth,
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: _readingColumnPadding),
-          child: SizedBox(width: double.infinity, child: child),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final section = context.select((ShellLayoutCubit c) => c.state.section);
@@ -666,30 +646,28 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                 pendingHumanQuestionCounts:
                                     plansSlice.pendingHumanQuestionCounts,
                               );
-                              return _centeredReadingColumn(
-                                ActivePlansComposerStrip(
-                                  plans: plans,
-                                  onCitePlan: _citePlanInMainSession,
-                                  onOpenPlan: (planId) {
-                                    context.read<PlansBloc>().add(
-                                      PlanSelected(planId),
-                                    );
-                                    context.read<ShellLayoutCubit>().openWork(
-                                      mode: 'plans',
-                                    );
-                                  },
-                                  onOpenAllPlans: () => context
-                                      .read<ShellLayoutCubit>()
-                                      .openWork(mode: 'plans'),
-                                  onAcceptPlan: (planId) =>
-                                      confirmAndAcceptPlanById(context, planId),
-                                  onExecutePlan: (planId) => context
-                                      .read<PlansBloc>()
-                                      .add(PlanExecuted(planId, mode: 'auto')),
-                                  onStartBacklog: (planId) => context
-                                      .read<PlansBloc>()
-                                      .add(PlanBacklogStarted(planId)),
-                                ),
+                              return ActivePlansComposerStrip(
+                                plans: plans,
+                                onCitePlan: _citePlanInMainSession,
+                                onOpenPlan: (planId) {
+                                  context.read<PlansBloc>().add(
+                                    PlanSelected(planId),
+                                  );
+                                  context.read<ShellLayoutCubit>().openWork(
+                                    mode: 'plans',
+                                  );
+                                },
+                                onOpenAllPlans: () => context
+                                    .read<ShellLayoutCubit>()
+                                    .openWork(mode: 'plans'),
+                                onAcceptPlan: (planId) =>
+                                    confirmAndAcceptPlanById(context, planId),
+                                onExecutePlan: (planId) => context
+                                    .read<PlansBloc>()
+                                    .add(PlanExecuted(planId, mode: 'auto')),
+                                onStartBacklog: (planId) => context
+                                    .read<PlansBloc>()
+                                    .add(PlanBacklogStarted(planId)),
                               );
                             },
                           ),

@@ -2542,14 +2542,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final showDestinationChrome =
         (destinationBadge != null && destinationBadge.isNotEmpty) ||
         (destinationNote != null && destinationNote.isNotEmpty);
-    final cardRadius = showDestinationChrome
-        ? SaTokens.radiusLg
-        : AppVisualTokens.radius2xl;
+    const cardRadius = SaTokens.radiusLg;
     final borderColor = showDropOverlay
         ? tokens.statusInfoBorder
-        : showDestinationChrome
-        ? (_isFocused ? sa.outline : sa.outlineVariant)
-        : (_isFocused ? tokens.borderFocus : tokens.borderSubtle);
+        : (_isFocused ? sa.outline : sa.outlineVariant);
     return Container(
       padding: EdgeInsets.fromLTRB(horizontalPadding, 4, horizontalPadding, 14),
       child: Align(
@@ -2611,13 +2607,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                         key: const Key('shell.composerCard'),
                         duration: const Duration(milliseconds: 140),
                         decoration: BoxDecoration(
-                          color: showDestinationChrome
-                              ? sa.surface
-                              : tokens.elevated,
+                          color: sa.surface,
                           borderRadius: BorderRadius.circular(cardRadius),
-                          boxShadow: showDestinationChrome
-                              ? null
-                              : tokens.floatingShadow,
                         ),
                         foregroundDecoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(cardRadius),
@@ -2815,7 +2806,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                             focusNode: _composerFocus,
                                             enabled: !sending,
                                             bare: true,
-                                            minLines: 1,
+                                            minLines: 2,
                                             maxLines: 6,
                                             keyboardType:
                                                 TextInputType.multiline,
@@ -2826,42 +2817,33 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                             onSubmitted: _handleComposerSubmit,
                                             hint: hint,
                                             contentPadding:
-                                                showDestinationChrome
-                                                ? const EdgeInsets.fromLTRB(
-                                                    12,
-                                                    10,
-                                                    12,
-                                                    8,
-                                                  )
-                                                : const EdgeInsets.fromLTRB(
-                                                    18,
-                                                    14,
-                                                    18,
-                                                    8,
-                                                  ),
-                                            textStyle: TextStyle(
-                                              fontSize: showDestinationChrome
-                                                  ? 13.5
-                                                  : 14.5,
+                                                const EdgeInsets.fromLTRB(
+                                                  14,
+                                                  12,
+                                                  14,
+                                                  10,
+                                                ),
+                                            textStyle: const TextStyle(
+                                              fontSize: 13.5,
                                               height: 1.5,
                                             ),
                                           ),
                                         ),
                                       ),
-                                      Padding(
-                                        padding: showDestinationChrome
-                                            ? const EdgeInsets.fromLTRB(
-                                                8,
-                                                2,
-                                                8,
-                                                8,
-                                              )
-                                            : const EdgeInsets.fromLTRB(
-                                                10,
-                                                4,
-                                                10,
-                                                10,
-                                              ),
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          border: Border(
+                                            top: BorderSide(
+                                              color: sa.outlineVariant,
+                                            ),
+                                          ),
+                                        ),
+                                        padding: const EdgeInsets.fromLTRB(
+                                          8,
+                                          6,
+                                          8,
+                                          8,
+                                        ),
                                         child: Row(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.center,

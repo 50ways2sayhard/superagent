@@ -159,8 +159,8 @@ class InlineTaskCard extends StatelessWidget {
       variant: effectiveNeedsPerson
           ? EditorialCardVariant.elevated
           : EditorialCardVariant.soft,
-      radius: 16.0,
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+      radius: SaTokens.radiusDefault,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

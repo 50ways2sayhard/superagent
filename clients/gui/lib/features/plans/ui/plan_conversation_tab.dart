@@ -657,7 +657,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
         item.planChangeReceipt != null ||
         item.effectiveOrigin == ConversationOrigin.childReport ||
         item.effectiveOrigin == ConversationOrigin.system;
-    final itemGap = EdgeInsets.only(bottom: isCompactReceipt ? 12 : 28);
+    final itemGap = EdgeInsets.only(bottom: isCompactReceipt ? 6 : 20);
     Widget wrapWithTurnSummary(Widget child) {
       if (turnSteps == null || turnSteps.isEmpty) return child;
       return Column(
@@ -680,7 +680,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
 
     final receipt = item.planChangeReceipt;
     if (receipt != null) {
-      final tokens = context.visualTokens;
+      final sa = context.saTokens;
       final summary = receipt.changeSummary.trim();
       final timeText = formatMessageTime(item.at);
       return Padding(
@@ -703,8 +703,8 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                           LucideIcons.gitCommitHorizontal,
                           size: 13.5,
                           color: receipt.reapprovalRequired
-                              ? tokens.dangerText
-                              : tokens.textTertiary,
+                              ? sa.error
+                              : sa.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -717,8 +717,8 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                         leadingDistribution: TextLeadingDistribution.even,
                         fontWeight: FontWeight.w600,
                         color: receipt.reapprovalRequired
-                            ? tokens.dangerText
-                            : tokens.textSecondary,
+                            ? sa.error
+                            : sa.onSurfaceVariant,
                       ),
                     ),
                     if (receipt.reapprovalRequired) ...[
@@ -729,9 +729,9 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                           vertical: 1.5,
                         ),
                         decoration: BoxDecoration(
-                          color: tokens.dangerSurface,
+                          color: sa.badgeErrorBg,
                           borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
+                            SaTokens.radiusFull,
                           ),
                         ),
                         child: Text(
@@ -741,7 +741,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                             height: 1.2,
                             leadingDistribution: TextLeadingDistribution.even,
                             fontWeight: FontWeight.w600,
-                            color: tokens.dangerText,
+                            color: sa.badgeErrorFg,
                           ),
                         ),
                       ),
@@ -756,7 +756,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                           style: TextStyle(
                             fontSize: 12.5,
                             height: 1.35,
-                            color: tokens.textPrimary,
+                            color: sa.onSurface,
                           ),
                         ),
                       ),
@@ -770,7 +770,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                         style: TextStyle(
                           fontSize: 11,
                           height: 1.2,
-                          color: tokens.textTertiary,
+                          color: sa.onSurfaceVariant,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
@@ -788,7 +788,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                       style: TextStyle(
                         fontSize: 11.5,
                         height: 1.35,
-                        color: tokens.textTertiary,
+                        color: sa.onSurfaceVariant,
                       ),
                     ),
                   ),

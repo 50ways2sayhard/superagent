@@ -423,8 +423,8 @@ class ConversationBubble extends StatelessWidget {
                   MarkdownMessageBody(
                     data: item.text,
                     style: theme.typography.body.sm.copyWith(
-                      fontSize: 14.5,
-                      height: 1.62,
+                      fontSize: 13.5,
+                      height: 1.55,
                     ),
                   ),
                 ),
@@ -490,10 +490,9 @@ class ConversationBubble extends StatelessWidget {
             CardRendererRegistry.buildTrailingAttachments(context, cardContext);
         final isRouterFailed =
             emphasizeError || (item.isRouter && item.status == 'failed');
+        final sa = context.saTokens;
         final bodyRadius = BorderRadius.circular(
-          isRouterFailed
-              ? AppVisualTokens.radiusLg
-              : AppVisualTokens.radiusCard,
+          isRouterFailed ? SaTokens.radiusDefault : AppVisualTokens.radiusCard,
         );
 
         final hasQuote =
@@ -597,13 +596,10 @@ class ConversationBubble extends StatelessWidget {
             color: isRouterFailed ? tokens.dangerSurface : null,
             borderRadius: isForwarded && !hasStructuredCard ? null : bodyRadius,
             border: isRouterFailed
-                ? Border.all(color: tokens.alertBorder)
+                ? Border.all(color: tokens.dangerBorder)
                 : (isForwarded && !hasStructuredCard
                       ? Border(
-                          left: BorderSide(
-                            color: tokens.borderSubtle,
-                            width: 2,
-                          ),
+                          left: BorderSide(color: sa.outlineVariant, width: 2),
                         )
                       : null),
           ),
@@ -650,9 +646,9 @@ class ConversationBubble extends StatelessWidget {
                         ? formatCardSummaryMarkdown(item.text, maxLines: 3)
                         : item.text,
                     style: theme.typography.body.sm.copyWith(
-                      fontSize: 14.5,
-                      height: 1.62,
-                      color: tokens.textPrimary,
+                      fontSize: 14,
+                      height: 1.58,
+                      color: sa.onSurface,
                     ),
                   ),
                 ),
@@ -781,12 +777,12 @@ class _SoftBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: danger ? tokens.dangerSurface : tokens.hover,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
+        color: danger ? sa.badgeErrorBg : sa.surfaceContainer,
+        borderRadius: BorderRadius.circular(SaTokens.radiusFull),
       ),
       child: Text(
         label,
@@ -795,7 +791,7 @@ class _SoftBadge extends StatelessWidget {
           height: 1.2,
           leadingDistribution: TextLeadingDistribution.even,
           fontWeight: FontWeight.w500,
-          color: danger ? tokens.dangerText : tokens.textSecondary,
+          color: danger ? sa.badgeErrorFg : sa.onSurfaceVariant,
         ),
       ),
     );

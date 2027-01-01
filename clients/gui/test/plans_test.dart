@@ -18,6 +18,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/pasteboard_images.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
+import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
@@ -1679,38 +1680,24 @@ void main() {
       await tester.pump();
       await gesture.removePointer();
 
-      // Status renders as quiet inline text without a stadium pill capsule.
-      final statusFinder = find.descendant(
-        of: find.byKey(rowKey),
-        matching: find.text('待确认'),
-      );
-      expect(statusFinder, findsOneWidget);
+      // Chip signals status via a compact StatusDot instead of inline status text.
       expect(
-        find.ancestor(
-          of: statusFinder,
-          matching: find.byWidgetPredicate(
-            (w) => w is Container && w.decoration is BoxDecoration,
-          ),
+        find.descendant(
+          of: find.byKey(rowKey),
+          matching: find.byType(StatusDot),
         ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(rowKey), matching: find.text('待确认')),
         findsNothing,
       );
 
-      // Drawer header toggle folds and expands the active plan rows.
-      await tester.tap(
-        find.byKey(const Key('shell.composer.activePlans.toggle')),
-      );
-      await tester.pumpAndSettle();
+      // Horizontal pill strip has no collapsible header toggle.
       expect(
-        find.byKey(const Key('shell.composer.activePlans')),
-        findsOneWidget,
-      );
-      expect(find.byKey(rowKey), findsNothing);
-
-      await tester.tap(
         find.byKey(const Key('shell.composer.activePlans.toggle')),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      expect(find.byKey(rowKey), findsOneWidget);
     },
   );
 
@@ -3153,18 +3140,28 @@ void main() {
         findsNothing,
       );
 
-      // Even when only one row has 待你回答, all plan titles stay left-aligned.
+      // Even when only one chip has 待你回答, each plan title keeps the exact
+      // same leading offset inside its pill (the badge never shifts the title).
+      final humanChip = find.byKey(
+        const Key('shell.composer.activePlan.plan-human'),
+      );
+      final agentChip = find.byKey(
+        const Key('shell.composer.activePlan.plan-agent'),
+      );
       final humanTitle = find.descendant(
-        of: find.byKey(const Key('shell.composer.activePlan.plan-human')),
+        of: humanChip,
         matching: find.text('Human Question Plan'),
       );
       final agentTitle = find.descendant(
-        of: find.byKey(const Key('shell.composer.activePlan.plan-agent')),
+        of: agentChip,
         matching: find.text('Agent Question Plan'),
       );
       expect(
-        tester.getRect(humanTitle).left,
-        closeTo(tester.getRect(agentTitle).left, 0.5),
+        tester.getRect(humanTitle).left - tester.getRect(humanChip).left,
+        closeTo(
+          tester.getRect(agentTitle).left - tester.getRect(agentChip).left,
+          0.5,
+        ),
       );
     },
   );

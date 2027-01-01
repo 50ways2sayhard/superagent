@@ -114,6 +114,7 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final item = widget.item;
     final speakerLabel = item.isRole
         ? (item.role ?? item.author)
@@ -153,6 +154,9 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
       alignment: Alignment.centerLeft,
       child: Container(
         key: widget.bubbleKey ?? Key('shell.conversation.${item.id}'),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+        ),
         foregroundDecoration: highlightOverlayDecoration(
           context,
           borderRadius: borderRadius,
@@ -168,14 +172,13 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
               button: true,
               expanded: _expanded,
               excludeSemantics: false,
-              borderRadius: borderRadius,
+              borderRadius: BorderRadius.circular(SaTokens.radiusXs),
               onTap: () => setState(() => _expanded = !_expanded),
-              builder: (context, hovered, _) => Container(
-                decoration: BoxDecoration(
-                  color: hovered ? tokens.hover : Colors.transparent,
-                  borderRadius: borderRadius,
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 4),
+              builder: (context, hovered, _) => SaAnimatedSurface.overlay(
+                washColor: sa.hoverOverlay,
+                active: hovered,
+                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
@@ -288,12 +291,12 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                 );
                 return Padding(
                   key: Key('shell.conversation.childReport.body.${item.id}'),
-                  padding: const EdgeInsets.fromLTRB(36, 2, 12, 10),
+                  padding: const EdgeInsets.fromLTRB(11, 2, 12, 10),
                   child: Container(
-                    padding: const EdgeInsets.only(left: 10),
+                    padding: const EdgeInsets.only(left: 15),
                     decoration: BoxDecoration(
                       border: Border(
-                        left: BorderSide(color: tokens.hairline, width: 2),
+                        left: BorderSide(color: sa.outlineVariant, width: 2),
                       ),
                     ),
                     child: Column(

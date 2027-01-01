@@ -36,29 +36,19 @@ class EditorialCardSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sa = context.saTokens;
     final borderRadius = BorderRadius.circular(radius);
 
     final Color bg;
-    final BoxBorder? border;
-    final List<BoxShadow>? shadow;
+    final BoxBorder border;
 
     switch (variant) {
       case EditorialCardVariant.elevated:
-        bg = tokens.elevated;
-        border = Border.all(
-          color: selected
-              ? tokens.borderFocus
-              : (isDark ? tokens.borderSubtle : tokens.hairline),
-        );
-        shadow = tokens.cardShadow;
+        bg = sa.isDark ? sa.surfaceContainerLow : sa.surface;
+        border = Border.all(color: selected ? sa.outline : sa.outlineVariant);
       case EditorialCardVariant.soft:
-        bg = tokens.softCard;
-        border = selected
-            ? Border.all(color: tokens.borderFocus)
-            : (isDark ? Border.all(color: tokens.hairline) : null);
-        shadow = null;
+        bg = sa.surfaceContainerLow;
+        border = Border.all(color: selected ? sa.outline : sa.outlineVariant);
     }
 
     return Container(
@@ -68,17 +58,16 @@ class EditorialCardSurface extends StatelessWidget {
         color: bg,
         borderRadius: borderRadius,
         border: border,
-        boxShadow: shadow,
       ),
       child: padding != null ? Padding(padding: padding!, child: child) : child,
     );
   }
 }
 
-/// Unified Loomr-style compact receipt surface shared by system notices,
-/// child-ticket report receipts, plan change receipts, and control action
-/// confirmations. Uses consistent tonal fill (`softCard` / `dangerSurface`),
-/// 1px hairline border, and zero drop shadow.
+/// Unified compact receipt surface shared by system notices, child-ticket
+/// report receipts, plan change receipts, and control action confirmations.
+/// Uses `saTokens` tonal fill (`surfaceContainerLow` / `calloutErrorWash`),
+/// 1px `outlineVariant` hairline border, and zero drop shadow.
 class EditorialReceiptSurface extends StatelessWidget {
   final Key? cardKey;
   final bool danger;
@@ -91,7 +80,7 @@ class EditorialReceiptSurface extends StatelessWidget {
     super.key,
     this.cardKey,
     this.danger = false,
-    this.radius = AppVisualTokens.radiusMd,
+    this.radius = SaTokens.radiusDefault,
     this.padding,
     this.foregroundDecoration,
     required this.child,
@@ -100,6 +89,7 @@ class EditorialReceiptSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final borderRadius = BorderRadius.circular(radius);
     return AnimatedContainer(
       key: cardKey,
@@ -107,10 +97,10 @@ class EditorialReceiptSurface extends StatelessWidget {
       curve: Curves.easeOut,
       padding: padding,
       decoration: BoxDecoration(
-        color: danger ? tokens.dangerSurface : tokens.softCard,
+        color: danger ? tokens.dangerSurface : sa.surfaceContainerLow,
         borderRadius: borderRadius,
         border: Border.all(
-          color: danger ? tokens.dangerBorder : tokens.hairline,
+          color: danger ? tokens.dangerBorder : sa.outlineVariant,
         ),
       ),
       foregroundDecoration: foregroundDecoration,

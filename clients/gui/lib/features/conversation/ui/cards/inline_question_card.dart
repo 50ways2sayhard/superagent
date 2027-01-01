@@ -1565,10 +1565,10 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         variant: isElevated
             ? EditorialCardVariant.elevated
             : EditorialCardVariant.soft,
-        radius: 16.0,
+        radius: SaTokens.radiusDefault,
         padding: isElevated
-            ? const EdgeInsets.fromLTRB(20, 18, 20, 15)
-            : const EdgeInsets.fromLTRB(18, 16, 18, 14),
+            ? const EdgeInsets.fromLTRB(16, 14, 16, 14)
+            : const EdgeInsets.fromLTRB(16, 14, 16, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
