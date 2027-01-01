@@ -381,7 +381,7 @@ class _PlansStageState extends State<PlansStage> {
               : (innerWidth >= 661 ? 112.0 : 104.0);
           final colRolesWidth = innerWidth >= 840 ? 136.0 : 124.0;
           const colArtifactsWidth = 96.0;
-          const colUpdatedWidth = 76.0;
+          const colUpdatedWidth = 84.0;
           const colGap = 16.0;
 
           final headerStyle = SaTypography.labelSm.copyWith(

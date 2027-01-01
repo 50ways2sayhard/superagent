@@ -502,14 +502,20 @@ String formatTokenCount(int tokens) {
 }
 
 /// Formats an epoch millisecond timestamp as local `MM-dd HH:mm` (or `yyyy-MM-dd` if [dateOnly]).
-String formatTimestampShort(int epochMs, {bool dateOnly = false}) {
+String formatTimestampShort(
+  int epochMs, {
+  bool dateOnly = false,
+  bool includeSeconds = false,
+}) {
   if (epochMs <= 0) return '';
   final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
   String two(int n) => n.toString().padLeft(2, '0');
   if (dateOnly) {
     return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
   }
-  return '${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
+  final hhmm =
+      '${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+  return includeSeconds ? '$hhmm:${two(dt.second)}' : hhmm;
 }
 
 /// Canonical Simplified Chinese labels for the Preview tab and dev server chrome.
