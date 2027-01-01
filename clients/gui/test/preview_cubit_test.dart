@@ -581,5 +581,117 @@ void main() {
       expect(logCalls[1], startsWith('preview/logs/subscribe:'));
       expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
     });
+
+    test('polls preview/logs while logsOpen is true for starting and running servers, and stops when drawer closes or all servers stop', () async {
+      WorkspacePreviewStateView makeWorkspace(String status) =>
+          WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+            servers: [
+              PreviewServerStateView(
+                name: 'web',
+                command: 'npm run dev',
+                cwd: '.',
+                port: 3000,
+                url: 'http://localhost:3000',
+                status: status,
+                approved: true,
+              ),
+            ],
+          );
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: makeWorkspace('starting'),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'starting boot',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+      transport.previewLogStreamingSupported = false;
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+        logPollFallbackInterval: const Duration(milliseconds: 25),
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 1. Open drawer while server is starting -> polls preview/logs immediately and on cadence.
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+
+      transport.currentPreviewLogs = const [
+        PreviewLogEntryView(
+          seq: 1,
+          server: 'web',
+          stream: 'stdout',
+          line: 'starting boot',
+          at: 1700000000001,
+        ),
+        PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'still starting',
+          at: 1700000000002,
+        ),
+      ];
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2]);
+
+      // 2. Server transitions to running -> continues polling.
+      transport.currentPreviewState = makeWorkspace('running');
+      await cubit.refresh(silent: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+
+      transport.currentPreviewLogs = [
+        ...transport.currentPreviewLogs,
+        const PreviewLogEntryView(
+          seq: 3,
+          server: 'web',
+          stream: 'stdout',
+          line: 'server running',
+          at: 1700000000003,
+        ),
+      ];
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3]);
+
+      // 3. All servers stop -> stops polling while drawer remains open.
+      transport.currentPreviewState = makeWorkspace('stopped');
+      await cubit.refresh(silent: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      transport.previewLogsAfterSeqs.clear();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(transport.previewLogsAfterSeqs, isEmpty);
+
+      // 4. Server restarts to running -> resumes polling; closing drawer stops polling.
+      transport.currentPreviewState = makeWorkspace('running');
+      await cubit.refresh(silent: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cubit.state.logsOpen, isFalse);
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      transport.previewLogsAfterSeqs.clear();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(transport.previewLogsAfterSeqs, isEmpty);
+    });
   });
 }
