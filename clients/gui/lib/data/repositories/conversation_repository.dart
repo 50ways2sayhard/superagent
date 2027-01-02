@@ -22,6 +22,9 @@ abstract interface class ConversationRepository {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   });
   Future<AskResult> createTaskFromIssue({
     required String text,
@@ -80,6 +83,9 @@ class TransportConversationRepository implements ConversationRepository {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) => _transport.instruct(
     text: text,
     requestId: requestId,
@@ -91,6 +97,9 @@ class TransportConversationRepository implements ConversationRepository {
     fork: fork,
     to: to,
     images: images,
+    permissionMode: permissionMode,
+    sandboxPolicy: sandboxPolicy,
+    effort: effort,
   );
 
   @override

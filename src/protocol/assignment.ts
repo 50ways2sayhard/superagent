@@ -82,6 +82,12 @@ export interface AssignmentSpec {
   role?: AssignmentRole
   // Enforce read-only worker tools/sandbox (used by review rounds and plan-mode research).
   readOnly?: boolean
+  // Per-session permission mode override (Claude Code). Ignored when readOnly/review is active.
+  permissionMode?: ClaudePermissionMode
+  // Per-session sandbox policy override (Codex). Ignored when readOnly/review is active.
+  sandboxPolicy?: CodexSandboxPolicy
+  // Per-session reasoning effort / thinking level override.
+  effort?: ThinkingLevel
   // Omit verbose thinking text, tool outputs, and input diffs from streamed progress (e.g. `secret` data class).
   redactVerbose?: boolean
   // Project workspace to run inside instead of an empty scratch directory.
@@ -359,6 +365,74 @@ export const CODEX_SANDBOX_POLICIES = [
   'danger-full-access',
 ] as const
 export type CodexSandboxPolicy = (typeof CODEX_SANDBOX_POLICIES)[number]
+
+const CLAUDE_PERMISSION_MODE_RANK: Record<ClaudePermissionMode, number> = {
+  plan: 0,
+  default: 1,
+  acceptEdits: 2,
+  dontAsk: 3,
+  auto: 3,
+  bypassPermissions: 4,
+}
+
+const CODEX_SANDBOX_POLICY_RANK: Record<CodexSandboxPolicy, number> = {
+  'read-only': 0,
+  'workspace-write': 1,
+  'danger-full-access': 2,
+}
+
+export function claudePermissionModeRank(mode: ClaudePermissionMode): number {
+  return CLAUDE_PERMISSION_MODE_RANK[mode]
+}
+
+export function codexSandboxPolicyRank(policy: CodexSandboxPolicy): number {
+  return CODEX_SANDBOX_POLICY_RANK[policy]
+}
+
+export function effectiveClaudePermissionCeiling(
+  profile: Pick<ProfileInfo, 'permissionMode' | 'args'>,
+): ClaudePermissionMode | undefined {
+  if (profile.permissionMode) return profile.permissionMode
+  const argMode = extractClaudePermissionModeArg(profile.args)
+  if (argMode && (CLAUDE_PERMISSION_MODES as readonly string[]).includes(argMode)) {
+    return argMode as ClaudePermissionMode
+  }
+  return undefined
+}
+
+export function effectiveCodexSandboxCeiling(
+  profile: Pick<ProfileInfo, 'sandboxPolicy' | 'args'>,
+): CodexSandboxPolicy | undefined {
+  if (profile.sandboxPolicy) return profile.sandboxPolicy
+  const argSandbox = extractCodexSandboxArg(profile.args)
+  if (argSandbox && (CODEX_SANDBOX_POLICIES as readonly string[]).includes(argSandbox)) {
+    return argSandbox as CodexSandboxPolicy
+  }
+  return undefined
+}
+
+export function isPermissionModeWithinCeiling(
+  requested: ClaudePermissionMode,
+  ceiling?: ClaudePermissionMode,
+): boolean {
+  if (!ceiling) return true
+  return claudePermissionModeRank(requested) <= claudePermissionModeRank(ceiling)
+}
+
+export function isSandboxPolicyWithinCeiling(
+  requested: CodexSandboxPolicy,
+  ceiling?: CodexSandboxPolicy,
+): boolean {
+  if (!ceiling) return true
+  return codexSandboxPolicyRank(requested) <= codexSandboxPolicyRank(ceiling)
+}
+
+export function isReadOnlyOverride(opts: {
+  permissionMode?: ClaudePermissionMode
+  sandboxPolicy?: CodexSandboxPolicy
+}): boolean {
+  return opts.permissionMode === 'plan' || opts.sandboxPolicy === 'read-only'
+}
 
 export function parsePermissionMode(
   raw: unknown,

@@ -43,6 +43,12 @@ abstract interface class TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   });
   Future<AskResult> reopen({
     required String ticketId,
@@ -51,6 +57,12 @@ abstract interface class TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
   Future<void> retryTicket({
@@ -213,6 +225,12 @@ class TransportTicketRepository implements TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) => _transport.reply(
     ticketId: ticketId,
     text: text,
@@ -220,6 +238,12 @@ class TransportTicketRepository implements TicketRepository {
     replyToId: replyToId,
     to: to,
     images: images,
+    permissionMode: permissionMode,
+    sandboxPolicy: sandboxPolicy,
+    effort: effort,
+    clearPermissionMode: clearPermissionMode,
+    clearSandboxPolicy: clearSandboxPolicy,
+    clearEffort: clearEffort,
   );
 
   @override
@@ -230,6 +254,12 @@ class TransportTicketRepository implements TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) => _transport.reopen(
     ticketId: ticketId,
     text: text,
@@ -237,6 +267,12 @@ class TransportTicketRepository implements TicketRepository {
     replyToId: replyToId,
     to: to,
     images: images,
+    permissionMode: permissionMode,
+    sandboxPolicy: sandboxPolicy,
+    effort: effort,
+    clearPermissionMode: clearPermissionMode,
+    clearSandboxPolicy: clearSandboxPolicy,
+    clearEffort: clearEffort,
   );
 
   @override

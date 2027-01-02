@@ -1,10 +1,13 @@
 // Agent Adapter port (implemented inside the Runner; the Hub never sees a concrete Agent).
 import type {
   AssignmentRole,
+  ClaudePermissionMode,
+  CodexSandboxPolicy,
   DebugMcpConfig,
   FailureKind,
   Report,
   RuntimeAuthStatus,
+  ThinkingLevel,
   TodoProgressItem,
   WorkerMcpServerSpec,
 } from '../../../protocol/assignment.ts'
@@ -28,6 +31,12 @@ export interface AssignmentContext {
   role?: AssignmentRole
   // Enforce read-only mode (plan research, reviews, etc.); adapters disable write/edit tools.
   readOnly?: boolean
+  // Per-session permission mode override (Claude Code). Ignored when read-only/review is active.
+  permissionMode?: ClaudePermissionMode
+  // Per-session sandbox policy override (Codex). Ignored when read-only/review is active.
+  sandboxPolicy?: CodexSandboxPolicy
+  // Per-session reasoning effort / thinking level override.
+  effort?: ThinkingLevel
   // Omit verbose thinking text, tool outputs, and input diffs (e.g. `secret` data class).
   redactVerbose?: boolean
   // Where the adapter records what it ran and what came back (§17.3).

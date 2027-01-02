@@ -492,3 +492,39 @@ test('uses configured sandboxPolicy on new and resume turns while read-only cont
   assert.ok(reviewResume.argv.includes('sandbox_mode="read-only"'), reviewResume.argv.join(' '))
   assert.equal(reviewResume.argv.includes('danger-full-access'), false)
 })
+
+test('per-assignment sandboxPolicy and effort override profile defaults on new and resume turns', async () => {
+  const { bin, calls } = fakeCli([
+    { stdout: [thread, said(ready), usage] },
+    { stdout: [thread, said(ready), usage] },
+  ])
+  const adapter = new CodexAdapter({
+    bin,
+    sandboxPolicy: 'danger-full-access',
+    effort: 'low',
+    extraArgs: ['-s', 'danger-full-access'],
+  })
+
+  const first = ctx({ sandboxPolicy: 'workspace-write', effort: 'high' })
+  await collect(adapter, first)
+  await collect(
+    adapter,
+    ctx({
+      dir: first.dir,
+      resumeRef: '0199-thread',
+      prompt: 'Read-only check',
+      sandboxPolicy: 'read-only',
+      effort: 'off',
+    }),
+  )
+
+  const [run1, run2] = calls()
+  assert.equal(run1.argv.filter((a) => a === '-s').length, 1)
+  assert.equal(run1.argv[run1.argv.indexOf('-s') + 1], 'workspace-write')
+  assert.ok(run1.argv.includes('model_reasoning_effort="high"'), run1.argv.join(' '))
+  assert.equal(run1.argv.includes('danger-full-access'), false)
+
+  assert.ok(run2.argv.includes('sandbox_mode="read-only"'), run2.argv.join(' '))
+  assert.ok(run2.argv.includes('model_reasoning_effort="none"'), run2.argv.join(' '))
+  assert.equal(run2.argv.includes('danger-full-access'), false)
+})

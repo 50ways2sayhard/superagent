@@ -1,7 +1,12 @@
 // Intake (§5): translate, dedup, fan out to subscribed Tickets, Gate the rest into Eval.
 import type { SourceEvent } from '../../domain/source.ts'
 import type { Trigger } from '../../domain/trigger.ts'
-import type { ContextItem } from '../../protocol/assignment.ts'
+import {
+  parsePermissionMode,
+  parseSandboxPolicy,
+  parseThinkingLevel,
+  type ContextItem,
+} from '../../protocol/assignment.ts'
 import {
   appendConversation,
   conversationImages,
@@ -409,10 +414,66 @@ function fanOut(c: Ctx, ticketId: string, trigger: Trigger) {
     if (trigger.actor.human) {
       supersedePendingRelays(c, ticketId)
       clearSnoozeInTx(c, 'ticket', ticketId, { by: trigger.actor.login, reason: 'human_message' })
+      applySessionOverrides(c, ticketId, trigger)
     }
     raiseDataClass(c, ticketId, trigger)
     insertTicketInput(c.db, ticketId, trigger.id, contextItem(trigger))
     if (!activeAssignment(c, ticketId)) deliverFollowUp(c, ticketId)
+  }
+}
+
+function applySessionOverrides(c: Ctx, ticketId: string, trigger: Trigger): void {
+  const hasPerm = Object.prototype.hasOwnProperty.call(trigger.meta, 'permissionMode')
+  const hasSandbox = Object.prototype.hasOwnProperty.call(trigger.meta, 'sandboxPolicy')
+  const hasEffort = Object.prototype.hasOwnProperty.call(trigger.meta, 'effort')
+  if (!hasPerm && !hasSandbox && !hasEffort) return
+  const placement = ticketPlacement(c, ticketId)
+  if (!placement) return
+  const isReadOnlyTicket =
+    placement.mode === 'plan' || placement.role === (c.settings.review?.role ?? 'reviewer')
+  const updated = { ...placement }
+  if (hasPerm) {
+    if (trigger.meta.permissionMode === null || trigger.meta.permissionMode === '') {
+      delete updated.permissionMode
+    } else {
+      try {
+        const parsed = parsePermissionMode(trigger.meta.permissionMode, 'permissionMode')
+        if (parsed && (!isReadOnlyTicket || parsed === 'plan')) {
+          updated.permissionMode = parsed
+        }
+      } catch {
+        // Ignore invalid override on fan-out (API route validates upfront).
+      }
+    }
+  }
+  if (hasSandbox) {
+    if (trigger.meta.sandboxPolicy === null || trigger.meta.sandboxPolicy === '') {
+      delete updated.sandboxPolicy
+    } else {
+      try {
+        const parsed = parseSandboxPolicy(trigger.meta.sandboxPolicy, 'sandboxPolicy')
+        if (parsed && (!isReadOnlyTicket || parsed === 'read-only')) {
+          updated.sandboxPolicy = parsed
+        }
+      } catch {
+        // Ignore invalid override on fan-out (API route validates upfront).
+      }
+    }
+  }
+  if (hasEffort) {
+    if (trigger.meta.effort === null || trigger.meta.effort === '') {
+      delete updated.effort
+    } else {
+      try {
+        const parsed = parseThinkingLevel(trigger.meta.effort, 'effort')
+        if (parsed) updated.effort = parsed
+      } catch {
+        // Ignore invalid override on fan-out (API route validates upfront).
+      }
+    }
+  }
+  if (JSON.stringify(updated) !== JSON.stringify(placement)) {
+    updateTicketPlacement(c.db, ticketId, updated)
   }
 }
 

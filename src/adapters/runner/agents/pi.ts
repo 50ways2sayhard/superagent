@@ -91,6 +91,9 @@ export class PiAdapter extends CliAgent {
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {
+    const effectiveThinking = ctx.effort ?? this.o.thinkingLevel
+    const readOnly =
+      isReadOnlyContext(ctx) || ctx.permissionMode === 'plan' || ctx.sandboxPolicy === 'read-only'
     return [
       '--mode',
       'json',
@@ -101,11 +104,11 @@ export class PiAdapter extends CliAgent {
       ...(this.o.sessionDir ? ['--session-dir', this.o.sessionDir] : []),
       ...(this.o.provider ? ['--provider', this.o.provider] : []),
       ...(this.o.model ? ['--model', this.o.model] : []),
-      ...(this.o.thinkingLevel ? ['--thinking', this.o.thinkingLevel] : []),
+      ...(effectiveThinking ? ['--thinking', effectiveThinking] : []),
       // pi loads Skills from paths given on the command line; nothing goes into the workspace.
       ...(ctx.skills ?? []).flatMap((s) => ['--skill', s.dir]),
       // A reviewer reads only (`--exclude-tools` checked against pi 1.5.0); bash stays for checks.
-      ...(isReadOnlyContext(ctx) ? ['--exclude-tools', 'edit,write'] : []),
+      ...(readOnly ? ['--exclude-tools', 'edit,write'] : []),
       ...(this.o.extraArgs ?? []),
       mode === 'new' || mode === 'fork' ? withInstructions(prompt) : prompt,
     ]

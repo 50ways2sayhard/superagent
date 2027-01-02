@@ -78,6 +78,9 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   });
   Future<AskResult> createTaskFromIssue({
     required String text,
@@ -287,6 +290,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   });
   Future<AskResult> reopen({
     required String ticketId,
@@ -295,6 +304,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
   Future<void> retryTicket({
@@ -1227,6 +1242,9 @@ class SuperAgentClient implements SuperAgentTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     final data = await call('instruct', {
       'text': text,
@@ -1242,6 +1260,11 @@ class SuperAgentClient implements SuperAgentTransport {
       'clientSessionId': clientSessionId,
       if (images != null && images.isNotEmpty)
         'images': images.map((img) => img.toJson()).toList(),
+      if (permissionMode != null && permissionMode.trim().isNotEmpty)
+        'permissionMode': permissionMode.trim(),
+      if (sandboxPolicy != null && sandboxPolicy.trim().isNotEmpty)
+        'sandboxPolicy': sandboxPolicy.trim(),
+      if (effort != null && effort.trim().isNotEmpty) 'effort': effort.trim(),
     });
     return AskResult.fromJson(data);
   }
@@ -1912,6 +1935,12 @@ class SuperAgentClient implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     final data = await call('reply', {
       'ticketId': ticketId,
@@ -1921,6 +1950,18 @@ class SuperAgentClient implements SuperAgentTransport {
       'to': ?to,
       if (images != null && images.isNotEmpty)
         'images': images.map((img) => img.toJson()).toList(),
+      if (clearPermissionMode)
+        'permissionMode': null
+      else if (permissionMode != null && permissionMode.trim().isNotEmpty)
+        'permissionMode': permissionMode.trim(),
+      if (clearSandboxPolicy)
+        'sandboxPolicy': null
+      else if (sandboxPolicy != null && sandboxPolicy.trim().isNotEmpty)
+        'sandboxPolicy': sandboxPolicy.trim(),
+      if (clearEffort)
+        'effort': null
+      else if (effort != null && effort.trim().isNotEmpty)
+        'effort': effort.trim(),
     });
     return AskResult.fromJson(data);
   }
@@ -1933,6 +1974,12 @@ class SuperAgentClient implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     final data = await call('reopen', {
       'ticketId': ticketId,
@@ -1942,6 +1989,18 @@ class SuperAgentClient implements SuperAgentTransport {
       'to': ?to,
       if (images != null && images.isNotEmpty)
         'images': images.map((img) => img.toJson()).toList(),
+      if (clearPermissionMode)
+        'permissionMode': null
+      else if (permissionMode != null && permissionMode.trim().isNotEmpty)
+        'permissionMode': permissionMode.trim(),
+      if (clearSandboxPolicy)
+        'sandboxPolicy': null
+      else if (sandboxPolicy != null && sandboxPolicy.trim().isNotEmpty)
+        'sandboxPolicy': sandboxPolicy.trim(),
+      if (clearEffort)
+        'effort': null
+      else if (effort != null && effort.trim().isNotEmpty)
+        'effort': effort.trim(),
     });
     return AskResult.fromJson(data);
   }

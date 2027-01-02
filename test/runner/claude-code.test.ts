@@ -848,3 +848,57 @@ test('typed permissionMode strips --dangerously-skip-permissions from extraArgs 
   assert.equal(argv.includes('--dangerously-skip-permissions'), false)
   assert.equal(argv.includes('--verbose'), true)
 })
+
+test('per-assignment permissionMode and effort override profile defaults on new and resume turns', async () => {
+  const { bin, argsFile } = fakeClaudeRuns([
+    [
+      {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        session_id: 's-override',
+        result: report,
+      },
+    ],
+    [
+      {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        session_id: 's-override',
+        result: report,
+      },
+    ],
+  ])
+  const adapter = new ClaudeCodeAdapter({
+    bin,
+    permissionMode: 'bypassPermissions',
+    effort: 'low',
+    extraArgs: ['--permission-mode', 'bypassPermissions'],
+  })
+
+  await collect(adapter, ctx({ permissionMode: 'acceptEdits', effort: 'high' }))
+  await collect(
+    adapter,
+    ctx({
+      resumeRef: 's-override',
+      permissionMode: 'plan',
+      effort: 'max',
+    }),
+  )
+
+  const run1 = JSON.parse(readFileSync(`${argsFile}.1`, 'utf8')).argv as string[]
+  const run2 = JSON.parse(readFileSync(`${argsFile}.2`, 'utf8')).argv as string[]
+
+  assert.equal(run1.filter((a) => a === '--permission-mode').length, 1)
+  assert.equal(run1[run1.indexOf('--permission-mode') + 1], 'acceptEdits')
+  assert.equal(run1[run1.indexOf('--effort') + 1], 'high')
+
+  assert.equal(run2.filter((a) => a === '--permission-mode').length, 1)
+  assert.equal(run2[run2.indexOf('--permission-mode') + 1], 'plan')
+  assert.equal(run2[run2.indexOf('--effort') + 1], 'max')
+  assert.equal(
+    run2[run2.indexOf('--disallowedTools') + 1],
+    'EnterWorktree,ExitWorktree,Edit,Write,NotebookEdit',
+  )
+})

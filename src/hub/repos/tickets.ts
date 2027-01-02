@@ -1,5 +1,11 @@
 import type { ChannelAddress } from '../../domain/trigger.ts'
-import type { ContextItem, ProjectWorkspace } from '../../protocol/assignment.ts'
+import type {
+  ClaudePermissionMode,
+  CodexSandboxPolicy,
+  ContextItem,
+  ProjectWorkspace,
+  ThinkingLevel,
+} from '../../protocol/assignment.ts'
 import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { Db } from '../store/db.ts'
 import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
@@ -22,6 +28,10 @@ export interface TicketPlacement {
   mode?: 'work' | 'plan'
   planId?: number
   planStepId?: number
+  // Per-session permission mode, sandbox policy, and reasoning effort overrides.
+  permissionMode?: ClaudePermissionMode
+  sandboxPolicy?: CodexSandboxPolicy
+  effort?: ThinkingLevel
   // false: the Ticket waits for its Node instead of migrating (§8.5).
   portable?: boolean
   // Trigger.inPlace: reviews must run on the Node that holds the workspace.

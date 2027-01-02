@@ -2449,6 +2449,9 @@ class _SlashComposerTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     dispatchedTexts.add(text);
     if (instructError != null) throw instructError!;

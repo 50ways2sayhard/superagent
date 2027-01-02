@@ -114,6 +114,9 @@ class TicketSummary extends Equatable {
   final String? project;
   final String? source;
   final String? role;
+  final String? permissionMode;
+  final String? sandboxPolicy;
+  final String? effort;
   final TicketWorker? worker;
   final TicketPhase phase;
   final List<FollowedLink> follows;
@@ -151,6 +154,9 @@ class TicketSummary extends Equatable {
     this.project,
     this.source,
     this.role,
+    this.permissionMode,
+    this.sandboxPolicy,
+    this.effort,
     this.worker,
     required this.phase,
     this.follows = const [],
@@ -215,6 +221,12 @@ class TicketSummary extends Equatable {
   TicketSummary copyWith({
     String? title,
     String? role,
+    String? permissionMode,
+    bool clearPermissionMode = false,
+    String? sandboxPolicy,
+    bool clearSandboxPolicy = false,
+    String? effort,
+    bool clearEffort = false,
     TicketPhase? phase,
     List<FollowedLink>? follows,
     String? endedReason,
@@ -249,6 +261,13 @@ class TicketSummary extends Equatable {
       project: project,
       source: source,
       role: role ?? this.role,
+      permissionMode: clearPermissionMode
+          ? null
+          : (permissionMode ?? this.permissionMode),
+      sandboxPolicy: clearSandboxPolicy
+          ? null
+          : (sandboxPolicy ?? this.sandboxPolicy),
+      effort: clearEffort ? null : (effort ?? this.effort),
       worker: worker,
       phase: phase ?? this.phase,
       follows: follows ?? this.follows,
@@ -333,6 +352,9 @@ class TicketSummary extends Equatable {
       project: json['project'] as String?,
       source: json['source'] as String?,
       role: json['role'] as String?,
+      permissionMode: json['permissionMode'] as String?,
+      sandboxPolicy: json['sandboxPolicy'] as String?,
+      effort: json['effort'] as String?,
       worker: workerRaw != null ? TicketWorker.fromJson(workerRaw) : null,
       phase: TicketPhase.fromWire(json['phase'] as String? ?? 'idle'),
       follows: followsRaw
@@ -388,6 +410,9 @@ class TicketSummary extends Equatable {
     project,
     source,
     role,
+    permissionMode,
+    sandboxPolicy,
+    effort,
     worker,
     phase,
     follows,

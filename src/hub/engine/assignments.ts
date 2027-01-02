@@ -1,12 +1,20 @@
 // Assignments (§7.2): creation, launch through the Executor, follow-ups, retries (§12), and
 // restart reconciliation (§12 L4). Also the Runner → Hub event sink.
 import {
+  effectiveClaudePermissionCeiling,
+  effectiveCodexSandboxCeiling,
+  isPermissionModeWithinCeiling,
+  isReadOnlyOverride,
+  isSandboxPolicyWithinCeiling,
   isSecretDataClass,
+  type ClaudePermissionMode,
+  type CodexSandboxPolicy,
   type ContextItem,
   type DebugMcpConfig,
   type ExecutorEvents,
   type Outcome,
   type RunSummary,
+  type ThinkingLevel,
 } from '../../protocol/assignment.ts'
 import { appendConversation, buildTaskCard, planConversationScope } from '../store/conversation.ts'
 import { fileContextItems } from '../shared/files.ts'
@@ -451,6 +459,33 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     : (a.sessionRef ?? undefined)
   const debugMcp = resolveTicketDebugMcp(c, a.ticketId, roleCfg?.debugTools === true)
   const externalMcps = resolveTicketExternalMcps(c, a.ticketId, roleCfg?.mcpServers)
+  let effectivePermissionMode: ClaudePermissionMode | undefined = isReadOnly
+    ? undefined
+    : p?.permissionMode
+  let effectiveSandboxPolicy: CodexSandboxPolicy | undefined = isReadOnly
+    ? undefined
+    : p?.sandboxPolicy
+  const effectiveEffort: ThinkingLevel | undefined = p?.effort
+  if (chosenProfileInfo) {
+    if (effectivePermissionMode && chosenProfileInfo.agent === 'claude_code') {
+      const ceiling = effectiveClaudePermissionCeiling(chosenProfileInfo)
+      if (ceiling && !isPermissionModeWithinCeiling(effectivePermissionMode, ceiling)) {
+        effectivePermissionMode = ceiling
+      }
+    }
+    if (effectiveSandboxPolicy && chosenProfileInfo.agent === 'codex') {
+      const ceiling = effectiveCodexSandboxCeiling(chosenProfileInfo)
+      if (ceiling && !isSandboxPolicyWithinCeiling(effectiveSandboxPolicy, ceiling)) {
+        effectiveSandboxPolicy = ceiling
+      }
+    }
+  }
+  const specReadOnly =
+    isReadOnly ||
+    isReadOnlyOverride({
+      permissionMode: effectivePermissionMode,
+      sandboxPolicy: effectiveSandboxPolicy,
+    })
   tx(c.db, () => {
     deleteState(c.db, `${WORKER_SLOT_WAIT_PREFIX}${a.id}`)
     if (profileOverride) {
@@ -469,6 +504,9 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       {
         ...(profileId ? { profile: profileId } : {}),
         ...(debugMcp ? { debugMcp: true } : {}),
+        ...(effectivePermissionMode ? { permissionMode: effectivePermissionMode } : {}),
+        ...(effectiveSandboxPolicy ? { sandboxPolicy: effectiveSandboxPolicy } : {}),
+        ...(effectiveEffort ? { effort: effectiveEffort } : {}),
       },
     )
   })
@@ -488,7 +526,10 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     capability,
     ...(roleCfg?.skills?.length ? { localSkillNames: roleCfg.skills } : {}),
     ...(a.role !== 'work' ? { role: a.role } : {}),
-    ...(isReadOnly ? { readOnly: true } : {}),
+    ...(specReadOnly ? { readOnly: true } : {}),
+    ...(effectivePermissionMode ? { permissionMode: effectivePermissionMode } : {}),
+    ...(effectiveSandboxPolicy ? { sandboxPolicy: effectiveSandboxPolicy } : {}),
+    ...(effectiveEffort ? { effort: effectiveEffort } : {}),
     ...(redactVerbose ? { redactVerbose: true } : {}),
     ...(workspace ? { workspace } : {}),
     ...(debugMcp ? { debugMcp } : {}),

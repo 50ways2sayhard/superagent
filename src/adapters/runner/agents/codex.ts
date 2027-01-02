@@ -138,7 +138,8 @@ export class CodexAdapter extends CliAgent {
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {
-    const codexEffort = this.effort === 'off' ? 'none' : this.effort
+    const effectiveEffort = ctx.effort ?? this.effort
+    const codexEffort = effectiveEffort === 'off' ? 'none' : effectiveEffort
     const debugMcpArgs = ctx.debugMcp
       ? [
           '-c',
@@ -167,8 +168,9 @@ export class CodexAdapter extends CliAgent {
         externalMcpArgs.push('-c', `mcp_servers.${safeKey}.url=${JSON.stringify(srv.url)}`)
       }
     }
-    const readOnly = isReadOnlyContext(ctx)
-    const effectiveExtraArgs = readOnly ? stripCodexSandboxFlags(this.extraArgs) : this.extraArgs
+    const readOnly = isReadOnlyContext(ctx) || ctx.sandboxPolicy === 'read-only'
+    const effectiveExtraArgs =
+      readOnly || ctx.sandboxPolicy ? stripCodexSandboxFlags(this.extraArgs) : this.extraArgs
     const common = [
       '--json',
       '--skip-git-repo-check',
@@ -180,7 +182,9 @@ export class CodexAdapter extends CliAgent {
     ]
     // Read-only review/plan contexts always get `read-only` regardless of profile sandboxPolicy.
     // Legacy profiles without sandboxPolicy fall back to `danger-full-access`.
-    const sandbox = readOnly ? 'read-only' : (this.sandboxPolicy ?? 'danger-full-access')
+    const sandbox = readOnly
+      ? 'read-only'
+      : (ctx.sandboxPolicy ?? this.sandboxPolicy ?? 'danger-full-access')
     if (mode === 'new' || mode === 'fork')
       return ['exec', ...common, '-C', ctx.dir, '-s', sandbox, '--', withInstructions(prompt)]
     // `exec resume` takes neither -C nor -s: the process cwd is the workspace, the sandbox comes

@@ -16,6 +16,7 @@ import '../../state/ticket_detail_bloc.dart';
 import '../../../conversation/ui/chat_scroll_coordinator.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/center/workbench_composer.dart';
+import '../../../shell/ui/center/composer_session_controls.dart';
 import '../shared/ticket_actions.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/formatting.dart';
@@ -101,6 +102,10 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     _composerController = WorkbenchComposerController();
     _slotId = 'shell.scroll.panel.${widget.ticket.id}';
     _composerController.switchSession('panel:${widget.ticket.id}');
+    _composerController.syncSessionOverridesFromTicket(
+      'panel:${widget.ticket.id}',
+      widget.ticket,
+    );
     _lastItemCount = _conclusiveItems(_readConversationItems()).length;
     _lastActivityCount = widget.detail.activity.length;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -126,6 +131,10 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     if (oldWidget.ticket.id != widget.ticket.id) {
       _slotId = 'shell.scroll.panel.${widget.ticket.id}';
       _composerController.switchSession('panel:${widget.ticket.id}');
+      _composerController.syncSessionOverridesFromTicket(
+        'panel:${widget.ticket.id}',
+        widget.ticket,
+      );
       _lastItemCount = _conclusiveItems(_readConversationItems()).length;
       _lastActivityCount = widget.detail.activity.length;
       _pendingFollowAfterSend = false;
@@ -514,6 +523,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     ),
                   ),
                 ),
+              if (permissionOptionFromTicket(t) !=
+                      SessionPermissionOption.profileDefault ||
+                  (t.effort?.trim().isNotEmpty ?? false))
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: TicketSessionOverrideBadges(ticket: t),
+                ),
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
@@ -847,6 +863,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                   required images,
                   required replyTarget,
                 }) {
+                  final overrides = _composerController.lastSubmissionOverrides;
                   context.read<MainSessionBloc>().add(
                     MainSessionReplySubmitted(
                       ticketId: t.id,
@@ -856,6 +873,12 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                       replyToId: replyTarget?.conversationId,
                       to: t.id,
                       images: images,
+                      permissionMode: overrides.permissionMode,
+                      sandboxPolicy: overrides.sandboxPolicy,
+                      effort: overrides.effort,
+                      clearPermissionMode: overrides.clearPermissionMode,
+                      clearSandboxPolicy: overrides.clearSandboxPolicy,
+                      clearEffort: overrides.clearEffort,
                     ),
                   );
                   return true;
