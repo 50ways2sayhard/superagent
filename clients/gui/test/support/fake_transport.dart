@@ -75,6 +75,10 @@ class FakeTransport implements SuperAgentTransport {
   bool previewLogStreamingSupported = true;
   Future<bool> Function({String? project, String? path})?
   onPreviewSubscribeLogs;
+  String? activePreviewLogSubToken;
+  int _previewSubEpoch = 0;
+  final List<String?> previewSubscribeTokens = [];
+  final List<String?> previewUnsubscribeTokens = [];
   final List<int?> previewLogsAfterSeqs = [];
   Object? previewStateError;
   Object? previewStartError;
@@ -5519,14 +5523,46 @@ class FakeTransport implements SuperAgentTransport {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) async {
-    calls.add('preview/restart:$server');
-    return previewStartServer(
-      project: project,
-      path: path,
-      server: server,
-      confirmed: true,
+    calls.add('preview/restart:$server:$confirmed');
+    final cur = await previewState(project: project, path: path);
+    final target = cur.servers.where((s) => s.name == server).firstOrNull;
+    if (!confirmed && target != null && !target.approved) {
+      throw const SuperAgentApiException(
+        400,
+        'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+        {'code': 'CONFIRMATION_REQUIRED'},
+      );
+    }
+    final updated = [
+      for (final s in cur.servers)
+        if (s.name == server)
+          PreviewServerStateView(
+            name: s.name,
+            framework: s.framework,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            env: s.env,
+            status: 'running',
+            pid: 4243,
+            approved: true,
+            requiresConfirmation: false,
+          )
+        else
+          s,
+    ];
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      autoVerify: cur.autoVerify,
+      servers: updated,
+      verification: cur.verification,
     );
+    return currentPreviewState!;
   }
 
   @override
@@ -5556,17 +5592,37 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
-  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  }) async {
     calls.add('preview/logs/subscribe:${project ?? path ?? ''}');
+    previewSubscribeTokens.add(token);
+    final epoch = ++_previewSubEpoch;
+    activePreviewLogSubToken = token;
     if (onPreviewSubscribeLogs != null) {
-      return onPreviewSubscribeLogs!(project: project, path: path);
+      final ok = await onPreviewSubscribeLogs!(project: project, path: path);
+      if (!ok && epoch == _previewSubEpoch) {
+        activePreviewLogSubToken = null;
+      }
+      return ok;
     }
-    return previewLogStreamingSupported && isWebSocketConnected;
+    final ok = previewLogStreamingSupported && isWebSocketConnected;
+    if (!ok && epoch == _previewSubEpoch) {
+      activePreviewLogSubToken = null;
+    }
+    return ok;
   }
 
   @override
-  Future<void> previewUnsubscribeLogs() async {
+  Future<void> previewUnsubscribeLogs({String? token}) async {
     calls.add('preview/logs/unsubscribe');
+    previewUnsubscribeTokens.add(token);
+    if (token == null || token == activePreviewLogSubToken) {
+      _previewSubEpoch++;
+      activePreviewLogSubToken = null;
+    }
   }
 
   @override
