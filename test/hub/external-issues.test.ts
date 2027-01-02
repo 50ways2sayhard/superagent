@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { createExternalIssuesService } from '../../src/adapters/issues/service.ts'
+import {
+  createExternalIssuesService,
+  resolveProjectGithubRepo,
+} from '../../src/adapters/issues/service.ts'
 import { loadProjects, saveProjects } from '../../src/config/hub-files.ts'
 import {
   isValidExternalIssueUrl,
@@ -908,4 +911,70 @@ test('/api/v1/projects exposes optional resolvedGithubRepo from gitUrl without p
   assert.equal(reloaded.length, 1)
   assert.equal(reloaded[0].githubRepo, undefined)
   assert.equal('resolvedGithubRepo' in reloaded[0], false)
+})
+
+test('resolveProjectGithubRepo strictly checks github.com hostname for git URLs', () => {
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p1',
+      name: 'https-gh',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/inferred-repo.git',
+    }),
+    'acme/inferred-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p2',
+      name: 'ssh-scp-gh',
+      kind: 'git',
+      gitUrl: 'git@github.com:acme/ssh-repo.git',
+    }),
+    'acme/ssh-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p3',
+      name: 'ssh-url-gh',
+      kind: 'git',
+      gitUrl: 'ssh://git@github.com:22/acme/ssh-url-repo.git',
+    }),
+    'acme/ssh-url-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p4',
+      name: 'notgithub',
+      kind: 'git',
+      gitUrl: 'https://notgithub.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p5',
+      name: 'ssh-notgithub',
+      kind: 'git',
+      gitUrl: 'git@notgithub.com:acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p6',
+      name: 'suffix-spoof',
+      kind: 'git',
+      gitUrl: 'https://github.com.evil.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p7',
+      name: 'path-spoof',
+      kind: 'git',
+      gitUrl: 'https://evil.com/github.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
 })

@@ -452,9 +452,25 @@ void main() {
     });
 
     testWidgets(
-      'syncs linkedTickets in both list and detail panes immediately after task creation while preserving richer body',
+      'syncs linkedTickets in both list and detail panes, preserves body when list omits it, and updates when upstream body becomes shorter',
       (tester) async {
-        final env = await pumpBoardWithDrawer(tester);
+        final env = await pumpBoardWithDrawer(
+          tester,
+          issuesList: const [
+            ExternalIssueItem(
+              provider: 'github',
+              identifier: '#142',
+              title: 'Fix SSE reconnect timeout on mobile Safari',
+              body: '',
+              url: 'https://github.com/acme/superagent/issues/142',
+              state: 'open',
+              labels: ['bug', 'p1-high'],
+              repo: 'acme/superagent',
+              author: 'alice',
+              updatedAt: '2026-12-30T07:00:00Z',
+            ),
+          ],
+        );
         env.fake.externalIssueDetails['acme/superagent#142'] =
             const ExternalIssueItem(
               provider: 'github',
@@ -495,11 +511,33 @@ void main() {
         );
         // Linked chip should appear in BOTH _IssueListRow and _IssueDetailPane.
         expect(find.text('已关联: ${createdTicket.id}'), findsNWidgets(2));
-        // Richer fetched detail body is preserved across the list refresh.
+        // Fetched detail body is preserved when list refresh omits body on the same revision.
         expect(
           find.textContaining('Richer fetched detail body'),
           findsOneWidget,
         );
+
+        // When upstream edits the issue to a shorter body, list refresh replaces the stale longer text.
+        env.fake.currentExternalIssues = const [
+          ExternalIssueItem(
+            provider: 'github',
+            identifier: '#142',
+            title: 'Fix SSE reconnect timeout on mobile Safari',
+            body: 'Short updated summary.',
+            url: 'https://github.com/acme/superagent/issues/142',
+            state: 'open',
+            labels: ['bug', 'p1-high'],
+            repo: 'acme/superagent',
+            author: 'alice',
+            updatedAt: '2026-12-30T08:00:00Z',
+          ),
+        ];
+        await tester.tap(
+          find.byKey(const Key('shell.externalIssues.refreshButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Short updated summary.'), findsOneWidget);
+        expect(find.textContaining('Richer fetched detail body'), findsNothing);
       },
     );
 
@@ -747,6 +785,70 @@ void main() {
           ),
           isTrue,
         );
+      },
+    );
+
+    testWidgets(
+      'clears selected project and shows warning when selected project is removed from governance projects',
+      (tester) async {
+        const gitBackedIssue = ExternalIssueItem(
+          provider: 'github',
+          identifier: '#201',
+          title: 'Git-backed project issue',
+          body: 'Inferred from gitUrl.',
+          url: 'https://github.com/acme/inferred-app/issues/201',
+          state: 'OPEN',
+          repo: 'acme/inferred-app',
+        );
+        const remainingProject = ProjectView(
+          name: 'other-proj',
+          kind: 'local',
+          path: '/tmp/other',
+        );
+
+        final env = await pumpBoardWithDrawer(
+          tester,
+          issuesList: const [gitBackedIssue],
+          projects: const [
+            remainingProject,
+            ProjectView(
+              name: 'inferred-proj',
+              kind: 'git',
+              gitUrl: 'https://github.com/acme/inferred-app.git',
+              resolvedGithubRepo: 'acme/inferred-app',
+            ),
+          ],
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.board.importIssueButton')),
+        );
+        await tester.pumpAndSettle();
+
+        // Initially auto-matched to inferred-proj with no warning banner.
+        expect(
+          find.byKey(const Key('shell.externalIssues.unmatchedProjectBanner')),
+          findsNothing,
+        );
+
+        // Remove inferred-proj from governance projects.
+        env.gov.add(const GovernanceProjectDeleted('inferred-proj'));
+        await tester.pumpAndSettle();
+
+        // Drawer must clear _selectedProject, show warning banner, and block launch.
+        expect(
+          find.byKey(const Key('shell.externalIssues.unmatchedProjectBanner')),
+          findsOneWidget,
+        );
+        expect(find.text('请选择项目'), findsOneWidget);
+
+        final callsBefore = env.fake.calls.length;
+        await tester.tap(
+          find.byKey(const Key('shell.externalIssues.launchTaskButton')),
+          warnIfMissed: false,
+        );
+        await tester.pumpAndSettle();
+        expect(env.fake.calls.length, callsBefore);
       },
     );
   });

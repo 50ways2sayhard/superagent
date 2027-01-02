@@ -147,11 +147,13 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
     ExternalIssueItem existing,
     ExternalIssueItem refreshed,
   ) {
-    final mergedBody =
-        existing.body.trim().isNotEmpty &&
-            existing.body.length > refreshed.body.length
-        ? existing.body
-        : refreshed.body;
+    final updatedAtChanged =
+        refreshed.updatedAt != null &&
+        existing.updatedAt != null &&
+        refreshed.updatedAt != existing.updatedAt;
+    final mergedBody = updatedAtChanged || refreshed.body.trim().isNotEmpty
+        ? refreshed.body
+        : existing.body;
     return ExternalIssueItem(
       provider: refreshed.provider,
       identifier: refreshed.identifier,

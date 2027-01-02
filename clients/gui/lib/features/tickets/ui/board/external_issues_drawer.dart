@@ -67,12 +67,17 @@ class _ExternalIssuesDrawerOverlayState
   @override
   void didUpdateWidget(covariant ExternalIssuesDrawerOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.gov.projects != widget.gov.projects &&
-        _selectedProject == null) {
-      _lastMatchedIssueKey = null;
-      _syncLaunchDefaultsForIssue(
-        context.read<ExternalIssuesCubit>().state.selectedIssue,
-      );
+    if (oldWidget.gov.projects != widget.gov.projects) {
+      final selectedExists =
+          _selectedProject != null &&
+          widget.gov.projects.any((p) => p.name == _selectedProject);
+      if (!selectedExists) {
+        _selectedProject = null;
+        _lastMatchedIssueKey = null;
+        _syncLaunchDefaultsForIssue(
+          context.read<ExternalIssuesCubit>().state.selectedIssue,
+        );
+      }
     }
   }
 
