@@ -984,7 +984,11 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   final int autoFixMaxDispatchesPerPr;
   final Duration autoFixCooldown;
   AutoFixDispatchCallback? _autoFixDispatcher;
+  StreamSubscription<HubConnectionSession>? _sessionSub;
   Timer? _autoFixTimer;
+  bool _wasSessionPollable = false;
+  bool _autoFixPollInFlight = false;
+  bool _autoFixPollQueued = false;
   final Map<String, int> _statusReqIds = {};
   final Map<String, int> _prReqIds = {};
   final Map<String, int> _reviewThreadsReqIds = {};
@@ -1011,10 +1015,45 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }) : _autoFixStore = autoFixStore ?? MemoryAutoFixDispatchStore(),
        _clock = clock ?? DateTime.now,
        _autoFixDispatcher = onAutoFixDispatch,
-       super(const GitDiffState._({}, {}, 0, 0, {}, {}));
+       super(const GitDiffState._({}, {}, 0, 0, {}, {})) {
+    _wasSessionPollable = _isSessionPollable(sessionPort.currentSession);
+    _sessionSub = sessionPort.sessionStream.listen(_handleSessionChange);
+  }
 
   void setAutoFixDispatcher(AutoFixDispatchCallback? callback) {
     _autoFixDispatcher = callback;
+  }
+
+  bool _isSessionPollable(HubConnectionSession session) =>
+      session.isConnected && session.isForeground;
+
+  bool _canAutoFixPollActiveEntry() {
+    if (isClosed || !_isSessionPollable(sessionPort.currentSession)) {
+      return false;
+    }
+    final active = state.activeEntry;
+    return active != null &&
+        active.autoFixEnabled &&
+        !active.isCrossBranchReadOnly;
+  }
+
+  void _handleSessionChange(HubConnectionSession session) {
+    if (isClosed) return;
+    final prevPollable = _wasSessionPollable;
+    final pollable = _isSessionPollable(session);
+    _wasSessionPollable = pollable;
+    if (!pollable) {
+      _autoFixPollQueued = false;
+      _stopAutoFixTimer();
+      return;
+    }
+    if (!prevPollable) {
+      if (_canAutoFixPollActiveEntry()) {
+        unawaited(pollAutoFixNow());
+      }
+      return;
+    }
+    _syncAutoFixTimer();
   }
 
   void _stopAutoFixTimer() {
@@ -1023,23 +1062,35 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }
 
   void _syncAutoFixTimer() {
-    _stopAutoFixTimer();
     final interval = autoFixPollInterval;
     if (isClosed ||
         interval == null ||
         interval <= Duration.zero ||
-        !state.autoFixEnabled) {
+        !state.autoFixEnabled ||
+        !_isSessionPollable(sessionPort.currentSession)) {
+      if (!state.autoFixEnabled) {
+        _autoFixPollQueued = false;
+      }
+      _stopAutoFixTimer();
       return;
     }
-    _autoFixTimer = Timer.periodic(interval, (_) {
+    if (_autoFixPollInFlight || _autoFixTimer != null) {
+      return;
+    }
+    _autoFixTimer = Timer(interval, () {
+      _autoFixTimer = null;
+      if (!_canAutoFixPollActiveEntry()) return;
       unawaited(pollAutoFixNow());
     });
   }
 
   @override
-  Future<void> close() {
+  Future<void> close() async {
+    _autoFixPollQueued = false;
     _stopAutoFixTimer();
-    return super.close();
+    await _sessionSub?.cancel();
+    _sessionSub = null;
+    await super.close();
   }
 
   WorkspaceFsRepository? get _fs =>
@@ -1376,6 +1427,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       for (final kv in state.viewedFilesByScope.entries)
         if (kv.key.$1 != active.id) kv.key: kv.value,
     };
+    _autoFixPollQueued = false;
     _stopAutoFixTimer();
     emit(
       state.copyWith(
@@ -1913,7 +1965,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     }
   }
 
-  Future<void> loadPrStatus({String? targetId}) async {
+  Future<void> loadPrStatus({String? targetId}) =>
+      _loadPrStatus(targetId: targetId);
+
+  Future<void> _loadPrStatus({
+    String? targetId,
+    bool skipReviewThreadsWhenClosed = false,
+  }) async {
     final fs = _fs;
     final entry = targetId != null
         ? state.entryById(targetId)
@@ -1933,11 +1991,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       if (isClosed || _prReqIds[entry.id] != reqId) return;
       final current = state.entryById(entry.id);
       final hasPr = result.pr != null;
+      final prOpen = result.pr?.isOpen ?? false;
       final nextPrNumber = result.pr?.number;
       final prChanged =
           current != null &&
           current.autoFixEnabled &&
           (nextPrNumber == null || current.autoFixPrNumber != nextPrNumber);
+      final disableAutoFix = prChanged || !hasPr || !prOpen;
       _updateEntry(
         entry.id,
         (e) => e.copyWith(
@@ -1945,14 +2005,14 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           prStatus: result,
           clearReviewThreads: !hasPr,
           clearReviewThreadsError: !hasPr,
-          autoFixEnabled: prChanged || !hasPr ? false : e.autoFixEnabled,
-          clearAutoFixPrNumber: prChanged || !hasPr,
+          autoFixEnabled: disableAutoFix ? false : e.autoFixEnabled,
+          clearAutoFixPrNumber: disableAutoFix,
         ),
       );
-      if (prChanged || !hasPr) {
+      if (disableAutoFix) {
         _syncAutoFixTimer();
       }
-      if (hasPr && !isClosed) {
+      if (hasPr && !isClosed && (!skipReviewThreadsWhenClosed || prOpen)) {
         await loadPrReviewThreads(targetId: entry.id, prNumber: nextPrNumber);
       }
     } catch (e) {
@@ -2417,9 +2477,17 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   void setAutoFixEnabled(bool enabled) {
     final active = state.activeEntry;
     if (active == null) return;
-    final prNumber = active.prStatus?.pr?.number;
-    if (enabled && (prNumber == null || active.isCrossBranchReadOnly)) {
+    final pr = active.prStatus?.pr;
+    final prNumber = pr?.number;
+    if (enabled &&
+        (pr == null ||
+            !pr.isOpen ||
+            prNumber == null ||
+            active.isCrossBranchReadOnly)) {
       return;
+    }
+    if (!enabled) {
+      _autoFixPollQueued = false;
     }
     _updateEntry(
       active.id,
@@ -2440,17 +2508,44 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }
 
   Future<void> pollAutoFixNow() async {
-    final active = state.activeEntry;
-    if (isClosed ||
-        active == null ||
-        !active.autoFixEnabled ||
-        active.isCrossBranchReadOnly) {
+    if (!_canAutoFixPollActiveEntry()) return;
+    if (_autoFixPollInFlight) {
+      _autoFixPollQueued = true;
       return;
     }
-    await loadPrReviewThreads(
-      targetId: active.id,
-      prNumber: active.autoFixPrNumber ?? active.prStatus?.pr?.number,
-    );
+    _stopAutoFixTimer();
+    _autoFixPollInFlight = true;
+    try {
+      while (!isClosed) {
+        _autoFixPollQueued = false;
+        if (!_canAutoFixPollActiveEntry()) break;
+        final active = state.activeEntry!;
+        final existingPr = active.prStatus?.pr;
+        if (existingPr != null && !existingPr.isOpen) {
+          _updateEntry(
+            active.id,
+            (e) =>
+                e.copyWith(autoFixEnabled: false, clearAutoFixPrNumber: true),
+          );
+          _syncAutoFixTimer();
+          break;
+        }
+        try {
+          await _loadPrStatus(
+            targetId: active.id,
+            skipReviewThreadsWhenClosed: true,
+          );
+        } catch (_) {
+          // Keep polling alive even if a single poll fails unexpectedly.
+        }
+        if (!_autoFixPollQueued) break;
+      }
+    } finally {
+      _autoFixPollInFlight = false;
+      if (!isClosed) {
+        _syncAutoFixTimer();
+      }
+    }
   }
 
   Future<void> _dispatchAutoFixForNewThreads(

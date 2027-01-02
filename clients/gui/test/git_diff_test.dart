@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -5545,6 +5547,393 @@ diff --git a/src/api/routes/workspace.ts b/src/api/routes/workspace.ts
       expect(cubit2.state.autoFixEnabled, isFalse);
       expect(cubit2.state.mutationNotice, contains('派发上限'));
     });
+
+    test('Auto-fix serializes slow polls with single-shot timer and coalesces queued reruns', () async {
+      final fakeRepo = _CountingPrStatusFsRepository();
+      fakeRepo.gitStatuses[repoPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-serial',
+        files: [],
+      );
+      fakeRepo.prStatuses[repoPath] = const PrStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-serial',
+        ghAvailable: true,
+        ghAuthenticated: true,
+        pr: PullRequestInfoView(
+          number: 301,
+          title: 'PR #301',
+          url: 'https://github.com/50ways2sayhard/superagent/pull/301',
+          state: 'OPEN',
+        ),
+      );
+      fakeRepo.prReviewThreadsByPath[repoPath] = const PrReviewThreadsView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        prNumber: 301,
+        threads: [],
+      );
+
+      final cubit = GitDiffCubit(
+        sessionPort: FakeConnectionSessionPort(connected: true),
+        fsRepository: fakeRepo,
+        autoFixPollInterval: const Duration(milliseconds: 30),
+      );
+      addTearDown(cubit.close);
+
+      await cubit.initialize(
+        initialRoot: repoPath,
+        localProjects: const [projView],
+      );
+
+      var inFlight = 0;
+      var maxConcurrent = 0;
+      var reviewThreadCalls = 0;
+      final completers = <Completer<PrReviewThreadsView>>[];
+      fakeRepo.onPrReviewThreads = ({required path, int? prNumber}) {
+        reviewThreadCalls++;
+        inFlight++;
+        if (inFlight > maxConcurrent) {
+          maxConcurrent = inFlight;
+        }
+        final c = Completer<PrReviewThreadsView>();
+        completers.add(c);
+        return c.future.whenComplete(() {
+          inFlight--;
+        });
+      };
+
+      cubit.setAutoFixEnabled(true);
+
+      // Wait past multiple poll intervals while the first poll stays pending.
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+      expect(reviewThreadCalls, 1);
+      expect(inFlight, 1);
+      expect(maxConcurrent, 1);
+
+      // Multiple overlapping pollAutoFixNow() calls coalesce to at most one rerun.
+      unawaited(cubit.pollAutoFixNow());
+      unawaited(cubit.pollAutoFixNow());
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(reviewThreadCalls, 1);
+      expect(inFlight, 1);
+      expect(maxConcurrent, 1);
+
+      // Completing the first request starts the single coalesced rerun.
+      completers[0].complete(
+        const PrReviewThreadsView(
+          isGitRepo: true,
+          repoRoot: repoPath,
+          prNumber: 301,
+          threads: [],
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(reviewThreadCalls, 2);
+      expect(inFlight, 1);
+      expect(maxConcurrent, 1);
+
+      // Completing the coalesced rerun finishes the cycle and schedules the
+      // next single-shot timer only after completion.
+      completers[1].complete(
+        const PrReviewThreadsView(
+          isGitRepo: true,
+          repoRoot: repoPath,
+          prNumber: 301,
+          threads: [],
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(reviewThreadCalls, 2);
+      expect(inFlight, 0);
+
+      // Wait for the post-completion single-shot timer to fire once.
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+      expect(reviewThreadCalls, 3);
+      expect(inFlight, 1);
+      expect(maxConcurrent, 1);
+
+      completers[2].complete(
+        const PrReviewThreadsView(
+          isGitRepo: true,
+          repoRoot: repoPath,
+          prNumber: 301,
+          threads: [],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    test('Auto-fix pauses when backgrounded or disconnected and runs one catch-up poll on resume', () async {
+      final fakeRepo = _CountingPrStatusFsRepository();
+      fakeRepo.gitStatuses[repoPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-session',
+        files: [],
+      );
+      fakeRepo.prStatuses[repoPath] = const PrStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-session',
+        ghAvailable: true,
+        ghAuthenticated: true,
+        pr: PullRequestInfoView(
+          number: 302,
+          title: 'PR #302',
+          url: 'https://github.com/50ways2sayhard/superagent/pull/302',
+          state: 'OPEN',
+        ),
+      );
+      fakeRepo.prReviewThreadsByPath[repoPath] = const PrReviewThreadsView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        prNumber: 302,
+        threads: [],
+      );
+
+      final sessionPort = FakeConnectionSessionPort(
+        connected: true,
+        isForeground: true,
+      );
+      final cubit = GitDiffCubit(
+        sessionPort: sessionPort,
+        fsRepository: fakeRepo,
+        autoFixPollInterval: const Duration(milliseconds: 40),
+      );
+      addTearDown(cubit.close);
+
+      await cubit.initialize(
+        initialRoot: repoPath,
+        localProjects: const [projView],
+      );
+
+      var reviewThreadCalls = 0;
+      fakeRepo.onPrReviewThreads = ({required path, int? prNumber}) async {
+        reviewThreadCalls++;
+        return fakeRepo.prReviewThreadsByPath[path]!;
+      };
+      fakeRepo.prStatusCallCount = 0;
+
+      cubit.setAutoFixEnabled(true);
+
+      // Backgrounding immediately pauses polling; direct pollAutoFixNow also no-ops.
+      sessionPort.setForeground(false);
+      await cubit.pollAutoFixNow();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(fakeRepo.prStatusCallCount, 0);
+      expect(reviewThreadCalls, 0);
+
+      // Returning to foreground while connected triggers exactly one immediate
+      // catch-up poll (well before the 40ms interval).
+      sessionPort.setForeground(true);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(fakeRepo.prStatusCallCount, 1);
+      expect(reviewThreadCalls, 1);
+
+      // Disconnecting pauses polling again.
+      sessionPort.disconnect();
+      await cubit.pollAutoFixNow();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(fakeRepo.prStatusCallCount, 1);
+      expect(reviewThreadCalls, 1);
+
+      // Reconnecting while backgrounded must NOT poll until foregrounded.
+      sessionPort.setForeground(false);
+      sessionPort.connect(isForeground: false);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(fakeRepo.prStatusCallCount, 1);
+      expect(reviewThreadCalls, 1);
+
+      // Returning to foreground while connected runs one catch-up poll.
+      sessionPort.setForeground(true);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(fakeRepo.prStatusCallCount, 2);
+      expect(reviewThreadCalls, 2);
+    });
+
+    test('Auto-fix disables itself and cancels timers when PR merges, closes, or disappears', () async {
+      final fakeRepo = _CountingPrStatusFsRepository();
+      fakeRepo.gitStatuses[repoPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-pr-state',
+        files: [],
+      );
+      fakeRepo.prStatuses[repoPath] = const PrStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-pr-state',
+        ghAvailable: true,
+        ghAuthenticated: true,
+        pr: PullRequestInfoView(
+          number: 303,
+          title: 'PR #303',
+          url: 'https://github.com/50ways2sayhard/superagent/pull/303',
+          state: 'OPEN',
+        ),
+      );
+      fakeRepo.prReviewThreadsByPath[repoPath] = const PrReviewThreadsView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        prNumber: 303,
+        threads: [],
+      );
+
+      final cubit = GitDiffCubit(
+        sessionPort: FakeConnectionSessionPort(connected: true),
+        fsRepository: fakeRepo,
+        autoFixPollInterval: const Duration(milliseconds: 25),
+      );
+      addTearDown(cubit.close);
+
+      await cubit.initialize(
+        initialRoot: repoPath,
+        localProjects: const [projView],
+      );
+
+      var reviewThreadCalls = 0;
+      fakeRepo.onPrReviewThreads = ({required path, int? prNumber}) async {
+        reviewThreadCalls++;
+        return fakeRepo.prReviewThreadsByPath[path]!;
+      };
+      fakeRepo.prStatusCallCount = 0;
+
+      cubit.setAutoFixEnabled(true);
+      expect(cubit.state.autoFixEnabled, isTrue);
+
+      // PR merges remotely before the next poll fires.
+      fakeRepo.prStatuses[repoPath] = const PrStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-pr-state',
+        ghAvailable: true,
+        ghAuthenticated: true,
+        pr: PullRequestInfoView(
+          number: 303,
+          title: 'PR #303',
+          url: 'https://github.com/50ways2sayhard/superagent/pull/303',
+          state: 'MERGED',
+        ),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(cubit.state.autoFixEnabled, isFalse);
+      expect(cubit.state.activeEntry?.autoFixPrNumber, isNull);
+      expect(fakeRepo.prStatusCallCount, 1);
+      expect(reviewThreadCalls, 0);
+
+      // No further timers fire after auto-fix disables itself.
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(fakeRepo.prStatusCallCount, 1);
+      expect(reviewThreadCalls, 0);
+
+      // Re-enabling Auto-fix on a merged PR is ignored.
+      cubit.setAutoFixEnabled(true);
+      expect(cubit.state.autoFixEnabled, isFalse);
+
+      // Manual loadPrStatus on a CLOSED PR still loads review threads while
+      // keeping Auto-fix disabled.
+      fakeRepo.prStatuses[repoPath] = const PrStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-pr-state',
+        ghAvailable: true,
+        ghAuthenticated: true,
+        pr: PullRequestInfoView(
+          number: 303,
+          title: 'PR #303',
+          url: 'https://github.com/50ways2sayhard/superagent/pull/303',
+          state: 'CLOSED',
+        ),
+      );
+      await cubit.loadPrStatus();
+      expect(cubit.state.autoFixEnabled, isFalse);
+      expect(reviewThreadCalls, 1);
+    });
+
+    test('close() cancels pending auto-fix timer and session subscription with no post-close emissions', () async {
+      final fakeRepo = _CountingPrStatusFsRepository();
+      fakeRepo.gitStatuses[repoPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-close',
+        files: [],
+      );
+      fakeRepo.prStatuses[repoPath] = const PrStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/autofix-close',
+        ghAvailable: true,
+        ghAuthenticated: true,
+        pr: PullRequestInfoView(
+          number: 304,
+          title: 'PR #304',
+          url: 'https://github.com/50ways2sayhard/superagent/pull/304',
+          state: 'OPEN',
+        ),
+      );
+
+      final sessionPort = FakeConnectionSessionPort(
+        connected: true,
+        isForeground: true,
+      );
+      final cubit = GitDiffCubit(
+        sessionPort: sessionPort,
+        fsRepository: fakeRepo,
+        autoFixPollInterval: const Duration(milliseconds: 25),
+      );
+
+      await cubit.initialize(
+        initialRoot: repoPath,
+        localProjects: const [projView],
+      );
+
+      final pendingPoll = Completer<PrReviewThreadsView>();
+      var reviewThreadCalls = 0;
+      fakeRepo.onPrReviewThreads = ({required path, int? prNumber}) {
+        reviewThreadCalls++;
+        return pendingPoll.future;
+      };
+      fakeRepo.prStatusCallCount = 0;
+
+      cubit.setAutoFixEnabled(true);
+      // Trigger one in-flight poll.
+      unawaited(cubit.pollAutoFixNow());
+      await Future<void>.delayed(Duration.zero);
+      expect(reviewThreadCalls, 1);
+
+      var postCloseEmissions = 0;
+      final sub = cubit.stream.listen((_) {
+        if (cubit.isClosed) {
+          postCloseEmissions++;
+        }
+      });
+      addTearDown(sub.cancel);
+
+      await cubit.close();
+
+      // Complete the in-flight request and emit session transitions after close.
+      pendingPoll.complete(
+        const PrReviewThreadsView(
+          isGitRepo: true,
+          repoRoot: repoPath,
+          prNumber: 304,
+          threads: [],
+        ),
+      );
+      sessionPort.setForeground(false);
+      sessionPort.setForeground(true);
+      sessionPort.disconnect();
+      sessionPort.connect();
+
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(postCloseEmissions, 0);
+      expect(fakeRepo.prStatusCallCount, 1);
+      expect(reviewThreadCalls, 1);
+    });
   });
 
   group('Commit filter and viewed-file checkboxes', () {
@@ -6223,4 +6612,14 @@ diff --git a/src/api/routes/workspace.ts b/src/api/routes/workspace.ts
       expect(cubit.state.isFileViewed('lib/a.dart'), isFalse);
     });
   });
+}
+
+class _CountingPrStatusFsRepository extends FakeWorkspaceFsRepository {
+  int prStatusCallCount = 0;
+
+  @override
+  Future<PrStatusView> prStatus({required String path}) {
+    prStatusCallCount++;
+    return super.prStatus(path: path);
+  }
 }
