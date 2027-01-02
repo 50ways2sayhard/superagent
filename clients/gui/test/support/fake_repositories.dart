@@ -199,6 +199,33 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
         );
   }
 
+  Map<String, GitCommitsView> gitCommitsMap = {};
+
+  @override
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    int? limit,
+    String? query,
+    int? planId,
+    String? ticketId,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return gitCommitsMap['$path:$scope:$sourceRef:$targetRef'] ??
+        gitCommitsMap['$path:$baseRef:$sourceRef'] ??
+        gitCommitsMap[path] ??
+        GitCommitsView(
+          isGitRepo: true,
+          repoRoot: path,
+          baseRef: baseRef ?? targetRef,
+          sourceRef: sourceRef,
+          commits: const [],
+        );
+  }
+
   @override
   Future<GitStatusView> gitStatus({
     String? path,
@@ -207,13 +234,15 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
     if (nextError != null) throw nextError!;
     final perRepoErr = onGitStatusError?.call(path, scope);
     if (perRepoErr != null) throw perRepoErr;
-    return gitStatuses['${path ?? ''}:$scope:$sourceRef:$targetRef:$compareMode'] ??
+    return gitStatuses['${path ?? ''}:$scope:$commitSha'] ??
+        gitStatuses['${path ?? ''}:$scope:$sourceRef:$targetRef:$compareMode'] ??
         gitStatuses['${path ?? ''}:$scope'] ??
         gitStatuses[path ?? ''] ??
         GitStatusView(
@@ -225,6 +254,7 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
           sourceRef: sourceRef,
           targetRef: targetRef ?? baseRef,
           compareMode: compareMode,
+          commitSha: commitSha,
         );
   }
 
@@ -238,11 +268,13 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
     if (nextError != null) throw nextError!;
-    return gitDiffs['$path:$filePath:$scope'] ??
+    return gitDiffs['$path:$filePath:$scope:$commitSha'] ??
+        gitDiffs['$path:$filePath:$scope'] ??
         gitDiffs['$path:$filePath'] ??
         gitDiffs['$filePath:$scope'] ??
         gitDiffs[filePath] ??
@@ -254,6 +286,7 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
           sourceRef: sourceRef,
           targetRef: targetRef ?? baseRef,
           compareMode: compareMode,
+          commitSha: commitSha,
           oldPath: oldPath,
         );
   }

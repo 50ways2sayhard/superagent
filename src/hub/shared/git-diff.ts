@@ -50,6 +50,7 @@ export interface GitStatusResult {
   targetRef: string | null
   mergeBase: string | null
   compareMode: GitCompareMode | null
+  commitSha?: string | null
   workingTreeDirty?: boolean
   uncommittedCount?: number
   scope: GitDiffScope
@@ -69,6 +70,7 @@ export interface GitFileDiffResult {
   sourceRef: string | null
   targetRef: string | null
   compareMode: GitCompareMode | null
+  commitSha?: string | null
   oldPath?: string
   binary: boolean
   truncated: boolean
@@ -87,6 +89,24 @@ export interface GitRefsResult {
   truncated: boolean
 }
 
+export interface GitCommitInfo {
+  sha: string
+  shortSha: string
+  subject: string
+  authorName: string
+  committedAt: number
+  parentCount: number
+}
+
+export interface GitCommitsResult {
+  isGitRepo: boolean
+  repoRoot: string
+  baseRef: string | null
+  sourceRef: string | null
+  commits: GitCommitInfo[]
+  truncated: boolean
+}
+
 export const MAX_DIFF_BYTES = 512 * 1024
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 4 * 1024 * 1024
@@ -96,6 +116,10 @@ const MAX_STATUS_FILES = 500
 const STATUS_CONCURRENCY = 16
 const DEFAULT_REFS_LIMIT = 200
 const MAX_REFS_LIMIT = 500
+const DEFAULT_COMMITS_LIMIT = 100
+const MAX_COMMITS_LIMIT = 200
+const EMPTY_TREE_SHA1 = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+const EMPTY_TREE_SHA256 = '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321'
 
 export const CUSTOM_PATH_FORBIDDEN = 'admin permission required to inspect custom paths'
 export const SENSITIVE_FILE_BLOCKED = 'access to sensitive or credential files is blocked'
@@ -1230,6 +1254,204 @@ export async function listGitRefs(input: {
   }
 }
 
+async function resolveCommitDiffRange(
+  repoRoot: string,
+  rawCommitSha: string,
+): Promise<{ commitSha: string; parentRef: string; isRootCommit: boolean } | FsBrowseError> {
+  const trimmed = rawCommitSha.trim()
+  if (!trimmed || !isValidGitRef(trimmed)) {
+    return { status: 400, error: 'invalid commitSha' }
+  }
+  const commitRes = await runGit(repoRoot, ['rev-parse', '--verify', `${trimmed}^{commit}`])
+  if (commitRes.timedOut) return { status: 504, error: 'git rev-parse timed out' }
+  if (commitRes.exitCode !== 0) {
+    return { status: 400, error: commitRes.stderr.trim() || `unknown commit: ${trimmed}` }
+  }
+  const resolvedSha = commitRes.stdout.toString('utf8').trim()
+  if (!resolvedSha) {
+    return { status: 400, error: `unknown commit: ${trimmed}` }
+  }
+  const parentRes = await runGit(repoRoot, ['rev-parse', '--verify', `${resolvedSha}^1`])
+  if (parentRes.timedOut) return { status: 504, error: 'git rev-parse timed out' }
+  if (parentRes.exitCode === 0) {
+    const parentSha = parentRes.stdout.toString('utf8').trim()
+    if (parentSha) {
+      return { commitSha: resolvedSha, parentRef: parentSha, isRootCommit: false }
+    }
+  }
+  return {
+    commitSha: resolvedSha,
+    parentRef: resolvedSha.length === 64 ? EMPTY_TREE_SHA256 : EMPTY_TREE_SHA1,
+    isRootCommit: true,
+  }
+}
+
+export async function listGitCommits(input: {
+  path?: string
+  scope?: string
+  baseRef?: string
+  sourceRef?: string
+  targetRef?: string
+  query?: string
+  limit?: number
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  extraAllowedRoots?: string[]
+}): Promise<GitCommitsResult | FsBrowseError> {
+  const scope = parseDiffScope(input.scope)
+  if (input.baseRef !== undefined && input.baseRef.trim() && !isValidGitRef(input.baseRef)) {
+    return { status: 400, error: 'invalid baseRef' }
+  }
+  if (input.targetRef !== undefined && input.targetRef.trim() && !isValidGitRef(input.targetRef)) {
+    return { status: 400, error: 'invalid targetRef' }
+  }
+  if (
+    input.sourceRef !== undefined &&
+    input.sourceRef.trim() &&
+    input.sourceRef.trim() !== 'HEAD' &&
+    !isValidGitRef(input.sourceRef)
+  ) {
+    return { status: 400, error: 'invalid sourceRef' }
+  }
+
+  const accessRes = await resolveDirectoryAccess(input)
+  if ('error' in accessRes) return accessRes
+  const { realDir } = accessRes
+  const repoRoot = await detectRepoRoot(realDir)
+  if (!repoRoot) {
+    return {
+      isGitRepo: false,
+      repoRoot: realDir,
+      baseRef: null,
+      sourceRef: null,
+      commits: [],
+      truncated: false,
+    }
+  }
+
+  const requestedSource = input.sourceRef?.trim() || 'HEAD'
+  const headCheck = await runGit(repoRoot, ['rev-parse', '--verify', `${requestedSource}^{commit}`])
+  if (headCheck.timedOut) return { status: 504, error: 'git rev-parse timed out' }
+  if (headCheck.exitCode !== 0) {
+    // Unborn repository or nonexistent source ref when default HEAD is absent.
+    if (!input.sourceRef?.trim()) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        baseRef: null,
+        sourceRef: 'HEAD',
+        commits: [],
+        truncated: false,
+      }
+    }
+    return {
+      status: 400,
+      error: headCheck.stderr.trim() || `unknown sourceRef: ${requestedSource}`,
+    }
+  }
+  const sourceCommitSha = headCheck.stdout.toString('utf8').trim()
+
+  const rawLimit =
+    typeof input.limit === 'number' && Number.isFinite(input.limit)
+      ? input.limit
+      : DEFAULT_COMMITS_LIMIT
+  const limit = Math.min(MAX_COMMITS_LIMIT, Math.max(1, Math.floor(rawLimit)))
+  const queryLower = (input.query ?? '').trim().toLowerCase()
+  const fetchCount = queryLower ? MAX_COMMITS_LIMIT + 1 : limit + 1
+
+  let resolvedBaseRef: string | null = null
+  let logRange = requestedSource
+  const explicitTarget = input.targetRef?.trim() || input.baseRef?.trim()
+
+  if (scope === 'compare' || explicitTarget) {
+    const compareTarget = explicitTarget || (await detectDefaultBaseRefName(repoRoot))
+    if (compareTarget) {
+      const targetCheck = await runGit(repoRoot, [
+        'rev-parse',
+        '--verify',
+        `${compareTarget}^{commit}`,
+      ])
+      if (targetCheck.timedOut) return { status: 504, error: 'git rev-parse timed out' }
+      if (targetCheck.exitCode === 0) {
+        resolvedBaseRef = compareTarget
+        logRange = `${compareTarget}..${requestedSource}`
+      } else if (explicitTarget) {
+        return {
+          status: 400,
+          error: targetCheck.stderr.trim() || `unknown baseRef: ${explicitTarget}`,
+        }
+      }
+    }
+  } else {
+    const baseInfo = await resolveBaseRef(repoRoot)
+    if (baseInfo && baseInfo.ref !== 'HEAD~1' && baseInfo.mergeBase !== sourceCommitSha) {
+      resolvedBaseRef = baseInfo.ref
+      logRange = `${baseInfo.mergeBase}..HEAD`
+    } else if (baseInfo && baseInfo.ref !== 'HEAD~1') {
+      resolvedBaseRef = baseInfo.ref
+      logRange = 'HEAD'
+    }
+  }
+
+  const logRes = await runGit(repoRoot, [
+    'log',
+    '-n',
+    String(fetchCount),
+    '--format=%H%x00%h%x00%s%x00%an%x00%ct%x00%P%x1e',
+    logRange,
+    '--',
+  ])
+  if (logRes.timedOut) return { status: 504, error: 'git log timed out' }
+  if (logRes.exitCode !== 0) {
+    return { status: 400, error: logRes.stderr.trim() || 'failed to list git commits' }
+  }
+
+  const rawRecords = logRes.stdout.toString('utf8').split('\x1e')
+  const commits: GitCommitInfo[] = []
+  let truncated = false
+
+  for (const raw of rawRecords) {
+    const record = raw.replace(/^\n+/, '')
+    if (!record) continue
+    const parts = record.split('\0')
+    if (parts.length < 6) continue
+    const sha = parts[0]?.trim() ?? ''
+    const shortSha = parts[1]?.trim() ?? ''
+    const subject = parts[2] ?? ''
+    const authorName = parts[3] ?? ''
+    const rawTs = Number.parseInt(parts[4] ?? '0', 10)
+    const committedAt = Number.isFinite(rawTs) ? rawTs * 1000 : 0
+    const parentsRaw = (parts[5] ?? '').trim()
+    const parentCount = parentsRaw ? parentsRaw.split(/\s+/).filter(Boolean).length : 0
+    if (!sha || !shortSha) continue
+    if (queryLower) {
+      const hay = `${sha} ${shortSha} ${subject} ${authorName}`.toLowerCase()
+      if (!hay.includes(queryLower)) continue
+    }
+    if (commits.length >= limit) {
+      truncated = true
+      break
+    }
+    commits.push({
+      sha,
+      shortSha,
+      subject,
+      authorName,
+      committedAt,
+      parentCount,
+    })
+  }
+
+  return {
+    isGitRepo: true,
+    repoRoot,
+    baseRef: resolvedBaseRef,
+    sourceRef: requestedSource,
+    commits,
+    truncated,
+  }
+}
+
 export async function getGitStatus(input: {
   path?: string
   scope?: string
@@ -1237,6 +1459,7 @@ export async function getGitStatus(input: {
   sourceRef?: string
   targetRef?: string
   compareMode?: string
+  commitSha?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
   extraAllowedRoots?: string[]
@@ -1258,6 +1481,10 @@ export async function getGitStatus(input: {
   ) {
     return { status: 400, error: 'invalid sourceRef' }
   }
+  const requestedCommitSha = input.commitSha?.trim() || undefined
+  if (requestedCommitSha && !isValidGitRef(requestedCommitSha)) {
+    return { status: 400, error: 'invalid commitSha' }
+  }
 
   const accessRes = await resolveDirectoryAccess(input)
   if ('error' in accessRes) return accessRes
@@ -1276,11 +1503,71 @@ export async function getGitStatus(input: {
       targetRef: null,
       mergeBase: null,
       compareMode: null,
+      commitSha: null,
       scope,
       files: [],
       totalAdded: 0,
       totalRemoved: 0,
       truncated: false,
+    }
+  }
+
+  if (requestedCommitSha) {
+    const [commitRange, dirtyRes] = await Promise.all([
+      resolveCommitDiffRange(repoRoot, requestedCommitSha),
+      runGit(
+        repoRoot,
+        ['status', '--porcelain=v1', '-b', '-unormal', '-z'],
+        GIT_TIMEOUT_MS,
+        maxBuffer,
+      ),
+    ])
+    if ('error' in commitRange) return commitRange
+    const parsedDirty = parsePorcelainV1BranchOutput(dirtyRes.stdout)
+    const [diffRes, branch] = await Promise.all([
+      runGit(
+        repoRoot,
+        ['diff', '-M', '--raw', '--numstat', '-z', commitRange.parentRef, commitRange.commitSha],
+        GIT_TIMEOUT_MS,
+        maxBuffer,
+      ),
+      resolveBranchFromPorcelain(repoRoot, dirtyRes, parsedDirty),
+    ])
+    if (diffRes.timedOut) {
+      return { status: 504, error: 'git diff timed out' }
+    }
+    if (diffRes.maxBufferExceeded) {
+      return { status: 413, error: 'too many changes to list' }
+    }
+    if (diffRes.exitCode !== 0) {
+      return { status: 400, error: diffRes.stderr.trim() || 'git diff failed' }
+    }
+    const { files, totalAdded, totalRemoved, truncated } = await collectDiffStatusFiles(
+      repoRoot,
+      diffRes.stdout,
+      allowHostPaths,
+      owning,
+    )
+    const uncommittedCount =
+      dirtyRes.exitCode === 0 ? countPorcelainZTokens(parsedDirty.entryTokens) : 0
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      checkedOutBranch: branch,
+      baseRef: commitRange.isRootCommit ? null : commitRange.parentRef,
+      sourceRef: commitRange.commitSha,
+      targetRef: commitRange.isRootCommit ? null : commitRange.parentRef,
+      mergeBase: null,
+      compareMode: null,
+      commitSha: commitRange.commitSha,
+      workingTreeDirty: uncommittedCount > 0,
+      uncommittedCount,
+      scope,
+      files,
+      totalAdded,
+      totalRemoved,
+      truncated,
     }
   }
 
@@ -1645,6 +1932,7 @@ export async function getGitFileDiff(input: {
   sourceRef?: string
   targetRef?: string
   compareMode?: string
+  commitSha?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
   extraAllowedRoots?: string[]
@@ -1665,6 +1953,10 @@ export async function getGitFileDiff(input: {
     !isValidGitRef(input.sourceRef)
   ) {
     return { status: 400, error: 'invalid sourceRef' }
+  }
+  const requestedCommitSha = input.commitSha?.trim() || undefined
+  if (requestedCommitSha && !isValidGitRef(requestedCommitSha)) {
+    return { status: 400, error: 'invalid commitSha' }
   }
   const rawFile = input.filePath?.trim() ?? ''
   if (!rawFile) {
@@ -1729,9 +2021,28 @@ export async function getGitFileDiff(input: {
   let resolvedSourceRef: string | null = null
   let resolvedTargetRef: string | null = null
   let resolvedCompareMode: GitCompareMode | null = null
+  let resolvedCommitSha: string | null = null
   let diffArgs: string[]
 
-  if (scope === 'working') {
+  if (requestedCommitSha) {
+    const commitRange = await resolveCommitDiffRange(repoRoot, requestedCommitSha)
+    if ('error' in commitRange) return commitRange
+    resolvedCommitSha = commitRange.commitSha
+    resolvedSourceRef = commitRange.commitSha
+    resolvedBaseRef = commitRange.isRootCommit ? null : commitRange.parentRef
+    resolvedTargetRef = commitRange.isRootCommit ? null : commitRange.parentRef
+    const pathspecs = oldRelPath && oldRelPath !== relPath ? [oldRelPath, relPath] : [relPath]
+    diffArgs = [
+      'diff',
+      '--no-color',
+      '-M',
+      '--unified=3',
+      commitRange.parentRef,
+      commitRange.commitSha,
+      '--',
+      ...pathspecs,
+    ]
+  } else if (scope === 'working') {
     const statusRes = await runGit(repoRoot, [
       'status',
       '--porcelain=v1',
@@ -1831,7 +2142,7 @@ export async function getGitFileDiff(input: {
     .subarray(0, Math.min(diffRes.stdout.length, 4096))
     .toString('utf8')
 
-  if (scope !== 'working') {
+  if (scope !== 'working' || resolvedCommitSha !== null) {
     const meta = parseUnifiedDiffFileMeta(headerPreview, relPath)
     if (meta) {
       fileStatus = meta.status
@@ -1850,6 +2161,7 @@ export async function getGitFileDiff(input: {
       sourceRef: resolvedSourceRef,
       targetRef: resolvedTargetRef,
       compareMode: resolvedCompareMode,
+      ...(resolvedCommitSha ? { commitSha: resolvedCommitSha } : {}),
       ...(resolvedOldPath ? { oldPath: resolvedOldPath } : {}),
       binary: true,
       truncated: false,
@@ -1871,6 +2183,7 @@ export async function getGitFileDiff(input: {
     sourceRef: resolvedSourceRef,
     targetRef: resolvedTargetRef,
     compareMode: resolvedCompareMode,
+    ...(resolvedCommitSha ? { commitSha: resolvedCommitSha } : {}),
     ...(resolvedOldPath ? { oldPath: resolvedOldPath } : {}),
     binary: false,
     truncated: capped.truncated,
