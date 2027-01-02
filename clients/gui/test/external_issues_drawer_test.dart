@@ -164,8 +164,10 @@ void main() {
         authenticated: true,
       ),
     ],
+    Size surfaceSize = const Size(1440, 900),
+    TextScaler textScaler = TextScaler.noScaling,
   }) async {
-    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.physicalSize = surfaceSize;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -214,6 +216,10 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+          child: child!,
+        ),
         home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: MultiBlocProvider(
@@ -1282,6 +1288,169 @@ void main() {
         } finally {
           handle.dispose();
         }
+      },
+    );
+
+    testWidgets(
+      'renders long labels and long linked ticket IDs without overflow or overlap on narrow viewports and 200% text scale',
+      (tester) async {
+        const longLabel =
+            'area/external-issues-very-long-label-name-that-must-truncate-cleanly';
+        const longTicketId = 'TICKET-2026-ULTRA-LONG-IDENTIFIER-9876543210';
+        const longIssues = [
+          ExternalIssueItem(
+            provider: 'github',
+            identifier: '#987654',
+            title: 'Long label issue in narrow drawer',
+            body: 'Body text',
+            url: 'https://github.com/acme/superagent/issues/987654',
+            state: 'open',
+            labels: [longLabel],
+            repo: 'acme/superagent',
+          ),
+          ExternalIssueItem(
+            provider: 'linear',
+            identifier: 'ENG-999999',
+            title: 'Long linked ticket chip issue in narrow drawer',
+            body: 'Body text',
+            url: 'https://linear.app/acme/issue/ENG-999999',
+            state: 'In Progress',
+            teamKey: 'ENG',
+            linkedTickets: [
+              ExternalIssueLinkedTicket(
+                ticketId: longTicketId,
+                shortName: 'long-ticket',
+                phase: 'working',
+                title: 'Long linked ticket',
+              ),
+            ],
+          ),
+        ];
+
+        Future<void> verifyRowsInBounds({
+          required Size surfaceSize,
+          required TextScaler textScaler,
+        }) async {
+          final env = await pumpBoardWithDrawer(
+            tester,
+            issuesList: longIssues,
+            surfaceSize: surfaceSize,
+            textScaler: textScaler,
+          );
+
+          env.layout.openExternalIssuesDrawer();
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+
+          // 1. Long firstLabel row: label stays within row bounds and never
+          //    overlaps the issue identifier.
+          final longLabelRow = find.byKey(
+            const Key('shell.externalIssues.row.#987654'),
+          );
+          expect(longLabelRow, findsOneWidget);
+          final longLabelRowRect = tester.getRect(longLabelRow);
+          final longLabelIdRect = tester.getRect(
+            find.descendant(of: longLabelRow, matching: find.text('#987654')),
+          );
+          final longLabelTextRect = tester.getRect(
+            find.descendant(of: longLabelRow, matching: find.text(longLabel)),
+          );
+          expect(
+            longLabelTextRect.right,
+            lessThanOrEqualTo(longLabelRowRect.right),
+          );
+          expect(longLabelIdRect.overlaps(longLabelTextRect), isFalse);
+
+          // 2. Long linked ticket chip row: chip stays within row bounds and
+          //    never overlaps the issue identifier.
+          final linkedRow = find.byKey(
+            const Key('shell.externalIssues.row.ENG-999999'),
+          );
+          expect(linkedRow, findsOneWidget);
+          final linkedRowRect = tester.getRect(linkedRow);
+          final linkedIdRect = tester.getRect(
+            find.descendant(of: linkedRow, matching: find.text('ENG-999999')),
+          );
+          final linkedChip = find.byKey(
+            const Key('shell.externalIssues.linkedChip.$longTicketId'),
+          );
+          expect(linkedChip, findsOneWidget);
+          final linkedChipRect = tester.getRect(linkedChip);
+          expect(linkedChipRect.right, lessThanOrEqualTo(linkedRowRect.right));
+          expect(linkedIdRect.overlaps(linkedChipRect), isFalse);
+        }
+
+        // Narrow stacked viewport (360px wide) at 100% text scale.
+        await verifyRowsInBounds(
+          surfaceSize: const Size(360, 800),
+          textScaler: TextScaler.noScaling,
+        );
+
+        // Split drawer (320px list pane) at 200% text scale.
+        await verifyRowsInBounds(
+          surfaceSize: const Size(1440, 900),
+          textScaler: const TextScaler.linear(2.0),
+        );
+      },
+    );
+
+    testWidgets(
+      'Escape closes an open internal SaSelect dropdown before dismissing the drawer',
+      (tester) async {
+        final env = await pumpBoardWithDrawer(
+          tester,
+          projects: const [
+            ProjectView(
+              name: 'alpha',
+              kind: 'git',
+              path: '/tmp/alpha',
+              githubRepo: 'acme/superagent',
+              linearTeamKey: 'ENG',
+            ),
+            ProjectView(name: 'beta', kind: 'local', path: '/tmp/beta'),
+          ],
+        );
+
+        final importBtnFinder = find.byKey(
+          const Key('shell.board.importIssueButton'),
+        );
+        final importBtnFocusNode = tester
+            .widget<SaButton>(importBtnFinder)
+            .focusNode!;
+        importBtnFocusNode.requestFocus();
+        await tester.pump();
+
+        await tester.tap(importBtnFinder);
+        await tester.pumpAndSettle();
+        expect(env.layout.state.externalIssuesDrawerOpen, isTrue);
+
+        // Open internal SaSelect dropdown inside the drawer.
+        await tester.tap(
+          find.byKey(const Key('shell.externalIssues.projectFilter')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('beta'), findsWidgets);
+
+        // First Escape closes only the dropdown popover; drawer stays open.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(env.layout.state.externalIssuesDrawerOpen, isTrue);
+        expect(
+          find.byKey(const Key('shell.externalIssues.drawer')),
+          findsOneWidget,
+        );
+        expect(find.text('beta'), findsNothing);
+
+        // Second Escape closes the drawer and restores focus to the opener.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(env.layout.state.externalIssuesDrawerOpen, isFalse);
+        expect(
+          find.byKey(const Key('shell.externalIssues.drawer')),
+          findsNothing,
+        );
+        expect(FocusManager.instance.primaryFocus, importBtnFocusNode);
       },
     );
   });

@@ -402,38 +402,61 @@ class _DrawerHeader extends StatelessWidget {
       color: theme.colors.background,
       child: Row(
         children: [
-          Icon(LucideIcons.inbox, size: 16, color: theme.colors.foreground),
-          const SizedBox(width: 8),
-          SemanticHeading(
-            level: 2,
-            child: Text(
-              '外部 Issue',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: theme.colors.foreground,
-              ),
+          Expanded(
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.inbox,
+                  size: 16,
+                  color: theme.colors.foreground,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      '外部 Issue',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colors.foreground,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.softCard,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radius2xs,
+                      ),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Text(
+                      shortcutLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: buildMonoTextStyle(
+                        fontFamilyOverride: monoFamilyOverride,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: tokens.softCard,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Text(
-              shortcutLabel,
-              style: buildMonoTextStyle(
-                fontFamilyOverride: monoFamilyOverride,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w500,
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-          ),
-          const Spacer(),
           AppIconButton(
             key: const Key('shell.externalIssues.refreshButton'),
             semanticLabel: '刷新外部 Issue',
@@ -877,98 +900,145 @@ class _IssueListRow extends StatelessWidget {
           ),
         ),
       ),
-      child: Stack(
-        children: [
-          FocusableInteractiveControl(
-            onTap: onTap,
-            selected: selected,
-            semanticLabel: '${issue.identifier} ${issue.title}',
-            borderRadius: BorderRadius.zero,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: primaryLinked != null ? 24 : 18,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxChipWidth = math.max(
+            0.0,
+            math.min(148.0, (constraints.maxWidth - 24) * 0.42),
+          );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: FocusableInteractiveControl(
+                  onTap: onTap,
+                  selected: selected,
+                  semanticLabel: '${issue.identifier} ${issue.title}',
+                  borderRadius: BorderRadius.zero,
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      12,
+                      11,
+                      primaryLinked != null ? 8 : 12,
+                      11,
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _ProviderMonogram(provider: issue.provider),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            issue.identifier,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: buildMonoTextStyle(
-                              fontFamilyOverride: monoFamilyOverride,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: theme.colors.mutedForeground,
-                            ),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: primaryLinked != null ? 24 : 18,
+                          ),
+                          child: Row(
+                            children: [
+                              _ProviderMonogram(provider: issue.provider),
+                              const SizedBox(width: 6),
+                              if (primaryLinked == null && firstLabel != null)
+                                Expanded(
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Flexible(
+                                        child: Padding(
+                                          padding:
+                                              const EdgeInsetsDirectional.only(
+                                                end: 8,
+                                              ),
+                                          child: Text(
+                                            issue.identifier,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: buildMonoTextStyle(
+                                              fontFamilyOverride:
+                                                  monoFamilyOverride,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color:
+                                                  theme.colors.mutedForeground,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      Flexible(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: tokens.softCard,
+                                            borderRadius: BorderRadius.circular(
+                                              AppVisualTokens.radius2xs,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            firstLabel,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color:
+                                                  theme.colors.mutedForeground,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              else
+                                Expanded(
+                                  child: Text(
+                                    issue.identifier,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: buildMonoTextStyle(
+                                      fontFamilyOverride: monoFamilyOverride,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        if (primaryLinked != null)
-                          const SizedBox(width: 96)
-                        else if (firstLabel != null) ...[
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.softCard,
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radius2xs,
-                              ),
-                            ),
-                            child: Text(
-                              firstLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color: theme.colors.mutedForeground,
-                              ),
-                            ),
+                        const SizedBox(height: 5),
+                        Text(
+                          issue.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            height: 1.35,
+                            color: theme.colors.foreground,
                           ),
-                        ],
+                        ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 5),
-                  Text(
-                    issue.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      height: 1.35,
-                      color: theme.colors.foreground,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (primaryLinked != null)
-            PositionedDirectional(
-              top: 11,
-              end: 12,
-              child: _LinkedTicketChip(
-                key: Key(
-                  'shell.externalIssues.linkedChip.${primaryLinked.ticketId}',
                 ),
-                ticketId: primaryLinked.ticketId,
-                monoFamilyOverride: monoFamilyOverride,
-                onTap: () => onJumpToTicket(primaryLinked.ticketId),
               ),
-            ),
-        ],
+              if (primaryLinked != null)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(top: 11, end: 12),
+                  child: _LinkedTicketChip(
+                    key: Key(
+                      'shell.externalIssues.linkedChip.${primaryLinked.ticketId}',
+                    ),
+                    ticketId: primaryLinked.ticketId,
+                    monoFamilyOverride: monoFamilyOverride,
+                    maxWidth: maxChipWidth,
+                    onTap: () => onJumpToTicket(primaryLinked.ticketId),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1012,11 +1082,13 @@ class _LinkedTicketChip extends StatelessWidget {
     required this.ticketId,
     required this.monoFamilyOverride,
     required this.onTap,
+    this.maxWidth,
   });
 
   final String ticketId;
   final String? monoFamilyOverride;
   final VoidCallback onTap;
+  final double? maxWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -1026,6 +1098,9 @@ class _LinkedTicketChip extends StatelessWidget {
       semanticLabel: '跳转到关联工单 $ticketId',
       borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       child: Container(
+        constraints: maxWidth != null
+            ? BoxConstraints(maxWidth: maxWidth!)
+            : null,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         decoration: BoxDecoration(
           color: tokens.statusWarningSurface,
@@ -1034,6 +1109,9 @@ class _LinkedTicketChip extends StatelessWidget {
         ),
         child: Text(
           '已关联: $ticketId',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          softWrap: false,
           style: buildMonoTextStyle(
             fontFamilyOverride: monoFamilyOverride,
             fontSize: 10.5,
@@ -1125,41 +1203,55 @@ class _IssueDetailPane extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    _ProviderMonogram(provider: item.provider),
-                    const SizedBox(width: 8),
-                    Text(
-                      item.identifier,
-                      style: buildMonoTextStyle(
-                        fontFamilyOverride: monoFamilyOverride,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: theme.colors.mutedForeground,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          _ProviderMonogram(provider: item.provider),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              item.identifier,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: buildMonoTextStyle(
+                                fontFamilyOverride: monoFamilyOverride,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: theme.colors.mutedForeground,
+                              ),
+                            ),
+                          ),
+                          if (item.state.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.softCard,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radius2xs,
+                                  ),
+                                ),
+                                child: Text(
+                                  item.state,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: theme.colors.mutedForeground,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                    if (item.state.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.softCard,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radius2xs,
-                          ),
-                        ),
-                        child: Text(
-                          item.state,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: theme.colors.mutedForeground,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     if (loadingDetail)
                       const Padding(
                         padding: EdgeInsets.only(right: 8),
