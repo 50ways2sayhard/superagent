@@ -12,6 +12,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
   var deepLinksChannel: FlutterMethodChannel? = nil
   private var pendingNotificationClick: [String: Any]? = nil
   private var dartReadyForNotificationClicks: Bool = false
+  static let maxPendingDeepLinks = 32
   private var pendingDeepLinks: [String] = []
   private var dartReadyForDeepLinks: Bool = false
 
@@ -64,6 +65,11 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         }
       } else {
         self.pendingDeepLinks.append(contentsOf: accepted)
+        if self.pendingDeepLinks.count > Self.maxPendingDeepLinks {
+          self.pendingDeepLinks.removeFirst(
+            self.pendingDeepLinks.count - Self.maxPendingDeepLinks
+          )
+        }
       }
     }
 

@@ -314,8 +314,7 @@ class _DeepLinkLaunchDialogBodyState extends State<_DeepLinkLaunchDialogBody> {
                         ),
                         child: Text(
                           _displayBranch,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          softWrap: true,
                           style: buildMonoTextStyle(
                             base: theme.typography.body.xs.copyWith(
                               color: theme.colors.foreground,
@@ -348,8 +347,7 @@ class _DeepLinkLaunchDialogBodyState extends State<_DeepLinkLaunchDialogBody> {
                     child: Text(
                       issueRef,
                       key: const Key('deepLink.launchDialog.issue'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
                       style: buildMonoTextStyle(
                         base: theme.typography.body.xs.copyWith(
                           color: theme.colors.foreground,

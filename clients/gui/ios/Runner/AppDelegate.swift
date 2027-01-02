@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var deepLinksChannel: FlutterMethodChannel? = nil
+  static let maxPendingDeepLinks = 32
   private var pendingDeepLinks: [String] = []
   private var dartReadyForDeepLinks: Bool = false
 
@@ -38,6 +39,11 @@ import UIKit
     if dartReadyForDeepLinks, let channel = deepLinksChannel {
       channel.invokeMethod("onDeepLink", arguments: raw)
     } else {
+      if pendingDeepLinks.count >= Self.maxPendingDeepLinks {
+        pendingDeepLinks.removeFirst(
+          pendingDeepLinks.count - Self.maxPendingDeepLinks + 1
+        )
+      }
       pendingDeepLinks.append(raw)
     }
     return true

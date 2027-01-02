@@ -5,6 +5,17 @@ import { print } from '../format.ts'
 import type { Opts } from '../options.ts'
 
 export const MAX_DEEP_LINK_PROMPT_LENGTH = 8000
+export const MAX_DEEP_LINK_BRANCH_LENGTH = 128
+export const MAX_DEEP_LINK_ISSUE_LENGTH = 64
+
+// Unicode zero-width and bidirectional override/isolate control characters.
+const DISALLOWED_INVISIBLE_OR_BIDI_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/
+const VALID_BRANCH_CHARS_RE = /^[A-Za-z0-9._/+@-]+$/
+const VALID_ISSUE_KEY_RE = /^(?:#[0-9]+|[A-Za-z0-9][A-Za-z0-9._/#-]{0,63})$/
+
+function hasInvisibleOrBidiChars(value: string): boolean {
+  return DISALLOWED_INVISIBLE_OR_BIDI_RE.test(value)
+}
 
 function hasControlChars(value: string, allowNewlines: boolean): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -18,6 +29,37 @@ function hasControlChars(value: string, allowNewlines: boolean): boolean {
     }
   }
   return false
+}
+
+export function isValidBranchRef(value: string): boolean {
+  if (!value || value.length > MAX_DEEP_LINK_BRANCH_LENGTH) return false
+  if (!VALID_BRANCH_CHARS_RE.test(value)) return false
+  if (value === '@') return false
+  if (
+    value.startsWith('/') ||
+    value.endsWith('/') ||
+    value.startsWith('.') ||
+    value.endsWith('.')
+  ) {
+    return false
+  }
+  if (
+    value.includes('..') ||
+    value.includes('//') ||
+    value.includes('@{') ||
+    value.includes('/.')
+  ) {
+    return false
+  }
+  if (value.endsWith('.lock')) return false
+  return true
+}
+
+export function isValidIssueKey(value: string): boolean {
+  if (!value || value.length > MAX_DEEP_LINK_ISSUE_LENGTH) return false
+  if (!VALID_ISSUE_KEY_RE.test(value)) return false
+  if (value.includes('..') || value.includes('//')) return false
+  return true
 }
 
 const ALLOWED_DEEP_LINK_HOSTS = new Set(['ticket', 'plan', 'question', 'thread', 'settings', 'new'])
@@ -42,14 +84,30 @@ function assertCleanSingleLine(value: string, label: string): string {
   if (!trimmed) {
     throw new UsageError(`${label} cannot be empty`)
   }
-  if (hasControlChars(trimmed, false)) {
+  if (hasControlChars(trimmed, false) || hasInvisibleOrBidiChars(trimmed)) {
     throw new UsageError(`${label} contains unsupported control characters`)
   }
   return trimmed
 }
 
+function assertValidBranch(value: string): string {
+  const clean = assertCleanSingleLine(value, 'branch')
+  if (!isValidBranchRef(clean)) {
+    throw new UsageError(`branch "${clean}" is not a valid git ref name`)
+  }
+  return clean
+}
+
+function assertValidIssue(value: string): string {
+  const clean = assertCleanSingleLine(value, 'issue')
+  if (!isValidIssueKey(clean)) {
+    throw new UsageError(`issue "${clean}" is not a valid issue key`)
+  }
+  return clean
+}
+
 function assertCleanPrompt(value: string): string {
-  if (hasControlChars(value, true)) {
+  if (hasControlChars(value, true) || hasInvisibleOrBidiChars(value)) {
     throw new UsageError('prompt contains unsupported control characters')
   }
   if (value.length > MAX_DEEP_LINK_PROMPT_LENGTH) {
@@ -93,13 +151,13 @@ export function buildNewTaskDeepLinkUri(options: NewTaskDeepLinkOptions): string
     pairs.push(['project', assertCleanSingleLine(options.project, 'project')])
   }
   if (options.branch?.trim()) {
-    pairs.push(['branch', assertCleanSingleLine(options.branch, 'branch')])
+    pairs.push(['branch', assertValidBranch(options.branch)])
   }
   if (options.prompt !== undefined && options.prompt.length > 0) {
     pairs.push(['prompt', assertCleanPrompt(options.prompt)])
   }
   if (options.issue?.trim()) {
-    pairs.push(['issue', assertCleanSingleLine(options.issue, 'issue')])
+    pairs.push(['issue', assertValidIssue(options.issue)])
   }
   if (options.source?.trim()) {
     pairs.push(['source', assertCleanSingleLine(options.source, 'source')])
@@ -109,12 +167,20 @@ export function buildNewTaskDeepLinkUri(options: NewTaskDeepLinkOptions): string
   return `superagent://new?${query}`
 }
 
+function decodeUriPart(raw: string, label: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    throw new UsageError(`deep link ${label} contains invalid percent-encoding`)
+  }
+}
+
 export function validateDeepLinkUri(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) {
     throw new UsageError('deep link URI cannot be empty')
   }
-  if (hasControlChars(trimmed, false)) {
+  if (hasControlChars(trimmed, false) || hasInvisibleOrBidiChars(trimmed)) {
     throw new UsageError('deep link URI contains unsupported control characters')
   }
   let parsed: URL
@@ -126,17 +192,53 @@ export function validateDeepLinkUri(raw: string): string {
   if (parsed.protocol !== 'superagent:') {
     throw new UsageError(`unsupported URI scheme "${parsed.protocol}" (expected superagent://)`)
   }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new UsageError('deep link URI must not contain username or password credentials')
+  }
   const host = parsed.hostname.toLowerCase()
   if (!ALLOWED_DEEP_LINK_HOSTS.has(host)) {
     throw new UsageError(
       `unsupported deep link target "${host || '(empty)'}" (expected ticket, plan, question, thread, settings, or new)`,
     )
   }
-  const prompt = parsed.searchParams.get('prompt')
-  if (prompt !== null) {
-    assertCleanPrompt(prompt)
+
+  for (const segment of parsed.pathname.split('/')) {
+    if (!segment) continue
+    const decoded = decodeUriPart(segment, 'path')
+    if (hasControlChars(decoded, false) || hasInvisibleOrBidiChars(decoded)) {
+      throw new UsageError('deep link path contains unsupported control characters')
+    }
   }
-  return trimmed
+
+  if (parsed.hash.length > 1) {
+    const decodedHash = decodeUriPart(parsed.hash.slice(1), 'fragment')
+    if (hasControlChars(decodedHash, false) || hasInvisibleOrBidiChars(decodedHash)) {
+      throw new UsageError('deep link fragment contains unsupported control characters')
+    }
+  }
+
+  for (const [key, value] of parsed.searchParams.entries()) {
+    if (hasControlChars(key, false) || hasInvisibleOrBidiChars(key)) {
+      throw new UsageError('deep link query parameter name contains unsupported control characters')
+    }
+    if (key === 'prompt') {
+      assertCleanPrompt(value)
+    } else if (hasControlChars(value, false) || hasInvisibleOrBidiChars(value)) {
+      throw new UsageError(
+        `deep link query parameter "${key}" contains unsupported control characters`,
+      )
+    }
+    if (host === 'new') {
+      if (key === 'branch' && value.trim()) {
+        assertValidBranch(value)
+      } else if ((key === 'issue' || key === 'linear_id') && value.trim()) {
+        assertValidIssue(value)
+      }
+    }
+  }
+
+  parsed.hostname = host
+  return parsed.toString()
 }
 
 export function resolveDesktopLaunchSpec(
@@ -152,7 +254,8 @@ export function resolveDesktopLaunchSpec(
     return { command: 'open', args: [uri] }
   }
   if (platform === 'win32') {
-    return { command: 'cmd', args: ['/c', 'start', '', uri] }
+    // Avoid cmd.exe /c start which interprets shell metacharacters (&, |, ^, etc.).
+    return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', uri] }
   }
   return { command: 'xdg-open', args: [uri] }
 }

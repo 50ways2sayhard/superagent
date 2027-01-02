@@ -176,11 +176,15 @@ class _DeepLinkCoordinatorState extends State<DeepLinkCoordinator> {
   String _composeTaskPrompt(DeepLinkLaunchConfirmation confirmed) {
     final parts = <String>[];
     final branch = confirmed.branch?.trim();
-    if (branch != null && branch.isNotEmpty) {
+    if (branch != null &&
+        branch.isNotEmpty &&
+        DeepLinkParser.isValidBranchRef(branch)) {
       parts.add('目标分支：$branch');
     }
     final issue = confirmed.issue?.trim();
-    if (issue != null && issue.isNotEmpty) {
+    if (issue != null &&
+        issue.isNotEmpty &&
+        DeepLinkParser.isValidIssueKey(issue)) {
       parts.add('关联问题：$issue');
     }
     if (parts.isEmpty) return confirmed.prompt;

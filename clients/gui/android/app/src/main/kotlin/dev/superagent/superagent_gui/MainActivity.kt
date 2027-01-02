@@ -7,13 +7,19 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+  companion object {
+    private const val MAX_PENDING_DEEP_LINKS = 32
+  }
+
   private var deepLinksChannel: MethodChannel? = null
   private val pendingDeepLinks = mutableListOf<String>()
   private var dartReadyForDeepLinks = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    captureDeepLinkIntent(intent)
+    if (savedInstanceState == null) {
+      captureDeepLinkIntent(intent)
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -51,6 +57,9 @@ class MainActivity : FlutterActivity() {
     if (dartReadyForDeepLinks) {
       deepLinksChannel?.invokeMethod("onDeepLink", raw)
     } else {
+      if (pendingDeepLinks.size >= MAX_PENDING_DEEP_LINKS) {
+        pendingDeepLinks.removeAt(0)
+      }
       pendingDeepLinks.add(raw)
     }
   }

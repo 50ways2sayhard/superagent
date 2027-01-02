@@ -10,14 +10,21 @@ const String kSuperAgentDeepLinkScheme = 'superagent';
 const int kMaxDeepLinkPromptLength = 8000;
 
 /// Maximum allowed character length for single-line metadata fields such as
-/// project slug, branch name, or issue reference.
+/// project slug or source label.
 const int kMaxDeepLinkMetadataLength = 256;
+
+/// Maximum allowed character length for a git branch ref passed via deep link.
+const int kMaxDeepLinkBranchLength = 128;
+
+/// Maximum allowed character length for an issue key passed via deep link.
+const int kMaxDeepLinkIssueLength = 64;
 
 /// Structured validation failure codes for [DeepLinkParser.parse].
 enum DeepLinkErrorCode {
   invalidUri,
   unsupportedScheme,
   invalidControlCharacters,
+  invalidFormat,
   unknownRoute,
   missingIdentifier,
   promptTooLong,
@@ -145,11 +152,49 @@ final RegExp _kDisallowedSingleLineControlChars = RegExp(
 final RegExp _kDisallowedMultilineControlChars = RegExp(
   r'[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]',
 );
+// Unicode zero-width and bidirectional override/isolate control characters.
+final RegExp _kDisallowedInvisibleOrBidiChars = RegExp(
+  r'[\u200B-\u200F\u202A-\u202E\u2066-\u2069]',
+);
+final RegExp _kValidBranchChars = RegExp(r'^[A-Za-z0-9._/+@-]+$');
+final RegExp _kValidIssueKey = RegExp(
+  r'^(?:#[0-9]+|[A-Za-z0-9][A-Za-z0-9._/#-]{0,63})$',
+);
 final RegExp _kPercentSequence = RegExp(r'%[0-9A-Fa-f]{2}');
 
 /// Platform-agnostic parser and canonical URI builder for `superagent://`
 /// deep links.
 abstract final class DeepLinkParser {
+  /// Returns true if [value] is a safe, whitespace-free git ref name.
+  static bool isValidBranchRef(String value) {
+    if (value.isEmpty || value.length > kMaxDeepLinkBranchLength) return false;
+    if (!_kValidBranchChars.hasMatch(value)) return false;
+    if (value == '@') return false;
+    if (value.startsWith('/') ||
+        value.endsWith('/') ||
+        value.startsWith('.') ||
+        value.endsWith('.')) {
+      return false;
+    }
+    if (value.contains('..') ||
+        value.contains('//') ||
+        value.contains('@{') ||
+        value.contains('/.')) {
+      return false;
+    }
+    if (value.endsWith('.lock')) return false;
+    return true;
+  }
+
+  /// Returns true if [value] is a safe, whitespace-free issue key
+  /// (e.g. `ENG-142`, `T-1234abcd`, `#123`, `owner/repo#123`).
+  static bool isValidIssueKey(String value) {
+    if (value.isEmpty || value.length > kMaxDeepLinkIssueLength) return false;
+    if (!_kValidIssueKey.hasMatch(value)) return false;
+    if (value.contains('..') || value.contains('//')) return false;
+    return true;
+  }
+
   /// Parses and validates [rawUri] into a [DeepLinkTarget].
   static DeepLinkParseResult parse(String rawUri) {
     final trimmed = rawUri.trim();
@@ -161,7 +206,8 @@ abstract final class DeepLinkParser {
         ),
       );
     }
-    if (_kDisallowedSingleLineControlChars.hasMatch(trimmed)) {
+    if (_kDisallowedSingleLineControlChars.hasMatch(trimmed) ||
+        _kDisallowedInvisibleOrBidiChars.hasMatch(trimmed)) {
       return const DeepLinkParseResult.err(
         DeepLinkParseError(
           code: DeepLinkErrorCode.invalidControlCharacters,
@@ -195,6 +241,15 @@ abstract final class DeepLinkParser {
         DeepLinkParseError(
           code: DeepLinkErrorCode.unsupportedScheme,
           message: '不支持的链接协议：${uri.scheme.isEmpty ? '(空)' : uri.scheme}',
+        ),
+      );
+    }
+
+    if (uri.userInfo.isNotEmpty) {
+      return const DeepLinkParseResult.err(
+        DeepLinkParseError(
+          code: DeepLinkErrorCode.invalidUri,
+          message: '深链接不允许包含凭据信息',
         ),
       );
     }
@@ -337,10 +392,26 @@ abstract final class DeepLinkParser {
     if (rawBranch != null && rawBranch.isNotEmpty) {
       final err = _validateSingleLineValue(rawBranch, fieldLabel: '分支');
       if (err != null) return DeepLinkParseResult.err(err);
+      if (!isValidBranchRef(rawBranch)) {
+        return const DeepLinkParseResult.err(
+          DeepLinkParseError(
+            code: DeepLinkErrorCode.invalidFormat,
+            message: '分支名称格式无效（仅允许标准 Git 分支名且不含空格）',
+          ),
+        );
+      }
     }
     if (rawIssue != null && rawIssue.isNotEmpty) {
       final err = _validateSingleLineValue(rawIssue, fieldLabel: '关联工单');
       if (err != null) return DeepLinkParseResult.err(err);
+      if (!isValidIssueKey(rawIssue)) {
+        return const DeepLinkParseResult.err(
+          DeepLinkParseError(
+            code: DeepLinkErrorCode.invalidFormat,
+            message: '关联工单标识格式无效（不允许包含空格或非法字符）',
+          ),
+        );
+      }
     }
     if (rawSource != null && rawSource.isNotEmpty) {
       final err = _validateSingleLineValue(rawSource, fieldLabel: '来源');
@@ -349,7 +420,8 @@ abstract final class DeepLinkParser {
 
     String? normalizedPrompt;
     if (rawPrompt != null) {
-      if (_kDisallowedMultilineControlChars.hasMatch(rawPrompt)) {
+      if (_kDisallowedMultilineControlChars.hasMatch(rawPrompt) ||
+          _kDisallowedInvisibleOrBidiChars.hasMatch(rawPrompt)) {
         return const DeepLinkParseResult.err(
           DeepLinkParseError(
             code: DeepLinkErrorCode.invalidControlCharacters,
@@ -395,7 +467,8 @@ abstract final class DeepLinkParser {
     String value, {
     required String fieldLabel,
   }) {
-    if (_kDisallowedSingleLineControlChars.hasMatch(value)) {
+    if (_kDisallowedSingleLineControlChars.hasMatch(value) ||
+        _kDisallowedInvisibleOrBidiChars.hasMatch(value)) {
       return DeepLinkParseError(
         code: DeepLinkErrorCode.invalidControlCharacters,
         message: '$fieldLabel包含非法控制字符',

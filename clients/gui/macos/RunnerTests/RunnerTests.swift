@@ -196,4 +196,18 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(drained, [ticketUrl.absoluteString, newUrl.absoluteString])
     XCTAssertTrue(delegate.consumePendingDeepLinks().isEmpty)
   }
+
+  func testAppDelegateCapsPendingDeepLinksQueue() throws {
+    let delegate = AppDelegate()
+    let total = AppDelegate.maxPendingDeepLinks + 10
+    let urls = try (0..<total).map { idx in
+      try XCTUnwrap(URL(string: "superagent://ticket/T-\(idx)"))
+    }
+
+    _ = delegate.handleIncomingDeepLinkUrls(urls, activateApp: false)
+    let drained = delegate.consumePendingDeepLinks()
+    XCTAssertEqual(drained.count, AppDelegate.maxPendingDeepLinks)
+    XCTAssertEqual(drained.first, "superagent://ticket/T-10")
+    XCTAssertEqual(drained.last, "superagent://ticket/T-\(total - 1)")
+  }
 }
