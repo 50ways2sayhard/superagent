@@ -1,6 +1,6 @@
 // Pure project configuration validation & lookup helpers (zero DB / mention dependencies).
 import { randomBytes } from 'node:crypto'
-import type { ProjectWorkspace } from '../protocol/assignment.ts'
+import { parseProfileEnv, type ProjectWorkspace } from '../protocol/assignment.ts'
 import { normalizeGithubRepoSlug, normalizeLinearTeamKey } from '../protocol/external-issues.ts'
 import type { ProjectConfig, RoleConfig } from './defaults.ts'
 
@@ -111,6 +111,8 @@ export function validateProjects(
       }
     }
 
+    const env = parseProfileEnv(raw.env, `project ${name}: env`)
+
     if (kind === 'local') {
       if (!path) throw new Error(`project ${name}: local project needs path`)
     } else {
@@ -134,6 +136,7 @@ export function validateProjects(
       ...(description ? { description } : {}),
       ...(githubRepo ? { githubRepo } : {}),
       ...(linearTeamKey ? { linearTeamKey } : {}),
+      ...(env ? { env } : {}),
     }
   })
 }

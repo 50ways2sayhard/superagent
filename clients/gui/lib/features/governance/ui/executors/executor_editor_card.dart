@@ -16,6 +16,7 @@ import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
+import '../shared/env_var_validation.dart';
 import '../shared/governance_unsaved_guard.dart';
 import '../shared/thinking_level_options.dart';
 
@@ -93,18 +94,6 @@ List<String> stripCodexSandboxArgs(List<String> args) {
 
 /// Pattern for valid POSIX environment variable names.
 final RegExp kProfileEnvKeyPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
-
-const Set<String> _kBlockedProfileEnvVars = {
-  'CLAUDECODE',
-  'CLAUDE_CODE_ENTRYPOINT',
-  'CLAUDE_CODE_SSE_PORT',
-  'CODEX_THREAD_ID',
-  'PI_SESSION_ID',
-  'SUPERAGENT_CONFIG',
-  'GITHUB_WEBHOOK_SECRET',
-  'LD_PRELOAD',
-  'NODE_OPTIONS',
-};
 
 /// Extracts all `--max-budget-usd` values from a Claude Code CLI argument list.
 List<String> extractAllClaudeMaxBudgetUsdArgs(List<String> args) {
@@ -277,7 +266,7 @@ String? validateExecutorForm({
     if (upper.startsWith('SA_')) {
       return '环境变量「$k」使用了系统保留前缀 SA_，不允许覆盖';
     }
-    if (upper.startsWith('DYLD_') || _kBlockedProfileEnvVars.contains(upper)) {
+    if (isRestrictedEnvKey(k)) {
       return '环境变量「$k」为系统受限变量，不允许在执行器中配置';
     }
     if (v == kProfileEnvMask && !savedEnvKeys.contains(k)) {

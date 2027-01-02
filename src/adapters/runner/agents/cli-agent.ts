@@ -232,8 +232,18 @@ export abstract class CliAgent implements AgentAdapter {
         }
       }
     }
+    const safeProjectEnv: Record<string, string> = {}
+    if (ctx.env) {
+      for (const [k, v] of Object.entries(ctx.env)) {
+        if (!isBlockedProfileEnvKey(k)) {
+          safeProjectEnv[k] = v
+        }
+      }
+    }
     const mergedEnv: NodeJS.ProcessEnv =
-      Object.keys(safeProfileEnv).length > 0 ? { ...baseEnv, ...safeProfileEnv } : baseEnv
+      Object.keys(safeProfileEnv).length > 0 || Object.keys(safeProjectEnv).length > 0
+        ? { ...baseEnv, ...safeProfileEnv, ...safeProjectEnv }
+        : baseEnv
     const env = {
       ...this.env(ctx, mergedEnv),
       SA_TICKET: ctx.ticketId,
