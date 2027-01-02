@@ -75,6 +75,10 @@ class FakeTransport implements SuperAgentTransport {
   bool previewLogStreamingSupported = true;
   Future<bool> Function({String? project, String? path})?
   onPreviewSubscribeLogs;
+  String? activePreviewLogSubToken;
+  int _previewSubEpoch = 0;
+  final List<String?> previewSubscribeTokens = [];
+  final List<String?> previewUnsubscribeTokens = [];
   final List<int?> previewLogsAfterSeqs = [];
   Object? previewStateError;
   Object? previewStartError;
@@ -147,7 +151,10 @@ class FakeTransport implements SuperAgentTransport {
   final Map<String, SessionContextView> contextSnapshots = {};
   List<DeliverableView> currentDeliverables = [];
   List<ExternalIssueItem> currentExternalIssues = [];
+  Map<String, ExternalIssueItem> externalIssueDetails = {};
   List<ExternalIssueProviderStatus> currentExternalIssueProviders = const [];
+  Object? nextListExternalIssuesError;
+  Object? nextGetExternalIssueError;
   ExternalIssueRef? lastInstructExternalIssue;
   int externalIssuesListCalls = 0;
   bool lastExternalIssuesRefresh = false;
@@ -194,6 +201,7 @@ class FakeTransport implements SuperAgentTransport {
   List<ScheduledWakeupView> currentWakeups = [];
   WorkspacePreviewStateView? currentPreviewState;
   PreviewDetectResultView? nextPreviewDetectResult;
+  LaunchConfigView? lastSavedPreviewConfig;
   List<PreviewLogEntryView> currentPreviewLogs = [];
   PreviewVerifyResultView? nextPreviewVerifyResult;
   IntegrationTestResultView? nextIntegrationTestResult;
@@ -693,9 +701,21 @@ class FakeTransport implements SuperAgentTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     lastInstructImages = images;
     calls.add('instruct:$text${scope != null ? "@$scope" : ""}');
+    if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('instruct-permission:$permissionMode');
+    }
+    if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('instruct-sandbox:$sandboxPolicy');
+    }
+    if (effort != null && effort.isNotEmpty) {
+      calls.add('instruct-effort:$effort');
+    }
     if (to != null && to.trim().isNotEmpty) {
       calls.add('instruct-to:${to.trim()}');
     }
@@ -856,8 +876,32 @@ class FakeTransport implements SuperAgentTransport {
     calls.add(
       'issues/list:$source:${query ?? ""}:${refresh ? "refresh" : "cache"}',
     );
+    final injectedError = nextListExternalIssuesError;
+    if (injectedError != null) {
+      nextListExternalIssuesError = null;
+      throw injectedError;
+    }
     var items = currentExternalIssues.where((item) {
       if (source != 'all' && item.provider != source) return false;
+      if (project != null && project.trim().isNotEmpty) {
+        final target = currentProjects
+            .where((p) => p.name == project.trim())
+            .firstOrNull;
+        if (target != null) {
+          final targetRepo = (target.resolvedGithubRepo ?? target.githubRepo)
+              ?.toLowerCase();
+          final targetTeam = target.linearTeamKey?.toUpperCase();
+          final repoMatch =
+              item.isGithub &&
+              targetRepo != null &&
+              item.repo?.toLowerCase() == targetRepo;
+          final teamMatch =
+              item.isLinear &&
+              targetTeam != null &&
+              item.teamKey?.toUpperCase() == targetTeam;
+          if (!repoMatch && !teamMatch) return false;
+        }
+      }
       if (query != null && query.trim().isNotEmpty) {
         final q = query.trim().toLowerCase();
         final matches =
@@ -922,6 +966,13 @@ class FakeTransport implements SuperAgentTransport {
     bool refresh = false,
   }) async {
     calls.add('issues/detail:$ref');
+    final injectedError = nextGetExternalIssueError;
+    if (injectedError != null) {
+      nextGetExternalIssueError = null;
+      throw injectedError;
+    }
+    final override = externalIssueDetails[ref];
+    if (override != null) return override;
     for (final item in currentExternalIssues) {
       if (item.identifier.toLowerCase() == ref.toLowerCase() ||
           '${item.repo ?? ''}${item.identifier}'.toLowerCase() ==
@@ -1670,6 +1721,17 @@ class FakeTransport implements SuperAgentTransport {
   final Map<String, GitStatusView> gitStatuses = {};
   final Map<String, GitFileDiffView> gitDiffs = {};
   final Map<String, GitRefsView> gitRefsMap = {};
+  final Map<String, GitCommitsView> gitCommitsMap = {};
+  Future<GitCommitsView> Function({
+    required String path,
+    required String scope,
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+  })?
+  onGitCommits;
   Future<GitStatusView> Function(String? path, String scope, String? baseRef)?
   onGitStatus;
   Future<GitFileDiffView> Function(
@@ -1702,6 +1764,43 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    calls.add('gitCommits:$path:$scope:${query ?? ''}');
+    if (onGitCommits != null) {
+      return onGitCommits!(
+        path: path,
+        scope: scope,
+        baseRef: baseRef,
+        sourceRef: sourceRef,
+        targetRef: targetRef,
+        query: query,
+        limit: limit,
+      );
+    }
+    final scopedHit = gitCommitsMap['$path:$scope'];
+    if (scopedHit != null) return scopedHit;
+    final hit = gitCommitsMap[path];
+    if (hit != null) return hit;
+    return GitCommitsView(
+      isGitRepo: true,
+      repoRoot: path,
+      baseRef: targetRef ?? baseRef ?? 'main',
+      sourceRef: sourceRef ?? 'HEAD',
+      commits: const [],
+    );
+  }
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -1709,12 +1808,23 @@ class FakeTransport implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
-    calls.add('gitStatus:${path ?? ''}:$scope');
+    final commitSuffix = commitSha != null && commitSha.isNotEmpty
+        ? ':$commitSha'
+        : '';
+    calls.add('gitStatus:${path ?? ''}:$scope$commitSuffix');
     if (onGitStatus != null) {
       return onGitStatus!(path, scope, targetRef ?? baseRef);
+    }
+    if (commitSha != null && commitSha.isNotEmpty) {
+      final commitHit =
+          gitStatuses['${path ?? ''}:$scope:commit:$commitSha'] ??
+          gitStatuses['${path ?? ''}:commit:$commitSha'] ??
+          gitStatuses['commit:$commitSha'];
+      if (commitHit != null) return commitHit;
     }
     final compareHit =
         gitStatuses['${path ?? ''}:$scope:$sourceRef:$targetRef:$compareMode'];
@@ -1732,6 +1842,7 @@ class FakeTransport implements SuperAgentTransport {
       sourceRef: sourceRef,
       targetRef: targetRef ?? baseRef,
       compareMode: compareMode,
+      commitSha: commitSha,
       files: const [],
     );
   }
@@ -1746,12 +1857,22 @@ class FakeTransport implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
-    calls.add('gitDiff:$path:$filePath:$scope');
+    final commitSuffix = commitSha != null && commitSha.isNotEmpty
+        ? ':$commitSha'
+        : '';
+    calls.add('gitDiff:$path:$filePath:$scope$commitSuffix');
     if (onGitDiff != null) {
       return onGitDiff!(path, filePath, scope, targetRef ?? baseRef);
+    }
+    if (commitSha != null && commitSha.isNotEmpty) {
+      final commitHit =
+          gitDiffs['$path:$filePath:commit:$commitSha'] ??
+          gitDiffs['$filePath:commit:$commitSha'];
+      if (commitHit != null) return commitHit;
     }
     final repoScopedHit = gitDiffs['$path:$filePath:$scope'];
     if (repoScopedHit != null) return repoScopedHit;
@@ -1769,11 +1890,27 @@ class FakeTransport implements SuperAgentTransport {
       sourceRef: sourceRef,
       targetRef: targetRef ?? baseRef,
       compareMode: compareMode,
+      commitSha: commitSha,
       oldPath: oldPath,
     );
   }
 
   final Map<String, PrStatusView> prStatuses = {};
+  final Map<String, PrReviewThreadsView> prReviewThreadsByPath = {};
+  Future<PrReviewThreadsView> Function(String path, int? prNumber)?
+  onPrReviewThreads;
+  Future<PrReviewReplyResultView> Function(
+    String path,
+    String threadId,
+    String body,
+  )?
+  onPrReviewReply;
+  Future<PrReviewResolveResultView> Function(
+    String path,
+    String threadId,
+    bool resolved,
+  )?
+  onPrReviewResolve;
   Future<GitMutationResultView> Function(
     String path,
     List<String>? filePaths,
@@ -1998,6 +2135,125 @@ class FakeTransport implements SuperAgentTransport {
     );
   }
 
+  int _fakeReviewReplySeq = 0;
+
+  @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) async {
+    calls.add('prReviewThreads:$path:${prNumber ?? ''}');
+    if (onPrReviewThreads != null) return onPrReviewThreads!(path, prNumber);
+    final hit = prReviewThreadsByPath[path];
+    if (hit != null) return hit;
+    return PrReviewThreadsView(
+      isGitRepo: true,
+      repoRoot: path,
+      branch: 'main',
+      ghAvailable: true,
+      ghAuthenticated: true,
+      prNumber: prNumber,
+      threads: const [],
+    );
+  }
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) async {
+    calls.add('prReviewReply:$path:$threadId:$body');
+    if (onPrReviewReply != null) return onPrReviewReply!(path, threadId, body);
+    final comment = PrReviewCommentView(
+      id: 'fake_reply_${++_fakeReviewReplySeq}',
+      author: 'alice',
+      authorAssociation: 'OWNER',
+      body: body,
+      createdAt: '2026-12-31T00:00:00Z',
+    );
+    final existing = prReviewThreadsByPath[path];
+    if (existing != null) {
+      final updatedThreads = [
+        for (final t in existing.threads)
+          if (t.id == threadId)
+            t.copyWith(comments: [...t.comments, comment])
+          else
+            t,
+      ];
+      prReviewThreadsByPath[path] = PrReviewThreadsView(
+        isGitRepo: existing.isGitRepo,
+        repoRoot: existing.repoRoot,
+        branch: existing.branch,
+        ghAvailable: existing.ghAvailable,
+        ghAuthenticated: existing.ghAuthenticated,
+        prNumber: existing.prNumber,
+        prUrl: existing.prUrl,
+        threads: updatedThreads,
+        unresolvedCount: updatedThreads
+            .where((t) => t.isUnresolvedActive)
+            .length,
+        outdatedCount: updatedThreads
+            .where((t) => !t.isResolved && t.isOutdated)
+            .length,
+        resolvedCount: updatedThreads.where((t) => t.isResolved).length,
+      );
+    }
+    return PrReviewReplyResultView(
+      repoRoot: path,
+      threadId: threadId,
+      comment: comment,
+    );
+  }
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) async {
+    calls.add('prReviewResolve:$path:$threadId:$resolved');
+    if (onPrReviewResolve != null) {
+      return onPrReviewResolve!(path, threadId, resolved);
+    }
+    final existing = prReviewThreadsByPath[path];
+    if (existing != null) {
+      final updatedThreads = [
+        for (final t in existing.threads)
+          if (t.id == threadId)
+            t.copyWith(
+              isResolved: resolved,
+              resolvedBy: resolved ? 'alice' : null,
+              clearResolvedBy: !resolved,
+            )
+          else
+            t,
+      ];
+      prReviewThreadsByPath[path] = PrReviewThreadsView(
+        isGitRepo: existing.isGitRepo,
+        repoRoot: existing.repoRoot,
+        branch: existing.branch,
+        ghAvailable: existing.ghAvailable,
+        ghAuthenticated: existing.ghAuthenticated,
+        prNumber: existing.prNumber,
+        prUrl: existing.prUrl,
+        threads: updatedThreads,
+        unresolvedCount: updatedThreads
+            .where((t) => t.isUnresolvedActive)
+            .length,
+        outdatedCount: updatedThreads
+            .where((t) => !t.isResolved && t.isOutdated)
+            .length,
+        resolvedCount: updatedThreads.where((t) => t.isResolved).length,
+      );
+    }
+    return PrReviewResolveResultView(
+      repoRoot: path,
+      threadId: threadId,
+      isResolved: resolved,
+    );
+  }
+
   List<FileSearchMatchView> Function(
     String? project,
     String? path,
@@ -2063,8 +2319,29 @@ class FakeTransport implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     calls.add('reply:$ticketId:$text');
+    if (clearPermissionMode) {
+      calls.add('reply-permission:clear');
+    } else if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('reply-permission:$permissionMode');
+    }
+    if (clearSandboxPolicy) {
+      calls.add('reply-sandbox:clear');
+    } else if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('reply-sandbox:$sandboxPolicy');
+    }
+    if (clearEffort) {
+      calls.add('reply-effort:clear');
+    } else if (effort != null && effort.isNotEmpty) {
+      calls.add('reply-effort:$effort');
+    }
     if (images != null && images.isNotEmpty) {
       calls.add('reply-images:${images.length}');
     }
@@ -2127,8 +2404,29 @@ class FakeTransport implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     calls.add('reopen:$ticketId:$text');
+    if (clearPermissionMode) {
+      calls.add('reopen-permission:clear');
+    } else if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('reopen-permission:$permissionMode');
+    }
+    if (clearSandboxPolicy) {
+      calls.add('reopen-sandbox:clear');
+    } else if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('reopen-sandbox:$sandboxPolicy');
+    }
+    if (clearEffort) {
+      calls.add('reopen-effort:clear');
+    } else if (effort != null && effort.isNotEmpty) {
+      calls.add('reopen-effort:$effort');
+    }
     if (images != null && images.isNotEmpty) {
       calls.add('reopen-images:${images.length}');
     }
@@ -2192,6 +2490,154 @@ class FakeTransport implements SuperAgentTransport {
         canRetry: true,
       );
     }).toList();
+  }
+
+  final List<({String ticketId, String inputId, String text})>
+  updateQueuedInputRequests = [];
+  final List<({String ticketId, String inputId})> cancelQueuedInputRequests =
+      [];
+  final List<({String ticketId, String? reason})> redirectTicketRequests = [];
+  SuperAgentApiException? nextQueuedInputError;
+
+  @override
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  }) async {
+    calls.add('inputs/update:$ticketId:$inputId');
+    updateQueuedInputRequests.add((
+      ticketId: ticketId,
+      inputId: inputId,
+      text: text,
+    ));
+    final err = nextQueuedInputError;
+    if (err != null) {
+      nextQueuedInputError = null;
+      throw err;
+    }
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    final list = List<TicketInput>.from(ticketInputs[ticketId] ?? const []);
+    final idx = list.indexWhere((i) => i.id == inputId);
+    if (idx < 0) {
+      throw const SuperAgentApiException(404, 'no such queued message', {
+        'code': 'INPUT_NOT_FOUND',
+      });
+    }
+    final existing = list[idx];
+    if (existing.assignmentId != null) {
+      throw const SuperAgentApiException(
+        409,
+        'that queued message has already been picked up by the active turn',
+        {'code': 'INPUT_ALREADY_BOUND'},
+      );
+    }
+    list[idx] = TicketInput(
+      id: existing.id,
+      author: existing.author,
+      source: existing.source,
+      text: text,
+      title: existing.title,
+      url: existing.url,
+      assignmentId: existing.assignmentId,
+      at: existing.at,
+      images: existing.images,
+    );
+    ticketInputs[ticketId] = list;
+    return List<TicketInput>.unmodifiable(list);
+  }
+
+  @override
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  }) async {
+    calls.add('inputs/cancel:$ticketId:$inputId');
+    cancelQueuedInputRequests.add((ticketId: ticketId, inputId: inputId));
+    final err = nextQueuedInputError;
+    if (err != null) {
+      nextQueuedInputError = null;
+      throw err;
+    }
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    final list = List<TicketInput>.from(ticketInputs[ticketId] ?? const []);
+    final idx = list.indexWhere((i) => i.id == inputId);
+    if (idx < 0) {
+      throw const SuperAgentApiException(404, 'no such queued message', {
+        'code': 'INPUT_NOT_FOUND',
+      });
+    }
+    if (list[idx].assignmentId != null) {
+      throw const SuperAgentApiException(
+        409,
+        'that queued message has already been picked up by the active turn',
+        {'code': 'INPUT_ALREADY_BOUND'},
+      );
+    }
+    list.removeAt(idx);
+    ticketInputs[ticketId] = list;
+    return List<TicketInput>.unmodifiable(list);
+  }
+
+  int _redirectSeq = 0;
+
+  @override
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  }) async {
+    calls.add('inputs/redirect:$ticketId');
+    redirectTicketRequests.add((ticketId: ticketId, reason: reason));
+    final err = nextQueuedInputError;
+    if (err != null) {
+      nextQueuedInputError = null;
+      throw err;
+    }
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    final list = List<TicketInput>.from(ticketInputs[ticketId] ?? const []);
+    final hasPending = list.any(
+      (i) => i.assignmentId == null && i.id.startsWith('input:'),
+    );
+    if (!hasPending) {
+      throw const SuperAgentApiException(
+        409,
+        'no queued messages to redirect to',
+        {'code': 'NO_PENDING_INPUTS'},
+      );
+    }
+    final nextAssignmentId = 'A-redirect-${++_redirectSeq}';
+    final updated = [
+      for (final i in list)
+        if (i.assignmentId == null && i.id.startsWith('input:'))
+          TicketInput(
+            id: i.id,
+            author: i.author,
+            source: i.source,
+            text: i.text,
+            title: i.title,
+            url: i.url,
+            assignmentId: nextAssignmentId,
+            at: i.at,
+            images: i.images,
+          )
+        else
+          i,
+    ];
+    ticketInputs[ticketId] = updated;
+    currentTickets = currentTickets.map((t) {
+      if (t.id != ticketId) return t;
+      return t.copyWith(phase: TicketPhase.working, clearStatusReason: true);
+    }).toList();
+    return List<TicketInput>.unmodifiable(updated);
   }
 
   final List<({String ticketId, bool fresh, String? profile})> retryRequests =
@@ -3481,12 +3927,55 @@ class FakeTransport implements SuperAgentTransport {
     return (removed: list.length != existing.targets.length, targets: list);
   }
 
+  int? governanceSummaryStatusCode;
+  GovernanceSummaryView? governanceSummaryOverride;
+
   @override
   Future<({List<CronJobView> jobs, bool configurable})> cronJobs() async {
     calls.add('cron');
     return (
       jobs: List<CronJobView>.unmodifiable(currentCronJobs),
       configurable: cronConfigurable,
+    );
+  }
+
+  @override
+  Future<GovernanceSummaryView> governanceSummary() async {
+    calls.add('governance/summary');
+    if (governanceSummaryStatusCode != null) {
+      throw SuperAgentApiException(
+        governanceSummaryStatusCode!,
+        'no such endpoint',
+      );
+    }
+    if (governanceSummaryOverride != null) {
+      return governanceSummaryOverride!;
+    }
+    final bySource = <String, GovernancePluginSourceDisplayView>{};
+    for (final intg in currentIntegrations) {
+      if (!intg.isPlugin) continue;
+      final src = intg.pluginSourceName?.toLowerCase();
+      if (src == null || src.isEmpty) continue;
+      final display = intg.effectiveDisplay;
+      bySource[src] = GovernancePluginSourceDisplayView(
+        source: src,
+        label: display?.label ?? intg.name,
+        avatar: display?.avatar,
+        accentColorHex: display?.accentColor,
+        humanChannel: intg.status.pluginMeta?.humanChannel,
+        integrationId: intg.id,
+      );
+    }
+    return GovernanceSummaryView(
+      cronCount: currentCronJobs.length,
+      pendingWakeupCount: currentWakeups
+          .where((w) => w.status == 'pending')
+          .length,
+      activeWatchCount: currentWatches
+          .where((w) => w.status == 'active')
+          .length,
+      hooksSupported: hooksStatusCode != 404 && hooksStatusCode != 501,
+      pluginSources: bySource.values.toList(growable: false),
     );
   }
 
@@ -4599,6 +5088,102 @@ class FakeTransport implements SuperAgentTransport {
     );
   }
 
+  Future<TranscriptExportResult> Function({
+    String? to,
+    bool includeTimestamps,
+    bool includeToolSummaries,
+  })?
+  onExportConversation;
+
+  Future<TranscriptExportResult> Function(
+    String ticketId, {
+    bool includeTimestamps,
+    bool includeToolSummaries,
+  })?
+  onExportTicket;
+
+  @override
+  Future<TranscriptExportResult> exportConversation({
+    String? to,
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) async {
+    calls.add(
+      'conversation/export:${to ?? ''}:$includeTimestamps:$includeToolSummaries',
+    );
+    final handler = onExportConversation;
+    if (handler != null) {
+      return handler(
+        to: to,
+        includeTimestamps: includeTimestamps,
+        includeToolSummaries: includeToolSummaries,
+      );
+    }
+    final items = currentConversation;
+    if (items.isEmpty) {
+      return const TranscriptExportResult(
+        markdown: '# Conversation Transcript\n\n_No messages in this conversation yet._\n',
+        suggestedFilename: 'conversation-2026-12-30.md',
+        messageCount: 0,
+      );
+    }
+    final buf = StringBuffer('# Conversation Transcript\n');
+    for (final item in items) {
+      final role = item.speaker == 'person' ? 'User' : 'Assistant';
+      final ts = includeTimestamps ? ' (14:02)' : '';
+      buf.writeln('\n## $role$ts\n${item.text}');
+    }
+    return TranscriptExportResult(
+      markdown: buf.toString(),
+      suggestedFilename: 'conversation-2026-12-30.md',
+      messageCount: items.length,
+    );
+  }
+
+  @override
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) async {
+    calls.add(
+      'tickets/export:$ticketId:$includeTimestamps:$includeToolSummaries',
+    );
+    final handler = onExportTicket;
+    if (handler != null) {
+      return handler(
+        ticketId,
+        includeTimestamps: includeTimestamps,
+        includeToolSummaries: includeToolSummaries,
+      );
+    }
+    final msgs = ticketMessages[ticketId] ?? const [];
+    final inputs = ticketInputs[ticketId] ?? const [];
+    final total = msgs.length + inputs.length;
+    if (total == 0) {
+      return TranscriptExportResult(
+        markdown:
+            '# Ticket Transcript: $ticketId\n\n_No messages in this ticket yet._\n',
+        suggestedFilename: 'ticket-$ticketId-2026-12-30.md',
+        messageCount: 0,
+      );
+    }
+    final buf = StringBuffer('# Ticket Transcript: $ticketId\n');
+    for (final input in inputs) {
+      final ts = includeTimestamps ? ' (14:02)' : '';
+      buf.writeln('\n## User (${input.author})$ts\n${input.text}');
+    }
+    for (final msg in msgs) {
+      final ts = includeTimestamps ? ' (14:03)' : '';
+      buf.writeln('\n## Assistant$ts\n${msg.body}');
+    }
+    return TranscriptExportResult(
+      markdown: buf.toString(),
+      suggestedFilename: 'ticket-$ticketId-2026-12-30.md',
+      messageCount: total,
+    );
+  }
+
   @override
   Future<({int planId, String sessionId, int messageId})> sendPlanMessage({
     required Object planRef,
@@ -5389,6 +5974,7 @@ class FakeTransport implements SuperAgentTransport {
         'Saving .superagent/launch.json requires explicit confirmation',
       );
     }
+    lastSavedPreviewConfig = config;
     final root = path ?? currentPreviewState?.workspaceRoot ?? '/tmp/workspace';
     currentPreviewState = WorkspacePreviewStateView(
       workspaceRoot: root,
@@ -5519,14 +6105,46 @@ class FakeTransport implements SuperAgentTransport {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) async {
-    calls.add('preview/restart:$server');
-    return previewStartServer(
-      project: project,
-      path: path,
-      server: server,
-      confirmed: true,
+    calls.add('preview/restart:$server:$confirmed');
+    final cur = await previewState(project: project, path: path);
+    final target = cur.servers.where((s) => s.name == server).firstOrNull;
+    if (!confirmed && target != null && !target.approved) {
+      throw const SuperAgentApiException(
+        400,
+        'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+        {'code': 'CONFIRMATION_REQUIRED'},
+      );
+    }
+    final updated = [
+      for (final s in cur.servers)
+        if (s.name == server)
+          PreviewServerStateView(
+            name: s.name,
+            framework: s.framework,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            env: s.env,
+            status: 'running',
+            pid: 4243,
+            approved: true,
+            requiresConfirmation: false,
+          )
+        else
+          s,
+    ];
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      autoVerify: cur.autoVerify,
+      servers: updated,
+      verification: cur.verification,
     );
+    return currentPreviewState!;
   }
 
   @override
@@ -5556,17 +6174,37 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
-  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  }) async {
     calls.add('preview/logs/subscribe:${project ?? path ?? ''}');
+    previewSubscribeTokens.add(token);
+    final epoch = ++_previewSubEpoch;
+    activePreviewLogSubToken = token;
     if (onPreviewSubscribeLogs != null) {
-      return onPreviewSubscribeLogs!(project: project, path: path);
+      final ok = await onPreviewSubscribeLogs!(project: project, path: path);
+      if (!ok && epoch == _previewSubEpoch) {
+        activePreviewLogSubToken = null;
+      }
+      return ok;
     }
-    return previewLogStreamingSupported && isWebSocketConnected;
+    final ok = previewLogStreamingSupported && isWebSocketConnected;
+    if (!ok && epoch == _previewSubEpoch) {
+      activePreviewLogSubToken = null;
+    }
+    return ok;
   }
 
   @override
-  Future<void> previewUnsubscribeLogs() async {
+  Future<void> previewUnsubscribeLogs({String? token}) async {
     calls.add('preview/logs/unsubscribe');
+    previewUnsubscribeTokens.add(token);
+    if (token == null || token == activePreviewLogSubToken) {
+      _previewSubEpoch++;
+      activePreviewLogSubToken = null;
+    }
   }
 
   @override

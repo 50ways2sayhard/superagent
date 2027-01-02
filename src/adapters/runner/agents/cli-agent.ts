@@ -69,6 +69,22 @@ export interface CliHandle extends SessionHandle {
   cancelled?: boolean
 }
 
+export interface CliAuthProbeOptions {
+  args: string[]
+  timeoutDetail: string
+  unauthenticatedDetail: string
+  timeoutMs?: number
+  parseJson?: (
+    parsed: Record<string, unknown>,
+  ) => { authenticated: boolean; authDetail?: string } | undefined
+}
+
+const UNKNOWN_AUTH_CMD_RE =
+  /unknown (?:command|subcommand|option)|unrecognized (?:command|subcommand|option)|invalid (?:command|option)/i
+const UNAUTHENTICATED_RE =
+  /not logged in|not authenticated|unauthenticated|logged out|please log in|login required/i
+const AUTHENTICATED_RE = /\blogged in\b|\bauthenticated\b/i
+
 export abstract class CliAgent implements AgentAdapter {
   abstract kind: string
   bin: string
@@ -133,6 +149,48 @@ export abstract class CliAgent implements AgentAdapter {
         },
       )
     })
+  }
+
+  protected async probeCliAuth(
+    env: NodeJS.ProcessEnv,
+    opts: CliAuthProbeOptions,
+  ): Promise<{ authStatus: RuntimeAuthStatus; authDetail?: string }> {
+    const res = await this.execProbe(opts.args, env, opts.timeoutMs ?? 4_000)
+    if (res.timedOut) {
+      return { authStatus: 'unknown', authDetail: opts.timeoutDetail }
+    }
+    const cleanOut = stripAnsi(res.stdout).trim()
+    const cleanErr = stripAnsi(res.stderr).trim()
+    if (cleanOut.startsWith('{') && opts.parseJson) {
+      try {
+        const parsed = JSON.parse(cleanOut) as Record<string, unknown>
+        const jsonAuth = opts.parseJson(parsed)
+        if (jsonAuth !== undefined) {
+          return jsonAuth.authenticated
+            ? {
+                authStatus: 'authenticated',
+                authDetail: jsonAuth.authDetail ?? 'CLI session active',
+              }
+            : {
+                authStatus: 'unauthenticated',
+                authDetail: jsonAuth.authDetail ?? opts.unauthenticatedDetail,
+              }
+        }
+      } catch {
+        // Fall through to plain-text parsing.
+      }
+    }
+    const combined = [cleanOut, cleanErr].filter(Boolean).join('\n')
+    if (UNKNOWN_AUTH_CMD_RE.test(combined)) {
+      return { authStatus: 'unknown' }
+    }
+    if (UNAUTHENTICATED_RE.test(combined)) {
+      return { authStatus: 'unauthenticated', authDetail: opts.unauthenticatedDetail }
+    }
+    if (res.ok && AUTHENTICATED_RE.test(combined)) {
+      return { authStatus: 'authenticated', authDetail: 'CLI session active' }
+    }
+    return { authStatus: 'unknown' }
   }
 
   async probe(envOverride?: NodeJS.ProcessEnv): Promise<ProbeResult> {
@@ -232,8 +290,18 @@ export abstract class CliAgent implements AgentAdapter {
         }
       }
     }
+    const safeProjectEnv: Record<string, string> = {}
+    if (ctx.env) {
+      for (const [k, v] of Object.entries(ctx.env)) {
+        if (!isBlockedProfileEnvKey(k)) {
+          safeProjectEnv[k] = v
+        }
+      }
+    }
     const mergedEnv: NodeJS.ProcessEnv =
-      Object.keys(safeProfileEnv).length > 0 ? { ...baseEnv, ...safeProfileEnv } : baseEnv
+      Object.keys(safeProfileEnv).length > 0 || Object.keys(safeProjectEnv).length > 0
+        ? { ...baseEnv, ...safeProfileEnv, ...safeProjectEnv }
+        : baseEnv
     const env = {
       ...this.env(ctx, mergedEnv),
       SA_TICKET: ctx.ticketId,

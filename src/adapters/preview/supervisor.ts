@@ -8,13 +8,16 @@ import { resolve } from 'node:path'
 import {
   assertSafeLaunchConfigPath,
   detectLaunchServers,
+  formatLaunchFsError,
   launchConfigPathFor,
   parseLaunchConfigText,
   resolveConfinedCwd,
+  validateReadyPath,
   writeLaunchConfig,
 } from '../../config/launch.ts'
 import {
   isAllowedConfiguredPreviewUrl,
+  previewCommandSignature,
   type DetectedLaunchServer,
   type LaunchConfigFile,
   type LaunchServerConfig,
@@ -66,6 +69,7 @@ interface ManagedServerRuntime {
   signal?: string | null
   lastError?: string
   stopping: boolean
+  stopPromise?: Promise<void>
 }
 
 interface WorkspaceRuntime {
@@ -89,10 +93,27 @@ export interface DevServerSupervisorOptions {
   stopGraceMs?: number
 }
 
-function commandSignature(server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'command'>): string {
-  return `${server.name}\0${server.cwd}\0${server.command}`
+function envRecordsEqual(a?: Record<string, string>, b?: Record<string, string>): boolean {
+  const keysA = a ? Object.keys(a) : []
+  const keysB = b ? Object.keys(b) : []
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (!b || !Object.prototype.hasOwnProperty.call(b, k) || a![k] !== b[k]) {
+      return false
+    }
+  }
+  return true
 }
 
+function serverRuntimeConfigChanged(prev: LaunchServerConfig, next: LaunchServerConfig): boolean {
+  return (
+    prev.command !== next.command ||
+    prev.cwd !== next.cwd ||
+    prev.port !== next.port ||
+    prev.url !== next.url ||
+    !envRecordsEqual(prev.env, next.env)
+  )
+}
 async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): Promise<boolean> {
   return new Promise((resolveOk) => {
     const sock = createConnection({ port, host })
@@ -110,11 +131,17 @@ async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): 
   })
 }
 
-async function probeHttpReady(url: string, readyPath: string, port: number): Promise<boolean> {
+export async function probeHttpReady(
+  url: string,
+  readyPath: string,
+  port: number,
+): Promise<boolean> {
+  const checked = validateReadyPath(readyPath, url)
+  if (!checked.ok) return false
+  const target = checked.resolvedUrl
   const tcpUp = (await probeTcpPort(port, '127.0.0.1')) || (await probeTcpPort(port, '::1'))
   if (!tcpUp) return false
   try {
-    const target = new URL(readyPath, url).toString()
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 1500)
     try {
@@ -143,8 +170,7 @@ async function terminateProcessGroup(child: ChildProcess, graceMs: number): Prom
   if (!pid) return
   const posix = process.platform !== 'win32'
   if (
-    child.exitCode !== null &&
-    child.signalCode !== null &&
+    (child.exitCode !== null || child.signalCode !== null) &&
     (!posix || !isProcessGroupAlive(pid))
   ) {
     return
@@ -191,6 +217,7 @@ async function terminateProcessGroup(child: ChildProcess, graceMs: number): Prom
 export class DevServerSupervisor implements PreviewManagerPort {
   readonly #workspaces = new Map<string, WorkspaceRuntime>()
   readonly #logSubscribers = new Map<string, Set<(entry: PreviewLogEntry) => void>>()
+  readonly #pendingStops = new Set<Promise<void>>()
   readonly #verifier: PreviewVerifierPort
   readonly #onChange?: (workspaceRoot: string) => void
   readonly #now: () => number
@@ -296,6 +323,42 @@ export class DevServerSupervisor implements PreviewManagerPort {
     ws.detectGeneration++
   }
 
+  #stopRuntime(
+    ws: WorkspaceRuntime,
+    name: string,
+    rt: ManagedServerRuntime,
+    logMessage?: string,
+  ): Promise<void> | null {
+    if (rt.stopPromise) {
+      return rt.stopPromise
+    }
+    if (!rt.child) {
+      rt.status = 'stopped'
+      rt.pid = undefined
+      return null
+    }
+    const child = rt.child
+    rt.stopping = true
+    if (logMessage) {
+      this.#appendLog(ws, name, 'system', logMessage)
+    }
+    const stopPromise: Promise<void> = terminateProcessGroup(child, this.#stopGraceMs).finally(
+      () => {
+        rt.child = null
+        rt.pid = undefined
+        rt.status = 'stopped'
+        rt.stopping = false
+        if (rt.stopPromise === stopPromise) {
+          rt.stopPromise = undefined
+        }
+        this.#pendingStops.delete(stopPromise)
+      },
+    )
+    rt.stopPromise = stopPromise
+    this.#pendingStops.add(stopPromise)
+    return stopPromise
+  }
+
   async #readConfigOrDefault(root: string): Promise<ReadConfigResult> {
     const ws = this.#getWorkspace(root)
     const configPath = launchConfigPathFor(root)
@@ -355,7 +418,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
         hasLaunchConfig: true,
         configPath,
         config: null,
-        error: err instanceof Error ? err.message : String(err),
+        error: formatLaunchFsError(err, '.superagent/launch.json'),
       }
     }
 
@@ -419,7 +482,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
         hasLaunchConfig: true,
         configPath,
         config: null,
-        error: err instanceof Error ? err.message : String(err),
+        error: formatLaunchFsError(err, '.superagent/launch.json'),
       }
     } finally {
       if (fh) {
@@ -469,6 +532,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       cwd: cfg.cwd,
       port: cfg.port,
       url: cfg.url,
+      ...(cfg.env && Object.keys(cfg.env).length > 0 ? { env: { ...cfg.env } } : {}),
       readyPath: cfg.readyPath ?? '/',
       readyTimeoutMs: cfg.readyTimeoutMs ?? 30_000,
       status: rt?.status ?? 'stopped',
@@ -478,7 +542,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       ...(rt?.exitCode !== undefined ? { exitCode: rt.exitCode } : {}),
       ...(rt?.signal !== undefined ? { signal: rt.signal } : {}),
       ...(rt?.lastError ? { lastError: rt.lastError } : {}),
-      approved: ws.approvedCommands.has(commandSignature(cfg)),
+      approved: ws.approvedCommands.has(previewCommandSignature(cfg)),
     }
   }
 
@@ -494,6 +558,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       workspaceRoot: root,
       configPath: read.configPath,
       hasLaunchConfig: read.hasLaunchConfig,
+      ...(read.error ? { configError: read.error } : {}),
       autoVerify: read.config?.autoVerify ?? true,
       servers,
       detected,
@@ -519,9 +584,52 @@ export class DevServerSupervisor implements PreviewManagerPort {
       throw new Error(written.error)
     }
     this.#invalidateWorkspaceCache(ws)
+    const nextByName = new Map(written.config.servers.map((s) => [s.name, s]))
+    const stops: Promise<void>[] = []
+    for (const [name, rt] of [...ws.servers.entries()]) {
+      const nextCfg = nextByName.get(name)
+      if (!nextCfg) {
+        const stopPromise = this.#stopRuntime(
+          ws,
+          name,
+          rt,
+          `Stopping "${name}" (removed from launch.json)`,
+        )
+        if (stopPromise) {
+          stops.push(
+            stopPromise.then(() => {
+              if (ws.servers.get(name) === rt && !rt.child && !rt.stopPromise) {
+                ws.servers.delete(name)
+              }
+            }),
+          )
+        } else if (ws.servers.get(name) === rt) {
+          ws.servers.delete(name)
+        }
+      } else if (serverRuntimeConfigChanged(rt.server, nextCfg)) {
+        const stopPromise = this.#stopRuntime(
+          ws,
+          name,
+          rt,
+          `Stopping "${name}" (config changed in launch.json)`,
+        )
+        if (stopPromise) {
+          stops.push(stopPromise)
+        }
+        rt.server = nextCfg
+      } else {
+        rt.server = nextCfg
+        if (rt.stopPromise) {
+          stops.push(rt.stopPromise)
+        }
+      }
+    }
+    if (stops.length > 0) {
+      await Promise.all(stops)
+    }
     if (opts?.approveCommands) {
       for (const s of written.config.servers) {
-        ws.approvedCommands.add(commandSignature(s))
+        ws.approvedCommands.add(previewCommandSignature(s))
       }
     }
     this.#appendLog(
@@ -538,13 +646,16 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const root = resolve(workspaceRoot)
     const ws = this.#getWorkspace(root)
     const read = await this.#readConfigOrDefault(root)
-    if (read.config) {
-      const written = await writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
-      if (!written.ok) {
-        throw new Error(written.error)
-      }
-      this.#invalidateWorkspaceCache(ws)
+    if (!read.config) {
+      throw new Error(
+        read.error ?? 'A valid .superagent/launch.json config is required to change autoVerify',
+      )
     }
+    const written = await writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
+    if (!written.ok) {
+      throw new Error(written.error)
+    }
+    this.#invalidateWorkspaceCache(ws)
     this.#emitChange(root)
     return this.getSnapshot(root)
   }
@@ -555,13 +666,13 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const read = await this.#readConfigOrDefault(root)
     const cfg = read.config?.servers.find((s) => s.name === serverName)
     if (!cfg) return false
-    return ws.approvedCommands.has(commandSignature(cfg))
+    return ws.approvedCommands.has(previewCommandSignature(cfg))
   }
 
   async startServer(
     workspaceRoot: string,
     serverName: string,
-    opts?: { approve?: boolean },
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
@@ -595,12 +706,35 @@ export class DevServerSupervisor implements PreviewManagerPort {
       }
     }
 
+    const sig = previewCommandSignature(cfg)
+    if (opts?.expectedSignature !== undefined && sig !== opts.expectedSignature) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'CONFIG_CHANGED',
+        error:
+          'Server configuration changed after approval proposal was created; please re-review and confirm the updated configuration',
+      }
+    }
     if (opts?.approve) {
-      ws.approvedCommands.add(commandSignature(cfg))
+      ws.approvedCommands.add(sig)
+    } else if (!ws.approvedCommands.has(sig)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CONFIRMATION_REQUIRED',
+        error:
+          'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+      }
     }
 
-    const existing = ws.servers.get(cfg.name)
-    if (existing?.child && (existing.status === 'running' || existing.status === 'starting')) {
+    const existingFast = ws.servers.get(cfg.name)
+    if (
+      existingFast?.child &&
+      !existingFast.stopping &&
+      !existingFast.stopPromise &&
+      (existingFast.status === 'running' || existingFast.status === 'starting')
+    ) {
       return {
         ok: true,
         server: this.#toServerState(ws, cfg),
@@ -617,6 +751,35 @@ export class DevServerSupervisor implements PreviewManagerPort {
         error: `Server "${cfg.name}" cwd ${confinedCwd.error}`,
       }
     }
+
+    while (true) {
+      if (this.#closed) {
+        return {
+          ok: false,
+          status: 503,
+          code: 'CLOSED',
+          error: 'Preview supervisor is shutting down',
+        }
+      }
+      const existing = ws.servers.get(cfg.name)
+      if (existing?.stopPromise) {
+        await existing.stopPromise
+        continue
+      }
+      if (
+        existing?.child &&
+        !existing.stopping &&
+        (existing.status === 'running' || existing.status === 'starting')
+      ) {
+        return {
+          ok: true,
+          server: this.#toServerState(ws, cfg),
+          snapshot: await this.getSnapshot(root),
+        }
+      }
+      break
+    }
+
     const cwd = confinedCwd.realCwd
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -686,9 +849,11 @@ export class DevServerSupervisor implements PreviewManagerPort {
     // Wait for loopback readiness check up to readyTimeoutMs (capped at 15s for interactive API responsiveness)
     const timeoutMs = Math.min(cfg.readyTimeoutMs ?? 30_000, 15_000)
     const deadline = Date.now() + timeoutMs
+    const isStartAborted = () => rt.child === null || rt.status === 'error' || rt.stopping
     while (Date.now() < deadline) {
-      if (rt.child === null || rt.status === 'error' || rt.stopping) break
+      if (isStartAborted()) break
       const ready = await probeHttpReady(cfg.url, cfg.readyPath ?? '/', cfg.port)
+      if (isStartAborted()) break
       if (ready) {
         rt.status = 'running'
         rt.readyAt = this.#now()
@@ -703,7 +868,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       // Process is still alive; mark running if TCP is open, otherwise leave starting with note.
       const tcpUp =
         (await probeTcpPort(cfg.port, '127.0.0.1')) || (await probeTcpPort(cfg.port, '::1'))
-      if (tcpUp) {
+      if (tcpUp && rt.status === 'starting' && rt.child !== null && !rt.stopping) {
         rt.status = 'running'
         rt.readyAt = this.#now()
         this.#emitChange(root)
@@ -737,18 +902,12 @@ export class DevServerSupervisor implements PreviewManagerPort {
         error: `Unknown server "${serverName}"`,
       }
     }
-    if (rt?.child) {
-      rt.stopping = true
-      this.#appendLog(ws, serverName, 'system', `Stopping "${serverName}"`)
-      await terminateProcessGroup(rt.child, this.#stopGraceMs)
-      rt.child = null
-      rt.pid = undefined
-      rt.status = 'stopped'
-      rt.stopping = false
-      this.#emitChange(root)
-    } else if (rt) {
-      rt.status = 'stopped'
-      rt.pid = undefined
+    if (rt) {
+      const stopPromise = this.#stopRuntime(ws, serverName, rt, `Stopping "${serverName}"`)
+      if (stopPromise) {
+        await stopPromise
+        this.#emitChange(root)
+      }
     }
     const snapshot = await this.getSnapshot(root)
     const serverState =
@@ -760,12 +919,60 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async restartServer(
     workspaceRoot: string,
     serverName: string,
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
   > {
+    if (this.#closed) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'CLOSED',
+        error: 'Preview supervisor is shutting down',
+      }
+    }
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const read = await this.#readConfigOrDefault(root)
+    if (!read.config) {
+      return {
+        ok: false,
+        status: read.hasLaunchConfig ? 400 : 404,
+        code: read.hasLaunchConfig ? 'INVALID_LAUNCH_CONFIG' : 'NO_LAUNCH_CONFIG',
+        error: read.error ?? 'No .superagent/launch.json found in workspace',
+      }
+    }
+    const cfg = read.config.servers.find((s) => s.name === serverName)
+    if (!cfg) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: `Unknown server "${serverName}" in .superagent/launch.json`,
+      }
+    }
+    const sig = previewCommandSignature(cfg)
+    if (opts?.expectedSignature !== undefined && sig !== opts.expectedSignature) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'CONFIG_CHANGED',
+        error:
+          'Server configuration changed after approval proposal was created; please re-review and confirm the updated configuration',
+      }
+    }
+    if (!opts?.approve && !ws.approvedCommands.has(sig)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CONFIRMATION_REQUIRED',
+        error:
+          'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+      }
+    }
     await this.stopServer(workspaceRoot, serverName)
-    return this.startServer(workspaceRoot, serverName, { approve: true })
+    return this.startServer(workspaceRoot, serverName, opts)
   }
 
   getLogs(
@@ -782,7 +989,8 @@ export class DevServerSupervisor implements PreviewManagerPort {
       filtered = filtered.filter((e) => e.server === target)
     }
     const entries = filtered.slice(-limit)
-    return { entries, nextSeq: ws.nextSeq }
+    const nextSeq = entries.length > 0 ? entries[entries.length - 1]!.seq : afterSeq
+    return { entries, nextSeq }
   }
 
   async #resolveAllowedTargetUrl(
@@ -948,24 +1156,14 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async close(): Promise<void> {
     this.#closed = true
     this.#logSubscribers.clear()
-    const stops: Promise<void>[] = []
     for (const ws of this.#workspaces.values()) {
       this.#invalidateWorkspaceCache(ws)
-      for (const rt of ws.servers.values()) {
-        if (rt.child) {
-          rt.stopping = true
-          const child = rt.child
-          stops.push(
-            terminateProcessGroup(child, this.#stopGraceMs).then(() => {
-              rt.child = null
-              rt.pid = undefined
-              rt.status = 'stopped'
-              rt.stopping = false
-            }),
-          )
-        }
+      for (const [name, rt] of ws.servers.entries()) {
+        this.#stopRuntime(ws, name, rt)
       }
     }
-    await Promise.all(stops)
+    while (this.#pendingStops.size > 0) {
+      await Promise.all([...this.#pendingStops])
+    }
   }
 }

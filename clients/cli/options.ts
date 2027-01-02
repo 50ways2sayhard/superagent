@@ -194,7 +194,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   daemon: {
     summary: 'Manage the Hub process in the background',
     group: 'getting_started',
-    args: '<start|stop|restart|status>',
+    args: '<start|stop|restart|status|logs>',
     options: {
       dir: {
         type: 'string',
@@ -205,6 +205,16 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         type: 'string',
         valueHint: '<port>',
         description: 'Override the Hub HTTP port',
+      },
+      tail: {
+        type: 'string',
+        valueHint: '<lines>',
+        description: 'Number of trailing log lines to show for `daemon logs` (default: 100)',
+      },
+      follow: {
+        type: 'boolean',
+        default: false,
+        description: 'Stream appended log lines until interrupted (Ctrl+C)',
       },
     },
     subcommands: {
@@ -228,8 +238,22 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         optionNames: ['dir', 'port'],
         examples: ['superagent daemon status --json'],
       },
+      logs: {
+        summary: 'Show or follow logs from the background Hub daemon (hub.log)',
+        optionNames: ['dir', 'tail', 'follow'],
+        examples: [
+          'superagent daemon logs',
+          'superagent daemon logs --tail 200',
+          'superagent daemon logs --follow',
+          'superagent daemon logs --json',
+        ],
+      },
     },
-    examples: ['superagent daemon status', 'superagent daemon restart --dir ~/.superagent'],
+    examples: [
+      'superagent daemon status',
+      'superagent daemon logs --tail 100',
+      'superagent daemon restart --dir ~/.superagent',
+    ],
   },
   login: {
     summary: 'Remember Hub URL and bearer token for CLI commands',
@@ -318,10 +342,22 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         default: false,
         description: 'Add the task to the Backlog instead of launching it immediately',
       },
+      branch: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target Git branch when handing off to SuperAgent desktop via --desktop',
+      },
+      desktop: {
+        type: 'boolean',
+        default: false,
+        description:
+          'Open the prefilled task launch modal in SuperAgent desktop instead of submitting via Hub API',
+      },
     },
     examples: [
       'superagent ask "fix the failing tests" --wait',
       'superagent ask "add health endpoint" --scope backend --wait --timeout 10m',
+      'superagent ask "add health endpoint" --scope backend --branch main --desktop',
       'superagent ask --issue ENG-142 "focus on mobile Safari"',
       'superagent ask "prioritize release blockers" --main-session --wait',
       'superagent ask "split step S2 into two tasks" --plan 12 --wait',
@@ -424,9 +460,9 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   ticket: {
     summary:
-      'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages, checkpoints, rewind)',
+      'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages, checkpoints, rewind, export)',
     group: 'agents',
-    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages|checkpoints|rewind>',
+    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages|checkpoints|rewind|export>',
     defaultSubcommand: 'list',
     options: {
       active: {
@@ -528,6 +564,31 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Inspect changed files and unified diff for a checkpoint before rewinding',
       },
+      output: {
+        type: 'string',
+        short: 'o',
+        valueHint: '<path>',
+        group: 'Export',
+        description: 'Write the rendered Markdown transcript to a file instead of stdout',
+      },
+      'no-timestamps': {
+        type: 'boolean',
+        default: false,
+        group: 'Export',
+        description: 'Omit message timestamps from the exported transcript',
+      },
+      'no-tool-summaries': {
+        type: 'boolean',
+        default: false,
+        group: 'Export',
+        description: 'Omit tool and activity summaries from the exported transcript',
+      },
+      desktop: {
+        type: 'boolean',
+        default: false,
+        group: 'Interaction',
+        description: 'Open the target ticket in SuperAgent desktop via superagent:// deep link',
+      },
     },
     subcommands: {
       list: {
@@ -606,11 +667,28 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       messages: {
         summary: 'Show or follow messages on a ticket',
         args: '<ticket>',
-        optionNames: ['follow', 'timeout'],
+        optionNames: ['follow', 'timeout', 'desktop'],
         examples: [
           'superagent ticket messages T-1234abcd',
           'superagent ticket messages T-1234abcd --follow',
+          'superagent ticket messages T-1234abcd --desktop',
         ],
+      },
+      export: {
+        summary: 'Export a ticket transcript as Markdown',
+        args: '<ticket>',
+        optionNames: ['output', 'no-timestamps', 'no-tool-summaries'],
+        examples: [
+          'superagent ticket export T-1234abcd',
+          'superagent ticket export T-1234abcd --output ./ticket-transcript.md',
+          'superagent ticket export T-1234abcd --json',
+        ],
+      },
+      open: {
+        summary: 'Open a ticket in SuperAgent desktop via superagent:// deep link',
+        args: '<ticket>',
+        optionNames: ['desktop'],
+        examples: ['superagent ticket open T-1234abcd'],
       },
     },
     examples: [
@@ -753,6 +831,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Write exported Markdown to .superagent/plans/<slug>.md in the bound project',
       },
+      desktop: {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Open the target plan in SuperAgent desktop via superagent:// deep link',
+      },
     },
     subcommands: {
       list: {
@@ -763,8 +847,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       show: {
         summary: 'Show plan details, steps, and task progress',
         args: '<id|slug>',
-        optionNames: [],
-        examples: ['superagent plan show 12', 'superagent plan show auth-refactor --json'],
+        optionNames: ['desktop'],
+        examples: [
+          'superagent plan show 12',
+          'superagent plan show auth-refactor --json',
+          'superagent plan show 12 --desktop',
+        ],
       },
       activity: {
         summary: 'Show or follow plan session activity events',
@@ -829,6 +917,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         args: '<id|slug>',
         optionNames: ['write-to-project'],
         examples: ['superagent plan export 12', 'superagent plan export 12 --write-to-project'],
+      },
+      open: {
+        summary: 'Open a plan in SuperAgent desktop via superagent:// deep link',
+        args: '<id|slug>',
+        optionNames: ['desktop'],
+        examples: ['superagent plan open 12', 'superagent plan open auth-refactor'],
       },
     },
     examples: [
@@ -1166,7 +1260,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent messages T-1234abcd', 'superagent messages T-1234abcd --follow'],
   },
   conversation: {
-    summary: 'Show or stream the main session conversation',
+    summary: 'Show, stream, or export the main session conversation',
     group: 'advanced',
     options: {
       follow: {
@@ -1180,8 +1274,44 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<duration>',
         description: 'Maximum follow duration when --follow is set (default: 3600)',
       },
+      output: {
+        type: 'string',
+        short: 'o',
+        valueHint: '<path>',
+        description: 'Write the rendered Markdown transcript to a file instead of stdout',
+      },
+      'no-timestamps': {
+        type: 'boolean',
+        default: false,
+        description: 'Omit message timestamps from the exported transcript',
+      },
+      'no-tool-summaries': {
+        type: 'boolean',
+        default: false,
+        description: 'Omit tool and activity summaries from the exported transcript',
+      },
+      to: {
+        type: 'string',
+        valueHint: '<scope>',
+        description: 'Optional conversation scope filter (e.g. main or plan:<id>)',
+      },
     },
-    examples: ['superagent conversation', 'superagent conversation --follow'],
+    subcommands: {
+      export: {
+        summary: 'Export the main session conversation transcript as Markdown',
+        optionNames: ['output', 'no-timestamps', 'no-tool-summaries', 'to'],
+        examples: [
+          'superagent conversation export',
+          'superagent conversation export --output ./conversation.md',
+          'superagent conversation export --json',
+        ],
+      },
+    },
+    examples: [
+      'superagent conversation',
+      'superagent conversation --follow',
+      'superagent conversation export --output ./conversation.md',
+    ],
   },
 
   tickets: {
@@ -1956,6 +2086,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Configuration',
         description: 'Force deleting an integration even if active watches reference it',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
       mode: {
         type: 'string',
         valueHint: '<mode>',
@@ -2015,8 +2152,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a Hub integration by ID (admin)',
         args: '<id>',
-        optionNames: ['force'],
-        examples: ['superagent integrations delete github-main'],
+        optionNames: ['force', 'yes'],
+        examples: [
+          'superagent integrations delete github-main',
+          'superagent integrations delete github-main --yes',
+        ],
       },
       test: {
         summary: 'Run a connection/health test for a saved or candidate integration (admin)',
@@ -2146,6 +2286,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Job configuration',
         description: 'Existing cron job name to rename from when saving',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Job configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
     },
     subcommands: {
       list: {
@@ -2181,8 +2328,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a cron job by name (admin)',
         args: '<job>',
-        optionNames: [],
-        examples: ['superagent cron delete nightly-check'],
+        optionNames: ['yes'],
+        examples: [
+          'superagent cron delete nightly-check',
+          'superagent cron delete nightly-check --yes',
+        ],
       },
       run: {
         summary: 'Trigger a configured cron job immediately (admin)',
@@ -2281,6 +2431,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Hook configuration',
         description: 'Existing hook ID to rename from when saving',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Hook configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
       plan: {
         type: 'string',
         valueHint: '<id>',
@@ -2345,8 +2502,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a configured hook by ID (admin)',
         args: '<id>',
-        optionNames: [],
-        examples: ['superagent hooks delete notify-done'],
+        optionNames: ['yes'],
+        examples: [
+          'superagent hooks delete notify-done',
+          'superagent hooks delete notify-done --yes',
+        ],
       },
       runs: {
         summary: 'List recent lifecycle hook execution runs',
@@ -2496,6 +2656,46 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       },
     },
     examples: ['superagent decisions --scope backend'],
+  },
+  open: {
+    summary:
+      'Open a ticket, plan, question, thread, settings page, or new-task dialog in SuperAgent desktop',
+    group: 'advanced',
+    args: '<superagent://...|ticket <id>|plan <id|slug>|question <id>|thread <id>|settings [section]|new [prompt...]>',
+    options: {
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target registered project when opening `new`',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<project>',
+        description: 'Alias for --project when opening `new`',
+      },
+      branch: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target Git branch when opening `new`',
+      },
+      prompt: {
+        type: 'string',
+        valueHint: '<text>',
+        description: 'Prefilled task prompt when opening `new`',
+      },
+      issue: {
+        type: 'string',
+        valueHint: '<ref>',
+        description: 'External issue reference when opening `new`',
+      },
+    },
+    examples: [
+      'superagent open ticket T-1234abcd',
+      'superagent open plan 12',
+      'superagent open settings providers',
+      'superagent open new --project web --branch main --prompt "Fix failing tests"',
+      'superagent open superagent://ticket/T-1234abcd',
+    ],
   },
   help: {
     summary: 'Show CLI help for all commands or a specific command',
@@ -2851,6 +3051,12 @@ export interface Opts {
   issue?: string
   refresh: boolean
   backlog: boolean
+  // transcript export
+  output?: string
+  'no-timestamps': boolean
+  'no-tool-summaries': boolean
+  // desktop deep-link handoff
+  desktop: boolean
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -3004,6 +3210,10 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         issue: typeof v.issue === 'string' ? v.issue : undefined,
         refresh: Boolean(v.refresh),
         backlog: Boolean(v.backlog),
+        output: typeof v.output === 'string' ? v.output : undefined,
+        'no-timestamps': Boolean(v['no-timestamps']),
+        'no-tool-summaries': Boolean(v['no-tool-summaries']),
+        desktop: Boolean(v.desktop),
       },
     }
   } catch (e) {

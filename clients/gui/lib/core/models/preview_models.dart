@@ -134,6 +134,7 @@ class PreviewServerStateView extends Equatable {
   final String cwd;
   final int port;
   final String url;
+  final Map<String, String> env;
   final String status; // stopped | starting | running | error
   final int? pid;
   final int? startedAt;
@@ -150,6 +151,7 @@ class PreviewServerStateView extends Equatable {
     required this.cwd,
     required this.port,
     required this.url,
+    this.env = const {},
     required this.status,
     this.pid,
     this.startedAt,
@@ -165,6 +167,15 @@ class PreviewServerStateView extends Equatable {
   bool get isError => status == 'error';
 
   factory PreviewServerStateView.fromJson(Map<String, dynamic> json) {
+    final rawEnv = json['env'];
+    final env = <String, String>{};
+    if (rawEnv is Map) {
+      for (final entry in rawEnv.entries) {
+        if (entry.key is String && entry.value is String) {
+          env[entry.key as String] = entry.value as String;
+        }
+      }
+    }
     return PreviewServerStateView(
       name: (json['name'] as String? ?? '').trim(),
       framework: (json['framework'] as String?)?.trim(),
@@ -172,6 +183,7 @@ class PreviewServerStateView extends Equatable {
       cwd: (json['cwd'] as String? ?? '.').trim(),
       port: (json['port'] as num?)?.toInt() ?? 3000,
       url: (json['url'] as String? ?? '').trim(),
+      env: env,
       status: (json['status'] as String? ?? 'stopped').trim(),
       pid: (json['pid'] as num?)?.toInt(),
       startedAt: (json['startedAt'] as num?)?.toInt(),
@@ -191,6 +203,7 @@ class PreviewServerStateView extends Equatable {
     cwd,
     port,
     url,
+    env,
     status,
     pid,
     startedAt,
@@ -335,11 +348,15 @@ class WorkspacePreviewStateView extends Equatable {
   factory WorkspacePreviewStateView.fromJson(Map<String, dynamic> json) {
     final rawServers = json['servers'] as List<dynamic>? ?? const [];
     final rawVer = json['verification'];
+    final rawConfigError = (json['configError'] as String?)?.trim();
     return WorkspacePreviewStateView(
       workspaceRoot: (json['workspaceRoot'] as String? ?? '').trim(),
       configPath: (json['configPath'] as String? ?? '').trim(),
-      hasConfig: json['hasConfig'] as bool? ?? false,
-      configError: (json['configError'] as String?)?.trim(),
+      hasConfig:
+          (json['hasConfig'] ?? json['hasLaunchConfig']) as bool? ?? false,
+      configError: (rawConfigError != null && rawConfigError.isNotEmpty)
+          ? rawConfigError
+          : null,
       autoVerify: json['autoVerify'] as bool? ?? true,
       servers: rawServers
           .whereType<Map<String, dynamic>>()
@@ -378,17 +395,19 @@ class PreviewDetectResultView extends Equatable {
 
   factory PreviewDetectResultView.fromJson(Map<String, dynamic> json) {
     final rawDetected = json['detected'] as List<dynamic>? ?? const [];
+    final detectedList = rawDetected
+        .whereType<Map<String, dynamic>>()
+        .map(LaunchServerConfigView.fromJson)
+        .toList();
     final rawSuggested = json['suggestedConfig'];
     return PreviewDetectResultView(
       workspaceRoot: (json['workspaceRoot'] as String? ?? '').trim(),
-      hasConfig: json['hasConfig'] as bool? ?? false,
-      detected: rawDetected
-          .whereType<Map<String, dynamic>>()
-          .map(LaunchServerConfigView.fromJson)
-          .toList(),
+      hasConfig:
+          (json['hasConfig'] ?? json['hasLaunchConfig']) as bool? ?? false,
+      detected: detectedList,
       suggestedConfig: rawSuggested is Map<String, dynamic>
           ? LaunchConfigView.fromJson(rawSuggested)
-          : const LaunchConfigView(),
+          : LaunchConfigView(servers: detectedList),
     );
   }
 

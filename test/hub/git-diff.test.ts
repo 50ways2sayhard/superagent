@@ -15,15 +15,20 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import type { ProjectConfig } from '../../src/config/defaults.ts'
 import {
   buildReadOnlyGitArgs,
+  findGitRepoRoot,
   getGitFileDiff,
   getGitStatus,
+  listGitCommits,
   listGitRefs,
   MAX_DIFF_BYTES,
+  verifyGitDiffTargets,
   verifyGitDiffTargetsSync,
 } from '../../src/hub/shared/git-diff.ts'
+import { cleanGitDiffTarget, diffTargetDedupeKey } from '../../src/protocol/git-diff.ts'
 
 function git(cwd: string, args: string[]) {
   execFileSync('git', args, {
@@ -1473,6 +1478,358 @@ test('getGitStatus and getGitFileDiff handle detached HEAD and unborn repositori
   const detachedStatus = await getGitStatus({ path: detachedDir, scope: 'working' })
   assert.ok(!('error' in detachedStatus))
   assert.match(detachedStatus.branch ?? '', /^HEAD \([0-9a-f]+\)$/)
+})
+
+test('listGitCommits lists commits in reverse chronological order, supports query and limit/truncated, and handles unborn/non-git dirs', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-commits-')
+  initRepo(repoDir)
+
+  writeFileSync(join(repoDir, 'a.ts'), 'export const a = 1\n')
+  git(repoDir, ['add', 'a.ts'])
+  git(repoDir, ['commit', '-m', 'feat: add alpha module'])
+
+  writeFileSync(join(repoDir, 'b.ts'), 'export const b = 2\n')
+  git(repoDir, ['add', 'b.ts'])
+  git(repoDir, ['commit', '-m', 'fix: repair beta edge case'])
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const all = await listGitCommits({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in all))
+  assert.equal(all.isGitRepo, true)
+  assert.equal(all.truncated, false)
+  assert.equal(all.commits.length, 3)
+  assert.equal(all.commits[0].subject, 'fix: repair beta edge case')
+  assert.equal(all.commits[1].subject, 'feat: add alpha module')
+  assert.equal(all.commits[2].parentCount, 0)
+  assert.ok(all.commits[0].sha.length >= 40)
+  assert.ok(all.commits[0].shortSha.length >= 7)
+  assert.equal(all.commits[0].authorName, 'Test User')
+  assert.ok(all.commits[0].committedAt > 0)
+
+  // Query filter by message
+  const filteredByMsg = await listGitCommits({
+    path: repoDir,
+    query: 'alpha',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in filteredByMsg))
+  assert.equal(filteredByMsg.commits.length, 1)
+  assert.equal(filteredByMsg.commits[0].subject, 'feat: add alpha module')
+
+  // Query filter by short SHA
+  const targetShortSha = all.commits[1].shortSha
+  const filteredBySha = await listGitCommits({
+    path: repoDir,
+    query: targetShortSha,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in filteredBySha))
+  assert.equal(filteredBySha.commits.length, 1)
+  assert.equal(filteredBySha.commits[0].sha, all.commits[1].sha)
+
+  // Limit + truncated flag
+  const limited = await listGitCommits({
+    path: repoDir,
+    limit: 2,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in limited))
+  assert.equal(limited.commits.length, 2)
+  assert.equal(limited.truncated, true)
+
+  // Non-git directory
+  const nonGitDir = makeTempDir(t, 'sa-git-commits-nongit-')
+  const nonGit = await listGitCommits({ path: nonGitDir })
+  assert.ok(!('error' in nonGit))
+  assert.equal(nonGit.isGitRepo, false)
+  assert.deepEqual(nonGit.commits, [])
+
+  // Unborn repo (0 commits)
+  const unbornDir = makeTempDir(t, 'sa-git-commits-unborn-')
+  git(unbornDir, ['init', '-b', 'main'])
+  const unborn = await listGitCommits({ path: unbornDir })
+  assert.ok(!('error' in unborn))
+  assert.equal(unborn.isGitRepo, true)
+  assert.deepEqual(unborn.commits, [])
+
+  // Non-finite limits fall back safely to default limit
+  const nanLimit = await listGitCommits({
+    path: repoDir,
+    limit: Number.NaN,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in nanLimit))
+  assert.equal(nanLimit.commits.length, 3)
+
+  const infLimit = await listGitCommits({
+    path: repoDir,
+    limit: Number.POSITIVE_INFINITY,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in infLimit))
+  assert.equal(infLimit.commits.length, 3)
+
+  // Branch name matching an existing file path does not trigger git log ambiguity
+  git(repoDir, ['checkout', '-b', 'a.ts'])
+  const sameAsPath = await listGitCommits({
+    path: repoDir,
+    sourceRef: 'a.ts',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in sameAsPath))
+  assert.equal(sameAsPath.commits.length, 3)
+})
+
+test('getGitStatus and getGitFileDiff with commitSha handle normal, root, and merge commits plus invalid SHAs', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-commit-filter-')
+  initRepo(repoDir)
+  const rootSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: repoDir,
+    encoding: 'utf8',
+  }).trim()
+
+  // Commit 2 on main
+  writeFileSync(join(repoDir, 'main-only.txt'), 'main line\n')
+  git(repoDir, ['add', 'main-only.txt'])
+  git(repoDir, ['commit', '-m', 'main commit'])
+  const mainCommitSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: repoDir,
+    encoding: 'utf8',
+  }).trim()
+
+  // Side branch from root for a real merge commit
+  git(repoDir, ['checkout', '-b', 'feat/side', rootSha])
+  writeFileSync(join(repoDir, 'side-only.txt'), 'side line 1\nside line 2\n')
+  git(repoDir, ['add', 'side-only.txt'])
+  git(repoDir, ['commit', '-m', 'side branch commit'])
+
+  git(repoDir, ['checkout', 'main'])
+  git(repoDir, ['merge', '--no-ff', 'feat/side', '-m', 'merge feat/side'])
+  const mergeSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: repoDir,
+    encoding: 'utf8',
+  }).trim()
+
+  // Add an uncommitted working-tree change that should NOT appear when filtering by commitSha
+  writeFileSync(join(repoDir, 'dirty.txt'), 'uncommitted\n')
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+
+  // 1. Normal commit
+  const normalStatus = await getGitStatus({
+    path: repoDir,
+    commitSha: mainCommitSha,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in normalStatus))
+  assert.equal(normalStatus.commitSha, mainCommitSha)
+  assert.deepEqual(
+    normalStatus.files.map((f) => f.path),
+    ['main-only.txt'],
+  )
+
+  const normalDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'main-only.txt',
+    commitSha: mainCommitSha,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in normalDiff))
+  assert.equal(normalDiff.commitSha, mainCommitSha)
+  assert.match(normalDiff.diff, /\+main line/)
+
+  // 2. Root commit (parentCount === 0, diffed against empty tree)
+  const rootStatus = await getGitStatus({
+    path: repoDir,
+    commitSha: rootSha,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in rootStatus))
+  assert.equal(rootStatus.commitSha, rootSha)
+  assert.ok(rootStatus.files.length >= 1)
+
+  const rootFilePath = rootStatus.files[0].path
+  const rootDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: rootFilePath,
+    commitSha: rootSha,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in rootDiff))
+  assert.equal(rootDiff.commitSha, rootSha)
+  assert.equal(rootDiff.status, 'A')
+
+  // 3. Merge commit (diffed against first parent ^1 -> includes side-only.txt)
+  const mergeStatus = await getGitStatus({
+    path: repoDir,
+    commitSha: mergeSha,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in mergeStatus))
+  assert.equal(mergeStatus.commitSha, mergeSha)
+  assert.deepEqual(
+    mergeStatus.files.map((f) => f.path),
+    ['side-only.txt'],
+  )
+
+  const mergeDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'side-only.txt',
+    commitSha: mergeSha,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in mergeDiff))
+  assert.match(mergeDiff.diff, /\+side line 1/)
+
+  // 4. Invalid / unknown commitSha returns error
+  const invalidStatus = await getGitStatus({
+    path: repoDir,
+    commitSha: '--bad-flag',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok('error' in invalidStatus)
+  assert.equal(invalidStatus.status, 400)
+
+  const missingStatus = await getGitStatus({
+    path: repoDir,
+    commitSha: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok('error' in missingStatus)
+  assert.equal(missingStatus.status, 400)
+})
+
+test('cleanGitDiffTarget and diffTargetDedupeKey preserve valid commitSha and reject invalid commitSha', () => {
+  const valid = cleanGitDiffTarget({
+    repoPath: '/tmp/repo',
+    scope: 'working',
+    commitSha: 'a8f3d1c',
+  })
+  assert.ok(valid)
+  assert.equal(valid.commitSha, 'a8f3d1c')
+  assert.notEqual(
+    diffTargetDedupeKey(valid),
+    diffTargetDedupeKey({ repoPath: '/tmp/repo', scope: 'working' }),
+  )
+
+  const invalid = cleanGitDiffTarget({
+    repoPath: '/tmp/repo',
+    scope: 'working',
+    commitSha: '--upload-pack=evil',
+  })
+  assert.equal(invalid, null)
+})
+
+test('verifyGitDiffTargets matches sync behavior for subdirs, symlinks, files, missing paths, and deduplication', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-async-verify-')
+  initRepo(repoDir)
+  const subDir = join(repoDir, 'packages', 'sub')
+  mkdirSync(subDir, { recursive: true })
+  const regularFile = join(repoDir, 'README.md')
+  const nonGit = makeTempDir(t, 'sa-git-async-nongit-')
+  const linkHolder = makeTempDir(t, 'sa-git-async-link-')
+  const symlinkToSub = join(linkHolder, 'linked-sub')
+  symlinkSync(subDir, symlinkToSub)
+  const realRoot = realpathSync(repoDir)
+
+  assert.equal(await findGitRepoRoot(subDir), realRoot)
+  assert.equal(await findGitRepoRoot(nonGit), null)
+
+  const inputs = [
+    { repoPath: subDir, scope: 'compare', sourceRef: 'feat', targetRef: 'main', label: 'Sub' },
+    {
+      repoPath: symlinkToSub,
+      scope: 'compare',
+      sourceRef: 'feat',
+      targetRef: 'main',
+      label: 'SymlinkDup',
+    },
+    { repoPath: repoDir, scope: 'compare', sourceRef: 'feat', targetRef: 'main', label: 'Dup' },
+    { repoPath: regularFile, scope: 'working' },
+    { repoPath: nonGit, scope: 'working' },
+    { repoPath: join(nonGit, 'missing-dir'), scope: 'working' },
+  ]
+
+  const syncRes = verifyGitDiffTargetsSync(inputs)
+  const asyncRes = await verifyGitDiffTargets(inputs)
+
+  assert.deepEqual(asyncRes, syncRes)
+  assert.equal(asyncRes.verified.length, 1)
+  assert.equal(asyncRes.verified[0].repoPath, realRoot)
+  assert.equal(asyncRes.verified[0].label, 'Sub')
+  assert.equal(asyncRes.errors.length, 3)
+  assert.match(asyncRes.errors[0], /repoPath is not a directory/)
+  assert.match(asyncRes.errors[1], /repoPath is not a git repository/)
+  assert.match(asyncRes.errors[2], /repoPath not found/)
+
+  assert.deepEqual(await verifyGitDiffTargets([]), { verified: [], errors: [] })
+  const allInvalid = await verifyGitDiffTargets([{ repoPath: '', scope: 'bogus' }])
+  assert.deepEqual(allInvalid, verifyGitDiffTargetsSync([{ repoPath: '', scope: 'bogus' }]))
+})
+
+test('verifyGitDiffTargets yields to the event loop on deep directories without starving timers', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-eld-')
+  initRepo(repoDir)
+  let deepDir = repoDir
+  for (let i = 0; i < 24; i++) {
+    deepDir = join(deepDir, `d${i}`)
+  }
+  mkdirSync(deepDir, { recursive: true })
+
+  const targets = Array.from({ length: 20 }, (_, i) => ({
+    repoPath: deepDir,
+    scope: 'compare' as const,
+    sourceRef: `feat-${i}`,
+    targetRef: 'main',
+  }))
+
+  const syncRes = verifyGitDiffTargetsSync(targets)
+
+  let yieldCount = 0
+  let running = true
+  const scheduleProbe = () => {
+    if (!running) return
+    setImmediate(() => {
+      if (!running) return
+      yieldCount += 1
+      scheduleProbe()
+    })
+  }
+  const asyncH = monitorEventLoopDelay({ resolution: 1 })
+  asyncH.enable()
+  scheduleProbe()
+  let asyncRes: Awaited<ReturnType<typeof verifyGitDiffTargets>>
+  try {
+    asyncRes = await verifyGitDiffTargets(targets)
+    await new Promise((r) => setTimeout(r, 2))
+  } finally {
+    running = false
+    asyncH.disable()
+  }
+
+  assert.deepEqual(asyncRes, syncRes)
+  assert.equal(asyncRes.verified.length, 20)
+  // Async path yields to the event loop between libuv fs calls rather than blocking synchronously.
+  assert.ok(yieldCount >= 2, `expected multiple event-loop yields, got ${yieldCount}`)
+  const asyncP95Ms = asyncH.percentile(95) / 1e6
+  assert.ok(
+    Number.isFinite(asyncP95Ms) && asyncP95Ms < 100,
+    `expected async p95 event-loop lag < 100 ms, got ${asyncP95Ms.toFixed(2)} ms`,
+  )
 })
 
 test('buildReadOnlyGitArgs disables diff.external and textconv for diff subcommands', async (t) => {

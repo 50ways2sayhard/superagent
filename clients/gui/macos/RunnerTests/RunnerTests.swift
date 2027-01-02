@@ -177,4 +177,37 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(upEvent.windowNumber, 42)
     XCTAssertEqual(upEvent.locationInWindow, NSPoint(x: 10, y: 20))
   }
+
+  func testAppDelegateBuffersAndDrainsSuperagentDeepLinks() throws {
+    let delegate = AppDelegate()
+    let ticketUrl = try XCTUnwrap(URL(string: "superagent://ticket/T-418"))
+    let newUrl = try XCTUnwrap(
+      URL(string: "superagent://new?project=superagent&branch=main&prompt=hello")
+    )
+    let ignoredUrl = try XCTUnwrap(URL(string: "https://example.com/ignored"))
+
+    let handled = delegate.handleIncomingDeepLinkUrls(
+      [ticketUrl, ignoredUrl, newUrl],
+      activateApp: false
+    )
+    XCTAssertEqual(handled, [ticketUrl.absoluteString, newUrl.absoluteString])
+
+    let drained = delegate.consumePendingDeepLinks()
+    XCTAssertEqual(drained, [ticketUrl.absoluteString, newUrl.absoluteString])
+    XCTAssertTrue(delegate.consumePendingDeepLinks().isEmpty)
+  }
+
+  func testAppDelegateCapsPendingDeepLinksQueue() throws {
+    let delegate = AppDelegate()
+    let total = AppDelegate.maxPendingDeepLinks + 10
+    let urls = try (0..<total).map { idx in
+      try XCTUnwrap(URL(string: "superagent://ticket/T-\(idx)"))
+    }
+
+    _ = delegate.handleIncomingDeepLinkUrls(urls, activateApp: false)
+    let drained = delegate.consumePendingDeepLinks()
+    XCTAssertEqual(drained.count, AppDelegate.maxPendingDeepLinks)
+    XCTAssertEqual(drained.first, "superagent://ticket/T-10")
+    XCTAssertEqual(drained.last, "superagent://ticket/T-\(total - 1)")
+  }
 }

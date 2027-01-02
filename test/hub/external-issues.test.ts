@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { createExternalIssuesService } from '../../src/adapters/issues/service.ts'
+import {
+  createExternalIssuesService,
+  resolveProjectGithubRepo,
+} from '../../src/adapters/issues/service.ts'
 import { loadProjects, saveProjects } from '../../src/config/hub-files.ts'
 import {
   isValidExternalIssueUrl,
@@ -844,4 +847,355 @@ test('GitHub non-fatal timeout and parse errors preserve partial results and det
   assert.equal(res.providers[0].available, true)
   assert.equal(res.providers[0].authenticated, true)
   assert.equal(res.providers[0].notice, 'Failed to parse GitHub issues response for acme/charlie.')
+})
+
+test('/api/v1/projects exposes optional resolvedGithubRepo from gitUrl without persisting it', async (t) => {
+  const localDir = tempDir('ext-issues-proj-api-')
+  const projectsPath = join(localDir, 'projects.yaml')
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [
+        {
+          id: 'prj_git000000001',
+          name: 'git-inferred',
+          kind: 'git',
+          gitUrl: 'https://github.com/acme/inferred-repo.git',
+        },
+        {
+          id: 'prj_exp000000002',
+          name: 'explicit-gh',
+          kind: 'local',
+          path: localDir,
+          githubRepo: 'https://github.com/acme/explicit-repo.git',
+        },
+        {
+          id: 'prj_loc000000003',
+          name: 'local-only',
+          kind: 'local',
+          path: localDir,
+        },
+      ],
+    },
+  })
+
+  const res = await h.call('/api/v1/projects', {})
+  assert.equal(res.status, 200)
+  const byName = new Map<string, Record<string, unknown>>(
+    (res.body.projects as Record<string, unknown>[]).map((p) => [String(p.name), p]),
+  )
+
+  const inferred = byName.get('git-inferred')
+  assert.ok(inferred)
+  assert.equal(inferred.githubRepo, undefined)
+  assert.equal(inferred.resolvedGithubRepo, 'acme/inferred-repo')
+
+  const explicit = byName.get('explicit-gh')
+  assert.ok(explicit)
+  assert.equal(explicit.githubRepo, 'acme/explicit-repo')
+  assert.equal(explicit.resolvedGithubRepo, 'acme/explicit-repo')
+
+  const localOnly = byName.get('local-only')
+  assert.ok(localOnly)
+  assert.equal(localOnly.resolvedGithubRepo, undefined)
+
+  // Saving projects must never persist inferred resolvedGithubRepo into projects.yaml.
+  saveProjects(projectsPath, [
+    {
+      id: 'prj_git000000001',
+      name: 'git-inferred',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/inferred-repo.git',
+    },
+  ])
+  const reloaded = loadProjects(projectsPath)
+  assert.equal(reloaded.length, 1)
+  assert.equal(reloaded[0].githubRepo, undefined)
+  assert.equal('resolvedGithubRepo' in reloaded[0], false)
+})
+
+test('resolveProjectGithubRepo strictly checks github.com hostname for git URLs', () => {
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p1',
+      name: 'https-gh',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/inferred-repo.git',
+    }),
+    'acme/inferred-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p2',
+      name: 'ssh-scp-gh',
+      kind: 'git',
+      gitUrl: 'git@github.com:acme/ssh-repo.git',
+    }),
+    'acme/ssh-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p3',
+      name: 'ssh-url-gh',
+      kind: 'git',
+      gitUrl: 'ssh://git@github.com:22/acme/ssh-url-repo.git',
+    }),
+    'acme/ssh-url-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p4',
+      name: 'notgithub',
+      kind: 'git',
+      gitUrl: 'https://notgithub.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p5',
+      name: 'ssh-notgithub',
+      kind: 'git',
+      gitUrl: 'git@notgithub.com:acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p6',
+      name: 'suffix-spoof',
+      kind: 'git',
+      gitUrl: 'https://github.com.evil.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p7',
+      name: 'path-spoof',
+      kind: 'git',
+      gitUrl: 'https://evil.com/github.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
+})
+
+test('Linear GraphQL transport handles 401/403, non-2xx HTTP, network failures, and GraphQL errors for list and get', async () => {
+  const projects = [
+    {
+      id: 'eng',
+      name: 'eng',
+      kind: 'local' as const,
+      path: '/tmp/eng',
+      linearTeamKey: 'ENG',
+    },
+  ]
+
+  const sampleLinearNode = {
+    identifier: 'ENG-142',
+    title: 'Fix OAuth token refresh loop',
+    description: 'Details',
+    url: 'https://linear.app/acme/issue/ENG-142',
+    priority: 2,
+    priorityLabel: 'High',
+    updatedAt: '2026-01-03T12:00:00Z',
+    state: { name: 'Todo', type: 'unstarted' },
+    team: { key: 'ENG', name: 'Engineering' },
+    labels: { nodes: [{ name: 'auth' }] },
+    creator: { name: 'Alice' },
+    assignee: { name: 'Bob' },
+  }
+
+  // 1. 401 and 403 auth failures on both list and get
+  for (const status of [401, 403]) {
+    const requests: { url: string; method?: string; auth?: string; query?: string }[] = []
+    const service = createExternalIssuesService({
+      cacheTtlMs: 0,
+      linearApiKey: () => 'lin_api_bad_key',
+      fetchFn: (async (url, init) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { query?: string }
+        const headers = init?.headers as Record<string, string> | undefined
+        requests.push({
+          url: String(url),
+          method: init?.method,
+          auth: headers?.authorization,
+          query: parsed.query,
+        })
+        assert.ok(init?.signal instanceof AbortSignal)
+        return new Response('Unauthorized', { status })
+      }) as typeof fetch,
+    })
+
+    const listRes = await service.list({ projects, source: 'linear' })
+    assert.deepEqual(listRes.issues, [])
+    assert.deepEqual(listRes.providers, [
+      {
+        provider: 'linear',
+        available: true,
+        authenticated: false,
+        notice: 'Linear API rejected the configured LINEAR_API_KEY.',
+      },
+    ])
+
+    const getRes = await service.get({ projects, ref: 'ENG-142', source: 'linear' })
+    assert.deepEqual(getRes, {
+      ok: false,
+      status: 401,
+      error: 'Linear API rejected the configured LINEAR_API_KEY.',
+    })
+
+    assert.equal(requests.length, 2)
+    assert.equal(requests[0].url, 'https://api.linear.app/graphql')
+    assert.equal(requests[0].method, 'POST')
+    assert.equal(requests[0].auth, 'lin_api_bad_key')
+    assert.ok(requests[0].query?.includes('issues(first:'))
+    assert.ok(requests[0].query?.includes('priorityLabel'))
+    assert.ok(requests[1].query?.includes('issue(id:'))
+    assert.ok(requests[1].query?.includes('priorityLabel'))
+  }
+
+  // 2. Non-2xx HTTP responses on both list and get
+  {
+    const service = createExternalIssuesService({
+      cacheTtlMs: 0,
+      linearApiKey: () => 'lin_api_test_key',
+      fetchFn: (async () => new Response('Service Unavailable', { status: 503 })) as typeof fetch,
+    })
+
+    const listRes = await service.list({ projects, source: 'linear' })
+    assert.deepEqual(listRes.issues, [])
+    assert.deepEqual(listRes.providers, [
+      {
+        provider: 'linear',
+        available: true,
+        authenticated: true,
+        notice: 'Linear API returned HTTP 503.',
+      },
+    ])
+
+    const getRes = await service.get({ projects, ref: 'ENG-142', source: 'linear' })
+    assert.deepEqual(getRes, {
+      ok: false,
+      status: 502,
+      error: 'Linear API returned HTTP 503.',
+    })
+  }
+
+  // 3. Network failure on both list and get
+  {
+    const service = createExternalIssuesService({
+      cacheTtlMs: 0,
+      linearApiKey: () => 'lin_api_test_key',
+      fetchFn: (async () => {
+        throw new Error('ECONNRESET')
+      }) as typeof fetch,
+    })
+
+    const listRes = await service.list({ projects, source: 'linear' })
+    assert.deepEqual(listRes.issues, [])
+    assert.deepEqual(listRes.providers, [
+      {
+        provider: 'linear',
+        available: true,
+        authenticated: true,
+        notice: 'ECONNRESET',
+      },
+    ])
+
+    const getRes = await service.get({ projects, ref: 'ENG-142', source: 'linear' })
+    assert.deepEqual(getRes, {
+      ok: false,
+      status: 502,
+      error: 'ECONNRESET',
+    })
+  }
+
+  // 4. GraphQL errors on list (rejected even when data is present)
+  {
+    const service = createExternalIssuesService({
+      cacheTtlMs: 0,
+      linearApiKey: () => 'lin_api_test_key',
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            data: { issues: { nodes: [sampleLinearNode] } },
+            errors: [{ message: 'Rate limit exceeded' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as typeof fetch,
+    })
+
+    const listRes = await service.list({ projects, source: 'linear' })
+    assert.deepEqual(listRes.issues, [])
+    assert.deepEqual(listRes.providers, [
+      {
+        provider: 'linear',
+        available: true,
+        authenticated: true,
+        notice: 'Rate limit exceeded',
+      },
+    ])
+  }
+
+  // 5. GraphQL errors on get: not-found -> 404, other error -> 502, partial error with data.issue -> ok
+  {
+    const notFoundService = createExternalIssuesService({
+      cacheTtlMs: 0,
+      linearApiKey: () => 'lin_api_test_key',
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            data: { issue: null },
+            errors: [{ message: 'Entity not found: ENG-142' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as typeof fetch,
+    })
+    const notFoundRes = await notFoundService.get({ projects, ref: 'ENG-142', source: 'linear' })
+    assert.deepEqual(notFoundRes, {
+      ok: false,
+      status: 404,
+      error: 'Entity not found: ENG-142',
+    })
+
+    const otherErrService = createExternalIssuesService({
+      cacheTtlMs: 0,
+      linearApiKey: () => 'lin_api_test_key',
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            errors: [{ message: 'Query complexity too high' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as typeof fetch,
+    })
+    const otherErrRes = await otherErrService.get({ projects, ref: 'ENG-142', source: 'linear' })
+    assert.deepEqual(otherErrRes, {
+      ok: false,
+      status: 502,
+      error: 'Query complexity too high',
+    })
+
+    const partialErrService = createExternalIssuesService({
+      cacheTtlMs: 0,
+      linearApiKey: () => 'lin_api_test_key',
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            data: { issue: sampleLinearNode },
+            errors: [{ message: 'Non-fatal field warning' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as typeof fetch,
+    })
+    const partialErrRes = await partialErrService.get({
+      projects,
+      ref: 'ENG-142',
+      source: 'linear',
+    })
+    assert.equal(partialErrRes.ok, true)
+    if (partialErrRes.ok) {
+      assert.equal(partialErrRes.issue.identifier, 'ENG-142')
+      assert.equal(partialErrRes.fromCache, false)
+    }
+  }
 })

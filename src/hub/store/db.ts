@@ -124,7 +124,8 @@ CREATE TABLE IF NOT EXISTS input (
   ticket_id TEXT NOT NULL,
   trigger_id TEXT,
   item TEXT NOT NULL,
-  assignment_id TEXT
+  assignment_id TEXT,
+  role_claimed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS input_ticket ON input (ticket_id, id);
 CREATE INDEX IF NOT EXISTS input_trigger ON input (trigger_id);
@@ -634,6 +635,10 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   const reportCols = db.prepare('PRAGMA table_info(report)').all() as { name: string }[]
   if (!reportCols.some((c) => c.name === 'origin')) {
     db.exec('ALTER TABLE report ADD COLUMN origin TEXT')
+  }
+  const inputCols = db.prepare('PRAGMA table_info(input)').all() as { name: string }[]
+  if (!inputCols.some((c) => c.name === 'role_claimed_at')) {
+    db.exec('ALTER TABLE input ADD COLUMN role_claimed_at INTEGER')
   }
   const artifactCols = db.prepare('PRAGMA table_info(plan_artifact)').all() as { name: string }[]
   if (artifactCols.length > 0 && !artifactCols.some((c) => c.name === 'meta_json')) {

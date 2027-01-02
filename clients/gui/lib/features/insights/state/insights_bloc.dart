@@ -28,10 +28,7 @@ class InsightsState extends Equatable {
   final List<String> memorySearchTerms;
   final List<MemoryEntryView>? memorySearchResults;
   final bool isSearchingMemories;
-  final AsyncDataSlice<UsageSummaryView>? _explicitUsageSlice;
-  final UsageSummaryView _usageFallback;
-  final bool _isUsageLoadingFallback;
-  final bool _hasUsageLoadedFallback;
+  final AsyncDataSlice<UsageSummaryView> usageSlice;
   final DebugDoctorView? debugDoctor;
   final DebugQueuesView? debugQueues;
   final DebugJournalView? debugJournal;
@@ -74,8 +71,9 @@ class InsightsState extends Equatable {
     this.memorySearchTerms = const [],
     this.memorySearchResults,
     this.isSearchingMemories = false,
-    AsyncDataSlice<UsageSummaryView>? usageSlice,
-    UsageSummaryView usage = const UsageSummaryView(),
+    this.usageSlice = const AsyncDataSlice<UsageSummaryView>(
+      data: UsageSummaryView(),
+    ),
     this.debugDoctor,
     this.debugQueues,
     this.debugJournal,
@@ -93,8 +91,6 @@ class InsightsState extends Equatable {
     this.hasLoaded = false,
     this.isDecisionsLoading = false,
     this.hasDecisionsLoaded = false,
-    bool isUsageLoading = false,
-    bool hasUsageLoaded = false,
     this.isDebugLoading = false,
     this.isDebugDoctorLoading = false,
     this.isDebugQueuesLoading = false,
@@ -109,21 +105,9 @@ class InsightsState extends Equatable {
     this.lastSaveTargetId,
     this.saveError,
     this.memorySaveError,
-  }) : _explicitUsageSlice = usageSlice,
-       _usageFallback = usage,
-       _isUsageLoadingFallback = isUsageLoading,
-       _hasUsageLoadedFallback = hasUsageLoaded;
+  });
 
-  /// Async slice backing the Observability Overview usage summary.
-  AsyncDataSlice<UsageSummaryView> get usageSlice =>
-      _explicitUsageSlice ??
-      AsyncDataSlice<UsageSummaryView>(
-        data: _usageFallback,
-        isLoading: _isUsageLoadingFallback,
-        hasLoaded: _hasUsageLoadedFallback,
-      );
-
-  /// Backward-compatible read-only accessors backed by [usageSlice].
+  /// Read-only accessors backed by [usageSlice].
   UsageSummaryView get usage => usageSlice.data;
   bool get isUsageLoading => usageSlice.isLoading;
   bool get hasUsageLoaded => usageSlice.hasLoaded;
@@ -163,7 +147,6 @@ class InsightsState extends Equatable {
     bool clearMemorySearchResults = false,
     bool? isSearchingMemories,
     AsyncDataSlice<UsageSummaryView>? usageSlice,
-    UsageSummaryView? usage,
     DebugDoctorView? debugDoctor,
     bool clearDebugDoctor = false,
     DebugQueuesView? debugQueues,
@@ -188,8 +171,6 @@ class InsightsState extends Equatable {
     bool? hasLoaded,
     bool? isDecisionsLoading,
     bool? hasDecisionsLoaded,
-    bool? isUsageLoading,
-    bool? hasUsageLoaded,
     bool? isDebugLoading,
     bool? isDebugDoctorLoading,
     bool? isDebugQueuesLoading,
@@ -210,36 +191,6 @@ class InsightsState extends Equatable {
     String? memorySaveError,
     bool clearMemorySaveError = false,
   }) {
-    AsyncDataSlice<UsageSummaryView>? nextUsageSlice = usageSlice;
-    if (nextUsageSlice == null) {
-      if (usage != null || isUsageLoading != null || hasUsageLoaded != null) {
-        var slice = this.usageSlice;
-        if (usage != null) {
-          slice = slice.loaded(usage);
-        }
-        if (isUsageLoading == true) {
-          slice = slice.loading();
-        } else if (isUsageLoading == false && slice.isLoading) {
-          slice = AsyncDataSlice<UsageSummaryView>(
-            data: slice.data,
-            isLoading: false,
-            hasLoaded: slice.hasLoaded,
-            error: slice.error,
-          );
-        }
-        if (hasUsageLoaded != null && hasUsageLoaded != slice.hasLoaded) {
-          slice = AsyncDataSlice<UsageSummaryView>(
-            data: slice.data,
-            isLoading: slice.isLoading,
-            hasLoaded: hasUsageLoaded,
-            error: slice.error,
-          );
-        }
-        nextUsageSlice = slice;
-      } else {
-        nextUsageSlice = _explicitUsageSlice;
-      }
-    }
     return InsightsState(
       decisionLog: decisionLog ?? this.decisionLog,
       memories: memories ?? this.memories,
@@ -253,10 +204,7 @@ class InsightsState extends Equatable {
           ? null
           : (memorySearchResults ?? this.memorySearchResults),
       isSearchingMemories: isSearchingMemories ?? this.isSearchingMemories,
-      usageSlice: nextUsageSlice,
-      usage: usage ?? _usageFallback,
-      isUsageLoading: isUsageLoading ?? _isUsageLoadingFallback,
-      hasUsageLoaded: hasUsageLoaded ?? _hasUsageLoadedFallback,
+      usageSlice: usageSlice ?? this.usageSlice,
       debugDoctor: clearDebugDoctor ? null : (debugDoctor ?? this.debugDoctor),
       debugQueues: clearDebugQueues ? null : (debugQueues ?? this.debugQueues),
       debugJournal: clearDebugJournal

@@ -194,9 +194,15 @@ test('plan delete prompts in interactive TTY without --yes and respects cancella
     }) as Opts
 
   const origStdin = process.stdin
+  const origStderrWrite = process.stderr.write.bind(process.stderr)
   const origLog = console.log
   const logs: string[] = []
+  let stderr = ''
   console.log = (...args: unknown[]) => logs.push(args.join(' '))
+  process.stderr.write = ((chunk: unknown) => {
+    stderr += String(chunk)
+    return true
+  }) as typeof process.stderr.write
 
   try {
     // Decline in TTY -> exit 1 without calling plans/delete.
@@ -207,7 +213,8 @@ test('plan delete prompts in interactive TTY without --yes and respects cancella
     const cancelCode = await cliPlan(fakeApi, baseOpts({ yes: false }), ['delete', '12'])
     assert.equal(cancelCode, 1)
     assert.equal(calls.length, 0)
-    assert.ok(logs.includes('cancelled'))
+    assert.equal(logs.includes('cancelled'), false)
+    assert.match(stderr, /cancelled/)
 
     // Confirm with 'y' in TTY -> calls plans/delete and exits 0.
     const confirmStream = Readable.from(['y\n']) as unknown as typeof process.stdin
@@ -219,6 +226,7 @@ test('plan delete prompts in interactive TTY without --yes and respects cancella
     assert.deepEqual(calls, [{ op: 'plans/delete', body: { planId: 12 } }])
   } finally {
     Object.defineProperty(process, 'stdin', { value: origStdin, configurable: true })
+    process.stderr.write = origStderrWrite
     console.log = origLog
   }
 })

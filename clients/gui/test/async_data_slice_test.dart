@@ -326,56 +326,88 @@ void main() {
       expect(a, isNot(equals(c)));
     });
 
-    test('backward-compat copyWith on GovernanceState, InsightsState, and TicketDetailState matches AsyncDataSlice transitions', () {
-      // GovernanceState: copyWith(isLoading: true) -> copyWith(isLoading: false)
-      // must not freeze isLoading: true on fallback-backed slices.
-      const govInit = GovernanceState(hooks: [_sampleHook], isLoading: true);
-      expect(govInit.hooksSlice.isLoading, isTrue);
-      final govDone = govInit.copyWith(isLoading: false);
+    test('direct AsyncDataSlice transitions on GovernanceState, InsightsState, and TicketDetailState preserve getters and clear errors', () {
+      // GovernanceState: top-level isLoading does not mutate independent slices,
+      // and slice transitions keep read-only getters in sync.
+      const govLoading = GovernanceState(
+        hooksSlice: AsyncDataSlice<List<HookConfigView>>(
+          data: [_sampleHook],
+          isLoading: true,
+        ),
+        isLoading: true,
+      );
+      expect(govLoading.hooksSlice.isLoading, isTrue);
+      expect(govLoading.cronJobsSlice.isLoading, isFalse);
+      expect(govLoading.integrationsSlice.isLoading, isFalse);
+      expect(govLoading.hooks, [_sampleHook]);
+
+      final govDone = govLoading.copyWith(
+        isLoading: false,
+        hooksSlice: govLoading.hooksSlice.loaded(const [_sampleHook]),
+      );
       expect(govDone.hooksSlice.isLoading, isFalse);
+      expect(govDone.hooksSlice.hasLoaded, isTrue);
       expect(govDone.cronJobsSlice.isLoading, isFalse);
       expect(govDone.integrationsSlice.isLoading, isFalse);
       expect(govDone.hooks, [_sampleHook]);
 
-      // InsightsState: copyWith(usage: fresh) clears error and sets hasLoaded: true;
-      // copyWith(isUsageLoading: true) clears error like AsyncDataSlice.loading().
+      // InsightsState: usageSlice.loading() clears error; usageSlice.loaded()
+      // sets hasLoaded: true, clears error, and updates read-only getters.
       final insightsFailed = const InsightsState().copyWith(
         usageSlice: const AsyncDataSlice<UsageSummaryView>(
           data: UsageSummaryView(),
         ).failed('503 timeout'),
       );
       expect(insightsFailed.usageSlice.hasError, isTrue);
+      expect(insightsFailed.isUsageLoading, isFalse);
+      expect(insightsFailed.hasUsageLoaded, isFalse);
 
-      final insightsLoading = insightsFailed.copyWith(isUsageLoading: true);
+      final insightsLoading = insightsFailed.copyWith(
+        usageSlice: insightsFailed.usageSlice.loading(),
+      );
       expect(insightsLoading.usageSlice.isLoading, isTrue);
+      expect(insightsLoading.isUsageLoading, isTrue);
       expect(insightsLoading.usageSlice.hasError, isFalse);
 
-      final insightsLoaded = insightsFailed.copyWith(usage: _sampleUsage);
+      final insightsLoaded = insightsFailed.copyWith(
+        usageSlice: insightsFailed.usageSlice.loaded(_sampleUsage),
+      );
       expect(insightsLoaded.usage, _sampleUsage);
       expect(insightsLoaded.usageSlice.hasLoaded, isTrue);
+      expect(insightsLoaded.hasUsageLoaded, isTrue);
       expect(insightsLoaded.usageSlice.isLoading, isFalse);
+      expect(insightsLoaded.isUsageLoading, isFalse);
       expect(insightsLoaded.usageSlice.hasError, isFalse);
 
-      // TicketDetailState: copyWith(loadingContext: true) clears error;
-      // copyWith(contextSnapshot: snap) clears error and sets hasLoaded: true.
+      // TicketDetailState: contextSnapshotSlice.loading() clears error;
+      // contextSnapshotSlice.loaded() updates read-only getters and clears error.
       final detailFailed = const TicketDetailState().copyWith(
         contextSnapshotSlice: const AsyncDataSlice<SessionContextView?>(
           data: null,
         ).failed('context error'),
       );
       expect(detailFailed.contextSnapshotSlice.hasError, isTrue);
+      expect(detailFailed.contextError, 'context error');
 
-      final detailLoading = detailFailed.copyWith(loadingContext: true);
+      final detailLoading = detailFailed.copyWith(
+        contextSnapshotSlice: detailFailed.contextSnapshotSlice.loading(),
+      );
       expect(detailLoading.contextSnapshotSlice.isLoading, isTrue);
+      expect(detailLoading.loadingContext, isTrue);
       expect(detailLoading.contextSnapshotSlice.hasError, isFalse);
+      expect(detailLoading.contextError, isNull);
 
       final detailLoaded = detailFailed.copyWith(
-        contextSnapshot: _sampleContext,
+        contextSnapshotSlice: detailFailed.contextSnapshotSlice.loaded(
+          _sampleContext,
+        ),
       );
       expect(detailLoaded.contextSnapshot, _sampleContext);
       expect(detailLoaded.contextSnapshotSlice.hasLoaded, isTrue);
       expect(detailLoaded.contextSnapshotSlice.isLoading, isFalse);
+      expect(detailLoaded.loadingContext, isFalse);
       expect(detailLoaded.contextSnapshotSlice.hasError, isFalse);
+      expect(detailLoaded.contextError, isNull);
     });
   });
 
@@ -400,7 +432,14 @@ void main() {
       final conn = ConnectionBloc(
         clientFactory: ({required baseUrl, required token}) => transport,
       );
-      final gov = GovernanceBloc(connection: conn);
+      final gov = GovernanceBloc(connection: conn)
+        ..add(
+          const GovernanceSlicesActivated({
+            GovernanceSlice.hooks,
+            GovernanceSlice.integrations,
+            GovernanceSlice.cron,
+          }),
+        );
       addTearDown(() async {
         await gov.close();
         await conn.close();
@@ -442,7 +481,8 @@ void main() {
         final conn = ConnectionBloc(
           clientFactory: ({required baseUrl, required token}) => transport,
         );
-        final gov = GovernanceBloc(connection: conn);
+        final gov = GovernanceBloc(connection: conn)
+          ..add(const GovernanceSlicesActivated({GovernanceSlice.hooks}));
         addTearDown(() async {
           await gov.close();
           await conn.close();
@@ -508,10 +548,16 @@ void main() {
 
       final repos = HubRepositories.fromTransport(transport);
       final port = FakeConnectionSessionPort(repositories: repos);
-      final gov = GovernanceBloc(
-        connection: port,
-        remoteChangeDebounce: Duration.zero,
-      );
+      final gov =
+          GovernanceBloc(connection: port, remoteChangeDebounce: Duration.zero)
+            ..add(
+              const GovernanceSlicesActivated({
+                GovernanceSlice.hooks,
+                GovernanceSlice.hookRuns,
+                GovernanceSlice.watches,
+                GovernanceSlice.integrations,
+              }),
+            );
       addTearDown(() async {
         await gov.close();
         await port.dispose();

@@ -6,6 +6,7 @@ import {
   chmodSync,
   constants,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,10 +16,12 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const HOOK_SOURCE = resolve(REPO_ROOT, '.githooks/pre-commit')
 const RUN_DART_SOURCE = resolve(REPO_ROOT, 'scripts/run-dart.mjs')
+const FVM_SDK_RUNNER_SOURCE = resolve(REPO_ROOT, 'scripts/lib/fvm-sdk-runner.mjs')
 const OXFMTRC_SOURCE = resolve(REPO_ROOT, '.oxfmtrc.json')
 const OXLINTRC_SOURCE = resolve(REPO_ROOT, '.oxlintrc.json')
 const FVMRC_SOURCE = resolve(REPO_ROOT, '.fvmrc')
@@ -47,13 +50,14 @@ function runGit(cwd: string, args: string[], envOverrides: Record<string, string
 function createGitSandbox(): GitSandbox {
   const root = mkdtempSync(join(tmpdir(), 'superagent-pre-commit-'))
   mkdirSync(join(root, '.githooks'), { recursive: true })
-  mkdirSync(join(root, 'scripts'), { recursive: true })
+  mkdirSync(join(root, 'scripts/lib'), { recursive: true })
   mkdirSync(join(root, 'src'), { recursive: true })
   mkdirSync(join(root, 'clients/gui/lib'), { recursive: true })
 
   copyFileSync(HOOK_SOURCE, join(root, '.githooks/pre-commit'))
   chmodSync(join(root, '.githooks/pre-commit'), 0o755)
   copyFileSync(RUN_DART_SOURCE, join(root, 'scripts/run-dart.mjs'))
+  copyFileSync(FVM_SDK_RUNNER_SOURCE, join(root, 'scripts/lib/fvm-sdk-runner.mjs'))
   copyFileSync(OXFMTRC_SOURCE, join(root, '.oxfmtrc.json'))
   copyFileSync(OXLINTRC_SOURCE, join(root, '.oxlintrc.json'))
   copyFileSync(FVMRC_SOURCE, join(root, '.fvmrc'))
@@ -576,5 +580,83 @@ test('allows clean staged .mjs files in scripts/ and plugins/ and ignores non-JS
     assert.equal(commit.status, 0, `${commit.stdout}\n${commit.stderr}`)
   } finally {
     sandbox.cleanup()
+  }
+})
+
+test('blocks commit for unformatted staged .dart file under clients/gui/tool/ and prints npm run gui:format', () => {
+  const sandbox = createGitSandbox()
+  try {
+    const fakeDart = join(sandbox.root, 'fake-dart')
+    writeFileSync(
+      fakeDart,
+      `#!${process.execPath}
+process.exit(1)
+`,
+      'utf8',
+    )
+    chmodSync(fakeDart, 0o755)
+
+    mkdirSync(join(sandbox.root, 'clients/gui/tool'), { recursive: true })
+    writeFileSync(
+      join(sandbox.root, 'clients/gui/tool/bad_tool.dart'),
+      'void main(){print("hi");}\n',
+      'utf8',
+    )
+    assert.equal(runGit(sandbox.root, ['add', 'clients/gui/tool/bad_tool.dart']).status, 0)
+
+    const commit = runGit(sandbox.root, ['commit', '-m', 'test bad gui tool dart'], {
+      DART_BIN: fakeDart,
+    })
+    assert.notEqual(commit.status, 0)
+    assert.match(commit.stderr, /npm run gui:format/)
+  } finally {
+    sandbox.cleanup()
+  }
+})
+
+test('package.json gui:format scripts and CI gui-static format step cover lib, test, and tool', () => {
+  const extractDartFormatDirs = (cmd: string): string[] => {
+    const tokens = cmd.trim().split(/\s+/)
+    const formatIdx = tokens.indexOf('format')
+    assert.notEqual(formatIdx, -1, `Expected "format" subcommand in: ${cmd}`)
+    return tokens.slice(formatIdx + 1).filter((token) => !token.startsWith('-'))
+  }
+
+  const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>
+  }
+  const guiFormat = pkg.scripts?.['gui:format']
+  const guiFormatCheck = pkg.scripts?.['gui:format:check']
+  assert.equal(typeof guiFormat, 'string', 'package.json must define scripts["gui:format"]')
+  assert.equal(
+    typeof guiFormatCheck,
+    'string',
+    'package.json must define scripts["gui:format:check"]',
+  )
+
+  const ci = parseYaml(readFileSync(resolve(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
+    jobs?: Record<
+      string,
+      {
+        steps?: Array<{ name?: string; run?: string }>
+      }
+    >
+  }
+  const guiStaticSteps = ci.jobs?.['gui-static']?.steps ?? []
+  const formatStep = guiStaticSteps.find(
+    (step) => typeof step.run === 'string' && step.run.includes('dart format'),
+  )
+  assert.ok(formatStep?.run, '.github/workflows/ci.yml gui-static must define a dart format step')
+
+  const expectedDirs = ['lib', 'test', 'tool']
+  assert.deepEqual(extractDartFormatDirs(guiFormat!), expectedDirs)
+  assert.deepEqual(extractDartFormatDirs(guiFormatCheck!), expectedDirs)
+  assert.deepEqual(extractDartFormatDirs(formatStep.run), expectedDirs)
+
+  for (const dir of expectedDirs) {
+    assert.ok(
+      existsSync(resolve(REPO_ROOT, 'clients/gui', dir)),
+      `Expected clients/gui/${dir} to exist so dart format succeeds`,
+    )
   }
 })

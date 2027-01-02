@@ -70,6 +70,52 @@ test('stdio MCP client initializes, lists tools, calls tools, truncates >32KiB, 
   }
 })
 
+test('stdio MCP client swallows stdin EPIPE errors and rejects synchronously thrown stdin.write without dangling promises', async () => {
+  const dir = tempDir('sa-mcp-stdio-err-')
+  const stateFile = join(dir, 'state.json')
+  writeFileSync(stateFile, JSON.stringify({}))
+
+  const client = new McpClient({
+    transport: 'stdio',
+    command: process.execPath,
+    args: [FAKE_MCP, stateFile],
+    env: { FAKE_MCP_STATE_FILE: stateFile },
+    accessMode: 'read_only',
+    timeoutMs: 80,
+  })
+
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+
+  try {
+    await client.initialize()
+    const proc = (
+      client as unknown as {
+        proc: { stdin: NodeJS.WritableStream & { emit(ev: string, err: Error): boolean } }
+      }
+    ).proc
+    assert.ok(proc, 'expected spawned stdio process')
+
+    // Emitting an EPIPE error on stdin must not crash with an unhandled error event.
+    proc.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))
+
+    // Synchronous throw from stdin.write must reject the caller and clean up the pending entry.
+    proc.stdin.write = (() => {
+      throw new Error('synthetic sync write failure')
+    }) as typeof proc.stdin.write
+
+    await assert.rejects(() => client.listTools(50), /synthetic sync write failure/)
+
+    // Wait past the request timeout to confirm no dangling promise rejects unhandled.
+    await new Promise((r) => setTimeout(r, 90))
+    assert.deepEqual(unhandled, [])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+    await client.close()
+  }
+})
+
 test('Streamable HTTP MCP client handles JSON and SSE responses and preserves Mcp-Session-Id', async (t) => {
   const seenSessionIds: Array<string | undefined> = []
   let mode: 'json' | 'sse' = 'json'

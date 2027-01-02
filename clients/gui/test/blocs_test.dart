@@ -64,6 +64,9 @@ class _RejectedAskTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     calls.add('instruct:$text');
     return AskResult(
@@ -2657,6 +2660,13 @@ void main() {
             token: 'tok',
           ),
         );
+        await _until(gov, (s) => s.hasLoaded);
+        gov.add(
+          const GovernanceSlicesActivated({
+            GovernanceSlice.integrations,
+            GovernanceSlice.watches,
+          }),
+        );
         await _until(gov, (s) => s.integrations.length == 1);
         expect(gov.state.integrations.single.id, 'gitlab-mock');
         expect(gov.state.watches.single.id, 'wch_1');
@@ -3168,6 +3178,9 @@ class _DelayedEvalFailTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     return AskResult(
       disposition: 'queued',
@@ -3231,6 +3244,9 @@ class _HubPersistedEvalFailTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     final triggerId = 'gui:instruct:$requestId';
     currentConversation.add(
@@ -3315,6 +3331,9 @@ class _HubRouterClarifyTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     final triggerId = 'gui:instruct:$requestId';
     currentConversation.add(

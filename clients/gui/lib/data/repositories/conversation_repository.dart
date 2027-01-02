@@ -22,6 +22,9 @@ abstract interface class ConversationRepository {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   });
   Future<AskResult> createTaskFromIssue({
     required String text,
@@ -45,6 +48,11 @@ abstract interface class ConversationRepository {
     required String targetKind,
     required String targetId,
     int? snoozedUntil,
+  });
+  Future<TranscriptExportResult> exportConversation({
+    String? to,
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
   });
 }
 
@@ -80,6 +88,9 @@ class TransportConversationRepository implements ConversationRepository {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) => _transport.instruct(
     text: text,
     requestId: requestId,
@@ -91,6 +102,9 @@ class TransportConversationRepository implements ConversationRepository {
     fork: fork,
     to: to,
     images: images,
+    permissionMode: permissionMode,
+    sandboxPolicy: sandboxPolicy,
+    effort: effort,
   );
 
   @override
@@ -148,5 +162,16 @@ class TransportConversationRepository implements ConversationRepository {
     targetKind: targetKind,
     targetId: targetId,
     snoozedUntil: snoozedUntil,
+  );
+
+  @override
+  Future<TranscriptExportResult> exportConversation({
+    String? to,
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) => _transport.exportConversation(
+    to: to,
+    includeTimestamps: includeTimestamps,
+    includeToolSummaries: includeToolSummaries,
   );
 }

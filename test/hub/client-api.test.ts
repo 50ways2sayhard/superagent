@@ -6762,32 +6762,50 @@ test('mutating git/PR workspace routes require admin and reject non-admin and re
     ['/api/v1/fs/git-push', { path: repoDir, remote: 'origin', branch: 'main' }],
     ['/api/v1/fs/pr-create', { path: repoDir, title: 'test pr' }],
     ['/api/v1/fs/pr-merge', { path: repoDir, prNumber: 1, method: 'squash' }],
+    ['/api/v1/fs/pr-review-reply', { path: repoDir, threadId: 'PRRT_1', body: 'hi' }],
+    ['/api/v1/fs/pr-review-resolve', { path: repoDir, threadId: 'PRRT_1', resolved: true }],
   ]
 
-  // 1. Non-admin is blocked with 403 admin only on all 7 mutating routes.
+  // 1. Non-admin is blocked with 403 admin only on all mutating routes.
   for (const [route, payload] of mutatingCalls) {
     const res = await h.call(route, payload, nonAdminToken)
     assert.equal(res.status, 403, `expected non-admin 403 on ${route}`)
     assert.equal(res.body.error, 'admin only')
   }
 
-  // 2. readonly_debug is blocked with 403 on all 7 mutating routes AND fs/pr-status.
+  // 2. readonly_debug is blocked with 403 on all mutating routes AND fs/pr-status / fs/pr-review-threads.
   for (const [route, payload] of [
     ...mutatingCalls,
     ['/api/v1/fs/pr-status', { path: repoDir }] as [string, Record<string, unknown>],
+    ['/api/v1/fs/pr-review-threads', { path: repoDir }] as [string, Record<string, unknown>],
   ]) {
     const res = await h.call(route, payload, debugToken)
     assert.equal(res.status, 403, `expected readonly_debug 403 on ${route}`)
   }
 
-  // 3. Non-admin can read fs/pr-status for a registered project, but not a custom host path.
+  // 3. Non-admin can read fs/pr-status and fs/pr-review-threads for a registered project, but not a custom host path.
   const prStatusMember = await h.call('/api/v1/fs/pr-status', { path: repoDir }, nonAdminToken)
   assert.equal(prStatusMember.status, 200)
   assert.equal(prStatusMember.body.isGitRepo, true)
 
+  const prThreadsMember = await h.call(
+    '/api/v1/fs/pr-review-threads',
+    { path: repoDir },
+    nonAdminToken,
+  )
+  assert.equal(prThreadsMember.status, 200)
+  assert.equal(prThreadsMember.body.isGitRepo, true)
+
   const outsideDir = tempDir('sa-api-git-outside-')
   const prStatusOutside = await h.call('/api/v1/fs/pr-status', { path: outsideDir }, nonAdminToken)
   assert.equal(prStatusOutside.status, 403)
+
+  const prThreadsOutside = await h.call(
+    '/api/v1/fs/pr-review-threads',
+    { path: outsideDir },
+    nonAdminToken,
+  )
+  assert.equal(prThreadsOutside.status, 403)
 
   // 4. Admin can execute mutating git routes (stage + unstage).
   const stageAdmin = await h.call('/api/v1/fs/git-stage', {
@@ -7024,4 +7042,621 @@ test('workspace/github-repos enforces admin authz, GET happy path, limit validat
       process.env.GH_CONFIG_DIR = prevGhConfigDir
     }
   }
+})
+
+test('POST /api/v1/inputs/update and /inputs/cancel mutate unconsumed follow-ups atomically and reject bound inputs with 409', async (t) => {
+  const launchedSpecs: AssignmentSpec[] = []
+  let events!: ExecutorEvents
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markFirstStarted = r))
+  let markSecondStarted!: () => void
+  const secondStarted = new Promise<void>((r) => (markSecondStarted = r))
+  let firstAssignmentId = ''
+
+  const executor: Executor = {
+    attach(ev) {
+      events = ev
+    },
+    launch(spec: AssignmentSpec) {
+      launchedSpecs.push(spec)
+      events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+      events.accepted(spec.assignmentId)
+      if (launchedSpecs.length === 1) {
+        firstAssignmentId = spec.assignmentId
+        markFirstStarted()
+      } else if (launchedSpecs.length === 2) {
+        markSecondStarted()
+      }
+    },
+    async cancel() {},
+    busy: () => false,
+    async idle() {},
+    async close() {},
+  }
+
+  const h = await clientHub(t, { overrides: { executor } })
+  const debugToken = h.hub.users.add('queued-debug', { scope: 'readonly_debug' })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'Refactor auth middleware',
+    requestId: 'queued-edit-1',
+  })
+  assert.equal(asked.status, 200)
+  await firstStarted
+  const ticketId = (await h.call('/api/v1/why', { ref: asked.body.triggerId })).body
+    .ticketId as string
+  assert.ok(ticketId)
+
+  // Queue two follow-up replies while the active turn is still running.
+  const r1 = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Keep legacy /v1/token route',
+    requestId: 'queued-reply-1',
+  })
+  assert.equal(r1.status, 200)
+  const r2 = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Typo message to delete',
+    requestId: 'queued-reply-2',
+  })
+  assert.equal(r2.status, 200)
+
+  const msgs = await h.call('/api/v1/messages', { ticketId })
+  assert.equal(msgs.status, 200)
+  const pending = (
+    msgs.body.inputs as Array<{ id: string; text: string; assignmentId?: string }>
+  ).filter((i) => i.id.startsWith('input:') && !i.assignmentId)
+  assert.equal(pending.length, 2)
+  const [firstPending, secondPending] = pending
+
+  // GET requests must be rejected with 405.
+  for (const op of ['inputs/update', 'inputs/cancel', 'inputs/redirect']) {
+    const getRes = await fetch(`${h.url}/api/v1/${op}?ticketId=${encodeURIComponent(ticketId)}`, {
+      headers: { authorization: `Bearer ${h.tokens.alice}` },
+    })
+    assert.equal(getRes.status, 405, `GET ${op} should return 405`)
+  }
+
+  // Non-owner and readonly_debug tokens must be rejected with 403.
+  assert.equal(
+    (
+      await h.call(
+        '/api/v1/inputs/update',
+        { ticketId, inputId: firstPending.id, text: 'hacked' },
+        h.tokens.bob,
+      )
+    ).status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/cancel', { ticketId, inputId: firstPending.id }, h.tokens.bob))
+      .status,
+    403,
+  )
+  assert.equal(
+    (
+      await h.call(
+        '/api/v1/inputs/update',
+        { ticketId, inputId: firstPending.id, text: 'debug edit' },
+        debugToken,
+      )
+    ).status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/cancel', { ticketId, inputId: firstPending.id }, debugToken))
+      .status,
+    403,
+  )
+
+  // Validation and 404 checks.
+  assert.equal((await h.call('/api/v1/inputs/update', { ticketId })).status, 400)
+  assert.equal(
+    (await h.call('/api/v1/inputs/update', { ticketId, inputId: firstPending.id, text: '   ' }))
+      .status,
+    400,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/update', { ticketId, inputId: 'trigger:1', text: 'nope' }))
+      .status,
+    400,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/update', { ticketId: 'T-missing', inputId: 1, text: 'x' }))
+      .status,
+    404,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/cancel', { ticketId, inputId: 'input:999999' })).status,
+    404,
+  )
+
+  // Edit first pending input and cancel second pending input.
+  const updated = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: firstPending.id,
+    text: 'Keep legacy /v1/token route intact for mobile clients',
+  })
+  assert.equal(updated.status, 200)
+  assert.equal(updated.body.ok, true)
+  const updatedInput = (
+    updated.body.inputs as Array<{ id: string; text: string; assignmentId?: string }>
+  ).find((i) => i.id === firstPending.id)
+  assert.equal(updatedInput?.text, 'Keep legacy /v1/token route intact for mobile clients')
+
+  const canceled = await h.call('/api/v1/inputs/cancel', {
+    ticketId,
+    inputId: secondPending.id,
+  })
+  assert.equal(canceled.status, 200)
+  assert.equal(
+    (canceled.body.inputs as Array<{ id: string }>).some((i) => i.id === secondPending.id),
+    false,
+  )
+
+  // Finish the active turn normally; follow-up should deliver only the edited first input.
+  events.report(firstAssignmentId, { status: 'progress', summary: 'First turn done' })
+  events.ended(firstAssignmentId, { reason: 'turn_end' })
+  await secondStarted
+
+  assert.equal(launchedSpecs.length, 2)
+  const followUpSpec = launchedSpecs[1]
+  assert.equal(followUpSpec.resumeRef, `sess-${firstAssignmentId}`)
+  const followUpTexts = followUpSpec.context.map((item) => item.text)
+  assert.ok(followUpTexts.includes('Keep legacy /v1/token route intact for mobile clients'))
+  assert.equal(followUpTexts.includes('Typo message to delete'), false)
+
+  // Editing or canceling the now-bound input must fail with 409 INPUT_ALREADY_BOUND.
+  const editConflict = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: firstPending.id,
+    text: 'Too late edit',
+  })
+  assert.equal(editConflict.status, 409)
+  assert.equal(editConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  const cancelConflict = await h.call('/api/v1/inputs/cancel', {
+    ticketId,
+    inputId: firstPending.id,
+  })
+  assert.equal(cancelConflict.status, 409)
+  assert.equal(cancelConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  // Cleanly finish the second turn.
+  events.report(followUpSpec.assignmentId, { status: 'ready', summary: 'All done' })
+  events.ended(followUpSpec.assignmentId, { reason: 'turn_end' })
+  await h.hub.drain()
+})
+
+test('POST /api/v1/inputs/redirect cancels active turn without setting ticket_stopped and resumes same session with queued input', async (t) => {
+  const launchedSpecs: AssignmentSpec[] = []
+  const cancelledIds: string[] = []
+  let events!: ExecutorEvents
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markFirstStarted = r))
+  let markSecondStarted!: () => void
+  const secondStarted = new Promise<void>((r) => (markSecondStarted = r))
+
+  const executor: Executor = {
+    attach(ev) {
+      events = ev
+    },
+    launch(spec: AssignmentSpec) {
+      launchedSpecs.push(spec)
+      events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+      events.accepted(spec.assignmentId)
+      if (launchedSpecs.length === 1) {
+        markFirstStarted()
+      } else if (launchedSpecs.length === 2) {
+        markSecondStarted()
+      }
+    },
+    async cancel(assignmentId: string) {
+      cancelledIds.push(assignmentId)
+    },
+    busy: () => false,
+    async idle() {},
+    async close() {},
+  }
+
+  const h = await clientHub(t, { overrides: { executor } })
+  const debugToken = h.hub.users.add('redirect-debug', { scope: 'readonly_debug' })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'Update billing service',
+    requestId: 'redirect-ask-1',
+  })
+  assert.equal(asked.status, 200)
+  await firstStarted
+  const ticketId = (await h.call('/api/v1/why', { ref: asked.body.triggerId })).body
+    .ticketId as string
+  const firstAssignmentId = launchedSpecs[0].assignmentId
+
+  // No queued inputs yet -> 409 NO_PENDING_INPUTS.
+  const emptyRedirect = await h.call('/api/v1/inputs/redirect', { ticketId })
+  assert.equal(emptyRedirect.status, 409)
+  assert.equal(emptyRedirect.body.code, 'NO_PENDING_INPUTS')
+
+  // Authz checks.
+  assert.equal((await h.call('/api/v1/inputs/redirect', { ticketId }, h.tokens.bob)).status, 403)
+  assert.equal((await h.call('/api/v1/inputs/redirect', { ticketId }, debugToken)).status, 403)
+  assert.equal((await h.call('/api/v1/inputs/redirect', { ticketId: 'T-missing' })).status, 404)
+
+  // Queue a correction while the first turn is running.
+  const queued = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Stop editing billing.ts and fix auth.ts instead',
+    requestId: 'redirect-reply-1',
+  })
+  assert.equal(queued.status, 200)
+
+  // Trigger interrupt-and-redirect.
+  const redirected = await h.call('/api/v1/inputs/redirect', {
+    ticketId,
+    reason: 'wrong module',
+  })
+  assert.equal(redirected.status, 200)
+  assert.equal(redirected.body.status, 'redirected')
+  await secondStarted
+
+  // First assignment was canceled, ticket was NOT parked in stopped, and second turn resumed the same session.
+  assert.deepEqual(cancelledIds, [firstAssignmentId])
+  assert.equal(launchedSpecs.length, 2)
+  const secondSpec = launchedSpecs[1]
+  assert.equal(secondSpec.resumeRef, `sess-${firstAssignmentId}`)
+  assert.ok(
+    secondSpec.context.some(
+      (item) => item.text === 'Stop editing billing.ts and fix auth.ts instead',
+    ),
+  )
+  const view = h.hub.ticket(ticketId)
+  assert.equal(view?.phase, 'working')
+  assert.notEqual(view?.statusReason, 'stopped')
+
+  // Finish redirected turn and verify ended ticket rejects redirect with 409.
+  events.report(secondSpec.assignmentId, { status: 'ready', summary: 'Fixed auth.ts' })
+  events.ended(secondSpec.assignmentId, { reason: 'turn_end' })
+  await h.hub.drain()
+  const endedRedirect = await h.call('/api/v1/inputs/redirect', { ticketId })
+  assert.equal(endedRedirect.status, 409)
+  assert.equal(endedRedirect.body.code, 'TICKET_ALREADY_ENDED')
+})
+
+test('interruptAndRedirect gates fast-lane launch until in-flight cancel completes for the same ticket/sessionRef and normalizes reason', async (t) => {
+  const launchedSpecs: AssignmentSpec[] = []
+  let events!: ExecutorEvents
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markFirstStarted = r))
+  let markCancelEntered!: () => void
+  const cancelEntered = new Promise<void>((r) => (markCancelEntered = r))
+  let releaseCancel!: () => void
+  const cancelGate = new Promise<void>((r) => (releaseCancel = r))
+  let markSecondStarted!: () => void
+  const secondStarted = new Promise<void>((r) => (markSecondStarted = r))
+
+  const executor: Executor = {
+    attach(ev) {
+      events = ev
+    },
+    launch(spec: AssignmentSpec) {
+      launchedSpecs.push(spec)
+      events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+      events.accepted(spec.assignmentId)
+      if (launchedSpecs.length === 1) markFirstStarted()
+      if (launchedSpecs.length === 2) markSecondStarted()
+    },
+    async cancel() {
+      markCancelEntered()
+      await cancelGate
+    },
+    busy: () => false,
+    async idle() {},
+    async close() {},
+  }
+
+  const h = await clientHub(t, { overrides: { executor } })
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'Initial task',
+    requestId: 'gate-ask-1',
+  })
+  assert.equal(asked.status, 200)
+  await firstStarted
+  const ticketId = (await h.call('/api/v1/why', { ref: asked.body.triggerId })).body
+    .ticketId as string
+
+  const queued = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Redirected instruction',
+    requestId: 'gate-reply-1',
+  })
+  assert.equal(queued.status, 200)
+
+  const longReason = `User Redirect!! ${'x'.repeat(120)}`
+  const redirected = await h.call('/api/v1/inputs/redirect', {
+    ticketId,
+    reason: longReason,
+  })
+  assert.equal(redirected.status, 200)
+
+  // Wait until cancel is actively in flight, then flush several turns of the event loop.
+  await cancelEntered
+  for (let i = 0; i < 5; i++) {
+    await new Promise<void>((r) => setImmediate(r))
+  }
+  // Second launch MUST still be gated because cancel has not finished yet.
+  assert.equal(launchedSpecs.length, 1)
+
+  // Release cancel -> second launch proceeds immediately with the same resumeRef.
+  releaseCancel()
+  await secondStarted
+  assert.equal(launchedSpecs.length, 2)
+  assert.equal(launchedSpecs[1].resumeRef, `sess-${launchedSpecs[0].assignmentId}`)
+
+  // Verify journal reason is normalized and capped at 64 chars.
+  const redirectedEntry = h.hub
+    .trace(ticketId)
+    .entries.find((e) => e.kind === 'ticket.redirected') as
+    | { kind: string; data?: { reason?: string } }
+    | undefined
+  assert.ok(redirectedEntry?.data?.reason)
+  assert.ok(redirectedEntry.data.reason.length <= 64)
+  assert.match(redirectedEntry.data.reason, /^[a-z0-9._-]+$/)
+
+  events.report(launchedSpecs[1].assignmentId, { status: 'ready', summary: 'Done' })
+  events.ended(launchedSpecs[1].assignmentId, { reason: 'turn_end' })
+  await h.hub.drain()
+})
+
+test('role ticket interruptAndRedirect waits for roleSessions.cancel and role-claimed inputs reject edit/cancel with 409', async (t) => {
+  const sentCards: { kind: string; ticketId: string; inputIds?: number[] }[] = []
+  let cancelCalled = false
+  let releaseCancel!: () => void
+  const cancelGate = new Promise<void>((r) => (releaseCancel = r))
+  let markCancelEntered!: () => void
+  const cancelEntered = new Promise<void>((r) => (markCancelEntered = r))
+  let markDispatchStarted!: () => void
+  const dispatchStarted = new Promise<void>((r) => (markDispatchStarted = r))
+  let releaseDispatch!: () => void
+  const dispatchGate = new Promise<void>((r) => (releaseDispatch = r))
+  let markFollowupSent!: () => void
+  const followupSent = new Promise<void>((r) => (markFollowupSent = r))
+
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': new ScriptedAgent(() => []) },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      roles: [
+        {
+          name: 'coder',
+          prompt: 'Code.',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-opus-5-5',
+          },
+          workers: ['w-coder'],
+          collaboration: 'solo',
+        },
+      ],
+      roleSessions: {
+        async send(card) {
+          sentCards.push(
+            card.kind === 'followup'
+              ? { kind: card.kind, ticketId: card.ticketId, inputIds: card.inputIds }
+              : { kind: card.kind, ticketId: card.ticketId },
+          )
+          if (card.kind === 'dispatch') {
+            markDispatchStarted()
+            await dispatchGate
+          } else if (card.kind === 'followup') {
+            markFollowupSent()
+          }
+        },
+        async cancel() {
+          cancelCalled = true
+          markCancelEntered()
+          await cancelGate
+        },
+      },
+    },
+  })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: '@coder investigate the queue bug',
+    requestId: 'role-redirect-ask-1',
+  })
+  assert.equal(asked.status, 200)
+  await dispatchStarted
+  const ticketId = sentCards[0].ticketId
+
+  // Initial dispatch input is already claimed by runRoleCard: no pending inputs yet,
+  // and any initial `input:` row rejects edit/cancel with 409 even when no worker was spawned.
+  const afterDispatchInputs = (await h.call('/api/v1/messages', { ticketId })).body.inputs as {
+    id: string
+    text: string
+    assignmentId?: string
+  }[]
+  assert.equal(
+    afterDispatchInputs.some((i) => i.id.startsWith('input:') && !i.assignmentId),
+    false,
+    'initial dispatch input must be claimed by runRoleCard',
+  )
+  const initialInputRow = afterDispatchInputs.find((i) => i.id.startsWith('input:'))
+  if (initialInputRow) {
+    assert.ok(initialInputRow.assignmentId, 'initial dispatch input must expose assignmentId')
+    const initEdit = await h.call('/api/v1/inputs/update', {
+      ticketId,
+      inputId: initialInputRow.id,
+      text: 'Should not mutate claimed initial input',
+    })
+    assert.equal(initEdit.status, 409)
+    assert.equal(initEdit.body.code, 'INPUT_ALREADY_BOUND')
+    const initCancel = await h.call('/api/v1/inputs/cancel', {
+      ticketId,
+      inputId: initialInputRow.id,
+    })
+    assert.equal(initCancel.status, 409)
+    assert.equal(initCancel.body.code, 'INPUT_ALREADY_BOUND')
+  }
+
+  // Queue a follow-up while dispatch role_card is still running.
+  const queued = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Check role session cancel ordering first',
+    requestId: 'role-redirect-reply-1',
+  })
+  assert.equal(queued.status, 200)
+
+  // Before followup role_card runs, the input is still pending (assignmentId omitted) and editable.
+  const beforeInputs = (await h.call('/api/v1/messages', { ticketId })).body.inputs as {
+    id: string
+    text: string
+    assignmentId?: string
+  }[]
+  const pendingInput = beforeInputs.find((i) => i.id.startsWith('input:') && !i.assignmentId)
+  assert.ok(pendingInput)
+  assert.equal(pendingInput.text, 'Check role session cancel ordering first')
+
+  const edited = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: pendingInput.id,
+    text: 'Check role session cancel ordering and input claim',
+  })
+  assert.equal(edited.status, 200)
+
+  // Trigger interruptAndRedirect while dispatch is active; finish dispatch so only cancelGate blocks followup.
+  const redirected = await h.call('/api/v1/inputs/redirect', {
+    ticketId,
+    reason: 'role redirect',
+  })
+  assert.equal(redirected.status, 200)
+  releaseDispatch()
+  await cancelEntered
+  assert.equal(cancelCalled, true)
+
+  for (let i = 0; i < 5; i++) {
+    await new Promise<void>((r) => setImmediate(r))
+  }
+  // Followup role_card MUST NOT be dispatched while roleSessions.cancel is still in flight.
+  assert.equal(
+    sentCards.filter((c) => c.kind === 'followup').length,
+    0,
+    'followup role_card must wait for roleSessions.cancel',
+  )
+
+  // Release roleSessions.cancel -> followup role_card is now dispatched and claims the input.
+  releaseCancel()
+  await followupSent
+  await h.hub.drain()
+
+  assert.equal(sentCards.filter((c) => c.kind === 'followup').length, 1)
+
+  // Even though the role replied directly without spawning a worker (no worker assignment_id),
+  // the role-claimed input is no longer pending in /messages and rejects edit/cancel/redirect with 409.
+  const afterInputs = (await h.call('/api/v1/messages', { ticketId })).body.inputs as {
+    id: string
+    text: string
+    assignmentId?: string
+  }[]
+  const claimed = afterInputs.find((i) => i.id === pendingInput.id)
+  assert.ok(claimed?.assignmentId, 'role-claimed input must expose non-null assignmentId')
+
+  const editConflict = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: pendingInput.id,
+    text: 'Too late edit',
+  })
+  assert.equal(editConflict.status, 409)
+  assert.equal(editConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  const cancelConflict = await h.call('/api/v1/inputs/cancel', {
+    ticketId,
+    inputId: pendingInput.id,
+  })
+  assert.equal(cancelConflict.status, 409)
+  assert.equal(cancelConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  const redirectConflict = await h.call('/api/v1/inputs/redirect', { ticketId })
+  assert.equal(redirectConflict.status, 409)
+  assert.equal(redirectConflict.body.code, 'NO_PENDING_INPUTS')
+})
+
+test('fs/git-commits, fs/git-status, and fs/diff support commitSha filtering and enforce workspace access rules', async (t) => {
+  const repoDir = tempDir('sa-api-git-commits-')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' })
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Alice',
+    GIT_AUTHOR_EMAIL: 'alice@example.com',
+    GIT_COMMITTER_NAME: 'Alice',
+    GIT_COMMITTER_EMAIL: 'alice@example.com',
+  }
+  writeFileSync(join(repoDir, 'first.txt'), 'hello\n')
+  execFileSync('git', ['add', 'first.txt'], { cwd: repoDir, stdio: 'pipe', env: gitEnv })
+  execFileSync('git', ['commit', '-m', 'chore: initial commit'], {
+    cwd: repoDir,
+    stdio: 'pipe',
+    env: gitEnv,
+  })
+  writeFileSync(join(repoDir, 'second.txt'), 'world\n')
+  execFileSync('git', ['add', 'second.txt'], { cwd: repoDir, stdio: 'pipe', env: gitEnv })
+  execFileSync('git', ['commit', '-m', 'feat: add second file'], {
+    cwd: repoDir,
+    stdio: 'pipe',
+    env: gitEnv,
+  })
+
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [{ name: 'demo', kind: 'local', path: repoDir }],
+    },
+  })
+
+  const commitsRes = await h.call('/api/v1/fs/git-commits', {
+    path: repoDir,
+    limit: 10,
+  })
+  assert.equal(commitsRes.status, 200)
+  assert.equal(commitsRes.body.isGitRepo, true)
+  assert.equal(commitsRes.body.commits.length, 2)
+  assert.equal(commitsRes.body.commits[0].subject, 'feat: add second file')
+
+  const secondSha = commitsRes.body.commits[0].sha as string
+  const statusRes = await h.call('/api/v1/fs/git-status', {
+    path: repoDir,
+    commitSha: secondSha,
+  })
+  assert.equal(statusRes.status, 200)
+  assert.equal(statusRes.body.commitSha, secondSha)
+  assert.deepEqual(
+    (statusRes.body.files as Array<{ path: string }>).map((f) => f.path),
+    ['second.txt'],
+  )
+
+  const diffRes = await h.call('/api/v1/fs/diff', {
+    path: repoDir,
+    filePath: 'second.txt',
+    commitSha: secondSha,
+  })
+  assert.equal(diffRes.status, 200)
+  assert.equal(diffRes.body.commitSha, secondSha)
+  assert.match(diffRes.body.diff as string, /\+world/)
+
+  // Invalid commitSha returns 400
+  const badStatus = await h.call('/api/v1/fs/git-status', {
+    path: repoDir,
+    commitSha: '--bad-ref',
+  })
+  assert.equal(badStatus.status, 400)
 })

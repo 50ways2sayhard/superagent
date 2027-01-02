@@ -2,7 +2,6 @@
 // Strictly read-only: never mutates remote issue state, assignees, or comments.
 import { execFile } from 'node:child_process'
 import type { ProjectConfig } from '../../config/defaults.ts'
-import { gitRepoSlug } from '../../config/projects.ts'
 import { mapWithConcurrency } from '../../domain/integration.ts'
 import {
   isValidExternalIssueUrl,
@@ -141,10 +140,31 @@ function isGhUnauthenticatedError(stderr: string): boolean {
   )
 }
 
-function resolveProjectGithubRepo(project: ProjectConfig): string | undefined {
+function extractGithubRepoFromGitUrl(gitUrl: string): string | undefined {
+  const trimmed = gitUrl.trim()
+  if (!trimmed) return undefined
+  const sshMatch = /^[^@\s/:]+@([^:\s/]+):([^/\s]+(?:\/[^/\s]+)*)$/.exec(trimmed)
+  if (sshMatch) {
+    if (sshMatch[1].toLowerCase() !== 'github.com') return undefined
+    return normalizeGithubRepoSlug(sshMatch[2].replace(/\/+$/, '').replace(/\.git$/i, ''))
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.hostname.toLowerCase() !== 'github.com') return undefined
+    const slug = parsed.pathname
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '')
+    return normalizeGithubRepoSlug(slug)
+  } catch {
+    return undefined
+  }
+}
+
+export function resolveProjectGithubRepo(project: ProjectConfig): string | undefined {
   if (project.githubRepo) return normalizeGithubRepoSlug(project.githubRepo)
-  if (project.kind === 'git' && project.gitUrl && /github\.com/i.test(project.gitUrl)) {
-    return normalizeGithubRepoSlug(gitRepoSlug(project.gitUrl))
+  if (project.kind === 'git' && project.gitUrl) {
+    return extractGithubRepoFromGitUrl(project.gitUrl)
   }
   return undefined
 }
@@ -311,22 +331,26 @@ function matchesSearchQuery(issue: ExternalIssueItem, query: string): boolean {
 
 const GH_ISSUE_JSON_FIELDS = 'number,title,body,url,state,labels,author,assignees,updatedAt'
 
+const LINEAR_ISSUE_FIELDS = `
+  identifier
+  title
+  description
+  url
+  priority
+  priorityLabel
+  updatedAt
+  state { name type }
+  team { key name }
+  labels { nodes { name } }
+  creator { name }
+  assignee { name }
+`
+
 const LINEAR_LIST_QUERY = `
 query SuperAgentListIssues($first: Int!, $filter: IssueFilter) {
   issues(first: $first, filter: $filter, orderBy: updatedAt) {
     nodes {
-      identifier
-      title
-      description
-      url
-      priority
-      priorityLabel
-      updatedAt
-      state { name type }
-      team { key name }
-      labels { nodes { name } }
-      creator { name }
-      assignee { name }
+      ${LINEAR_ISSUE_FIELDS}
     }
   }
 }
@@ -335,21 +359,14 @@ query SuperAgentListIssues($first: Int!, $filter: IssueFilter) {
 const LINEAR_GET_QUERY = `
 query SuperAgentGetIssue($id: String!) {
   issue(id: $id) {
-    identifier
-    title
-    description
-    url
-    priority
-    priorityLabel
-    updatedAt
-    state { name type }
-    team { key name }
-    labels { nodes { name } }
-    creator { name }
-    assignee { name }
+    ${LINEAR_ISSUE_FIELDS}
   }
 }
 `
+
+type LinearGraphqlResult<TData> =
+  | { ok: true; data?: TData; errors?: { message?: string }[] }
+  | { ok: false; kind: 'auth' | 'http' | 'network'; error: string }
 
 export function createExternalIssuesService(
   opts?: ExternalIssuesServiceOptions,
@@ -504,6 +521,53 @@ export function createExternalIssuesService(
     }
   }
 
+  async function queryLinearGraphql<TData>(
+    apiKey: string,
+    query: string,
+    variables: Record<string, unknown>,
+  ): Promise<LinearGraphqlResult<TData>> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const resp = await fetchFn(LINEAR_GRAPHQL_URL, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: apiKey,
+        },
+        body: JSON.stringify({ query, variables }),
+        signal: controller.signal,
+      })
+      if (resp.status === 401 || resp.status === 403) {
+        return {
+          ok: false,
+          kind: 'auth',
+          error: 'Linear API rejected the configured LINEAR_API_KEY.',
+        }
+      }
+      if (!resp.ok) {
+        return {
+          ok: false,
+          kind: 'http',
+          error: `Linear API returned HTTP ${resp.status}.`,
+        }
+      }
+      const json = (await resp.json()) as {
+        data?: TData
+        errors?: { message?: string }[]
+      }
+      return { ok: true, data: json.data, errors: json.errors }
+    } catch (e) {
+      return {
+        ok: false,
+        kind: 'network',
+        error: e instanceof Error ? e.message : 'Failed to reach Linear API.',
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function fetchLinearIssues(
     teamKeys: string[],
     query: string,
@@ -543,86 +607,48 @@ export function createExternalIssuesService(
         { description: { containsIgnoreCase: query } },
       ]
     }
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-    try {
-      const resp = await fetchFn(LINEAR_GRAPHQL_URL, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: apiKey,
-        },
-        body: JSON.stringify({
-          query: LINEAR_LIST_QUERY,
-          variables: { first: Math.min(MAX_LIMIT, limit), filter },
-        }),
-        signal: controller.signal,
-      })
-      if (resp.status === 401 || resp.status === 403) {
-        return {
-          issues: [],
-          status: {
-            provider: 'linear',
-            available: true,
-            authenticated: false,
-            notice: 'Linear API rejected the configured LINEAR_API_KEY.',
-          },
-        }
-      }
-      if (!resp.ok) {
-        return {
-          issues: [],
-          status: {
-            provider: 'linear',
-            available: true,
-            authenticated: true,
-            notice: `Linear API returned HTTP ${resp.status}.`,
-          },
-        }
-      }
-      const json = (await resp.json()) as {
-        data?: { issues?: { nodes?: unknown[] } }
-        errors?: { message?: string }[]
-      }
-      if (json.errors?.length) {
-        return {
-          issues: [],
-          status: {
-            provider: 'linear',
-            available: true,
-            authenticated: true,
-            notice: json.errors[0]?.message || 'Linear GraphQL query failed.',
-          },
-        }
-      }
-      const nodes = json.data?.issues?.nodes ?? []
-      const issues: ExternalIssueItem[] = []
-      for (const n of nodes) {
-        if (n && typeof n === 'object') {
-          const parsed = parseLinearIssueNode(n as Record<string, unknown>)
-          if (parsed) issues.push(parsed)
-        }
-      }
+    const res = await queryLinearGraphql<{ issues?: { nodes?: unknown[] } }>(
+      apiKey,
+      LINEAR_LIST_QUERY,
+      { first: Math.min(MAX_LIMIT, limit), filter },
+    )
+    if (!res.ok) {
       return {
-        issues,
+        issues: [],
         status: {
           provider: 'linear',
           available: true,
-          authenticated: true,
+          authenticated: res.kind !== 'auth',
+          notice: res.error,
         },
       }
-    } catch (e) {
+    }
+    if (res.errors?.length) {
       return {
         issues: [],
         status: {
           provider: 'linear',
           available: true,
           authenticated: true,
-          notice: e instanceof Error ? e.message : 'Failed to reach Linear API.',
+          notice: res.errors[0]?.message || 'Linear GraphQL query failed.',
         },
       }
-    } finally {
-      clearTimeout(timer)
+    }
+    const nodes = res.data?.issues?.nodes ?? []
+    const issues: ExternalIssueItem[] = []
+    for (const n of nodes) {
+      if (n && typeof n === 'object') {
+        const parsed = parseLinearIssueNode(n as Record<string, unknown>)
+        if (parsed) issues.push(parsed)
+      }
+    }
+    return {
+      issues,
+      status: {
+        provider: 'linear',
+        available: true,
+        authenticated: true,
+      },
     }
   }
 
@@ -848,84 +874,54 @@ export function createExternalIssuesService(
           error: 'LINEAR_API_KEY is not configured on the Hub.',
         }
       }
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const resp = await fetchFn(LINEAR_GRAPHQL_URL, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: apiKey,
-          },
-          body: JSON.stringify({
-            query: LINEAR_GET_QUERY,
-            variables: { id: parsedRef.identifier },
-          }),
-          signal: controller.signal,
-        })
-        if (resp.status === 401 || resp.status === 403) {
-          return {
-            ok: false,
-            status: 401,
-            error: 'Linear API rejected the configured LINEAR_API_KEY.',
-          }
-        }
-        if (!resp.ok) {
-          return { ok: false, status: 502, error: `Linear API returned HTTP ${resp.status}.` }
-        }
-        const json = (await resp.json()) as {
-          data?: { issue?: Record<string, unknown> | null }
-          errors?: { message?: string }[]
-        }
-        if (json.errors?.length && !json.data?.issue) {
-          const msg = json.errors[0]?.message || 'Linear issue not found.'
-          return {
-            ok: false,
-            status: /not found|entity not found/i.test(msg) ? 404 : 502,
-            error: msg,
-          }
-        }
-        if (!json.data?.issue) {
-          return {
-            ok: false,
-            status: 404,
-            error: `Linear issue ${parsedRef.identifier} not found.`,
-          }
-        }
-        const issue = parseLinearIssueNode(json.data.issue)
-        if (!issue) {
-          return { ok: false, status: 502, error: 'Failed to parse Linear issue response.' }
-        }
-        if (
-          !input.allowUnbound &&
-          issue.teamKey &&
-          !boundTeamKeys.has(issue.teamKey.toUpperCase())
-        ) {
-          return {
-            ok: false,
-            status: 403,
-            error: `Linear team "${issue.teamKey}" is not bound to any configured project`,
-          }
-        }
-        if (cacheTtlMs > 0) {
-          setBoundedCache(
-            detailCache,
-            cacheKey,
-            { expiresAt: ts + cacheTtlMs, issue },
-            MAX_DETAIL_CACHE_ENTRIES,
-            ts,
-          )
-        }
-        return { ok: true, issue: { ...issue, labels: [...issue.labels] }, fromCache: false }
-      } catch (e) {
+      const res = await queryLinearGraphql<{ issue?: Record<string, unknown> | null }>(
+        apiKey,
+        LINEAR_GET_QUERY,
+        { id: parsedRef.identifier },
+      )
+      if (!res.ok) {
         return {
           ok: false,
-          status: 502,
-          error: e instanceof Error ? e.message : 'Failed to reach Linear API.',
+          status: res.kind === 'auth' ? 401 : 502,
+          error: res.error,
         }
-      } finally {
-        clearTimeout(timer)
       }
+      if (res.errors?.length && !res.data?.issue) {
+        const msg = res.errors[0]?.message || 'Linear issue not found.'
+        return {
+          ok: false,
+          status: /not found|entity not found/i.test(msg) ? 404 : 502,
+          error: msg,
+        }
+      }
+      if (!res.data?.issue) {
+        return {
+          ok: false,
+          status: 404,
+          error: `Linear issue ${parsedRef.identifier} not found.`,
+        }
+      }
+      const issue = parseLinearIssueNode(res.data.issue)
+      if (!issue) {
+        return { ok: false, status: 502, error: 'Failed to parse Linear issue response.' }
+      }
+      if (!input.allowUnbound && issue.teamKey && !boundTeamKeys.has(issue.teamKey.toUpperCase())) {
+        return {
+          ok: false,
+          status: 403,
+          error: `Linear team "${issue.teamKey}" is not bound to any configured project`,
+        }
+      }
+      if (cacheTtlMs > 0) {
+        setBoundedCache(
+          detailCache,
+          cacheKey,
+          { expiresAt: ts + cacheTtlMs, issue },
+          MAX_DETAIL_CACHE_ENTRIES,
+          ts,
+        )
+      }
+      return { ok: true, issue: { ...issue, labels: [...issue.labels] }, fromCache: false }
     },
   }
 }

@@ -43,6 +43,7 @@ import '../../../../core/widgets/app_dialog.dart';
 /// menu when no tabs are open.
 class RightDockPane extends StatelessWidget {
   final WindowSizeClass sizeClass;
+  final bool isDockVisible;
   final void Function(String path, {String? projectName})? onInsertFileMention;
   final void Function(
     String selectedText, {
@@ -56,6 +57,7 @@ class RightDockPane extends StatelessWidget {
   const RightDockPane({
     super.key,
     required this.sizeClass,
+    this.isDockVisible = true,
     this.onInsertFileMention,
     this.onQuoteFromFile,
     this.onSendReviewBatch,
@@ -267,6 +269,9 @@ class RightDockPane extends StatelessWidget {
                                 builder: (ctx, font) => PreviewTab(
                                   key: ValueKey('preview-${tab.id}'),
                                   tabId: tab.id,
+                                  isActive:
+                                      isDockVisible &&
+                                      tab.id == dock.activeTabId,
                                   rootPath: tab.rootPath,
                                   projectName: tab.projectName,
                                   initialUrl: tab.previewUrl,
@@ -768,6 +773,21 @@ void _openDockDiff(BuildContext actionContext) {
   );
 }
 
+void _openDockPreview(BuildContext actionContext) {
+  final resolved = resolveDefaultDockContext(
+    selectedTicket: actionContext.read<TicketDetailBloc>().state.ticket,
+    selectedProjectScope: actionContext
+        .read<TicketBoardCubit>()
+        .state
+        .selectedProjectScope,
+    projects: actionContext.read<GovernanceBloc>().state.projects,
+  );
+  actionContext.read<RightDockCubit>().openPreviewTab(
+    rootPath: resolved.path,
+    projectName: resolved.projectName,
+  );
+}
+
 void _openDockTerminal(BuildContext actionContext) {
   final resolved = resolveDefaultDockContext(
     selectedTicket: actionContext.read<TicketDetailBloc>().state.ticket,
@@ -925,6 +945,15 @@ class _EmptyDockLauncher extends StatelessWidget {
             onTap: dock.canAddDiffTab ? () => _openDockDiff(context) : null,
           ),
           (
+            key: const Key('shell.rightDock.launch.preview'),
+            icon: LucideIcons.globe,
+            title: '预览',
+            subtitle: '预览本地开发服务与实时日志',
+            onTap: dock.canAddPreviewTab
+                ? () => _openDockPreview(context)
+                : null,
+          ),
+          (
             key: const Key('shell.rightDock.launch.context'),
             icon: LucideIcons.layers,
             title: '当前上下文',
@@ -1051,23 +1080,7 @@ class _AddTabButton extends StatelessWidget {
             icon: const Icon(LucideIcons.globe, size: 15),
             label: '预览',
             subtitle: dock.canAddPreviewTab ? null : '已达标签上限 (8)',
-            onSelected: () {
-              final resolved = resolveDefaultDockContext(
-                selectedTicket: actionContext
-                    .read<TicketDetailBloc>()
-                    .state
-                    .ticket,
-                selectedProjectScope: actionContext
-                    .read<TicketBoardCubit>()
-                    .state
-                    .selectedProjectScope,
-                projects: actionContext.read<GovernanceBloc>().state.projects,
-              );
-              actionContext.read<RightDockCubit>().openPreviewTab(
-                rootPath: resolved.path,
-                projectName: resolved.projectName,
-              );
-            },
+            onSelected: () => _openDockPreview(actionContext),
           ),
           SaMenuItem(
             key: const Key('shell.rightDock.add.context'),

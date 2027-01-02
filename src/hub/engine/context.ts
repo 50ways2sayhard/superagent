@@ -150,6 +150,8 @@ export interface Ctx {
   subscribeDecision?: (triggerId: string, fn: (decision: CommittedDecision) => void) => () => void
   // Optional read-only debug MCP provider for roles with `debugTools: true` on direct human tickets.
   resolveDebugMcp?: () => DebugMcpConfig | undefined
+  // Tracked role session cancellation (wired by Hub so new role_cards wait for cancel completion).
+  cancelRoleSession?: (ticketId: string) => void
   // Optional external integration manager (MCP + Webhook registry).
   integrations?: IntegrationManagerPort
   // Optional dynamic external-plugin Source & artifact resolvers (wired by server/serve.ts).

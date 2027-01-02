@@ -23,6 +23,7 @@ export type ProjectWorkspace =
       path: string
       isolation?: ProjectIsolation
       baseBranch?: string
+      env?: Record<string, string>
     }
   | {
       kind: 'git'
@@ -31,6 +32,7 @@ export type ProjectWorkspace =
       branch?: string
       isolation?: ProjectIsolation
       baseBranch?: string
+      env?: Record<string, string>
     }
 
 // Controlled read-only diagnostic MCP mount passed by the Hub only for roles with
@@ -82,6 +84,12 @@ export interface AssignmentSpec {
   role?: AssignmentRole
   // Enforce read-only worker tools/sandbox (used by review rounds and plan-mode research).
   readOnly?: boolean
+  // Per-session permission mode override (Claude Code). Ignored when readOnly/review is active.
+  permissionMode?: ClaudePermissionMode
+  // Per-session sandbox policy override (Codex). Ignored when readOnly/review is active.
+  sandboxPolicy?: CodexSandboxPolicy
+  // Per-session reasoning effort / thinking level override.
+  effort?: ThinkingLevel
   // Omit verbose thinking text, tool outputs, and input diffs from streamed progress (e.g. `secret` data class).
   redactVerbose?: boolean
   // Project workspace to run inside instead of an empty scratch directory.
@@ -360,6 +368,112 @@ export const CODEX_SANDBOX_POLICIES = [
 ] as const
 export type CodexSandboxPolicy = (typeof CODEX_SANDBOX_POLICIES)[number]
 
+const CLAUDE_PERMISSION_MODE_RANK: Record<ClaudePermissionMode, number> = {
+  plan: 0,
+  default: 1,
+  acceptEdits: 2,
+  dontAsk: 3,
+  auto: 3,
+  bypassPermissions: 4,
+}
+
+const CODEX_SANDBOX_POLICY_RANK: Record<CodexSandboxPolicy, number> = {
+  'read-only': 0,
+  'workspace-write': 1,
+  'danger-full-access': 2,
+}
+
+export const DEFAULT_CLAUDE_PERMISSION_CEILING: ClaudePermissionMode = 'default'
+export const DEFAULT_CODEX_SANDBOX_CEILING: CodexSandboxPolicy = 'workspace-write'
+
+export function claudePermissionModeRank(mode: ClaudePermissionMode): number {
+  return CLAUDE_PERMISSION_MODE_RANK[mode]
+}
+
+export function codexSandboxPolicyRank(policy: CodexSandboxPolicy): number {
+  return CODEX_SANDBOX_POLICY_RANK[policy]
+}
+
+export function effectiveClaudePermissionCeiling(
+  profile: Pick<ProfileInfo, 'permissionMode' | 'args'>,
+): ClaudePermissionMode {
+  if (profile.permissionMode) return profile.permissionMode
+  const argMode = extractClaudePermissionModeArg(profile.args)
+  if (argMode && (CLAUDE_PERMISSION_MODES as readonly string[]).includes(argMode)) {
+    return argMode as ClaudePermissionMode
+  }
+  return DEFAULT_CLAUDE_PERMISSION_CEILING
+}
+
+export function effectiveCodexSandboxCeiling(
+  profile: Pick<ProfileInfo, 'sandboxPolicy' | 'args'>,
+): CodexSandboxPolicy {
+  if (profile.sandboxPolicy) return profile.sandboxPolicy
+  const argSandbox = extractCodexSandboxArg(profile.args)
+  if (argSandbox && (CODEX_SANDBOX_POLICIES as readonly string[]).includes(argSandbox)) {
+    return argSandbox as CodexSandboxPolicy
+  }
+  return DEFAULT_CODEX_SANDBOX_CEILING
+}
+
+export function isPermissionModeWithinCeiling(
+  requested: ClaudePermissionMode,
+  ceiling?: ClaudePermissionMode,
+): boolean {
+  const effectiveCeiling = ceiling ?? DEFAULT_CLAUDE_PERMISSION_CEILING
+  return claudePermissionModeRank(requested) <= claudePermissionModeRank(effectiveCeiling)
+}
+
+export function isSandboxPolicyWithinCeiling(
+  requested: CodexSandboxPolicy,
+  ceiling?: CodexSandboxPolicy,
+): boolean {
+  const effectiveCeiling = ceiling ?? DEFAULT_CODEX_SANDBOX_CEILING
+  return codexSandboxPolicyRank(requested) <= codexSandboxPolicyRank(effectiveCeiling)
+}
+
+export function isHighRiskPermissionOverride(opts: {
+  permissionMode?: ClaudePermissionMode | null
+  sandboxPolicy?: CodexSandboxPolicy | null
+}): boolean {
+  return opts.permissionMode === 'bypassPermissions' || opts.sandboxPolicy === 'danger-full-access'
+}
+
+export function isReadOnlyOverride(opts: {
+  permissionMode?: ClaudePermissionMode
+  sandboxPolicy?: CodexSandboxPolicy
+}): boolean {
+  return opts.permissionMode === 'plan' || opts.sandboxPolicy === 'read-only'
+}
+
+export interface ReadOnlyTicketCheckInput {
+  mode?: string
+  role?: string
+  capability?: string
+  assignmentRole?: AssignmentRole
+  placement?: {
+    mode?: string
+    role?: string
+    capability?: string
+  }
+  review?: {
+    role?: string
+    capability?: string
+  }
+}
+
+export function isReadOnlyTicket(input: ReadOnlyTicketCheckInput): boolean {
+  if (input.assignmentRole === 'review') return true
+  if (input.mode === 'plan' || input.placement?.mode === 'plan') return true
+  const reviewRole = input.review?.role ?? 'reviewer'
+  const reviewCapability = input.review?.capability ?? 'reviewer.readonly'
+  if (input.placement?.role === reviewRole || input.role === reviewRole) return true
+  if (input.placement?.capability === reviewCapability || input.capability === reviewCapability) {
+    return true
+  }
+  return false
+}
+
 export function parsePermissionMode(
   raw: unknown,
   label: string,
@@ -487,14 +601,41 @@ export const INHERITED_SESSION_VARS = [
 
 const BLOCKED_PROFILE_ENV_VARS = new Set<string>([
   ...INHERITED_SESSION_VARS,
+  'PATH',
+  'HOME',
+  'ELECTRON_RUN_AS_NODE',
   'LD_PRELOAD',
   'NODE_OPTIONS',
+  'NODE_PATH',
+  'NPM_CONFIG_SCRIPT_SHELL',
+  'BASH_ENV',
+  'ENV',
+  'IFS',
+  'CDPATH',
+  'ZDOTDIR',
+  'SHELLOPTS',
+  'BASHOPTS',
+  'GIT_SSH_COMMAND',
+  'GIT_EXEC_PATH',
+  'GIT_ASKPASS',
+  'SSH_ASKPASS',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_PAGER',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_COUNT',
+  'PYTHONSTARTUP',
+  'PYTHONPATH',
+  'RUBYOPT',
+  'PERL5OPT',
 ])
 
 export function isBlockedProfileEnvKey(key: string): boolean {
   const upper = key.toUpperCase()
   if (upper.startsWith('SA_')) return true
   if (upper.startsWith('DYLD_')) return true
+  if (upper.startsWith('LD_')) return true
+  if (upper.startsWith('GIT_CONFIG_KEY_')) return true
   return BLOCKED_PROFILE_ENV_VARS.has(upper)
 }
 

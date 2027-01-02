@@ -2459,6 +2459,7 @@ class _TestLiveRegionTransport extends FakeTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
@@ -2473,6 +2474,7 @@ class _TestLiveRegionTransport extends FakeTransport {
       sourceRef: sourceRef,
       targetRef: targetRef,
       compareMode: compareMode,
+      commitSha: commitSha,
       planId: planId,
       ticketId: ticketId,
     );

@@ -18,6 +18,7 @@ import '../../../core/widgets/live_status_region.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../adapter/preview_webview_adapter.dart';
 import '../state/preview_cubit.dart';
+import '../state/preview_session_registry.dart';
 import 'detect_servers_dialog.dart';
 import 'dev_servers_popover.dart';
 import 'server_logs_drawer.dart';
@@ -27,6 +28,7 @@ import 'server_logs_drawer.dart';
 /// embedded webview viewport, and drag-resizable Server Logs split pane.
 class PreviewTab extends StatelessWidget {
   final String tabId;
+  final bool isActive;
   final String? rootPath;
   final String? projectName;
   final String? initialUrl;
@@ -38,6 +40,7 @@ class PreviewTab extends StatelessWidget {
   const PreviewTab({
     super.key,
     required this.tabId,
+    this.isActive = true,
     this.rootPath,
     this.projectName,
     this.initialUrl,
@@ -49,27 +52,42 @@ class PreviewTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final child = _PreviewTabView(
+      isActive: isActive,
+      rootPath: rootPath,
+      projectName: projectName,
+      initialUrl: initialUrl,
+      openSeq: openSeq,
+      monoFontFamily: monoFontFamily,
+      monoFontSize: monoFontSize,
+      onOpenFile: onOpenFile,
+    );
+    final registry = context.read<PreviewSessionRegistry?>();
+    if (registry != null) {
+      final cubit = registry.cubitFor(
+        tabId: tabId,
+        projectName: projectName,
+        rootPath: rootPath,
+        initialUrl: initialUrl,
+        isActive: isActive,
+      );
+      return BlocProvider<PreviewCubit>.value(value: cubit, child: child);
+    }
     return BlocProvider<PreviewCubit>(
       create: (ctx) => PreviewCubit(
         connection: ctx.read<ConnectionBloc>(),
         projectName: projectName,
         rootPath: rootPath,
         initialUrl: initialUrl,
+        isActive: isActive,
       ),
-      child: _PreviewTabView(
-        rootPath: rootPath,
-        projectName: projectName,
-        initialUrl: initialUrl,
-        openSeq: openSeq,
-        monoFontFamily: monoFontFamily,
-        monoFontSize: monoFontSize,
-        onOpenFile: onOpenFile,
-      ),
+      child: child,
     );
   }
 }
 
 class _PreviewTabView extends StatefulWidget {
+  final bool isActive;
   final String? rootPath;
   final String? projectName;
   final String? initialUrl;
@@ -79,6 +97,7 @@ class _PreviewTabView extends StatefulWidget {
   final void Function(String path, {String? projectName})? onOpenFile;
 
   const _PreviewTabView({
+    this.isActive = true,
     this.rootPath,
     this.projectName,
     this.initialUrl,
@@ -94,35 +113,95 @@ class _PreviewTabView extends StatefulWidget {
 
 class _PreviewTabViewState extends State<_PreviewTabView> {
   static const double _narrowToolbarBreakpoint = 420;
+  static final Expando<Object> _activeMountToken = Expando<Object>(
+    'previewTabActiveMount',
+  );
+  static final Expando<int> _lastAppliedOpenSeq = Expando<int>(
+    'previewTabAppliedOpenSeq',
+  );
 
   late final TextEditingController _urlController;
   late final ScrollController _horizontalScrollController;
+  final Object _mountToken = Object();
+  PreviewCubit? _cubit;
   PreviewWebViewController? _webViewController;
   bool _controlsOpen = false;
+
+  void _syncWorkspaceOnBind(PreviewCubit cubit) {
+    final lastAppliedOpenSeq = _lastAppliedOpenSeq[cubit];
+    final workspaceChanged =
+        cubit.state.projectName != widget.projectName ||
+        cubit.state.rootPath != widget.rootPath;
+    final openSeqAdvanced =
+        lastAppliedOpenSeq != null && widget.openSeq > lastAppliedOpenSeq;
+    if (workspaceChanged || openSeqAdvanced) {
+      cubit.updateWorkspace(
+        projectName: widget.projectName,
+        rootPath: widget.rootPath,
+        targetUrl: widget.initialUrl,
+      );
+    }
+    _lastAppliedOpenSeq[cubit] = widget.openSeq;
+  }
 
   @override
   void initState() {
     super.initState();
-    _urlController = TextEditingController(text: widget.initialUrl ?? '');
+    final cubit = context.read<PreviewCubit>();
+    _cubit = cubit;
+    _activeMountToken[cubit] = _mountToken;
+    cubit.setTabActive(widget.isActive);
+    _syncWorkspaceOnBind(cubit);
+    final currentUrl = cubit.state.currentUrl;
+    _urlController = TextEditingController(
+      text: currentUrl.isNotEmpty ? currentUrl : (widget.initialUrl ?? ''),
+    );
     _horizontalScrollController = ScrollController();
   }
 
   @override
   void didUpdateWidget(covariant _PreviewTabView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.rootPath != oldWidget.rootPath ||
-        widget.projectName != oldWidget.projectName ||
-        widget.openSeq != oldWidget.openSeq) {
-      context.read<PreviewCubit>().updateWorkspace(
-        projectName: widget.projectName,
-        rootPath: widget.rootPath,
-        targetUrl: widget.initialUrl,
-      );
+    final cubit = context.read<PreviewCubit>();
+    if (!identical(_cubit, cubit)) {
+      final previous = _cubit;
+      if (previous != null &&
+          identical(_activeMountToken[previous], _mountToken)) {
+        previous.setTabActive(false);
+      }
+      _cubit = cubit;
+      _activeMountToken[cubit] = _mountToken;
+      cubit.setTabActive(widget.isActive);
+      _syncWorkspaceOnBind(cubit);
+      final nextUrl = cubit.state.currentUrl.isNotEmpty
+          ? cubit.state.currentUrl
+          : (widget.initialUrl ?? '');
+      if (_urlController.text != nextUrl) {
+        _urlController.text = nextUrl;
+      }
+    } else {
+      if (widget.isActive != oldWidget.isActive) {
+        cubit.setTabActive(widget.isActive);
+      }
+      if (widget.rootPath != oldWidget.rootPath ||
+          widget.projectName != oldWidget.projectName ||
+          widget.openSeq != oldWidget.openSeq) {
+        cubit.updateWorkspace(
+          projectName: widget.projectName,
+          rootPath: widget.rootPath,
+          targetUrl: widget.initialUrl,
+        );
+        _lastAppliedOpenSeq[cubit] = widget.openSeq;
+      }
     }
   }
 
   @override
   void dispose() {
+    final cubit = _cubit;
+    if (cubit != null && identical(_activeMountToken[cubit], _mountToken)) {
+      cubit.setTabActive(false);
+    }
     _urlController.dispose();
     _horizontalScrollController.dispose();
     super.dispose();
@@ -132,19 +211,17 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     final cubit = context.read<PreviewCubit>();
     final detection = await cubit.detectServers();
     if (!mounted || detection == null) return;
-    final outcome = await showDetectServersConfirmDialog(
+    final result = await showDetectServersConfirmDialog(
       context,
       detection: detection,
     );
-    if (!mounted || outcome == DetectServersDialogOutcome.cancel) return;
-    if (outcome == DetectServersDialogOutcome.createEmptyAndOpen) {
+    if (!mounted || result.outcome == DetectServersDialogOutcome.cancel) return;
+    if (result.outcome == DetectServersDialogOutcome.createEmptyAndOpen) {
       await _handleCreateLaunchJson();
       return;
     }
-    final saved = await cubit.saveConfig(
-      detection.suggestedConfig,
-      confirmed: true,
-    );
+    final configToSave = result.config ?? detection.suggestedConfig;
+    final saved = await cubit.saveConfig(configToSave, confirmed: true);
     if (!mounted) return;
     if (saved) {
       ActionToastScope.maybeOf(context)
@@ -170,12 +247,62 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
 
   Future<void> _handleStartServer(PreviewServerStateView server) async {
     final cubit = context.read<PreviewCubit>();
-    var confirmed = server.approved;
-    if (!confirmed) {
-      confirmed = await showConfirmStartServerDialog(context, server: server);
+    if (!server.approved) {
+      final confirmed = await showConfirmStartServerDialog(
+        context,
+        server: server,
+      );
       if (!mounted || !confirmed) return;
+      await cubit.startServer(server.name, confirmed: true);
+      return;
     }
-    await cubit.startServer(server.name, confirmed: confirmed);
+    final outcome = await cubit.startServer(server.name, confirmed: false);
+    if (!mounted ||
+        outcome != PreviewServerActionOutcome.confirmationRequired) {
+      return;
+    }
+    await cubit.refresh(silent: true);
+    if (!mounted) return;
+    final latest =
+        cubit.state.servers.where((s) => s.name == server.name).firstOrNull ??
+        server;
+    final reconfirmed = await showConfirmStartServerDialog(
+      context,
+      server: latest,
+    );
+    if (!mounted || !reconfirmed) return;
+    await cubit.startServer(server.name, confirmed: true);
+  }
+
+  Future<void> _handleRestartServer(PreviewServerStateView server) async {
+    final cubit = context.read<PreviewCubit>();
+    if (!server.approved) {
+      final confirmed = await showConfirmStartServerDialog(
+        context,
+        server: server,
+        isRestart: true,
+      );
+      if (!mounted || !confirmed) return;
+      await cubit.restartServer(server.name, confirmed: true);
+      return;
+    }
+    final outcome = await cubit.restartServer(server.name, confirmed: false);
+    if (!mounted ||
+        outcome != PreviewServerActionOutcome.confirmationRequired) {
+      return;
+    }
+    await cubit.refresh(silent: true);
+    if (!mounted) return;
+    final latest =
+        cubit.state.servers.where((s) => s.name == server.name).firstOrNull ??
+        server;
+    final reconfirmed = await showConfirmStartServerDialog(
+      context,
+      server: latest,
+      isRestart: true,
+    );
+    if (!mounted || !reconfirmed) return;
+    await cubit.restartServer(server.name, confirmed: true);
   }
 
   String _viewportHeaderLabel(PreviewViewportPreset preset) {
@@ -319,55 +446,74 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     required bool autoVerifyBusy,
   }) {
     final ver = state.verification;
-    final canToggleAutoVerify = isAdmin && canConfigure && !autoVerifyBusy;
+    final configError = state.workspace?.configError?.trim();
+    final hasConfigError = configError != null && configError.isNotEmpty;
+    final hasValidConfig =
+        (state.workspace?.hasConfig ?? false) && !hasConfigError;
+    final canToggleAutoVerify =
+        isAdmin && canConfigure && hasValidConfig && !autoVerifyBusy;
+
+    Widget autoVerifyRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 32,
+          height: 24,
+          child: FittedBox(
+            fit: BoxFit.contain,
+            alignment: Alignment.centerLeft,
+            child: SaSwitch(
+              key: const Key('preview.toolbar.autoVerifySwitch'),
+              semanticLabel: previewAutoVerifyLabel,
+              value: state.autoVerify,
+              enabled: canToggleAutoVerify,
+              onChanged: (value) => cubit.setAutoVerify(value),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        FocusableInteractiveControl(
+          enabled: canToggleAutoVerify,
+          button: true,
+          semanticLabel: previewAutoVerifyLabel,
+          checked: state.autoVerify,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+          onTap: canToggleAutoVerify
+              ? () => cubit.setAutoVerify(!state.autoVerify)
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+            child: Text(
+              previewAutoVerifyLabel,
+              maxLines: 1,
+              softWrap: false,
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 11.5,
+                color: canToggleAutoVerify
+                    ? tokens.textSecondary
+                    : tokens.textTertiary,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (!hasValidConfig) {
+      autoVerifyRow = SaTooltip(
+        key: const Key('preview.toolbar.autoVerifyTooltip'),
+        message: previewAutoVerifyRequiresConfigTooltip,
+        placement: SaTooltipPlacement.bottom,
+        child: autoVerifyRow,
+      );
+    }
+
     return Wrap(
       spacing: 6,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 32,
-              height: 24,
-              child: FittedBox(
-                fit: BoxFit.contain,
-                alignment: Alignment.centerLeft,
-                child: SaSwitch(
-                  key: const Key('preview.toolbar.autoVerifySwitch'),
-                  semanticLabel: previewAutoVerifyLabel,
-                  value: state.autoVerify,
-                  enabled: canToggleAutoVerify,
-                  onChanged: (value) => cubit.setAutoVerify(value),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            FocusableInteractiveControl(
-              enabled: canToggleAutoVerify,
-              button: true,
-              semanticLabel: previewAutoVerifyLabel,
-              checked: state.autoVerify,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              onTap: canToggleAutoVerify
-                  ? () => cubit.setAutoVerify(!state.autoVerify)
-                  : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                child: Text(
-                  previewAutoVerifyLabel,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 11.5,
-                    color: tokens.textSecondary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+        autoVerifyRow,
         if (ver.isVerified)
           Container(
             key: const Key('preview.toolbar.verifiedBadge'),
@@ -450,6 +596,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       servers: state.servers,
       runningCount: state.runningServerCount,
       hasConfig: state.workspace?.hasConfig ?? false,
+      configError: state.workspace?.configError,
       isAdmin: isAdmin,
       canConfigure: canConfigure,
       busyActions: state.busyActions,
@@ -457,7 +604,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       onSelectServer: cubit.selectServer,
       onStartServer: _handleStartServer,
       onStopServer: (s) => cubit.stopServer(s.name),
-      onRestartServer: (s) => cubit.restartServer(s.name),
+      onRestartServer: _handleRestartServer,
       onDetectServers: _handleDetectServers,
       onEditLaunchJson:
           (state.workspace?.configPath.isNotEmpty ?? false) &&
@@ -972,8 +1119,62 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
             if (state.failure != null)
               _buildErrorBanner(context, state.failure!, cubit),
 
+            // Red config error banner when .superagent/launch.json has parse or schema errors
+            if (state.workspace?.configError != null &&
+                state.workspace!.configError!.trim().isNotEmpty)
+              Container(
+                key: const Key('preview.configErrorBanner'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.dangerSurface,
+                  border: Border(bottom: BorderSide(color: tokens.alertBorder)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.circleAlert,
+                      size: 15,
+                      color: tokens.dangerText,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: LiveStatusRegion(
+                        label:
+                            '$previewConfigErrorPrefix：${state.workspace!.configError!.trim()}',
+                        kind: LiveStatusKind.alert,
+                        child: Text(
+                          '$previewConfigErrorPrefix：${state.workspace!.configError!.trim()}',
+                          style: theme.typography.body.xs.copyWith(
+                            color: tokens.dangerText,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (isAdmin &&
+                        state.workspace!.configPath.isNotEmpty &&
+                        widget.onOpenFile != null) ...[
+                      const SizedBox(width: 10),
+                      SaButton.custom(
+                        key: const Key('preview.configError.editButton'),
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPressed: () => widget.onOpenFile!(
+                          state.workspace!.configPath,
+                          projectName: state.projectName,
+                        ),
+                        child: const Text(previewEditLaunchJsonLabel),
+                      ),
+                    ],
+                  ],
+                ),
+              )
             // First-time setup banner when no .superagent/launch.json exists
-            if (state.isReady &&
+            else if (state.isReady &&
                 state.workspace != null &&
                 !state.workspace!.hasConfig)
               Container(

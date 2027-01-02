@@ -224,6 +224,37 @@ export function hasPendingRoleFollowupEffect(db: Db, ticketId: string): boolean 
     .get(ticketId)
 }
 
+export function hasPendingCancelForScope(
+  db: Db,
+  ticketId: string,
+  sessionRef: string | null,
+): boolean {
+  if (sessionRef) {
+    return !!db
+      .prepare(
+        `SELECT 1
+           FROM effect e
+           JOIN assignment a ON a.id = json_extract(e.payload, '$.assignmentId')
+          WHERE e.kind = 'cancel'
+            AND e.done = 0
+            AND (a.ticket_id = ? OR a.session_ref = ?)
+          LIMIT 1`,
+      )
+      .get(ticketId, sessionRef)
+  }
+  return !!db
+    .prepare(
+      `SELECT 1
+         FROM effect e
+         JOIN assignment a ON a.id = json_extract(e.payload, '$.assignmentId')
+        WHERE e.kind = 'cancel'
+          AND e.done = 0
+          AND a.ticket_id = ?
+        LIMIT 1`,
+    )
+    .get(ticketId)
+}
+
 export function hasOtherPendingRelayOrEval(db: Db, excludeTicketId: string): boolean {
   return !!db
     .prepare(
@@ -466,7 +497,7 @@ export function hasPendingRetryEffect(db: Db, ticketId: string): boolean {
 export function listSentOutboxForTicket(
   db: Db,
   ticketId: string,
-  opts?: { afterId?: number; limitDesc?: number },
+  opts?: { afterId?: number; limitDesc?: number; limit?: number },
 ): { id: number; body: string; at: number }[] {
   type RawOutbox = { id: number; body: string; at: number }
   if (typeof opts?.limitDesc === 'number') {
@@ -477,18 +508,21 @@ export function listSentOutboxForTicket(
       .all(ticketId, opts.limitDesc) as unknown as RawOutbox[]
     return rows.reverse().map((r) => ({ id: r.id, body: r.body, at: r.at }))
   }
+  const hasLimit = typeof opts?.limit === 'number' && Number.isFinite(opts.limit) && opts.limit > 0
+  const limitClause = hasLimit ? ' LIMIT ?' : ''
+  const limitParam = hasLimit ? [Math.floor(opts.limit!)] : []
   const rows =
     typeof opts?.afterId === 'number'
       ? (db
           .prepare(
-            'SELECT id, body, next_at AS at FROM outbox WHERE ticket_id = ? AND sent = 1 AND id > ? ORDER BY id',
+            `SELECT id, body, next_at AS at FROM outbox WHERE ticket_id = ? AND sent = 1 AND id > ? ORDER BY id${limitClause}`,
           )
-          .all(ticketId, opts.afterId) as unknown as RawOutbox[])
+          .all(ticketId, opts.afterId, ...limitParam) as unknown as RawOutbox[])
       : (db
           .prepare(
-            'SELECT id, body, next_at AS at FROM outbox WHERE ticket_id = ? AND sent = 1 ORDER BY id',
+            `SELECT id, body, next_at AS at FROM outbox WHERE ticket_id = ? AND sent = 1 ORDER BY id${limitClause}`,
           )
-          .all(ticketId) as unknown as RawOutbox[])
+          .all(ticketId, ...limitParam) as unknown as RawOutbox[])
   return rows.map((r) => ({ id: r.id, body: r.body, at: r.at }))
 }
 

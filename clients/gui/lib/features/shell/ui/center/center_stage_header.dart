@@ -17,6 +17,7 @@ import '../../../governance/ui/integrations/plugin_entry_model.dart';
 import '../../../governance/state/governance_bloc.dart';
 import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../insights/state/insights_bloc.dart';
+import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../plans/ui/plan_header_actions.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
@@ -32,6 +33,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../conversation/ui/activity_widgets.dart';
+import '../../../conversation/ui/export_transcript_dialog.dart';
 
 /// Top header bar of the center stage: section title, mobile/sidebar toggle,
 /// active ticket phase badge, quick close action, and admin Pause/Resume.
@@ -155,7 +157,16 @@ class CenterStageHeader extends StatelessWidget {
     final ticketNeedsYouCount = nonArchivedTickets
         .where((t) => t.phase.needsPerson && !t.isSnoozed)
         .length;
-    final cronEnabledCount = gov.cronJobs.where((j) => j.enabled).length;
+    final cronLoaded = gov.cronJobsSlice.hasLoaded || gov.cronJobs.isNotEmpty;
+    final cronEnabledCount =
+        cronLoaded && gov.cronJobs.length == gov.effectiveCronCount
+        ? gov.cronJobs.where((j) => j.enabled).length
+        : 0;
+    final integrationsLoaded =
+        gov.integrationsSlice.hasLoaded ||
+        gov.integrations.isNotEmpty ||
+        gov.installedPlugins.isNotEmpty;
+    final hooksLoaded = gov.hooksSlice.hasLoaded || gov.hooks.isNotEmpty;
     final activeMemoryCount = insights.memories
         .where((m) => m.status == 'active')
         .length;
@@ -170,11 +181,18 @@ class CenterStageHeader extends StatelessWidget {
       NavSection.fleet => '设置 · 角色管理 (${gov.roles.length})',
       NavSection.executors => '设置 · 本机执行器 (${gov.profiles.length})',
       NavSection.mcps =>
-        '设置 · MCP 工具 (${gov.integrations.where((i) => i.isMcp).length})',
+        integrationsLoaded
+            ? '设置 · MCP 工具 (${gov.integrations.where((i) => i.isMcp).length})'
+            : '设置 · MCP 工具',
       NavSection.plugins =>
-        '设置 · 插件 (${buildUnifiedPluginEntries(gov.installedPlugins, gov.integrations).length})',
+        integrationsLoaded
+            ? '设置 · 插件 (${buildUnifiedPluginEntries(gov.installedPlugins, gov.integrations).length})'
+            : '设置 · 插件',
       NavSection.skills => '设置 · 本地技能 (${gov.skills.length})',
-      NavSection.hooks => '设置 · $lifecycleHooksLabel (${gov.hooks.length})',
+      NavSection.hooks =>
+        hooksLoaded
+            ? '设置 · $lifecycleHooksLabel (${gov.hooks.length})'
+            : '设置 · $lifecycleHooksLabel',
       NavSection.decisions => '记忆',
       NavSection.cron => '定时任务',
       NavSection.observability => '健康与用量',
@@ -213,10 +231,10 @@ class CenterStageHeader extends StatelessWidget {
       NavSection.artifacts =>
         deliverablesCount > 0 ? '$deliverablesCount 项产物' : '交付产物库',
       NavSection.cron => [
-        '${gov.cronJobs.length} 个定时任务',
+        '${gov.effectiveCronCount} 个定时任务',
         if (cronEnabledCount > 0) '$cronEnabledCount 启用',
-        if (gov.watches.where((w) => w.status == 'active').isNotEmpty)
-          '${gov.watches.where((w) => w.status == 'active').length} 个监听',
+        if (gov.effectiveActiveWatchCount > 0)
+          '${gov.effectiveActiveWatchCount} 个监听',
       ].join(' · '),
       NavSection.decisions => [
         '$activeMemoryCount 条记忆',
@@ -665,6 +683,34 @@ class CenterStageHeader extends StatelessWidget {
                       ),
                       SizedBox(width: isCompact ? 2 : 6),
                     ],
+                    if (layout.section == NavSection.workbench &&
+                        activePlan == null &&
+                        sizeClass != WindowSizeClass.compact) ...[
+                      _HeaderIconButton(
+                        key: const Key('shell.header.exportConversation'),
+                        icon: LucideIcons.download,
+                        size: 16,
+                        hitSize: 28,
+                        semanticLabel: '导出对话转录',
+                        tooltip: '导出对话转录 (/export)',
+                        onTap: () {
+                          final mainBloc = context.read<MainSessionBloc?>();
+                          if (mainBloc == null) return;
+                          showExportTranscriptDialog(
+                            context,
+                            loader:
+                                ({
+                                  required includeTimestamps,
+                                  required includeToolSummaries,
+                                }) => mainBloc.exportConversation(
+                                  includeTimestamps: includeTimestamps,
+                                  includeToolSummaries: includeToolSummaries,
+                                ),
+                          );
+                        },
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     if (onOpenQuickSearch != null) ...[
                       _HeaderIconButton(
                         key: const Key('shell.header.quickSearchButton'),
@@ -699,6 +745,23 @@ class CenterStageHeader extends StatelessWidget {
                             final connBloc = actionContext
                                 .read<ConnectionBloc>();
                             switch (action) {
+                              case 'export':
+                                final mainBloc = actionContext
+                                    .read<MainSessionBloc?>();
+                                if (mainBloc != null) {
+                                  await showExportTranscriptDialog(
+                                    actionContext,
+                                    loader:
+                                        ({
+                                          required includeTimestamps,
+                                          required includeToolSummaries,
+                                        }) => mainBloc.exportConversation(
+                                          includeTimestamps: includeTimestamps,
+                                          includeToolSummaries:
+                                              includeToolSummaries,
+                                        ),
+                                  );
+                                }
                               case 'inspect':
                                 layoutCubit.openInspector(sizeClass: sizeClass);
                                 actionContext
@@ -766,6 +829,15 @@ class CenterStageHeader extends StatelessWidget {
                                 includeFilter: true,
                                 includeQuiet: true,
                               ),
+                              if (activePlan == null)
+                                item(
+                                  'export',
+                                  '导出对话转录',
+                                  key: const Key(
+                                    'shell.compactOverflow.exportConversation',
+                                  ),
+                                  icon: LucideIcons.download,
+                                ),
                               const SaMenuDivider(),
                             ],
                             item(

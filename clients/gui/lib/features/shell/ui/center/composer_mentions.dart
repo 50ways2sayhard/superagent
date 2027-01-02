@@ -122,6 +122,7 @@ IconData _slashCommandIcon(BuiltinSlashCommandId id) {
     BuiltinSlashCommandId.rewind => LucideIcons.undo2,
     BuiltinSlashCommandId.branch => LucideIcons.gitBranch,
     BuiltinSlashCommandId.codeReview => LucideIcons.sparkles,
+    BuiltinSlashCommandId.export => LucideIcons.download,
   };
 }
 

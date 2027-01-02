@@ -318,16 +318,27 @@ test('a reminder for a ticket that has ended is dropped, never evaluated as new 
 
 test('a reminder does not reset the chain: work woken by later emits at its own depth, so chains still stop at 3', async () => {
   let n = 0
-  const agent = new ScriptedAgent((): AgentEvent[] => [
-    { type: 'text', text: 'x' },
-    {
-      type: 'report',
-      status: 'waiting',
-      summary: `run ${++n}`,
-      later: { key: 'ci', after_seconds: 60, about: 'check CI' },
-      emit: [{ key: `k${n}`, topic: 'regression', text: 'again' }],
-    },
-  ])
+  const agent = new ScriptedAgent((ctx): AgentEvent[] =>
+    /reminder/.test(ctx.prompt)
+      ? [
+          { type: 'text', text: 'x' },
+          {
+            type: 'report',
+            status: 'ready',
+            summary: `woke ${++n}`,
+            emit: [{ key: `k${n}`, topic: 'regression', text: 'again' }],
+          },
+        ]
+      : [
+          { type: 'text', text: 'x' },
+          {
+            type: 'report',
+            status: 'waiting',
+            summary: `wait ${++n}`,
+            later: { key: 'ci', after_seconds: 60, about: 'check CI' },
+          },
+        ],
+  )
   const { hub, clock } = setup(agent)
   hub.receive(ask('r9'))
   await hub.drain()

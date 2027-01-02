@@ -676,6 +676,7 @@ void main() {
         '/rewind',
         '/branch',
         '/code-review',
+        '/export',
         '/diff-audit',
         '/release-notes',
         '/local/tdd',
@@ -683,7 +684,8 @@ void main() {
       expect(all[0].kind, ComposerMentionKind.slashCommand);
       expect(all[3].kind, ComposerMentionKind.slashCommand);
       expect(all[4].kind, ComposerMentionKind.slashCommand);
-      expect(all[5].kind, ComposerMentionKind.skill);
+      expect(all[5].kind, ComposerMentionKind.slashCommand);
+      expect(all[6].kind, ComposerMentionKind.skill);
 
       // Prefix match ranks before name substring match before description match.
       final rankedSkills = buildSlashMentionCandidates('/re', [
@@ -2449,6 +2451,9 @@ class _SlashComposerTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     dispatchedTexts.add(text);
     if (instructError != null) throw instructError!;

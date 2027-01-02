@@ -30,6 +30,17 @@ abstract interface class WorkspaceFsRepository {
     int? planId,
     String? ticketId,
   });
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  });
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -37,6 +48,7 @@ abstract interface class WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   });
@@ -49,6 +61,7 @@ abstract interface class WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   });
@@ -91,6 +104,20 @@ abstract interface class WorkspaceFsRepository {
     String method = 'squash',
     bool deleteBranch = false,
     String? ticketId,
+  });
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  });
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  });
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
   });
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 }
@@ -158,6 +185,29 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
   );
 
   @override
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) => _transport.gitCommits(
+    path: path,
+    scope: scope,
+    baseRef: baseRef,
+    sourceRef: sourceRef,
+    targetRef: targetRef,
+    query: query,
+    limit: limit,
+    planId: planId,
+    ticketId: ticketId,
+  );
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -165,6 +215,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) => _transport.gitStatus(
@@ -174,6 +225,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     sourceRef: sourceRef,
     targetRef: targetRef,
     compareMode: compareMode,
+    commitSha: commitSha,
     planId: planId,
     ticketId: ticketId,
   );
@@ -188,6 +240,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) => _transport.gitDiff(
@@ -199,6 +252,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     sourceRef: sourceRef,
     targetRef: targetRef,
     compareMode: compareMode,
+    commitSha: commitSha,
     planId: planId,
     ticketId: ticketId,
   );
@@ -275,6 +329,30 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     method: method,
     deleteBranch: deleteBranch,
     ticketId: ticketId,
+  );
+
+  @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) => _transport.prReviewThreads(path: path, prNumber: prNumber);
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) => _transport.prReviewReply(path: path, threadId: threadId, body: body);
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) => _transport.prReviewResolve(
+    path: path,
+    threadId: threadId,
+    resolved: resolved,
   );
 
   @override

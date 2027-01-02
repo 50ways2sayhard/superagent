@@ -39,12 +39,14 @@ const GET_ROUTES = new Set([
   'health',
   'whoami',
   'conversation',
+  'conversation/export',
   'roles',
   'profiles',
   'main-session',
   'projects',
   'models',
   'tickets',
+  'tickets/export',
   'tickets/todos',
   'tickets/checkpoints',
   'tickets/checkpoint-diff',
@@ -62,6 +64,7 @@ const GET_ROUTES = new Set([
   'deliverables',
   'settings',
   'cron',
+  'governance/summary',
   'hooks',
   'hooks/runs',
   'hooks/run-log',
@@ -77,6 +80,7 @@ const GET_ROUTES = new Set([
   'fs/search',
   'fs/git-status',
   'fs/git-refs',
+  'fs/git-commits',
   'fs/diff',
   'workspace/github-repos',
   'issues/list',
@@ -126,6 +130,7 @@ export const READONLY_DEBUG_ALLOWED_ROUTES = new Set([
   'main-session',
   'settings',
   'cron',
+  'governance/summary',
   'hooks',
   'hooks/runs',
   'hooks/run-log',
@@ -376,6 +381,9 @@ export function clientWs(d: ClientApiDeps) {
     let unsubPreviewLogs: (() => void) | undefined
     let closed = false
     let previewSubEpoch = 0
+    let previewSubToken: string | undefined
+    let previewSubRequestSeq = 0
+    let pendingPreviewSub: { seq: number; token: string | undefined } | undefined
     upgradeWs(
       req,
       socket,
@@ -400,9 +408,15 @@ export function clientWs(d: ClientApiDeps) {
               error: 'preview_log_stream_unavailable',
             })
           }
-          const epoch = ++previewSubEpoch
+          const rawToken = typeof msg?.body?.token === 'string' ? msg.body.token.trim() : ''
+          const subToken = rawToken.length > 0 ? rawToken : undefined
+          const reqSeq = ++previewSubRequestSeq
+          pendingPreviewSub = { seq: reqSeq, token: subToken }
           const resolved = await resolvePreviewWorkspaceRoot(d, user, msg?.body ?? {})
-          if (closed || epoch !== previewSubEpoch) {
+          if (pendingPreviewSub?.seq === reqSeq) {
+            pendingPreviewSub = undefined
+          }
+          if (closed || reqSeq !== previewSubRequestSeq) {
             if (!closed) {
               peer.send({
                 id,
@@ -418,6 +432,8 @@ export function clientWs(d: ClientApiDeps) {
           if (!resolved.ok) {
             return peer.send({ id, ok: false, status: resolved.status, error: resolved.error })
           }
+          const epoch = ++previewSubEpoch
+          previewSubToken = subToken
           unsubPreviewLogs?.()
           unsubPreviewLogs = d.preview.subscribeLogs(resolved.root, (entry) => {
             if (closed || epoch !== previewSubEpoch) return
@@ -434,7 +450,31 @@ export function clientWs(d: ClientApiDeps) {
           })
         }
         if (op === 'preview/logs/unsubscribe') {
+          const rawToken = typeof msg?.body?.token === 'string' ? msg.body.token.trim() : ''
+          const reqToken = rawToken.length > 0 ? rawToken : undefined
+          if (reqToken !== undefined) {
+            const matchesActive = reqToken === previewSubToken
+            const matchesPending =
+              pendingPreviewSub !== undefined && reqToken === pendingPreviewSub.token
+            if (!matchesActive && !matchesPending) {
+              return peer.send({ id, ok: true, data: { unsubscribed: false } })
+            }
+            if (matchesActive) {
+              previewSubEpoch++
+              previewSubToken = undefined
+              unsubPreviewLogs?.()
+              unsubPreviewLogs = undefined
+            }
+            if (matchesPending) {
+              previewSubRequestSeq++
+              pendingPreviewSub = undefined
+            }
+            return peer.send({ id, ok: true, data: { unsubscribed: true } })
+          }
           previewSubEpoch++
+          previewSubRequestSeq++
+          previewSubToken = undefined
+          pendingPreviewSub = undefined
           unsubPreviewLogs?.()
           unsubPreviewLogs = undefined
           return peer.send({ id, ok: true, data: { unsubscribed: true } })
@@ -469,6 +509,9 @@ export function clientWs(d: ClientApiDeps) {
       () => {
         closed = true
         previewSubEpoch++
+        previewSubRequestSeq++
+        previewSubToken = undefined
+        pendingPreviewSub = undefined
         unsub?.()
         unsubUi?.()
         unsubPreviewLogs?.()

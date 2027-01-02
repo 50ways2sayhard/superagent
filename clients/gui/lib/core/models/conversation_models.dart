@@ -1159,3 +1159,35 @@ class ConversationSnapshot extends Equatable {
   @override
   List<Object?> get props => [items, cursor, hasMore, remainingOlder];
 }
+
+class TranscriptExportResult extends Equatable {
+  final String markdown;
+  final String suggestedFilename;
+  final int messageCount;
+  final bool truncated;
+
+  const TranscriptExportResult({
+    required this.markdown,
+    required this.suggestedFilename,
+    required this.messageCount,
+    this.truncated = false,
+  });
+
+  factory TranscriptExportResult.fromJson(Map<String, dynamic> json) {
+    return TranscriptExportResult(
+      markdown: json['markdown'] as String? ?? '',
+      suggestedFilename:
+          json['suggestedFilename'] as String? ?? 'transcript.md',
+      messageCount: (json['messageCount'] as num?)?.toInt() ?? 0,
+      truncated: json['truncated'] == true,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    markdown,
+    suggestedFilename,
+    messageCount,
+    truncated,
+  ];
+}

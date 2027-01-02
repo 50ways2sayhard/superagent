@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
@@ -124,15 +125,18 @@ void main() {
         });
 
         const govState = GovernanceState(
-          integrations: [
-            IntegrationView(
-              id: 'docs',
-              kind: 'mcp',
-              name: 'Docs MCP',
-              enabled: true,
-              settings: {'transport': 'http', 'accessMode': 'read_only'},
-            ),
-          ],
+          integrationsSlice: AsyncDataSlice(
+            data: [
+              IntegrationView(
+                id: 'docs',
+                kind: 'mcp',
+                name: 'Docs MCP',
+                enabled: true,
+                settings: {'transport': 'http', 'accessMode': 'read_only'},
+              ),
+            ],
+            hasLoaded: true,
+          ),
         );
 
         await tester.pumpWidget(
@@ -205,14 +209,17 @@ void main() {
         });
 
         const govState = GovernanceState(
-          integrations: [
-            IntegrationView(
-              id: 'bot-a',
-              kind: 'plugin',
-              name: 'Bot A',
-              enabled: true,
-            ),
-          ],
+          integrationsSlice: AsyncDataSlice(
+            data: [
+              IntegrationView(
+                id: 'bot-a',
+                kind: 'plugin',
+                name: 'Bot A',
+                enabled: true,
+              ),
+            ],
+            hasLoaded: true,
+          ),
         );
 
         await tester.pumpWidget(
@@ -647,21 +654,24 @@ void main() {
         });
 
         const govState = GovernanceState(
-          cronJobs: [
-            CronJobView(
-              job: 'daily-sync',
-              enabled: true,
-              targetKind: 'ticket',
-              role: 'coder',
-              prompt: 'Sync repos',
-            ),
-            CronJobView(
-              job: 'weekly-brief',
-              enabled: false,
-              targetKind: 'main',
-              prompt: 'Summarize',
-            ),
-          ],
+          cronJobsSlice: AsyncDataSlice(
+            data: [
+              CronJobView(
+                job: 'daily-sync',
+                enabled: true,
+                targetKind: 'ticket',
+                role: 'coder',
+                prompt: 'Sync repos',
+              ),
+              CronJobView(
+                job: 'weekly-brief',
+                enabled: false,
+                targetKind: 'main',
+                prompt: 'Summarize',
+              ),
+            ],
+            hasLoaded: true,
+          ),
         );
 
         await tester.pumpWidget(
@@ -738,23 +748,26 @@ void main() {
         });
 
         const govState = GovernanceState(
-          hooks: [
-            HookConfigView(
-              id: 'proj-clean',
-              name: '项目清理',
-              enabled: true,
-              scope: 'project',
-              project: 'acme/app',
-              action: HookCommandActionView(command: './clean.sh'),
-            ),
-            HookConfigView(
-              id: 'global-audit',
-              name: '全局审计',
-              enabled: true,
-              scope: 'global',
-              action: HookCommandActionView(command: './audit.sh'),
-            ),
-          ],
+          hooksSlice: AsyncDataSlice(
+            data: [
+              HookConfigView(
+                id: 'proj-clean',
+                name: '项目清理',
+                enabled: true,
+                scope: 'project',
+                project: 'acme/app',
+                action: HookCommandActionView(command: './clean.sh'),
+              ),
+              HookConfigView(
+                id: 'global-audit',
+                name: '全局审计',
+                enabled: true,
+                scope: 'global',
+                action: HookCommandActionView(command: './audit.sh'),
+              ),
+            ],
+            hasLoaded: true,
+          ),
           hookRuns: [
             HookRunView(
               id: 'hr_1',

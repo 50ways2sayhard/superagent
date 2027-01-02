@@ -4,6 +4,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import type {
+  GovernanceSummarySourceDisplay,
+  GovernanceSummaryView,
   InstalledPluginManifest,
   IntegrationAuthBeginResult,
   IntegrationAuthCallbackInput,
@@ -36,6 +38,8 @@ import {
   cancelExternalWatchById,
   cancelPendingWakeupById,
   cancelPendingWakeupsForOwner,
+  countExternalWatches,
+  countScheduledWakeups,
   deliverSessionNotice,
   getExternalWatchById,
   handleIncomingWebhookEvent,
@@ -89,6 +93,7 @@ import {
 import type { ImageAttachment } from './shared/images.ts'
 import { openStore, tx } from './store/db.ts'
 import {
+  getAssignmentCancelScope,
   getAssignmentStatusAndRole,
   hasAnyUnqueuedPendingAssignment,
   listAssignmentsForTicket,
@@ -106,6 +111,7 @@ import {
 import {
   dismissDeadEffect,
   dismissDeadOutbox,
+  hasPendingCancelForScope,
   listDueOutbox,
   retryDeadEffect,
   retryDeadOutbox,
@@ -143,8 +149,10 @@ import { failEval, runEval, runTitle } from './engine/eval.ts'
 import { setTicketDependencies, startBacklogTicket } from './engine/dependencies.ts'
 import {
   archiveTicket,
+  cancelPendingInput,
   closeTicket,
   executorEvents,
+  interruptAndRedirect,
   reconcile,
   reopenTicket,
   retryTicket,
@@ -155,6 +163,7 @@ import {
   stopTicket,
   sweepAutoArchive,
   unarchiveTicket,
+  updatePendingInput,
 } from './engine/assignments.ts'
 import {
   diffTicketCheckpoint,
@@ -685,6 +694,11 @@ export interface Hub extends Inspector {
     ev: NormalizedWebhookEvent,
   ): { matched: number; disposition: string }
   listIntegrations(): RedactedIntegrationView[]
+  governanceSummary(by?: {
+    login: string
+    admin: boolean
+    scope?: UserScope
+  }): GovernanceSummaryView
   integrationDrivers(): IntegrationDriverDescriptor[]
   installedPlugins(): Promise<InstalledPluginManifest[]>
   previewPluginInstall(input: {
@@ -1052,6 +1066,22 @@ export interface Hub extends Inspector {
     by: { login: string; admin: boolean },
     reason?: string,
   ): ReturnType<typeof stopTicket>
+  updatePendingInput(
+    ticketId: string,
+    inputId: number,
+    text: string,
+    by: { login: string; admin: boolean },
+  ): ReturnType<typeof updatePendingInput>
+  cancelPendingInput(
+    ticketId: string,
+    inputId: number,
+    by: { login: string; admin: boolean },
+  ): ReturnType<typeof cancelPendingInput>
+  interruptAndRedirect(
+    ticketId: string,
+    by: { login: string; admin: boolean },
+    reason?: string,
+  ): ReturnType<typeof interruptAndRedirect>
   retryTicket(
     ticketId: string,
     by: { login: string; admin: boolean },
@@ -1775,11 +1805,76 @@ export function openHub(opts: HubOptions): Hub {
   }
 
   const activeCancelTasks = new Set<Promise<void>>()
+  const activeCancelTicketIds = new Map<string, number>()
+  const activeCancelSessionRefs = new Map<string, number>()
+  const activeRoleCancelTickets = new Map<string, number>()
   const activeEffectTasks = new Set<Promise<void>>()
   const activeSessionKeys = new Set<string>()
   const legacyHookCwdCache = new Map<string, string | null>()
   let activeRelays = 0
   let schedulingEffects = false
+
+  function incRef(map: Map<string, number>, key: string) {
+    map.set(key, (map.get(key) ?? 0) + 1)
+  }
+
+  function decRef(map: Map<string, number>, key: string) {
+    const next = (map.get(key) ?? 0) - 1
+    if (next <= 0) map.delete(key)
+    else map.set(key, next)
+  }
+
+  function cancelScopeForAssignmentPayload(
+    rawPayload?: string,
+  ): { ticketId: string; sessionRef: string | null } | undefined {
+    if (!rawPayload) return undefined
+    try {
+      const parsed = JSON.parse(rawPayload) as { assignmentId?: unknown }
+      if (typeof parsed.assignmentId !== 'string' || !parsed.assignmentId) return undefined
+      return getAssignmentCancelScope(db, parsed.assignmentId)
+    } catch {
+      return undefined
+    }
+  }
+
+  function isLaunchBlockedByCancel(rawPayload?: string): boolean {
+    const scope = cancelScopeForAssignmentPayload(rawPayload)
+    if (!scope) return false
+    if ((activeCancelTicketIds.get(scope.ticketId) ?? 0) > 0) return true
+    if (scope.sessionRef && (activeCancelSessionRefs.get(scope.sessionRef) ?? 0) > 0) return true
+    return hasPendingCancelForScope(db, scope.ticketId, scope.sessionRef)
+  }
+
+  function roleCardTicketId(rawPayload?: string): string | undefined {
+    if (!rawPayload) return undefined
+    try {
+      const parsed = JSON.parse(rawPayload) as { ticketId?: unknown }
+      return typeof parsed.ticketId === 'string' && parsed.ticketId ? parsed.ticketId : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  function cancelRoleSession(ticketId: string): void {
+    const cancelFn = c.roleSessions?.cancel
+    if (!cancelFn) return
+    incRef(activeRoleCancelTickets, ticketId)
+    let pending: Promise<void>
+    try {
+      pending = Promise.resolve(cancelFn.call(c.roleSessions, ticketId)).then(() => {})
+    } catch (e) {
+      pending = Promise.reject(e)
+    }
+    const task = pending
+      .catch(() => {})
+      .finally(() => {
+        decRef(activeRoleCancelTickets, ticketId)
+        activeCancelTasks.delete(task)
+        if (!closing) kick()
+      })
+    activeCancelTasks.add(task)
+  }
+  c.cancelRoleSession = cancelRoleSession
   let effectsDirty = false
   let effectSchedulePending = false
 
@@ -1881,10 +1976,19 @@ export function openHub(opts: HubOptions): Hub {
           if (cancelRes.kind !== 'claimed') break
           dispatched = true
           const work = cancelRes.work
+          const cancelScope = cancelScopeForAssignmentPayload(work.payload)
+          if (cancelScope) {
+            incRef(activeCancelTicketIds, cancelScope.ticketId)
+            if (cancelScope.sessionRef) incRef(activeCancelSessionRefs, cancelScope.sessionRef)
+          }
           const task = Promise.resolve()
             .then(() => work.run())
             .catch((e) => console.error('cancel effect failed', e))
             .finally(() => {
+              if (cancelScope) {
+                decRef(activeCancelTicketIds, cancelScope.ticketId)
+                if (cancelScope.sessionRef) decRef(activeCancelSessionRefs, cancelScope.sessionRef)
+              }
               activeCancelTasks.delete(task)
               if (!closing) kick()
             })
@@ -1899,6 +2003,10 @@ export function openHub(opts: HubOptions): Hub {
             excludeKinds: SLOW_EXCLUDE_KINDS,
             skipRelay: activeRelays > 0,
             shouldSkip: (e) => {
+              if (e.kind === 'role_card') {
+                const tid = roleCardTicketId(e.payload)
+                if (tid && (activeRoleCancelTickets.get(tid) ?? 0) > 0) return true
+              }
               const key = sessionKeyForEffect(e.kind, e.payload)
               if (key && activeSessionKeys.has(key)) return true
               return isWorkerReportWaitingForEnd(e.kind, e.payload)
@@ -2009,7 +2117,14 @@ export function openHub(opts: HubOptions): Hub {
   const controlLane = createSingleFlightLane('control', async () => {
     const stopped = !!paused(db)
     const fastProgressed =
-      !stopped && (await runEffects(c, effects, [...FAST_EFFECT_KINDS], onGiveUp))
+      !stopped &&
+      (await runEffects(
+        c,
+        effects,
+        [...FAST_EFFECT_KINDS],
+        onGiveUp,
+        (e) => e.kind === 'launch' && isLaunchBlockedByCancel(e.payload),
+      ))
     const executorSwept = !!c.executor.sweep?.()
     let ranSweeps = false
     if (sweepsPending) {
@@ -2119,6 +2234,30 @@ export function openHub(opts: HubOptions): Hub {
   const stop = (ticketId: string, by: { login: string; admin: boolean }, reason?: string) => {
     const r = stopTicket(c, ticketId, by, reason)
     kick()
+    return r
+  }
+  const updateInput = (
+    ticketId: string,
+    inputId: number,
+    text: string,
+    by: { login: string; admin: boolean },
+  ) => {
+    const r = updatePendingInput(c, ticketId, inputId, text, by)
+    if (r === 'updated') kick()
+    return r
+  }
+  const cancelInput = (
+    ticketId: string,
+    inputId: number,
+    by: { login: string; admin: boolean },
+  ) => {
+    const r = cancelPendingInput(c, ticketId, inputId, by)
+    if (r === 'deleted') kick()
+    return r
+  }
+  const redirect = (ticketId: string, by: { login: string; admin: boolean }, reason?: string) => {
+    const r = interruptAndRedirect(c, ticketId, by, reason)
+    if (r === 'redirected') kick()
     return r
   }
   const retry = (
@@ -3103,6 +3242,58 @@ export function openHub(opts: HubOptions): Hub {
   }
 
   const listIntegrations = (): RedactedIntegrationView[] => c.integrations?.list() ?? []
+
+  const governanceSummary = (by?: {
+    login: string
+    admin: boolean
+    scope?: UserScope
+  }): GovernanceSummaryView => {
+    const scopedLogin = by && !isGlobalDebugCaller(by) ? by.login.trim() : undefined
+    const activeWatchCount = countExternalWatches(c.db, {
+      ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+      status: 'active',
+    })
+    const pendingWakeupCount = countScheduledWakeups(c.db, {
+      ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+      status: 'pending',
+    })
+    const optStr = (raw: unknown): string | undefined => {
+      if (typeof raw !== 'string') return undefined
+      const t = raw.trim()
+      return t.length > 0 ? t : undefined
+    }
+    const sourceMap = new Map<string, GovernanceSummarySourceDisplay>()
+    for (const intg of listIntegrations()) {
+      if (intg.kind !== 'plugin') continue
+      const src = optStr(intg.status.pluginMeta?.sourceName)?.toLowerCase()
+      if (!src) continue
+      const base = intg.status.pluginMeta?.display
+      const rawOverride = intg.settings?.display
+      const override =
+        rawOverride && typeof rawOverride === 'object' && !Array.isArray(rawOverride)
+          ? (rawOverride as Record<string, unknown>)
+          : undefined
+      const label = optStr(override?.label) ?? optStr(base?.label) ?? intg.name
+      const avatar = optStr(override?.avatar) ?? optStr(base?.avatar)
+      const accentColorHex = optStr(override?.accentColor) ?? optStr(base?.accentColor)
+      const humanChannel = intg.status.pluginMeta?.humanChannel
+      sourceMap.set(src, {
+        source: src,
+        label,
+        ...(avatar !== undefined ? { avatar } : {}),
+        ...(accentColorHex !== undefined ? { accentColorHex } : {}),
+        ...(humanChannel !== undefined ? { humanChannel } : {}),
+        integrationId: intg.id,
+      })
+    }
+    return {
+      cronCount: cronList.length,
+      pendingWakeupCount,
+      activeWatchCount,
+      hooksSupported: true,
+      pluginSources: [...sourceMap.values()],
+    }
+  }
   const integrationDrivers = (): IntegrationDriverDescriptor[] => c.integrations?.drivers() ?? []
   const installedPlugins = async (): Promise<InstalledPluginManifest[]> =>
     (await c.integrations?.installedPlugins?.()) ?? []
@@ -3979,6 +4170,9 @@ export function openHub(opts: HubOptions): Hub {
     saveIntegration,
     deleteIntegration,
     stopTicket: stop,
+    updatePendingInput: updateInput,
+    cancelPendingInput: cancelInput,
+    interruptAndRedirect: redirect,
     retryTicket: retry,
     closeTicket: close,
     reopenTicket: (ticketId: string, by: { login: string; admin: boolean }, thread: string) =>
@@ -4407,6 +4601,9 @@ export function openHub(opts: HubOptions): Hub {
       opts.dbPath === ':memory:' ? undefined : join(dirname(opts.dbPath), 'attachments'),
     roles: c.roles,
     defaultRole: settings.defaultRole,
+    get review() {
+      return c.settings.review
+    },
     projects: c.projects,
     get profiles() {
       return c.executor.profiles ?? []
@@ -4477,6 +4674,7 @@ export function openHub(opts: HubOptions): Hub {
       reason?: string
     }) => clearSnooze(c, args),
     listIntegrations,
+    governanceSummary,
     integrationDrivers,
     installedPlugins,
     previewPluginInstall,
@@ -4578,6 +4776,9 @@ export function openHub(opts: HubOptions): Hub {
   return {
     receive: (event) => receive(c, event),
     stopTicket: stop,
+    updatePendingInput: updateInput,
+    cancelPendingInput: cancelInput,
+    interruptAndRedirect: redirect,
     retryTicket: retry,
     closeTicket: close,
     archiveTicket: archive,
@@ -4646,6 +4847,7 @@ export function openHub(opts: HubOptions): Hub {
     runCronJobNow,
     receiveWebhookEvent,
     listIntegrations,
+    governanceSummary,
     integrationDrivers,
     installedPlugins,
     previewPluginInstall,

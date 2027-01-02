@@ -43,6 +43,12 @@ abstract interface class TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   });
   Future<AskResult> reopen({
     required String ticketId,
@@ -51,8 +57,27 @@ abstract interface class TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  });
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  });
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  });
   Future<void> retryTicket({
     required String ticketId,
     bool fresh = false,
@@ -130,6 +155,11 @@ abstract interface class TicketRepository {
     required String targetKind,
     required String targetId,
     int? snoozedUntil,
+  });
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
   });
 }
 
@@ -213,6 +243,12 @@ class TransportTicketRepository implements TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) => _transport.reply(
     ticketId: ticketId,
     text: text,
@@ -220,6 +256,12 @@ class TransportTicketRepository implements TicketRepository {
     replyToId: replyToId,
     to: to,
     images: images,
+    permissionMode: permissionMode,
+    sandboxPolicy: sandboxPolicy,
+    effort: effort,
+    clearPermissionMode: clearPermissionMode,
+    clearSandboxPolicy: clearSandboxPolicy,
+    clearEffort: clearEffort,
   );
 
   @override
@@ -230,6 +272,12 @@ class TransportTicketRepository implements TicketRepository {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) => _transport.reopen(
     ticketId: ticketId,
     text: text,
@@ -237,11 +285,41 @@ class TransportTicketRepository implements TicketRepository {
     replyToId: replyToId,
     to: to,
     images: images,
+    permissionMode: permissionMode,
+    sandboxPolicy: sandboxPolicy,
+    effort: effort,
+    clearPermissionMode: clearPermissionMode,
+    clearSandboxPolicy: clearSandboxPolicy,
+    clearEffort: clearEffort,
   );
 
   @override
   Future<void> stopTicket({required String ticketId, String? reason}) =>
       _transport.stopTicket(ticketId: ticketId, reason: reason);
+
+  @override
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  }) => _transport.updateQueuedInput(
+    ticketId: ticketId,
+    inputId: inputId,
+    text: text,
+  );
+
+  @override
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  }) => _transport.cancelQueuedInput(ticketId: ticketId, inputId: inputId);
+
+  @override
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  }) =>
+      _transport.interruptAndRedirectTicket(ticketId: ticketId, reason: reason);
 
   @override
   Future<void> retryTicket({
@@ -413,5 +491,16 @@ class TransportTicketRepository implements TicketRepository {
     targetKind: targetKind,
     targetId: targetId,
     snoozedUntil: snoozedUntil,
+  );
+
+  @override
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) => _transport.exportTicket(
+    ticketId,
+    includeTimestamps: includeTimestamps,
+    includeToolSummaries: includeToolSummaries,
   );
 }

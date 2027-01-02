@@ -325,6 +325,7 @@ class GitDiffTarget extends Equatable {
   final String? sourceRef;
   final String? targetRef;
   final String? compareMode; // 'three-dot' | 'two-dot'
+  final String? commitSha;
   final String? prUrl;
   final String? note;
 
@@ -336,6 +337,7 @@ class GitDiffTarget extends Equatable {
     this.sourceRef,
     this.targetRef,
     this.compareMode,
+    this.commitSha,
     this.prUrl,
     this.note,
   });
@@ -376,7 +378,10 @@ class GitDiffTarget extends Equatable {
     final mode = scope == 'compare'
         ? (compareMode == 'two-dot' ? 'two-dot' : 'three-dot')
         : '';
-    return '$repo\x00$scope\x00$src\x00$dst\x00$mode';
+    final commit = commitSha?.trim() ?? '';
+    return commit.isNotEmpty
+        ? '$repo\x00$scope\x00$src\x00$dst\x00$mode\x00$commit'
+        : '$repo\x00$scope\x00$src\x00$dst\x00$mode';
   }
 
   GitDiffTarget copyWith({
@@ -392,6 +397,8 @@ class GitDiffTarget extends Equatable {
     bool clearTargetRef = false,
     String? compareMode,
     bool clearCompareMode = false,
+    String? commitSha,
+    bool clearCommitSha = false,
     String? prUrl,
     bool clearPrUrl = false,
     String? note,
@@ -405,6 +412,7 @@ class GitDiffTarget extends Equatable {
       sourceRef: clearSourceRef ? null : (sourceRef ?? this.sourceRef),
       targetRef: clearTargetRef ? null : (targetRef ?? this.targetRef),
       compareMode: clearCompareMode ? null : (compareMode ?? this.compareMode),
+      commitSha: clearCommitSha ? null : (commitSha ?? this.commitSha),
       prUrl: clearPrUrl ? null : (prUrl ?? this.prUrl),
       note: clearNote ? null : (note ?? this.note),
     );
@@ -439,6 +447,7 @@ class GitDiffTarget extends Equatable {
       sourceRef: src,
       targetRef: dst,
       compareMode: compareMode,
+      commitSha: trimOrNull(json['commitSha']),
       prUrl: trimOrNull(json['prUrl']),
       note: trimOrNull(json['note']),
     );
@@ -454,6 +463,8 @@ class GitDiffTarget extends Equatable {
     if (targetRef != null && targetRef!.trim().isNotEmpty)
       'targetRef': targetRef!.trim(),
     if (scope == 'compare') 'compareMode': compareMode ?? 'three-dot',
+    if (commitSha != null && commitSha!.trim().isNotEmpty)
+      'commitSha': commitSha!.trim(),
     if (prUrl != null && prUrl!.trim().isNotEmpty) 'prUrl': prUrl!.trim(),
     if (note != null && note!.trim().isNotEmpty) 'note': note!.trim(),
   };
@@ -467,8 +478,102 @@ class GitDiffTarget extends Equatable {
     sourceRef,
     targetRef,
     compareMode,
+    commitSha,
     prUrl,
     note,
+  ];
+}
+
+/// One commit summary entry returned by `/api/v1/fs/git-commits`.
+class GitCommitInfoView extends Equatable {
+  final String sha;
+  final String shortSha;
+  final String subject;
+  final String authorName;
+  final int committedAt;
+  final int parentCount;
+
+  const GitCommitInfoView({
+    required this.sha,
+    required this.shortSha,
+    required this.subject,
+    this.authorName = '',
+    this.committedAt = 0,
+    this.parentCount = 1,
+  });
+
+  bool get isRootCommit => parentCount == 0;
+  bool get isMergeCommit => parentCount > 1;
+
+  factory GitCommitInfoView.fromJson(Map<String, dynamic> json) {
+    final sha = (json['sha'] as String? ?? '').trim();
+    final rawShort = (json['shortSha'] as String? ?? '').trim();
+    return GitCommitInfoView(
+      sha: sha,
+      shortSha: rawShort.isNotEmpty
+          ? rawShort
+          : (sha.length > 7 ? sha.substring(0, 7) : sha),
+      subject: json['subject'] as String? ?? '',
+      authorName: json['authorName'] as String? ?? '',
+      committedAt: (json['committedAt'] as num?)?.toInt() ?? 0,
+      parentCount: (json['parentCount'] as num?)?.toInt() ?? 1,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    sha,
+    shortSha,
+    subject,
+    authorName,
+    committedAt,
+    parentCount,
+  ];
+}
+
+/// Commit list returned by `/api/v1/fs/git-commits`.
+class GitCommitsView extends Equatable {
+  final bool isGitRepo;
+  final String repoRoot;
+  final String? baseRef;
+  final String? sourceRef;
+  final List<GitCommitInfoView> commits;
+  final bool truncated;
+
+  const GitCommitsView({
+    required this.isGitRepo,
+    required this.repoRoot,
+    this.baseRef,
+    this.sourceRef,
+    this.commits = const [],
+    this.truncated = false,
+  });
+
+  factory GitCommitsView.fromJson(Map<String, dynamic> json) {
+    final rawBase = (json['baseRef'] as String?)?.trim();
+    final rawSource = (json['sourceRef'] as String?)?.trim();
+    final rawCommits = json['commits'] as List<dynamic>? ?? const [];
+    return GitCommitsView(
+      isGitRepo: json['isGitRepo'] as bool? ?? false,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      baseRef: rawBase == null || rawBase.isEmpty ? null : rawBase,
+      sourceRef: rawSource == null || rawSource.isEmpty ? null : rawSource,
+      commits: rawCommits
+          .whereType<Map<String, dynamic>>()
+          .map(GitCommitInfoView.fromJson)
+          .toList(),
+      truncated: json['truncated'] as bool? ?? false,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    isGitRepo,
+    repoRoot,
+    baseRef,
+    sourceRef,
+    commits,
+    truncated,
   ];
 }
 
@@ -535,6 +640,7 @@ class GitStatusView extends Equatable {
   final String? targetRef;
   final String? mergeBase;
   final String? compareMode;
+  final String? commitSha;
   final bool? workingTreeDirty;
   final int? uncommittedCount;
   final String scope;
@@ -553,6 +659,7 @@ class GitStatusView extends Equatable {
     this.targetRef,
     this.mergeBase,
     this.compareMode,
+    this.commitSha,
     this.workingTreeDirty,
     this.uncommittedCount,
     this.scope = 'working',
@@ -577,6 +684,7 @@ class GitStatusView extends Equatable {
     final rawTarget = (json['targetRef'] as String?)?.trim();
     final rawMergeBase = (json['mergeBase'] as String?)?.trim();
     final rawCompareMode = (json['compareMode'] as String?)?.trim();
+    final rawCommitSha = (json['commitSha'] as String?)?.trim();
     return GitStatusView(
       isGitRepo: json['isGitRepo'] as bool? ?? false,
       repoRoot: json['repoRoot'] as String? ?? '',
@@ -593,6 +701,9 @@ class GitStatusView extends Equatable {
       compareMode: rawCompareMode == null || rawCompareMode.isEmpty
           ? null
           : rawCompareMode,
+      commitSha: rawCommitSha == null || rawCommitSha.isEmpty
+          ? null
+          : rawCommitSha,
       workingTreeDirty: json['workingTreeDirty'] as bool?,
       uncommittedCount: (json['uncommittedCount'] as num?)?.toInt(),
       scope: json['scope'] as String? ?? 'working',
@@ -617,6 +728,7 @@ class GitStatusView extends Equatable {
     targetRef,
     mergeBase,
     compareMode,
+    commitSha,
     workingTreeDirty,
     uncommittedCount,
     scope,
@@ -638,6 +750,7 @@ class GitFileDiffView extends Equatable {
   final String? sourceRef;
   final String? targetRef;
   final String? compareMode;
+  final String? commitSha;
   final String? oldPath;
   final bool binary;
   final bool truncated;
@@ -655,6 +768,7 @@ class GitFileDiffView extends Equatable {
     this.sourceRef,
     this.targetRef,
     this.compareMode,
+    this.commitSha,
     this.oldPath,
     this.binary = false,
     this.truncated = false,
@@ -668,6 +782,7 @@ class GitFileDiffView extends Equatable {
     final rawSource = (json['sourceRef'] as String?)?.trim();
     final rawTarget = (json['targetRef'] as String?)?.trim();
     final rawCompareMode = (json['compareMode'] as String?)?.trim();
+    final rawCommitSha = (json['commitSha'] as String?)?.trim();
     final rawOldPath = (json['oldPath'] as String?)?.trim();
     return GitFileDiffView(
       repoRoot: json['repoRoot'] as String? ?? '',
@@ -681,6 +796,9 @@ class GitFileDiffView extends Equatable {
       compareMode: rawCompareMode == null || rawCompareMode.isEmpty
           ? null
           : rawCompareMode,
+      commitSha: rawCommitSha == null || rawCommitSha.isEmpty
+          ? null
+          : rawCommitSha,
       oldPath: rawOldPath == null || rawOldPath.isEmpty ? null : rawOldPath,
       binary: json['binary'] as bool? ?? false,
       truncated: json['truncated'] as bool? ?? false,
@@ -701,6 +819,7 @@ class GitFileDiffView extends Equatable {
     sourceRef,
     targetRef,
     compareMode,
+    commitSha,
     oldPath,
     binary,
     truncated,
@@ -971,6 +1090,296 @@ class PrMergeResultView extends Equatable {
 
   @override
   List<Object?> get props => [ok, repoRoot, merged, message];
+}
+
+/// A single GitHub pull request review comment inside a [PrReviewThreadView].
+class PrReviewCommentView extends Equatable {
+  final String id;
+  final int? databaseId;
+  final String author;
+  final String? authorAssociation;
+  final bool isBot;
+  final String body;
+  final String? url;
+  final String createdAt;
+  final String? updatedAt;
+
+  const PrReviewCommentView({
+    required this.id,
+    this.databaseId,
+    required this.author,
+    this.authorAssociation,
+    this.isBot = false,
+    required this.body,
+    this.url,
+    this.createdAt = '',
+    this.updatedAt,
+  });
+
+  factory PrReviewCommentView.fromJson(Map<String, dynamic> json) {
+    final rawUrl = (json['url'] as String?)?.trim();
+    final rawAssoc = (json['authorAssociation'] as String?)?.trim();
+    final rawUpdated = (json['updatedAt'] as String?)?.trim();
+    return PrReviewCommentView(
+      id: (json['id'] as String?)?.trim() ?? '',
+      databaseId: (json['databaseId'] as num?)?.toInt(),
+      author: (json['author'] as String?)?.trim().isNotEmpty == true
+          ? (json['author'] as String).trim()
+          : 'ghost',
+      authorAssociation: rawAssoc == null || rawAssoc.isEmpty ? null : rawAssoc,
+      isBot: json['isBot'] as bool? ?? false,
+      body: json['body'] as String? ?? '',
+      url: rawUrl == null || rawUrl.isEmpty ? null : rawUrl,
+      createdAt: (json['createdAt'] as String?)?.trim() ?? '',
+      updatedAt: rawUpdated == null || rawUpdated.isEmpty ? null : rawUpdated,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    id,
+    databaseId,
+    author,
+    authorAssociation,
+    isBot,
+    body,
+    url,
+    createdAt,
+    updatedAt,
+  ];
+}
+
+/// A GitHub pull request review thread returned by `/api/v1/fs/pr-review-threads`.
+class PrReviewThreadView extends Equatable {
+  final String id;
+  final String path;
+  final int? line;
+  final int? originalLine;
+
+  /// `'LEFT'` for removed/base side, `'RIGHT'` for added/head side.
+  final String diffSide;
+  final bool isResolved;
+  final bool isOutdated;
+  final String? resolvedBy;
+  final bool commentsTruncated;
+  final List<PrReviewCommentView> comments;
+
+  const PrReviewThreadView({
+    required this.id,
+    required this.path,
+    this.line,
+    this.originalLine,
+    this.diffSide = 'RIGHT',
+    this.isResolved = false,
+    this.isOutdated = false,
+    this.resolvedBy,
+    this.commentsTruncated = false,
+    this.comments = const [],
+  });
+
+  int? get effectiveLine => line ?? originalLine;
+  String get side => diffSide.toUpperCase() == 'LEFT' ? 'old' : 'new';
+  bool get isUnresolvedActive => !isResolved && !isOutdated;
+  PrReviewCommentView? get rootComment =>
+      comments.isNotEmpty ? comments.first : null;
+  PrReviewCommentView? get latestComment =>
+      comments.isNotEmpty ? comments.last : null;
+
+  PrReviewThreadView copyWith({
+    bool? isResolved,
+    bool? isOutdated,
+    String? resolvedBy,
+    bool clearResolvedBy = false,
+    bool? commentsTruncated,
+    List<PrReviewCommentView>? comments,
+  }) {
+    return PrReviewThreadView(
+      id: id,
+      path: path,
+      line: line,
+      originalLine: originalLine,
+      diffSide: diffSide,
+      isResolved: isResolved ?? this.isResolved,
+      isOutdated: isOutdated ?? this.isOutdated,
+      resolvedBy: clearResolvedBy ? null : (resolvedBy ?? this.resolvedBy),
+      commentsTruncated: commentsTruncated ?? this.commentsTruncated,
+      comments: comments ?? this.comments,
+    );
+  }
+
+  factory PrReviewThreadView.fromJson(Map<String, dynamic> json) {
+    final rawComments = json['comments'] as List<dynamic>? ?? const [];
+    final rawResolvedBy = (json['resolvedBy'] as String?)?.trim();
+    final rawSide = (json['diffSide'] as String?)?.trim().toUpperCase();
+    return PrReviewThreadView(
+      id: (json['id'] as String?)?.trim() ?? '',
+      path: (json['path'] as String?)?.trim() ?? '',
+      line: (json['line'] as num?)?.toInt(),
+      originalLine: (json['originalLine'] as num?)?.toInt(),
+      diffSide: rawSide == 'LEFT' ? 'LEFT' : 'RIGHT',
+      isResolved: json['isResolved'] as bool? ?? false,
+      isOutdated: json['isOutdated'] as bool? ?? false,
+      resolvedBy: rawResolvedBy == null || rawResolvedBy.isEmpty
+          ? null
+          : rawResolvedBy,
+      commentsTruncated: json['commentsTruncated'] as bool? ?? false,
+      comments: rawComments
+          .whereType<Map<String, dynamic>>()
+          .map(PrReviewCommentView.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    id,
+    path,
+    line,
+    originalLine,
+    diffSide,
+    isResolved,
+    isOutdated,
+    resolvedBy,
+    commentsTruncated,
+    comments,
+  ];
+}
+
+/// Pull request review threads listing returned by `/api/v1/fs/pr-review-threads`.
+class PrReviewThreadsView extends Equatable {
+  final bool isGitRepo;
+  final String repoRoot;
+  final String? branch;
+  final bool ghAvailable;
+  final bool ghAuthenticated;
+  final String? ghNotice;
+  final int? prNumber;
+  final String? prUrl;
+  final bool truncated;
+  final List<PrReviewThreadView> threads;
+  final int unresolvedCount;
+  final int outdatedCount;
+  final int resolvedCount;
+
+  const PrReviewThreadsView({
+    required this.isGitRepo,
+    required this.repoRoot,
+    this.branch,
+    this.ghAvailable = true,
+    this.ghAuthenticated = true,
+    this.ghNotice,
+    this.prNumber,
+    this.prUrl,
+    this.truncated = false,
+    this.threads = const [],
+    this.unresolvedCount = 0,
+    this.outdatedCount = 0,
+    this.resolvedCount = 0,
+  });
+
+  factory PrReviewThreadsView.fromJson(Map<String, dynamic> json) {
+    final rawBranch = (json['branch'] as String?)?.trim();
+    final rawNotice = (json['ghNotice'] as String?)?.trim();
+    final rawPrUrl = (json['prUrl'] as String?)?.trim();
+    final rawThreads = json['threads'] as List<dynamic>? ?? const [];
+    final threads = rawThreads
+        .whereType<Map<String, dynamic>>()
+        .map(PrReviewThreadView.fromJson)
+        .toList();
+    return PrReviewThreadsView(
+      isGitRepo: json['isGitRepo'] as bool? ?? false,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      branch: rawBranch == null || rawBranch.isEmpty ? null : rawBranch,
+      ghAvailable: json['ghAvailable'] as bool? ?? false,
+      ghAuthenticated: json['ghAuthenticated'] as bool? ?? false,
+      ghNotice: rawNotice == null || rawNotice.isEmpty ? null : rawNotice,
+      prNumber: (json['prNumber'] as num?)?.toInt(),
+      prUrl: rawPrUrl == null || rawPrUrl.isEmpty ? null : rawPrUrl,
+      truncated: json['truncated'] as bool? ?? false,
+      threads: threads,
+      unresolvedCount:
+          (json['unresolvedCount'] as num?)?.toInt() ??
+          threads.where((t) => t.isUnresolvedActive).length,
+      outdatedCount:
+          (json['outdatedCount'] as num?)?.toInt() ??
+          threads.where((t) => !t.isResolved && t.isOutdated).length,
+      resolvedCount:
+          (json['resolvedCount'] as num?)?.toInt() ??
+          threads.where((t) => t.isResolved).length,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    isGitRepo,
+    repoRoot,
+    branch,
+    ghAvailable,
+    ghAuthenticated,
+    ghNotice,
+    prNumber,
+    prUrl,
+    truncated,
+    threads,
+    unresolvedCount,
+    outdatedCount,
+    resolvedCount,
+  ];
+}
+
+/// Result of `/api/v1/fs/pr-review-reply`.
+class PrReviewReplyResultView extends Equatable {
+  final bool ok;
+  final String repoRoot;
+  final String threadId;
+  final PrReviewCommentView comment;
+
+  const PrReviewReplyResultView({
+    this.ok = true,
+    required this.repoRoot,
+    required this.threadId,
+    required this.comment,
+  });
+
+  factory PrReviewReplyResultView.fromJson(Map<String, dynamic> json) {
+    final rawComment = json['comment'] as Map<String, dynamic>? ?? const {};
+    return PrReviewReplyResultView(
+      ok: json['ok'] as bool? ?? true,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      threadId: json['threadId'] as String? ?? '',
+      comment: PrReviewCommentView.fromJson(rawComment),
+    );
+  }
+
+  @override
+  List<Object?> get props => [ok, repoRoot, threadId, comment];
+}
+
+/// Result of `/api/v1/fs/pr-review-resolve`.
+class PrReviewResolveResultView extends Equatable {
+  final bool ok;
+  final String repoRoot;
+  final String threadId;
+  final bool isResolved;
+
+  const PrReviewResolveResultView({
+    this.ok = true,
+    required this.repoRoot,
+    required this.threadId,
+    required this.isResolved,
+  });
+
+  factory PrReviewResolveResultView.fromJson(Map<String, dynamic> json) {
+    return PrReviewResolveResultView(
+      ok: json['ok'] as bool? ?? true,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      threadId: json['threadId'] as String? ?? '',
+      isResolved: json['isResolved'] as bool? ?? false,
+    );
+  }
+
+  @override
+  List<Object?> get props => [ok, repoRoot, threadId, isResolved];
 }
 
 /// One GitHub repository entry returned by `/api/v1/workspace/github-repos`.

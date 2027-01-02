@@ -7,11 +7,14 @@ import { test } from 'node:test'
 import { UsageError } from '../../clients/cli/client.ts'
 import type { Client } from '../../clients/cli/client.ts'
 import { pause } from '../../clients/cli/commands/admin.ts'
+import { cron } from '../../clients/cli/commands/cron.ts'
 import { plan } from '../../clients/cli/commands/governance.ts'
+import { hooks } from '../../clients/cli/commands/hooks.ts'
 import { projects, roles } from '../../clients/cli/commands/inspect.ts'
+import { integrations } from '../../clients/cli/commands/integrations.ts'
 import { plugin } from '../../clients/cli/commands/plugin.ts'
 import { close, rewind, stop } from '../../clients/cli/commands/tasks.ts'
-import { confirmAction } from '../../clients/cli/confirm.ts'
+import { confirmAction, promptYesNo } from '../../clients/cli/confirm.ts'
 import { commandUsage, parse, type Opts } from '../../clients/cli/options.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -240,6 +243,20 @@ test('promptYesNo exits 130 on both SIGINT and SIGTERM via main.ts', async () =>
   ])
   assert.equal(sigintCode, 130)
   assert.equal(sigtermCode, 130)
+})
+
+test('promptYesNo writes a newline and returns false on EOF without throwing', async () => {
+  const sigintBefore = process.listenerCount('SIGINT')
+  const sigtermBefore = process.listenerCount('SIGTERM')
+  const input = makeTtyInput(true)
+  const out = makeCaptureOutput()
+  const p = promptYesNo('Proceed?', { input, output: out.stream })
+  input.end()
+  assert.equal(await p, false)
+  assert.match(out.text(), /^Proceed\? \[y\/N\] /)
+  assert.match(out.text(), /\n$/)
+  assert.equal(process.listenerCount('SIGINT'), sigintBefore)
+  assert.equal(process.listenerCount('SIGTERM'), sigtermBefore)
 })
 
 test('destructive Hub commands guard mutations across TTY, non-TTY, --json, and --yes', async () => {
@@ -564,9 +581,140 @@ capabilities:
   assert.equal(existsSync(join(hubDir, 'plugins', 'confirm-plug')), false)
 })
 
+test('all four delete commands enforce confirmAction across TTY, non-TTY, --json, --yes, and --force', async () => {
+  const calls: Array<{ op: string; body: unknown }> = []
+  const fakeApi = {
+    c: { hub: 'http://127.0.0.1:8787' },
+    call: async (op: string, body?: unknown) => {
+      calls.push({ op, body })
+      if (op === 'plans/delete') return { deleted: true, planId: 12, slug: 'my-plan' }
+      if (op === 'integrations/delete')
+        return { ok: true, deleted: 'github-main', integrations: [] }
+      if (op === 'cron/delete') return { jobs: [] }
+      if (op === 'hooks/delete') return { hooks: [], configurable: true }
+      return {}
+    },
+  } as unknown as Client
+
+  const cases: Array<{
+    label: string
+    run: (opts: Opts) => Promise<number>
+    expectedOp: string
+    expectedBody: Record<string, unknown>
+    expectedJsonField: [string, unknown]
+  }> = [
+    {
+      label: 'plan delete',
+      run: (opts) => plan(fakeApi, opts, ['delete', '12']),
+      expectedOp: 'plans/delete',
+      expectedBody: { planId: 12 },
+      expectedJsonField: ['planId', 12],
+    },
+    {
+      label: 'integrations delete',
+      run: (opts) => integrations(fakeApi, opts, ['delete', 'github-main']),
+      expectedOp: 'integrations/delete',
+      expectedBody: { id: 'github-main' },
+      expectedJsonField: ['integration', 'github-main'],
+    },
+    {
+      label: 'cron delete',
+      run: (opts) => cron(fakeApi, opts, ['delete', 'nightly-check']),
+      expectedOp: 'cron/delete',
+      expectedBody: { job: 'nightly-check' },
+      expectedJsonField: ['job', 'nightly-check'],
+    },
+    {
+      label: 'hooks delete',
+      run: (opts) => hooks(fakeApi, opts, ['delete', 'notify-done']),
+      expectedOp: 'hooks/delete',
+      expectedBody: { id: 'notify-done' },
+      expectedJsonField: ['hook', 'notify-done'],
+    },
+  ]
+
+  for (const tc of cases) {
+    // 1. TTY decline ('n' and empty Enter) -> exit 1, cancelled on stderr, no API call
+    for (const answer of ['n\n', '\n']) {
+      calls.length = 0
+      const declined = await withMockStdio({ isTTY: true, answer }, () => tc.run(baseOpts()))
+      assert.equal(declined.result, 1, `${tc.label} TTY decline should exit 1`)
+      assert.equal(declined.stdout, '', `${tc.label} TTY decline should not write stdout`)
+      assert.match(declined.stderr, /\[y\/N\]/, `${tc.label} should prompt on stderr`)
+      assert.match(declined.stderr, /cancelled/, `${tc.label} should write cancelled to stderr`)
+      assert.equal(calls.length, 0, `${tc.label} TTY decline must not call Hub API`)
+    }
+
+    // 2. TTY accept ('y' and 'yes') -> exit 0, calls Hub delete API
+    for (const answer of ['y\n', 'yes\n']) {
+      calls.length = 0
+      const accepted = await withMockStdio({ isTTY: true, answer }, () => tc.run(baseOpts()))
+      assert.equal(accepted.result, 0, `${tc.label} TTY accept should exit 0`)
+      assert.deepEqual(calls, [{ op: tc.expectedOp, body: tc.expectedBody }])
+    }
+
+    // 3. Non-TTY without --yes -> exit 1, stderr instructs --yes, no API call
+    calls.length = 0
+    const nonTty = await withMockStdio({ isTTY: false }, () => tc.run(baseOpts()))
+    assert.equal(nonTty.result, 1, `${tc.label} non-TTY without --yes should exit 1`)
+    assert.equal(nonTty.stdout, '')
+    assert.match(nonTty.stderr, /--yes/, `${tc.label} non-TTY error should mention --yes`)
+    assert.equal(calls.length, 0, `${tc.label} non-TTY must not call Hub API`)
+
+    // 4. --json without --yes -> exit 1, confirmation_required JSON on stdout, no API call
+    calls.length = 0
+    const jsonBlocked = await withMockStdio({ isTTY: true }, () => tc.run(baseOpts({ json: true })))
+    assert.equal(jsonBlocked.result, 1, `${tc.label} --json without --yes should exit 1`)
+    assert.equal(jsonBlocked.stderr, '')
+    const jsonBody = JSON.parse(jsonBlocked.stdout) as Record<string, unknown>
+    assert.equal(jsonBody.ok, false)
+    assert.equal(jsonBody.code, 'confirmation_required')
+    assert.equal(jsonBody.confirmationRequired, true)
+    assert.equal(jsonBody[tc.expectedJsonField[0]], tc.expectedJsonField[1])
+    assert.equal(calls.length, 0, `${tc.label} --json without --yes must not call Hub API`)
+
+    // 5. --yes bypasses confirmation in non-TTY and --json modes
+    calls.length = 0
+    const yesBypass = await withMockStdio({ isTTY: false }, () =>
+      tc.run(baseOpts({ yes: true, json: true })),
+    )
+    assert.equal(yesBypass.result, 0, `${tc.label} --yes should succeed in non-TTY --json`)
+    assert.deepEqual(calls, [{ op: tc.expectedOp, body: tc.expectedBody }])
+  }
+
+  // plan delete --force preserves backward-compatible confirmation bypass in non-TTY
+  calls.length = 0
+  const planForce = await withMockStdio({ isTTY: false }, () =>
+    plan(fakeApi, baseOpts({ force: true }), ['delete', '12']),
+  )
+  assert.equal(planForce.result, 0)
+  assert.deepEqual(calls, [{ op: 'plans/delete', body: { planId: 12 } }])
+
+  // integrations delete --force does NOT bypass confirmation; still requires --yes in non-TTY
+  calls.length = 0
+  const intForceOnly = await withMockStdio({ isTTY: false }, () =>
+    integrations(fakeApi, baseOpts({ force: true }), ['delete', 'github-main']),
+  )
+  assert.equal(intForceOnly.result, 1)
+  assert.match(intForceOnly.stderr, /--yes/)
+  assert.equal(calls.length, 0)
+
+  // integrations delete --force --yes proceeds and forwards force: true to Hub
+  calls.length = 0
+  const intForceYes = await withMockStdio({ isTTY: false }, () =>
+    integrations(fakeApi, baseOpts({ force: true, yes: true }), ['delete', 'github-main']),
+  )
+  assert.equal(intForceYes.result, 0)
+  assert.deepEqual(calls, [{ op: 'integrations/delete', body: { id: 'github-main', force: true } }])
+})
+
 test('CLI help documents --yes, -y consistently and removes --force confirmation aliases', () => {
   const helpTargets: Array<[string, string?]> = [
     ['plan', 'cancel'],
+    ['plan', 'delete'],
+    ['integrations', 'delete'],
+    ['cron', 'delete'],
+    ['hooks', 'delete'],
     ['ticket', 'stop'],
     ['stop'],
     ['ticket', 'close'],
@@ -600,7 +748,8 @@ test('CLI help documents --yes, -y consistently and removes --force confirmation
   assert.throws(() => parse(['ticket', 'rewind', 'T-1', '--force']), UsageError)
   assert.throws(() => parse(['rewind', 'T-1', '--force']), UsageError)
 
-  // Semantic backend --force overrides remain on roles remove, plugin install, and plugin remove.
+  // Semantic backend --force overrides remain on integrations delete, roles remove, plugin install, and plugin remove.
+  assert.match(commandUsage('integrations', 'delete'), /--force/)
   assert.match(commandUsage('roles', 'remove'), /--force/)
   assert.match(commandUsage('plugin', 'install'), /--force/)
   assert.match(commandUsage('plugin', 'remove'), /--force/)

@@ -12,6 +12,7 @@ import { validateHooks } from '../../config/hooks.ts'
 import { validateLaunchConfig } from '../../config/launch.ts'
 import {
   isLoopbackUrl,
+  previewCommandSignature,
   type LaunchConfigFile,
   type PreviewInteractAction,
 } from '../../protocol/preview.ts'
@@ -1039,11 +1040,16 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             error: 'project editing is not enabled',
           }
         if (prop.action === 'upsert') {
-          const entry = p.project as ProjectConfig
+          const { env: _ignoredEnv, ...rawEntry } = p.project as ProjectConfig
           const current = c.projects
-          const idx = entry.id
-            ? current.findIndex((x) => x.id === entry.id)
-            : current.findIndex((x) => x.name === entry.name)
+          const idx = rawEntry.id
+            ? current.findIndex((x) => x.id === rawEntry.id)
+            : current.findIndex((x) => x.name === rawEntry.name)
+          const existing = idx >= 0 ? current[idx] : undefined
+          const entry: ProjectConfig =
+            existing?.env && Object.keys(existing.env).length > 0
+              ? { ...rawEntry, env: { ...existing.env } }
+              : rawEntry
           const next =
             idx >= 0 ? current.map((x, i) => (i === idx ? entry : x)) : [...current, entry]
           const updated = deps.setProjects(by, next)
@@ -1056,7 +1062,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             proposalId: prop.id,
             navSection: 'projects',
           }
-          return { ok: true, result: { project: saved }, receipt }
+          const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
+          return { ok: true, result: { project: maskedSaved }, receipt }
         }
         if (prop.action === 'rename') {
           const from = String(p.from ?? '')
@@ -1079,7 +1086,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             proposalId: prop.id,
             navSection: 'projects',
           }
-          return { ok: true, result: { projects: updated }, receipt }
+          const maskedUpdated = updated.map((x) =>
+            x.env ? { ...x, env: maskProfileEnv(x.env) } : x,
+          )
+          return { ok: true, result: { projects: maskedUpdated }, receipt }
         }
         if (prop.action === 'delete') {
           const name = String(p.name ?? '')
@@ -1428,8 +1438,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         }
         if (prop.action === 'start') {
           const serverName = String(p.server ?? '')
+          const expectedSignature =
+            typeof p.expectedSignature === 'string' && p.expectedSignature
+              ? p.expectedSignature
+              : undefined
           const started = await deps.preview.startServer(workspaceRoot, serverName, {
             approve: true,
+            ...(expectedSignature ? { expectedSignature } : {}),
           })
           if (!started.ok) {
             return {
@@ -1461,6 +1476,49 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           return {
             ok: true,
             result: { server: started.server, snapshot: started.snapshot },
+            receipt,
+          }
+        }
+        if (prop.action === 'restart') {
+          const serverName = String(p.server ?? '')
+          const expectedSignature =
+            typeof p.expectedSignature === 'string' && p.expectedSignature
+              ? p.expectedSignature
+              : undefined
+          const restarted = await deps.preview.restartServer(workspaceRoot, serverName, {
+            approve: true,
+            ...(expectedSignature ? { expectedSignature } : {}),
+          })
+          if (!restarted.ok) {
+            return {
+              ok: false,
+              status: restarted.status,
+              code: restarted.code,
+              error: restarted.error,
+            }
+          }
+          deps.uiActions?.dispatch({
+            login: prop.actor,
+            ...(prop.clientSessionId ? { clientSessionId: prop.clientSessionId } : {}),
+            kind: 'open_preview',
+            label: `打开预览 ${restarted.server.name}`,
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              url: restarted.server.url,
+              server: restarted.server.name,
+            },
+          })
+          const receipt: ControlActionReceipt = {
+            domain: 'preview',
+            action: 'restart',
+            target: `${project ?? basename(workspaceRoot)} · ${restarted.server.name}`,
+            summary: `已重启开发服务 ${restarted.server.name} (${restarted.server.url})`,
+            proposalId: prop.id,
+          }
+          return {
+            ok: true,
+            result: { server: restarted.server, snapshot: restarted.snapshot },
             receipt,
           }
         }
@@ -2381,6 +2439,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ...(baseBranch ? { baseBranch } : {}),
             ...(ownerRole ? { ownerRole } : {}),
             ...(description ? { description } : {}),
+            ...(existing?.githubRepo ? { githubRepo: existing.githubRepo } : {}),
+            ...(existing?.linearTeamKey ? { linearTeamKey: existing.linearTeamKey } : {}),
+            ...(existing?.env ? { env: { ...existing.env } } : {}),
           }
           const idx = existing
             ? c.projects.findIndex((p) =>
@@ -2442,6 +2503,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             }
           }
           if (requiresProposal(auth.caller, 'L1')) {
+            const maskedBefore = existing?.env
+              ? { ...existing, env: maskProfileEnv(existing.env) }
+              : (existing ?? null)
+            const maskedAfter = savedEntry.env
+              ? { ...savedEntry, env: maskProfileEnv(savedEntry.env) }
+              : savedEntry
+            const { env: _strippedEnv, ...payloadProject } = savedEntry
             return createProposalResponse(auth.caller, triggerId, {
               domain: 'projects',
               action: 'upsert',
@@ -2450,10 +2518,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               diff: {
                 items: diffItems,
                 ...(warnings.length ? { warnings } : {}),
-                before: existing ?? null,
-                after: savedEntry,
+                before: maskedBefore,
+                after: maskedAfter,
               },
-              payload: { project: savedEntry },
+              payload: { project: payloadProject },
               baseHash: currentDomainHash('projects') ?? undefined,
             })
           }
@@ -2481,10 +2549,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               payload: { path: resolve(expandHome(saved.path.trim())), project: saved.name },
             })
           }
+          const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
           return {
             ok: true,
             status: 'applied',
-            project: saved,
+            project: maskedSaved,
             receipt,
             ...(warnings.length ? { warnings } : {}),
           }
@@ -2528,8 +2597,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             diff: {
               items: [{ field: 'name', before: existing.name, after: to }],
               warnings,
-              before: existing,
-              after: { ...existing, name: to },
+              before: existing.env ? { ...existing, env: maskProfileEnv(existing.env) } : existing,
+              after: existing.env
+                ? { ...existing, name: to, env: maskProfileEnv(existing.env) }
+                : { ...existing, name: to },
             },
             payload: { from: existing.name, to },
             baseHash: currentDomainHash('projects') ?? undefined,
@@ -2559,6 +2630,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (activeTickets.length > 0)
           warnings.push(`该项目仍有 ${activeTickets.length} 个未结束工单`)
         if (activePlans.length > 0) warnings.push(`该项目仍有 ${activePlans.length} 个活跃计划`)
+        const maskedExisting = existing.env
+          ? { ...existing, env: maskProfileEnv(existing.env) }
+          : existing
         return createProposalResponse(auth.caller, triggerId, {
           domain: 'projects',
           action: 'delete',
@@ -2570,7 +2644,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               { field: 'location', before: projectLocation(existing) },
             ],
             ...(warnings.length ? { warnings } : {}),
-            before: existing,
+            before: maskedExisting,
             after: null,
           },
           payload: { name: existing.name },
@@ -6071,6 +6145,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               error: `Unknown server "${serverName}" in .superagent/launch.json`,
             }
           }
+          const envEntries = Object.entries(targetServer.env ?? {}).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          )
+          const envSummary =
+            envEntries.length > 0 ? envEntries.map(([k, v]) => `${k}=${v}`).join(', ') : '(none)'
           return createProposalResponse(adminAuth.caller, triggerId, {
             domain: 'preview',
             action: 'start',
@@ -6080,7 +6159,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               items: [
                 { field: 'server', after: targetServer.name },
                 { field: 'command', after: targetServer.command },
+                { field: 'cwd', after: targetServer.cwd },
+                { field: 'port', after: String(targetServer.port) },
                 { field: 'url', after: targetServer.url },
+                { field: 'env', after: envSummary },
               ],
               warnings: ['确认后 Hub 将拉起该本地开发服务进程并打开嵌入式预览'],
               before: null,
@@ -6088,17 +6170,21 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
                 workspaceRoot,
                 server: targetServer.name,
                 command: targetServer.command,
+                cwd: targetServer.cwd,
+                port: targetServer.port,
                 url: targetServer.url,
+                env: Object.fromEntries(envEntries),
               },
             },
             payload: {
               workspaceRoot,
               ...(project ? { project } : {}),
               server: targetServer.name,
+              expectedSignature: previewCommandSignature(targetServer),
             },
           })
         }
-        const started = await deps.preview.startServer(workspaceRoot, serverName, { approve: true })
+        const started = await deps.preview.startServer(workspaceRoot, serverName)
         if (!started.ok) return { ...started }
         deps.uiActions?.recordLink(triggerId, {
           kind: 'open_preview',
@@ -6129,10 +6215,70 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (!adminAuth.ok) return { ...adminAuth }
         const serverName = args.server?.trim()
         if (!serverName) return { ok: false, error: 'server is required' }
+        const approved = await deps.preview.isServerCommandApproved(workspaceRoot, serverName)
+        if (!approved) {
+          const snap = await deps.preview.getSnapshot(workspaceRoot)
+          const targetServer = snap.servers.find((s) => s.name === serverName)
+          if (!targetServer) {
+            return {
+              ok: false,
+              status: 404,
+              code: 'NOT_FOUND',
+              error: `Unknown server "${serverName}" in .superagent/launch.json`,
+            }
+          }
+          const envEntries = Object.entries(targetServer.env ?? {}).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          )
+          const envSummary =
+            envEntries.length > 0 ? envEntries.map(([k, v]) => `${k}=${v}`).join(', ') : '(none)'
+          return createProposalResponse(adminAuth.caller, triggerId, {
+            domain: 'preview',
+            action: 'restart',
+            riskLevel: 'L2',
+            summary: `首次重启开发服务 ${targetServer.name}：${targetServer.command}`,
+            diff: {
+              items: [
+                { field: 'server', after: targetServer.name },
+                { field: 'command', after: targetServer.command },
+                { field: 'cwd', after: targetServer.cwd },
+                { field: 'port', after: String(targetServer.port) },
+                { field: 'url', after: targetServer.url },
+                { field: 'env', after: envSummary },
+              ],
+              warnings: ['确认后 Hub 将重启该本地开发服务进程并打开嵌入式预览'],
+              before: null,
+              after: {
+                workspaceRoot,
+                server: targetServer.name,
+                command: targetServer.command,
+                cwd: targetServer.cwd,
+                port: targetServer.port,
+                url: targetServer.url,
+                env: Object.fromEntries(envEntries),
+              },
+            },
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              server: targetServer.name,
+              expectedSignature: previewCommandSignature(targetServer),
+            },
+          })
+        }
         const restarted = await deps.preview.restartServer(workspaceRoot, serverName)
-        return restarted.ok
-          ? { ok: true, server: restarted.server, snapshot: restarted.snapshot }
-          : { ...restarted }
+        if (!restarted.ok) return { ...restarted }
+        deps.uiActions?.recordLink(triggerId, {
+          kind: 'open_preview',
+          label: `Open Preview · ${restarted.server.name}`,
+          payload: {
+            workspaceRoot,
+            ...(project ? { project } : {}),
+            url: restarted.server.url,
+            server: restarted.server.name,
+          },
+        })
+        return { ok: true, server: restarted.server, snapshot: restarted.snapshot }
       }
 
       if (args.action === 'set_auto_verify') {
@@ -6141,8 +6287,12 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (typeof args.autoVerify !== 'boolean') {
           return { ok: false, error: 'autoVerify (boolean) is required' }
         }
-        const snapshot = await deps.preview.setAutoVerify(workspaceRoot, args.autoVerify)
-        return { ok: true, snapshot }
+        try {
+          const snapshot = await deps.preview.setAutoVerify(workspaceRoot, args.autoVerify)
+          return { ok: true, snapshot }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
       }
 
       if (args.action === 'screenshot') {

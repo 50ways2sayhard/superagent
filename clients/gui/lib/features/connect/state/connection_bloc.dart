@@ -577,6 +577,7 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
       ownership: ensured.ownership,
       allowLocalTokenRefreshOn401: true,
       logFile: ensured.logFile,
+      portOverride: ensured.port,
     );
   }
 
@@ -946,6 +947,26 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
       return;
     }
 
+    if (event.mode == HubConnectionMode.remote &&
+        !_isManagedLocalHubUrl(hubUrl)) {
+      final matchesLocalToken = await _matchesLocalHubToken(token);
+      if (isClosed || epoch != _bootstrapEpoch) return;
+      if (matchesLocalToken) {
+        emit(
+          state.copyWith(
+            phase: isSwitching ? null : HubConnectionPhase.error,
+            switchConnecting: false,
+            hubUrl: isSwitching ? null : hubUrl,
+            token: isSwitching ? null : '',
+            mode: isSwitching ? null : event.mode,
+            localBootstrapStage: LocalHubBootstrapStage.idle,
+            errorMessage: '检测到正在向远程地址发送本机服务访问令牌，已拦截该连接请求。请填写目标远程服务的访问令牌。',
+          ),
+        );
+        return;
+      }
+    }
+
     emit(
       state.copyWith(
         phase: isSwitching ? null : HubConnectionPhase.connecting,
@@ -984,6 +1005,7 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
     required bool allowLocalTokenRefreshOn401,
     String? profileName,
     String? logFile,
+    int? portOverride,
   }) async {
     final isSwitching = state.canCancelSwitch;
     final previousClient = _client;
@@ -1059,39 +1081,50 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
         );
       }
 
+      final skipDuplicateLocalRemoteProfile =
+          mode == HubConnectionMode.remote && _isManagedLocalHubUrl(hubUrl);
       await _storage?.save(
         ConnectionConfig(hubUrl: hubUrl, token: activeToken),
       );
-      await _storage?.saveActiveMode(mode);
+      if (!skipDuplicateLocalRemoteProfile) {
+        await _storage?.saveActiveMode(mode);
+      }
 
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final profile = mode == HubConnectionMode.local
-          ? HubProfile(
-              id: HubProfile.localDefaultId,
-              name: '本机服务',
-              mode: HubConnectionMode.local,
-              hubUrl: hubUrl,
-              token: activeToken,
-              dataDir: state.localPreferences.dataDir,
-              lastConnectedAtMs: nowMs,
-            )
-          : HubProfile(
-              id: 'remote:${Uri.encodeComponent(hubUrl)}',
-              name: (profileName != null && profileName.trim().isNotEmpty)
-                  ? profileName.trim()
-                  : _deriveProfileName(hubUrl),
-              mode: HubConnectionMode.remote,
-              hubUrl: hubUrl,
-              token: activeToken,
-              lastConnectedAtMs: nowMs,
-            );
-      final updatedProfiles =
-          await _storage?.upsertProfile(profile) ?? state.savedProfiles;
+      final List<HubProfile> updatedProfiles;
+      if (skipDuplicateLocalRemoteProfile) {
+        updatedProfiles = state.savedProfiles;
+      } else {
+        final profile = mode == HubConnectionMode.local
+            ? HubProfile(
+                id: HubProfile.localDefaultId,
+                name: '本机服务',
+                mode: HubConnectionMode.local,
+                hubUrl: hubUrl,
+                token: activeToken,
+                dataDir: state.localPreferences.dataDir,
+                lastConnectedAtMs: nowMs,
+              )
+            : HubProfile(
+                id: 'remote:${Uri.encodeComponent(hubUrl)}',
+                name: (profileName != null && profileName.trim().isNotEmpty)
+                    ? profileName.trim()
+                    : _deriveProfileName(hubUrl),
+                mode: HubConnectionMode.remote,
+                hubUrl: hubUrl,
+                token: activeToken,
+                lastConnectedAtMs: nowMs,
+              );
+        updatedProfiles =
+            await _storage?.upsertProfile(profile) ?? state.savedProfiles;
+      }
 
       LocalHubInspection? refreshedInspection = state.localInspection;
       if (mode == HubConnectionMode.local && _localHubSupervisor.isSupported) {
+        final activePort = portOverride ?? _extractPort(hubUrl);
         refreshedInspection = await _localHubSupervisor.inspect(
           prefs: state.localPreferences,
+          portOverride: activePort,
         );
       }
 
@@ -1144,6 +1177,69 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
         ),
       );
     }
+  }
+
+  Future<bool> _matchesLocalHubToken(String token) async {
+    if (token.isEmpty) return false;
+    if (state.mode == HubConnectionMode.local && state.token.trim() == token) {
+      return true;
+    }
+    if (_switchOrigin?.mode == HubConnectionMode.local &&
+        _switchOrigin!.token.trim() == token) {
+      return true;
+    }
+    for (final profile in state.savedProfiles) {
+      if (profile.mode == HubConnectionMode.local &&
+          profile.token.trim() == token) {
+        return true;
+      }
+    }
+    if (_localHubSupervisor.isSupported) {
+      final localCreds = await _localHubSupervisor.readLocalCredentials(
+        prefs: state.localPreferences,
+      );
+      if (localCreds != null && localCreds.token.trim() == token) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _isManagedLocalHubUrl(String hubUrl) {
+    if (!_localHubSupervisor.isSupported) return false;
+    if (!NativeDirectoryPicker.isLoopbackHubUrl(hubUrl)) return false;
+    final candidateUri = Uri.tryParse(normalizeHubUrl(hubUrl));
+    if (candidateUri == null) return false;
+    final candidatePort = candidateUri.hasPort
+        ? candidateUri.port
+        : (candidateUri.scheme == 'https' ? 443 : 80);
+
+    final knownLocalUrls = <String>{
+      if (state.localInspection != null) state.localInspection!.hubUrl,
+      for (final p in state.savedProfiles)
+        if (p.mode == HubConnectionMode.local) p.hubUrl,
+      AppDefaults.defaultHubUrl,
+    };
+    for (final localUrl in knownLocalUrls) {
+      final localUri = Uri.tryParse(normalizeHubUrl(localUrl));
+      if (localUri == null) continue;
+      final localPort = localUri.hasPort
+          ? localUri.port
+          : (localUri.scheme == 'https' ? 443 : 80);
+      if (candidateUri.scheme == localUri.scheme &&
+          candidatePort == localPort) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  int? _extractPort(String hubUrl) {
+    final uri = Uri.tryParse(hubUrl);
+    if (uri == null || !uri.hasPort || uri.port < 1 || uri.port > 65535) {
+      return null;
+    }
+    return uri.port;
   }
 
   String _deriveProfileName(String hubUrl) {

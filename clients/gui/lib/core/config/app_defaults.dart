@@ -5,6 +5,7 @@ abstract final class AppDefaults {
   static const Duration defaultHealthCheckInterval = Duration(seconds: 10);
   static const Duration defaultPollInterval = Duration(seconds: 3);
   static const Duration defaultConnectedPollInterval = Duration(seconds: 20);
+  static const Duration defaultAutoFixPollInterval = Duration(seconds: 30);
   static const Duration defaultTerminalReconnectDelay = Duration(seconds: 2);
   static const Duration defaultTerminalReconnectMaxDelay = Duration(
     seconds: 30,

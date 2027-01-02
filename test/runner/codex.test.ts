@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CodexAdapter } from '../../src/adapters/runner/agents/codex.ts'
 import { fakeCli, reportBlock } from '../support/fake-cli.ts'
 import { collect, ctx, skill } from '../support/adapter-harness.ts'
+import { tempDir } from '../support/tmp.ts'
 
 const ready = reportBlock({
   status: 'ready',
@@ -274,6 +275,164 @@ test('probe reads the codex version', async () => {
   })
 })
 
+function fakeAuthCodex(authBody: string): string {
+  const dir = tempDir('sa-codex-auth-')
+  const bin = join(dir, 'codex')
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+if (process.argv.includes('--version')) {
+  process.stdout.write('codex-cli 0.160.1\\n')
+  process.exit(0)
+}
+if (process.argv[2] === 'login' && process.argv[3] === 'status') {
+  ${authBody}
+} else {
+  process.exit(1)
+}
+`,
+  )
+  chmodSync(bin, 0o755)
+  return bin
+}
+
+test('probe parses Codex login status across API keys, JSON, ANSI, malformed JSON, plain text, unknown subcommands, and timeouts', async () => {
+  const baseEnv = { PATH: process.env.PATH }
+
+  // API key fast paths skip CLI login status probe.
+  const failingAuthBin = fakeAuthCodex('process.exit(1)')
+  assert.deepEqual(
+    await new CodexAdapter({ bin: failingAuthBin }).probe({
+      ...baseEnv,
+      OPENAI_API_KEY: 'sk-openai-test',
+    }),
+    { ok: true, version: '0.160.1', authStatus: 'authenticated', authDetail: 'OPENAI_API_KEY set' },
+  )
+  assert.deepEqual(
+    await new CodexAdapter({ bin: failingAuthBin }).probe({
+      ...baseEnv,
+      CODEX_API_KEY: 'sk-codex-test',
+    }),
+    { ok: true, version: '0.160.1', authStatus: 'authenticated', authDetail: 'CODEX_API_KEY set' },
+  )
+
+  // JSON loggedIn and authenticated fields (with ANSI escapes and loggedIn precedence).
+  const jsonLoggedIn = fakeAuthCodex(
+    `process.stdout.write('\\x1b[32m{"loggedIn":true}\\x1b[0m\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: jsonLoggedIn }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'authenticated',
+    authDetail: 'CLI session active',
+  })
+
+  const jsonAuthenticated = fakeAuthCodex(
+    `process.stdout.write(JSON.stringify({ authenticated: true }) + '\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: jsonAuthenticated }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'authenticated',
+    authDetail: 'CLI session active',
+  })
+
+  const jsonLoggedInTakesPrecedence = fakeAuthCodex(
+    `process.stdout.write(JSON.stringify({ loggedIn: false, authenticated: true }) + '\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: jsonLoggedInTakesPrecedence }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unauthenticated',
+    authDetail: 'not logged in (run `codex login`)',
+  })
+
+  const jsonAuthenticatedFalse = fakeAuthCodex(
+    `process.stdout.write(JSON.stringify({ authenticated: false }) + '\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: jsonAuthenticatedFalse }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unauthenticated',
+    authDetail: 'not logged in (run `codex login`)',
+  })
+
+  // Malformed JSON starting with `{` falls through to plain-text parsing.
+  const malformedUnauthed = fakeAuthCodex(
+    `process.stdout.write('{broken json: login required\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: malformedUnauthed }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unauthenticated',
+    authDetail: 'not logged in (run `codex login`)',
+  })
+
+  const malformedAuthed = fakeAuthCodex(
+    `process.stdout.write('{broken json: authenticated\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: malformedAuthed }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'authenticated',
+    authDetail: 'CLI session active',
+  })
+
+  // Unknown subcommand returns unknown.
+  const unknownCmd = fakeAuthCodex(
+    `process.stderr.write("error: unrecognized subcommand 'status'\\n"); process.exit(1)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: unknownCmd }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unknown',
+  })
+
+  // Plain-text ANSI output: unauthenticated, authenticated when ok, unknown when non-zero exit.
+  const plainUnauthed = fakeAuthCodex(
+    `process.stderr.write('\\x1b[31mNot logged in\\x1b[0m\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: plainUnauthed }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unauthenticated',
+    authDetail: 'not logged in (run `codex login`)',
+  })
+
+  const plainAuthedOk = fakeAuthCodex(
+    `process.stdout.write('\\x1b[32mLogged in using ChatGPT\\x1b[0m\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: plainAuthedOk }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'authenticated',
+    authDetail: 'CLI session active',
+  })
+
+  const plainAuthedNonZero = fakeAuthCodex(
+    `process.stdout.write('Logged in using ChatGPT\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new CodexAdapter({ bin: plainAuthedNonZero }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unknown',
+  })
+
+  // Timeout reports unknown with adapter-specific timeout detail.
+  const slowBin = fakeAuthCodex(`setTimeout(() => process.exit(0), 5000)`)
+  class FastTimeoutCodexAdapter extends CodexAdapter {
+    protected override execProbe(args: string[], env: NodeJS.ProcessEnv) {
+      return super.execProbe(args, env, 50)
+    }
+  }
+  assert.deepEqual(await new FastTimeoutCodexAdapter({ bin: slowBin }).probe(baseEnv), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unknown',
+    authDetail: 'login status check timed out',
+  })
+})
+
 test('a review run gets a read-only sandbox, also when its report is rewritten', async () => {
   const { bin, calls } = fakeCli([
     { stdout: [thread, said('no report here'), usage] },
@@ -491,4 +650,40 @@ test('uses configured sandboxPolicy on new and resume turns while read-only cont
   assert.equal(reviewNew.argv.includes('danger-full-access'), false)
   assert.ok(reviewResume.argv.includes('sandbox_mode="read-only"'), reviewResume.argv.join(' '))
   assert.equal(reviewResume.argv.includes('danger-full-access'), false)
+})
+
+test('per-assignment sandboxPolicy and effort override profile defaults on new and resume turns', async () => {
+  const { bin, calls } = fakeCli([
+    { stdout: [thread, said(ready), usage] },
+    { stdout: [thread, said(ready), usage] },
+  ])
+  const adapter = new CodexAdapter({
+    bin,
+    sandboxPolicy: 'danger-full-access',
+    effort: 'low',
+    extraArgs: ['-s', 'danger-full-access'],
+  })
+
+  const first = ctx({ sandboxPolicy: 'workspace-write', effort: 'high' })
+  await collect(adapter, first)
+  await collect(
+    adapter,
+    ctx({
+      dir: first.dir,
+      resumeRef: '0199-thread',
+      prompt: 'Read-only check',
+      sandboxPolicy: 'read-only',
+      effort: 'off',
+    }),
+  )
+
+  const [run1, run2] = calls()
+  assert.equal(run1.argv.filter((a) => a === '-s').length, 1)
+  assert.equal(run1.argv[run1.argv.indexOf('-s') + 1], 'workspace-write')
+  assert.ok(run1.argv.includes('model_reasoning_effort="high"'), run1.argv.join(' '))
+  assert.equal(run1.argv.includes('danger-full-access'), false)
+
+  assert.ok(run2.argv.includes('sandbox_mode="read-only"'), run2.argv.join(' '))
+  assert.ok(run2.argv.includes('model_reasoning_effort="none"'), run2.argv.join(' '))
+  assert.equal(run2.argv.includes('danger-full-access'), false)
 })

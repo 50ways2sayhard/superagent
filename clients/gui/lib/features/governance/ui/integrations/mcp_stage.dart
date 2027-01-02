@@ -15,6 +15,7 @@ import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import 'integration_editor_dialog.dart';
 import 'integration_stage_feedback.dart';
 import 'mcp_detail_view.dart';
@@ -42,10 +43,18 @@ class McpStage extends StatefulWidget {
   State<McpStage> createState() => _McpStageState();
 }
 
-class _McpStageState extends State<McpStage> {
+class _McpStageState extends State<McpStage>
+    with GovernanceSliceActivationMixin<McpStage> {
+  static const _requiredSlices = {
+    GovernanceSlice.integrations,
+    GovernanceSlice.watches,
+  };
   String _searchQuery = '';
   String? _selectedMcpId;
   late final IntegrationStageFeedbackTracker _feedback;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   static bool _isMcpItem(IntegrationView item) => item.isMcp;
 

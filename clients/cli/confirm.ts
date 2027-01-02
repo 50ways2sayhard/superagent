@@ -17,14 +17,12 @@ export interface PromptYesNoOptions {
   output?: NodeJS.WritableStream
 }
 
-export async function promptYesNo(prompt: string, opts: PromptYesNoOptions = {}): Promise<boolean> {
+export async function withInteractivePrompt<T>(
+  fn: (ask: (prompt: string) => Promise<string | null>) => Promise<T>,
+  opts: PromptYesNoOptions = {},
+): Promise<T> {
   const input = opts.input ?? process.stdin
   const output = opts.output ?? process.stderr
-  const questionText = /\[y\/N\]\s*$/.test(prompt)
-    ? prompt.endsWith(' ')
-      ? prompt
-      : `${prompt} `
-    : `${prompt.trimEnd()} [y/N] `
 
   const rl = createInterface({ input, output })
   const ac = new AbortController()
@@ -46,10 +44,9 @@ export async function promptYesNo(prompt: string, opts: PromptYesNoOptions = {})
   process.on('SIGINT', onInterrupt)
   process.on('SIGTERM', onInterrupt)
 
-  try {
-    let raw: string
+  const ask = async (prompt: string): Promise<string | null> => {
     try {
-      raw = await rl.question(questionText, { signal: ac.signal })
+      return await rl.question(prompt, { signal: ac.signal })
     } catch (err) {
       if (interrupted) {
         output.write('\n')
@@ -61,11 +58,14 @@ export async function promptYesNo(prompt: string, opts: PromptYesNoOptions = {})
         (err as NodeJS.ErrnoException)?.code === 'ERR_USE_AFTER_CLOSE'
       ) {
         output.write('\n')
-        return false
+        return null
       }
       throw err
     }
-    return /^y(es)?$/i.test(raw.trim())
+  }
+
+  try {
+    return await fn(ask)
   } finally {
     rl.off('SIGINT', onInterrupt)
     rl.off('close', onClose)
@@ -73,6 +73,20 @@ export async function promptYesNo(prompt: string, opts: PromptYesNoOptions = {})
     process.off('SIGTERM', onInterrupt)
     rl.close()
   }
+}
+
+export async function promptYesNo(prompt: string, opts: PromptYesNoOptions = {}): Promise<boolean> {
+  const questionText = /\[y\/N\]\s*$/.test(prompt)
+    ? prompt.endsWith(' ')
+      ? prompt
+      : `${prompt} `
+    : `${prompt.trimEnd()} [y/N] `
+
+  return withInteractivePrompt(async (ask) => {
+    const raw = await ask(questionText)
+    if (raw === null) return false
+    return /^y(es)?$/i.test(raw.trim())
+  }, opts)
 }
 
 export interface ConfirmActionOptions {

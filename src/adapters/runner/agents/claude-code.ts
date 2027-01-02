@@ -15,7 +15,6 @@ import {
   CliAgent,
   REPORT_INSTRUCTIONS,
   classifyError,
-  stripAnsi,
   type CliHandle,
   type TurnMode,
   type TurnReader,
@@ -84,54 +83,20 @@ export class ClaudeCodeAdapter extends CliAgent {
     if (env.ANTHROPIC_API_KEY?.trim()) {
       return { authStatus: 'authenticated', authDetail: 'ANTHROPIC_API_KEY set' }
     }
-    const res = await this.execProbe(['auth', 'status'], env, 4_000)
-    if (res.timedOut) {
-      return { authStatus: 'unknown', authDetail: 'auth status check timed out' }
-    }
-    const cleanOut = stripAnsi(res.stdout).trim()
-    const cleanErr = stripAnsi(res.stderr).trim()
-    if (cleanOut.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(cleanOut) as { loggedIn?: unknown; authMethod?: unknown }
-        if (typeof parsed.loggedIn === 'boolean') {
-          if (parsed.loggedIn) {
-            const method =
-              typeof parsed.authMethod === 'string' && parsed.authMethod.trim()
-                ? ` (${parsed.authMethod.trim()})`
-                : ''
-            return { authStatus: 'authenticated', authDetail: `logged in${method}` }
-          }
-          return {
-            authStatus: 'unauthenticated',
-            authDetail: 'not logged in (run `claude auth login`)',
-          }
-        }
-      } catch {
-        // Fall through to plain-text parsing.
-      }
-    }
-    const combined = [cleanOut, cleanErr].filter(Boolean).join('\n')
-    if (
-      /unknown (?:command|subcommand|option)|unrecognized (?:command|subcommand|option)|invalid (?:command|option)/i.test(
-        combined,
-      )
-    ) {
-      return { authStatus: 'unknown' }
-    }
-    if (
-      /not logged in|not authenticated|unauthenticated|logged out|please log in|login required/i.test(
-        combined,
-      )
-    ) {
-      return {
-        authStatus: 'unauthenticated',
-        authDetail: 'not logged in (run `claude auth login`)',
-      }
-    }
-    if (res.ok && /\blogged in\b|\bauthenticated\b/i.test(combined)) {
-      return { authStatus: 'authenticated', authDetail: 'CLI session active' }
-    }
-    return { authStatus: 'unknown' }
+    return this.probeCliAuth(env, {
+      args: ['auth', 'status'],
+      timeoutDetail: 'auth status check timed out',
+      unauthenticatedDetail: 'not logged in (run `claude auth login`)',
+      parseJson: (parsed) => {
+        if (typeof parsed.loggedIn !== 'boolean') return undefined
+        if (!parsed.loggedIn) return { authenticated: false }
+        const method =
+          typeof parsed.authMethod === 'string' && parsed.authMethod.trim()
+            ? ` (${parsed.authMethod.trim()})`
+            : ''
+        return { authenticated: true, authDetail: `logged in${method}` }
+      },
+    })
   }
 
   // Verified against claude 2.1.332: default CLAUDE_CODE_MAX_RETRIES=9 causes ~9-10 min hangs on
@@ -144,20 +109,31 @@ export class ClaudeCodeAdapter extends CliAgent {
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {
-    const readOnly = isReadOnlyContext(ctx)
+    const readOnly = isReadOnlyContext(ctx) || ctx.permissionMode === 'plan'
     const contextDir = dirname(ctx.contextFile)
     const addDirs = [...new Set([contextDir, ...(ctx.extraDirs ?? []).filter(Boolean)])]
     const mcpConfigPath = ctx.debugMcp || ctx.externalMcps?.length ? writeMcpConfig(ctx) : undefined
+    // Per-assignment `--permission-mode <mode>` and `--effort <level>` follow the Claude Code
+    // 2.1.332 `-p --output-format stream-json` CLI contract (`--permission-mode plan` and
+    // `--disallowedTools` verified on 2.1.311; live CLI smoke verification for per-turn
+    // `--permission-mode`/`--effort` overrides across `--resume` turns awaits a non-sandbox
+    // environment with `claude` installed).
+    const effectiveEffort = ctx.effort ?? this.effort
+    const effectivePermissionMode = ctx.permissionMode ?? this.permissionMode
     const effectiveExtraArgs = readOnly
       ? stripClaudePermissionFlags(this.extraArgs)
-      : this.permissionMode
-        ? this.extraArgs.filter((token) => token !== '--dangerously-skip-permissions')
-        : this.extraArgs
+      : ctx.permissionMode
+        ? stripClaudePermissionFlags(this.extraArgs)
+        : this.permissionMode
+          ? this.extraArgs.filter((token) => token !== '--dangerously-skip-permissions')
+          : this.extraArgs
     const permissionArgs = readOnly
       ? ['--permission-mode', 'plan']
-      : this.permissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined
-        ? ['--permission-mode', this.permissionMode]
-        : []
+      : ctx.permissionMode
+        ? ['--permission-mode', ctx.permissionMode]
+        : effectivePermissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined
+          ? ['--permission-mode', effectivePermissionMode]
+          : []
     // Budget caps (`--max-budget-usd <usd>`, `--max-turns <n>`) follow the Claude Code 2.1.332
     // `-p --output-format stream-json` CLI contract (live CLI smoke verification for
     // `--max-budget-usd` / `--max-turns` still awaits a non-sandbox environment): on limit hit,
@@ -196,7 +172,7 @@ export class ClaudeCodeAdapter extends CliAgent {
       // The context file (and any verified external `@file` directories) sit outside the workspace;
       // headless runs cannot ask for permission to read them.
       ...addDirs.flatMap((d) => ['--add-dir', d]),
-      ...(this.effort ? ['--effort', this.effort] : []),
+      ...(effectiveEffort ? ['--effort', effectiveEffort] : []),
       ...permissionArgs,
       ...budgetArgs,
       // Session continuity & branching (target CLI contract: claude 2.1.332; cumulative

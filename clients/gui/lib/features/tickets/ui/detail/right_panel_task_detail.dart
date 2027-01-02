@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../../core/platform/deep_link_parser.dart';
 import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -16,19 +18,23 @@ import '../../state/ticket_detail_bloc.dart';
 import '../../../conversation/ui/chat_scroll_coordinator.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/center/workbench_composer.dart';
+import '../../../shell/ui/center/composer_session_controls.dart';
 import '../shared/ticket_actions.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../conversation/ui/activity_widgets.dart';
 import '../../../conversation/ui/conversation_bubble.dart';
 import '../../../conversation/ui/conversation_pane.dart';
+import '../../../conversation/ui/export_transcript_dialog.dart';
 import '../../../conversation/state/conversation_timeline.dart';
 import '../../../conversation/state/conversation_timeline_projector.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import 'checkpoint_rewind_dialog.dart';
+import 'queued_followup_tray.dart';
 import 'ticket_session_progress.dart';
 import 'workspace_todo_checklist.dart';
 
@@ -84,6 +90,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
   // recompute when inputs are unchanged.
   String? _cachedItemsTicketId;
   String? _cachedItemsTicketRole;
+  bool? _cachedItemsWorking;
   List<TicketInput>? _cachedInputs;
   List<TicketMessage>? _cachedMessages;
   List<ConversationItemView>? _cachedConversationItems;
@@ -101,6 +108,10 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     _composerController = WorkbenchComposerController();
     _slotId = 'shell.scroll.panel.${widget.ticket.id}';
     _composerController.switchSession('panel:${widget.ticket.id}');
+    _composerController.syncSessionOverridesFromTicket(
+      'panel:${widget.ticket.id}',
+      widget.ticket,
+    );
     _lastItemCount = _conclusiveItems(_readConversationItems()).length;
     _lastActivityCount = widget.detail.activity.length;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -126,6 +137,10 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     if (oldWidget.ticket.id != widget.ticket.id) {
       _slotId = 'shell.scroll.panel.${widget.ticket.id}';
       _composerController.switchSession('panel:${widget.ticket.id}');
+      _composerController.syncSessionOverridesFromTicket(
+        'panel:${widget.ticket.id}',
+        widget.ticket,
+      );
       _lastItemCount = _conclusiveItems(_readConversationItems()).length;
       _lastActivityCount = widget.detail.activity.length;
       _pendingFollowAfterSend = false;
@@ -208,6 +223,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     }
   }
 
+  Future<void> _copyDeepLink() async {
+    final uri = buildTicketDeepLink(widget.ticket.id);
+    await Clipboard.setData(ClipboardData(text: uri));
+    if (!mounted) return;
+    ActionToastScope.maybeOf(context)?.showInfo('已复制深链接：$uri');
+  }
+
   Future<void> _branchTicket() async {
     final detailBloc = context.read<TicketDetailBloc>();
     try {
@@ -227,24 +249,33 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final ticket = widget.ticket;
     final inputs = widget.detail.inputs;
     final messages = widget.detail.messages;
+    final isWorking = ticket.phase.isWorking;
     final cached = _cachedItems;
     if (cached != null &&
         _cachedItemsTicketId == ticket.id &&
         _cachedItemsTicketRole == ticket.role &&
+        _cachedItemsWorking == isWorking &&
         identical(_cachedInputs, inputs) &&
         identical(_cachedMessages, messages) &&
         identical(_cachedConversationItems, conversationItems)) {
       return cached;
     }
     widget.onProjectItemsComputed?.call();
+    final timelineInputs = isWorking
+        ? [
+            for (final i in inputs)
+              if (i.assignmentId != null || !i.id.startsWith('input:')) i,
+          ]
+        : inputs;
     final projected = projectTaskDetailItems(
       ticket: ticket,
-      inputs: inputs,
+      inputs: timelineInputs,
       messages: messages,
       conversationItems: conversationItems,
     );
     _cachedItemsTicketId = ticket.id;
     _cachedItemsTicketRole = ticket.role;
+    _cachedItemsWorking = isWorking;
     _cachedInputs = inputs;
     _cachedMessages = messages;
     _cachedConversationItems = conversationItems;
@@ -514,137 +545,176 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     ),
                   ),
                 ),
+              if (permissionOptionFromTicket(t) !=
+                      SessionPermissionOption.profileDefault ||
+                  (t.effort?.trim().isNotEmpty ?? false))
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: TicketSessionOverrideBadges(ticket: t),
+                ),
               Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    alignment: WrapAlignment.end,
-                    children: [
-                      if (t.isBacklog)
-                        SaButton.custom(
-                          key: Key('shell.rightPanel.start.${t.id}'),
-                          variant: SaButtonVariant.primary,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.play, size: 11),
-                          onPressed: _startBacklog,
-                          child: const Text('立即开始'),
-                        ),
-                      if (t.phase.isWorking)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.stopTicket'),
-                          variant: SaButtonVariant.destructive,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.square, size: 11),
-                          onPressed: detail.stopping
-                              ? null
-                              : () => context.read<TicketDetailBloc>().add(
-                                  TicketStopRequested(ticketId: t.id),
-                                ),
-                          child: Text(detail.stopping ? '停止中…' : '停止'),
-                        ),
-                      if (t.canRetry)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.retryTicket'),
-                          variant: SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.rotateCw, size: 11),
-                          onPressed: detail.retrying
-                              ? null
-                              : () => context.read<TicketDetailBloc>().add(
-                                  TicketRetryRequested(ticketId: t.id),
-                                ),
-                          child: Text(detail.retrying ? '重试中…' : '重试'),
-                        ),
-                      if (detail.todos.isEmpty && !t.phase.isArchived)
-                        SaButton.custom(
-                          key: Key('shell.rightPanel.toggleTodos.${t.id}'),
-                          variant: _showEmptyTodoChecklist
-                              ? SaButtonVariant.secondary
-                              : SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.listTodo, size: 11),
-                          onPressed: () => setState(
-                            () => _showEmptyTodoChecklist =
-                                !_showEmptyTodoChecklist,
-                          ),
-                          child: const Text('待办'),
-                        ),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 2,
+                  runSpacing: 4,
+                  children: [
+                    if (t.isBacklog)
                       SaButton.custom(
-                        key: const Key('shell.rightPanel.branchTicket'),
-                        variant: SaButtonVariant.ghost,
+                        key: Key('shell.rightPanel.start.${t.id}'),
+                        variant: SaButtonVariant.primary,
                         size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        leading: const Icon(LucideIcons.gitBranch, size: 11),
-                        onPressed: t.phase.isWorking || detail.branching
-                            ? null
-                            : _branchTicket,
-                        child: Text(detail.branching ? '分支中…' : '分支'),
+                        leading: const Icon(LucideIcons.play, size: 11),
+                        onPressed: _startBacklog,
+                        child: const Text('立即开始'),
                       ),
+                    if (t.phase.isWorking)
                       SaButton.custom(
-                        key: const Key('shell.rightPanel.rewindTicket'),
-                        variant: SaButtonVariant.ghost,
+                        key: const Key('shell.rightPanel.stopTicket'),
+                        variant: SaButtonVariant.destructive,
                         size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        leading: const Icon(LucideIcons.history, size: 11),
-                        onPressed: detail.rewinding
+                        leading: const Icon(LucideIcons.square, size: 11),
+                        onPressed: detail.stopping
                             ? null
-                            : () => showCheckpointRewindDialog(
-                                context,
-                                ticket: t,
+                            : () => context.read<TicketDetailBloc>().add(
+                                TicketStopRequested(ticketId: t.id),
                               ),
-                        child: Text(detail.rewinding ? '回退中…' : '回退'),
+                        child: Text(detail.stopping ? '停止中…' : '停止'),
                       ),
-                      if (!t.phase.isInactive)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.closeTicket'),
-                          variant: SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.check, size: 11),
-                          onPressed: () => closeTicketWithGuard(
-                            context,
-                            ticket: t,
-                            ticketId: t.id,
-                          ),
-                          child: const Text('结束'),
+                    if (t.canRetry)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.retryTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.rotateCw, size: 11),
+                        onPressed: detail.retrying
+                            ? null
+                            : () => context.read<TicketDetailBloc>().add(
+                                TicketRetryRequested(ticketId: t.id),
+                              ),
+                        child: Text(detail.retrying ? '重试中…' : '重试'),
+                      ),
+                    if (detail.todos.isEmpty && !t.phase.isArchived)
+                      SaButton.custom(
+                        key: Key('shell.rightPanel.toggleTodos.${t.id}'),
+                        variant: _showEmptyTodoChecklist
+                            ? SaButtonVariant.secondary
+                            : SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.listTodo, size: 11),
+                        onPressed: () => setState(
+                          () => _showEmptyTodoChecklist =
+                              !_showEmptyTodoChecklist,
                         ),
-                      if (t.phase.canArchive && !t.phase.needsPerson)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.archiveTicket'),
-                          variant: SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.archive, size: 11),
-                          onPressed: () => archiveTicketWithUndo(
-                            context,
-                            ticket: t,
-                            ticketId: t.id,
-                          ),
-                          child: const Text('归档'),
+                        child: const Text('待办'),
+                      ),
+                    AppIconButton.compact(
+                      key: const Key('shell.rightPanel.copyDeepLink'),
+                      semanticLabel: '复制深链接',
+                      tooltip: '复制深链接',
+                      onPress: _copyDeepLink,
+                      child: Icon(
+                        LucideIcons.link,
+                        size: 12,
+                        color: context.visualTokens.textSecondary,
+                      ),
+                    ),
+                    SaButton.custom(
+                      key: const Key('shell.rightPanel.branchTicket'),
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      leading: const Icon(LucideIcons.gitBranch, size: 11),
+                      onPressed: t.phase.isWorking || detail.branching
+                          ? null
+                          : _branchTicket,
+                      child: Text(detail.branching ? '分支中…' : '分支'),
+                    ),
+                    SaButton.custom(
+                      key: const Key('shell.rightPanel.rewindTicket'),
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      leading: const Icon(LucideIcons.history, size: 11),
+                      onPressed: detail.rewinding
+                          ? null
+                          : () =>
+                                showCheckpointRewindDialog(context, ticket: t),
+                      child: Text(detail.rewinding ? '回退中…' : '回退'),
+                    ),
+                    AppIconButton.compact(
+                      key: const Key('shell.rightPanel.exportTicket'),
+                      semanticLabel: '导出工单转录',
+                      tooltip: '导出工单转录 (/export)',
+                      onPress: () {
+                        final detailBloc = context.read<TicketDetailBloc>();
+                        showExportTranscriptDialog(
+                          context,
+                          loader:
+                              ({
+                                required includeTimestamps,
+                                required includeToolSummaries,
+                              }) => detailBloc.exportTicket(
+                                t.id,
+                                includeTimestamps: includeTimestamps,
+                                includeToolSummaries: includeToolSummaries,
+                              ),
+                        );
+                      },
+                      child: Icon(
+                        LucideIcons.download,
+                        size: 13,
+                        color: context.visualTokens.textSecondary,
+                      ),
+                    ),
+                    if (!t.phase.isInactive)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.closeTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.check, size: 11),
+                        onPressed: () => closeTicketWithGuard(
+                          context,
+                          ticket: t,
+                          ticketId: t.id,
                         ),
-                      if (t.phase.isArchived)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.unarchiveTicket'),
-                          variant: SaButtonVariant.outline,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(
-                            LucideIcons.archiveRestore,
-                            size: 11,
-                          ),
-                          onPressed: () => context.read<TicketDetailBloc>().add(
-                            TicketUnarchiveRequested(ticketId: t.id),
-                          ),
-                          child: const Text('取消归档'),
+                        child: const Text('结束'),
+                      ),
+                    if (t.phase.canArchive && !t.phase.needsPerson)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.archiveTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.archive, size: 11),
+                        onPressed: () => archiveTicketWithUndo(
+                          context,
+                          ticket: t,
+                          ticketId: t.id,
                         ),
-                    ],
-                  ),
+                        child: const Text('归档'),
+                      ),
+                    if (t.phase.isArchived)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.unarchiveTicket'),
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(
+                          LucideIcons.archiveRestore,
+                          size: 11,
+                        ),
+                        onPressed: () => context.read<TicketDetailBloc>().add(
+                          TicketUnarchiveRequested(ticketId: t.id),
+                        ),
+                        child: const Text('取消归档'),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -804,6 +874,38 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
           ),
         ),
         if (t.phase.needsPerson) AttentionDecisionBar(ticket: t),
+        if (t.phase.isWorking)
+          Builder(
+            builder: (ctx) {
+              final queuedInputs = [
+                for (final i in detail.inputs)
+                  if (i.assignmentId == null && i.id.startsWith('input:')) i,
+              ];
+              if (queuedInputs.isEmpty) return const SizedBox.shrink();
+              return QueuedFollowupTray(
+                ticketId: t.id,
+                inputs: queuedInputs,
+                mutatingInputIds: detail.mutatingQueuedInputIds,
+                redirecting: detail.redirecting,
+                onUpdate: (inputId, text) => ctx.read<TicketDetailBloc>().add(
+                  TicketQueuedInputUpdateRequested(
+                    ticketId: t.id,
+                    inputId: inputId,
+                    text: text,
+                  ),
+                ),
+                onCancel: (inputId) => ctx.read<TicketDetailBloc>().add(
+                  TicketQueuedInputCancelRequested(
+                    ticketId: t.id,
+                    inputId: inputId,
+                  ),
+                ),
+                onInterruptAndRedirect: () => ctx.read<TicketDetailBloc>().add(
+                  TicketInterruptAndRedirectRequested(ticketId: t.id),
+                ),
+              );
+            },
+          ),
         Container(
           decoration: BoxDecoration(
             border: Border(
@@ -821,11 +923,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             maxWidth: double.infinity,
             destinationBadge: t.id,
             destinationMeta: t.role,
-            destinationNote: '回复将发送到此任务',
+            destinationNote: t.phase.isWorking ? '消息将排队等待下一轮执行' : '回复将发送到此任务',
             hintOverride: t.phase.isArchived
                 ? '工单已归档，发送消息即可取消归档并继续…'
                 : t.phase.isInactive
                 ? '输入消息以重开并继续（Enter 发送 · Shift+Enter 换行）…'
+                : t.phase.isWorking
+                ? '消息将排队等待下一轮执行（Enter 排队 · Shift+Enter 换行）…'
                 : '回复此任务（Enter 发送 · Shift+Enter 换行）…',
             onJumpToMessage: (targetId) => _scrollCoordinator.jumpToMessage(
               context,
@@ -847,6 +951,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                   required images,
                   required replyTarget,
                 }) {
+                  final overrides = _composerController.lastSubmissionOverrides;
                   context.read<MainSessionBloc>().add(
                     MainSessionReplySubmitted(
                       ticketId: t.id,
@@ -856,6 +961,12 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                       replyToId: replyTarget?.conversationId,
                       to: t.id,
                       images: images,
+                      permissionMode: overrides.permissionMode,
+                      sandboxPolicy: overrides.sandboxPolicy,
+                      effort: overrides.effort,
+                      clearPermissionMode: overrides.clearPermissionMode,
+                      clearSandboxPolicy: overrides.clearSandboxPolicy,
+                      clearEffort: overrides.clearEffort,
                     ),
                   );
                   return true;

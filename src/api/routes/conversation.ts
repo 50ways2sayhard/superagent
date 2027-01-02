@@ -1,5 +1,12 @@
 // Conversation, proposals, questions, and ticket message/update routes.
+import { isSecretDataClass } from '../../protocol/assignment.ts'
 import { parseSlashCommand } from '../../hub/shared/mentions.ts'
+import {
+  DEFAULT_MAX_TRANSCRIPT_BYTES,
+  MAX_TRANSCRIPT_ITEMS,
+  renderConversationTranscript,
+} from '../../hub/inspect/transcript.ts'
+import type { ConversationItem } from '../../hub/store/conversation.ts'
 import { toProposalCard, type ControlProposalStatus } from '../../hub/control/proposals.ts'
 import type {
   QuestionAnswerItem,
@@ -14,6 +21,7 @@ import {
   fail,
   guiReplyMeta,
   parseOptionalReplyToId,
+  parseSessionOverrideArgs,
   parseTaskScheduleArgs,
   planChannelImages,
   requireNonEmpty,
@@ -81,6 +89,19 @@ function maxInputCursor(inputs: readonly { id: string }[], fallback: number): nu
     if (Number.isInteger(id) && id > max) max = id
   }
   return max
+}
+
+function parseTicketInputId(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : null
+  }
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const stripped = trimmed.startsWith('input:') ? trimmed.slice('input:'.length) : trimmed
+  if (!/^\d+$/.test(stripped)) return null
+  const num = Number(stripped)
+  return Number.isSafeInteger(num) && num > 0 ? num : null
 }
 
 function snapshot(
@@ -199,6 +220,10 @@ export const conversationRoutes: Record<string, RouteDef> = {
     run: async (d, user, b) => {
       const sched = parseTaskScheduleArgs(d, user, b)
       if (!sched.ok) return fail(400, sched.error)
+      const overrides = parseSessionOverrideArgs(d, user, b, {
+        role: sched.role,
+      })
+      if (!overrides.ok) return fail(overrides.status, overrides.error)
       return submitClientAsk(
         d,
         user,
@@ -213,6 +238,9 @@ export const conversationRoutes: Record<string, RouteDef> = {
           ...(sched.dependsOn?.length ? { dependsOn: sched.dependsOn } : {}),
           ...(sched.startMode ? { startMode: sched.startMode } : {}),
           ...(sched.externalIssue ? { externalIssue: sched.externalIssue } : {}),
+          ...(overrides.permissionMode ? { permissionMode: overrides.permissionMode } : {}),
+          ...(overrides.sandboxPolicy ? { sandboxPolicy: overrides.sandboxPolicy } : {}),
+          ...(overrides.effort ? { effort: overrides.effort } : {}),
         },
         b.files,
         undefined,
@@ -265,6 +293,11 @@ export const conversationRoutes: Record<string, RouteDef> = {
         b.mode === 'plan' || parseSlashCommand(String(b.text ?? ''))?.command === 'plan'
           ? 'plan'
           : undefined
+      const overrides = parseSessionOverrideArgs(d, user, b, {
+        mode: explicitMode,
+        role: sched.role,
+      })
+      if (!overrides.ok) return fail(overrides.status, overrides.error)
       return submitClientAsk(
         d,
         user,
@@ -280,6 +313,9 @@ export const conversationRoutes: Record<string, RouteDef> = {
           ...(sched.dependsOn?.length ? { dependsOn: sched.dependsOn } : {}),
           ...(sched.startMode ? { startMode: sched.startMode } : {}),
           ...(sched.externalIssue ? { externalIssue: sched.externalIssue } : {}),
+          ...(overrides.permissionMode ? { permissionMode: overrides.permissionMode } : {}),
+          ...(overrides.sandboxPolicy ? { sandboxPolicy: overrides.sandboxPolicy } : {}),
+          ...(overrides.effort ? { effort: overrides.effort } : {}),
           ...replyMeta,
           ...(b.fork === true ? { fork: true } : {}),
           ...(targetTo ? { to: targetTo } : {}),
@@ -322,6 +358,111 @@ export const conversationRoutes: Record<string, RouteDef> = {
         to,
         ownerLogin: user.admin ? undefined : user.login,
         waitMs: Math.min(Number(b.waitMs) || 0, MAX_WAIT_MS),
+      })
+    },
+  },
+  'conversation/export': {
+    run: async (d, user, b) => {
+      const parseBoolOpt = (
+        val: unknown,
+        name: string,
+      ): { ok: true; value?: boolean } | { ok: false; error: string } => {
+        if (val === undefined || val === null || val === '') return { ok: true }
+        if (typeof val === 'boolean') return { ok: true, value: val }
+        if (val === 'true') return { ok: true, value: true }
+        if (val === 'false') return { ok: true, value: false }
+        return { ok: false, error: `${name} must be a boolean` }
+      }
+      const tsOpt = parseBoolOpt(b?.includeTimestamps, 'includeTimestamps')
+      if (!tsOpt.ok) return fail(400, tsOpt.error)
+      const toolOpt = parseBoolOpt(b?.includeToolSummaries, 'includeToolSummaries')
+      if (!toolOpt.ok) return fail(400, toolOpt.error)
+      const to = typeof b?.to === 'string' && b.to.trim() ? b.to.trim() : undefined
+      const restrictSecret = !user.admin || user.scope === 'readonly_debug'
+      if (restrictSecret && to && to !== 'main' && !/^plan:\d+$/.test(to)) {
+        // Only reveal secret-ticket 403 when the caller can read the ticket (or is readonly_debug admin);
+        // for non-admins targeting another user's ticket, fall through to ownerLogin-scoped empty response
+        // so to=<alice-secret-ticketId> and to=<alice-non-secret-ticketId> are indistinguishable.
+        if (user.admin || canReadTicket(d, user, to)) {
+          const placement = d.queries.getTicketPlacement(to)
+          if (isSecretDataClass(placement?.dataClass)) {
+            return fail(
+              403,
+              'transcript export is restricted to admins on secret data-class tickets',
+            )
+          }
+        }
+      }
+      const PAGE_SIZE = 500
+      const APPROX_BYTE_CAP = DEFAULT_MAX_TRANSCRIPT_BYTES * 2
+      const ownerLogin = user.admin ? undefined : user.login
+      const chunks: ConversationItem[][] = []
+      let totalItems = 0
+      let approxBytes = 0
+      let before: number | undefined
+      let truncated = false
+      while (totalItems < MAX_TRANSCRIPT_ITEMS && approxBytes < APPROX_BYTE_CAP) {
+        const remaining = MAX_TRANSCRIPT_ITEMS - totalItems
+        const page = d.queries.readConversationPage({
+          ...(before !== undefined ? { before } : { after: 0 }),
+          limit: Math.min(PAGE_SIZE, remaining),
+          to,
+          ownerLogin,
+          excludeImages: true,
+        })
+        if (page.items.length === 0) break
+        chunks.push(page.items)
+        totalItems += page.items.length
+        for (const item of page.items) {
+          approxBytes += Buffer.byteLength(item.text ?? '', 'utf8') + 128
+        }
+        if (!page.hasMore) break
+        const oldestId = page.items[0]?.id
+        if (typeof oldestId !== 'number' || (before !== undefined && oldestId >= before)) {
+          truncated = true
+          break
+        }
+        if (totalItems >= MAX_TRANSCRIPT_ITEMS || approxBytes >= APPROX_BYTE_CAP) {
+          truncated = true
+          break
+        }
+        before = oldestId
+      }
+      const orderedItems: ConversationItem[] = []
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        orderedItems.push(...chunks[i])
+      }
+      let exportItems = orderedItems
+      if (restrictSecret && orderedItems.length > 0) {
+        const secretTicketCache = new Map<string, boolean>()
+        const isSecretTicket = (ticketId: string | undefined): boolean => {
+          const id = ticketId?.trim()
+          if (!id || id === 'main' || /^plan:\d+$/.test(id)) return false
+          const cached = secretTicketCache.get(id)
+          if (cached !== undefined) return cached
+          const secret = isSecretDataClass(d.queries.getTicketPlacement(id)?.dataClass)
+          secretTicketCache.set(id, secret)
+          return secret
+        }
+        exportItems = orderedItems.filter((item) => {
+          if (isSecretTicket(item.ticketId)) return false
+          if (isSecretTicket(item.to)) return false
+          if (isSecretTicket(item.originMeta?.ticketId)) return false
+          if (isSecretTicket(item.taskCard?.ticketId)) return false
+          if (item.taskCards?.some((c) => isSecretTicket(c.ticketId))) return false
+          if (isSecretTicket(item.planNotice?.ticketId)) return false
+          if (isSecretTicket(item.questionCard?.ticketId)) return false
+          if (item.questionCard?.relatedTicketIds?.some((id) => isSecretTicket(id))) return false
+          return true
+        })
+      }
+      return renderConversationTranscript(exportItems, {
+        includeTimestamps: tsOpt.value,
+        includeToolSummaries: toolOpt.value,
+        scopeLabel: to,
+        maxBytes: DEFAULT_MAX_TRANSCRIPT_BYTES,
+        truncated,
+        now: d.now?.(),
       })
     },
   },
@@ -487,6 +628,100 @@ export const conversationRoutes: Record<string, RouteDef> = {
       const res = d.dismissQuestion({ questionId, by: user })
       if (!res.ok) return fail(res.status, res.error)
       return { question: res.question }
+    },
+  },
+  'inputs/update': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const inputId = parseTicketInputId(b?.inputId)
+      if (inputId === null) return fail(400, 'invalid inputId')
+      if (typeof b?.text !== 'string' || !b.text.trim()) {
+        return fail(400, 'text is required')
+      }
+      if (!d.updatePendingInput) return fail(501, 'queued input editing is not supported')
+      const r = d.updatePendingInput(ticketId, inputId, b.text.trim(), user)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') {
+        return fail(403, 'only the person who asked or an admin can edit queued messages')
+      }
+      if (r === 'ended') {
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      }
+      if (r === 'input_not_found') {
+        return fail(404, 'no such queued message', { code: 'INPUT_NOT_FOUND' })
+      }
+      if (r === 'already_bound') {
+        return fail(409, 'that queued message has already been picked up by the active turn', {
+          code: 'INPUT_ALREADY_BOUND',
+        })
+      }
+      return {
+        ok: true,
+        ticketId,
+        inputId: `input:${inputId}`,
+        inputs: d.queries.listTicketInputs(ticketId),
+      }
+    },
+  },
+  'inputs/cancel': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const inputId = parseTicketInputId(b?.inputId)
+      if (inputId === null) return fail(400, 'invalid inputId')
+      if (!d.cancelPendingInput) return fail(501, 'queued input cancellation is not supported')
+      const r = d.cancelPendingInput(ticketId, inputId, user)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') {
+        return fail(403, 'only the person who asked or an admin can remove queued messages')
+      }
+      if (r === 'ended') {
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      }
+      if (r === 'input_not_found') {
+        return fail(404, 'no such queued message', { code: 'INPUT_NOT_FOUND' })
+      }
+      if (r === 'already_bound') {
+        return fail(409, 'that queued message has already been picked up by the active turn', {
+          code: 'INPUT_ALREADY_BOUND',
+        })
+      }
+      return {
+        ok: true,
+        ticketId,
+        inputId: `input:${inputId}`,
+        inputs: d.queries.listTicketInputs(ticketId),
+      }
+    },
+  },
+  'inputs/redirect': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (b?.reason !== undefined && b.reason !== null && typeof b.reason !== 'string') {
+        return fail(400, 'reason must be a string')
+      }
+      if (!d.interruptAndRedirect) return fail(501, 'interrupt and redirect is not supported')
+      const reason = typeof b?.reason === 'string' && b.reason.trim() ? b.reason.trim() : undefined
+      const r = d.interruptAndRedirect(ticketId, user, reason)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') {
+        return fail(403, 'only the person who asked or an admin can redirect this ticket')
+      }
+      if (r === 'ended') {
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      }
+      if (r === 'no_pending_inputs') {
+        return fail(409, 'no queued messages to redirect to', { code: 'NO_PENDING_INPUTS' })
+      }
+      return {
+        ok: true,
+        ticketId,
+        status: 'redirected',
+        phase: d.inspect.ticket(ticketId)?.phase ?? 'working',
+        inputs: d.queries.listTicketInputs(ticketId),
+      }
     },
   },
 }

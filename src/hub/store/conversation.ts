@@ -28,6 +28,7 @@ import {
   queryConversationOwnerScanBatch,
   queryConversationPageRows,
   type ConversationOwnerScanRow,
+  type ConversationPageRow,
 } from '../repos/conversations.ts'
 import { getState, getStatesByKeys } from '../repos/kv.ts'
 import {
@@ -202,6 +203,8 @@ export interface ConversationEntry {
 export interface ConversationItem extends ConversationEntry {
   id: number
   at: number
+  /** Populated when images payload is excluded at the query layer (e.g. transcript export). */
+  imageCount?: number
 }
 
 const SHORT_INLINE_MAX_CHARS = 200
@@ -508,6 +511,8 @@ export interface ConversationPageOptions {
   ownerLogin?: string
   projects?: ProjectConfig[]
   now?: number
+  /** Exclude base64 `images` payloads in SQLite and return only `imageCount`. */
+  excludeImages?: boolean
 }
 
 export interface ConversationPage {
@@ -520,14 +525,15 @@ const MAX_CONVERSATION_LIMIT = 500
 
 function hydrateConversationRows(
   db: Db,
-  rows: { id: number; body: string; at: number }[],
+  rows: ConversationPageRow[],
   projects?: ProjectConfig[],
   now = Date.now(),
 ): ConversationItem[] {
   if (rows.length === 0) return []
 
   // Pass 1: parse each row once and collect all unique entity IDs for batched loading.
-  const parsedRows: { id: number; at: number; parsed: ConversationEntry }[] = []
+  const parsedRows: { id: number; at: number; parsed: ConversationEntry; imageCount?: number }[] =
+    []
   const personTriggerIds = new Set<string>()
   const ticketIds = new Set<string>()
   const titleTicketIds = new Set<string>()
@@ -553,7 +559,12 @@ function hydrateConversationRows(
 
   for (const r of rows) {
     const parsed = JSON.parse(r.body) as ConversationEntry
-    parsedRows.push({ id: r.id, at: r.at, parsed })
+    parsedRows.push({
+      id: r.id,
+      at: r.at,
+      parsed,
+      ...(typeof r.imageCount === 'number' && r.imageCount > 0 ? { imageCount: r.imageCount } : {}),
+    })
 
     if (parsed.speaker === 'person' && !parsed.ticketId && parsed.triggerId) {
       personTriggerIds.add(parsed.triggerId)
@@ -751,7 +762,7 @@ function hydrateConversationRows(
   }
 
   // Pass 2: assemble hydrated ConversationItems from in-memory batch maps.
-  return parsedRows.map(({ id, at, parsed }) => {
+  return parsedRows.map(({ id, at, parsed, imageCount }) => {
     if (parsed.speaker === 'person' && !parsed.ticketId) {
       let resolved: string | undefined
       if (parsed.triggerId) {
@@ -962,7 +973,12 @@ function hydrateConversationRows(
         summary: oneLineReceiptSummary(parsed.text),
       }
     }
-    return { id, ...parsed, at }
+    return {
+      id,
+      ...parsed,
+      at,
+      ...(typeof imageCount === 'number' && imageCount > 0 ? { imageCount } : {}),
+    }
   })
 }
 
@@ -1388,7 +1404,7 @@ function readOwnedConversationPage(
       }
     }
 
-    const rows = getConversationRowsByIds(db, pageIds)
+    const rows = getConversationRowsByIds(db, pageIds, { excludeImages: opts.excludeImages })
     return {
       items: hydrateConversationRows(db, rows, opts.projects, opts.now),
       hasMore,
@@ -1436,7 +1452,7 @@ function readOwnedConversationPage(
     if (batch.length < batchSize) exhausted = true
   }
 
-  const rows = getConversationRowsByIds(db, matchedIds)
+  const rows = getConversationRowsByIds(db, matchedIds, { excludeImages: opts.excludeImages })
   return {
     items: hydrateConversationRows(db, rows, opts.projects, opts.now),
     hasMore,
@@ -1457,6 +1473,7 @@ export function readConversationPage(db: Db, opts: ConversationPageOptions = {})
     before: opts.before,
     limit: cap,
     to: opts.to,
+    excludeImages: opts.excludeImages,
   })
   return {
     items: hydrateConversationRows(db, page.rows, opts.projects, opts.now),

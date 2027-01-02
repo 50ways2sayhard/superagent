@@ -2,6 +2,11 @@
 // client authenticates to the Hub, so the actor is a verified login, not a claim (§1 principle 2).
 import type { Source } from '../../domain/source.ts'
 import type { ChannelAddress, Translation } from '../../domain/trigger.ts'
+import type {
+  ClaudePermissionMode,
+  CodexSandboxPolicy,
+  ThinkingLevel,
+} from '../../protocol/assignment.ts'
 import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { AttachedFile } from '../../hub/shared/files.ts'
 import type { ImageAttachment } from '../../hub/shared/images.ts'
@@ -20,6 +25,10 @@ export interface CliEvent {
   dependsOn?: string[]
   startMode?: 'immediate' | 'backlog'
   externalIssue?: ExternalIssueRef
+  // Optional per-session permission mode, sandbox policy, and effort overrides (null clears on reply).
+  permissionMode?: ClaudePermissionMode | null
+  sandboxPolicy?: CodexSandboxPolicy | null
+  effort?: ThinkingLevel | null
   // reply only: the thread the Ticket started on.
   thread?: string
   to?: string
@@ -65,6 +74,9 @@ export function cliSource(opts: CliSourceOptions): Source<CliEvent> {
             ...(e.dependsOn?.length ? { dependsOn: e.dependsOn } : {}),
             ...(e.startMode ? { startMode: e.startMode } : {}),
             ...(e.externalIssue ? { externalIssue: e.externalIssue } : {}),
+            ...(e.permissionMode !== undefined ? { permissionMode: e.permissionMode } : {}),
+            ...(e.sandboxPolicy !== undefined ? { sandboxPolicy: e.sandboxPolicy } : {}),
+            ...(e.effort !== undefined ? { effort: e.effort } : {}),
             ...(e.to ? { to: e.to } : {}),
             ...(e.files?.length ? { files: e.files } : {}),
             ...(e.images?.length ? { images: e.images } : {}),

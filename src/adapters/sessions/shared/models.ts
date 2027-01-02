@@ -117,13 +117,16 @@ export function resolveConfigValue(
 
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW,
+  modelAllowedEfforts,
   modelContextWindow,
+  normalizeModelEffortLevels,
   type ModelCatalog,
   type ModelCatalogProvider,
 } from '../../../config/models.ts'
 
 export {
   DEFAULT_MODEL_CONTEXT_WINDOW,
+  modelAllowedEfforts,
   modelContextWindow,
   type ModelCatalog,
   type ModelCatalogProvider,
@@ -234,11 +237,19 @@ export function loadPiModels(
       id,
       name: providerName,
       local,
-      models: resolvedModels.map(({ id: modelId, raw: d }) => ({
-        id: modelId,
-        name: String(d.name ?? modelId),
-        contextWindow: d.contextWindow ?? DEFAULT_MODEL_CONTEXT_WINDOW,
-      })),
+      models: resolvedModels.map(({ id: modelId, raw: d }) => {
+        const effortLevels =
+          normalizeModelEffortLevels(d.effortLevels ?? d.thinkingLevels) ??
+          (d.thinkingLevelMap && typeof d.thinkingLevelMap === 'object'
+            ? normalizeModelEffortLevels(Object.keys(d.thinkingLevelMap))
+            : undefined)
+        return {
+          id: modelId,
+          name: String(d.name ?? modelId),
+          contextWindow: d.contextWindow ?? DEFAULT_MODEL_CONTEXT_WINDOW,
+          ...(effortLevels ? { effortLevels } : {}),
+        }
+      }),
     })
     registeredIds.add(id)
     loaded.push(`${id}(${resolvedModels.length})`)
