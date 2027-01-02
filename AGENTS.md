@@ -134,11 +134,17 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 - **`gui-macos-verify`**（`macos-15`，通过根目录 `working-directory: .` 步骤从 `.fvmrc` 动态读取 Flutter 版本，默认工作目录 `clients/gui`，仅在 `should_run == 'true'` 时运行）：`flutter pub get --enforce-lockfile` → `flutter build macos --debug --no-pub` → 在 `clients/gui/macos` 下运行 `xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO` 执行原生 `RunnerTests` → `flutter build macos --release --no-pub` 并对 `SuperAgent.app`、`App.framework`（Mach-O `arm64`）与 `Release.entitlements` 执行冒烟检查（本地复现可运行 `npm run gui:build:macos` 及上述 `xcodebuild test` 命令）。
 - **`gui-macos-gate`**（`ubuntu-latest`，`if: always()`，依赖 `gui-macos-changes` 与 `gui-macos-verify`）：稳定的分支保护门禁状态检查；当 `gui-macos-verify` 通过或因无 macOS 相关改动被跳过时返回 `0`，若 `gui-macos-changes` 或 `gui-macos-verify` 失败或被取消则返回非零退出码。
 
+### 依赖安全审计（[`.github/workflows/dependency-audit.yml`](.github/workflows/dependency-audit.yml)）
+
+配合 [`.github/dependabot.yml`](.github/dependabot.yml) 以独立定时与手动触发方式运行（每日 UTC 03:00 定时巡检及 `workflow_dispatch` 手动触发，不作为 PR 或 Release 硬门禁，避免 npm audit API 故障/限流或新传递依赖公告阻塞无关 PR、热修与紧急发布）：
+
+- **`npm-audit`**（`ubuntu-latest`，只读 `contents: read`，Node.js `24`）：`npm ci` → `npm run audit:deps`（本地复现：`npm run audit:deps`）
+
 ### 发布流水线与本地 Release 校验（[`.github/workflows/release.yml`](.github/workflows/release.yml)）
 
 推送符合严格 SemVer 的版本标签（`v*.*.*`）会自动触发发布流水线；手动触发 `workflow_dispatch` 会执行完整干跑校验与打包并在 `package-checksums` 上传产物后结束、跳过 `publish`（默认只读 `contents: read`，仅标签触发的 `publish` 作业持有 `contents: write`、`id-token: write` 与 `attestations: write`）：
 
-1. **`verify`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`，从 `.fvmrc` 动态读取并输出 `flutter_version`，运行 `npm ci` → `npm run audit:deps` → `npm run gui:pub-get -- --enforce-lockfile` → `npm run verify`。
+1. **`verify`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`，从 `.fvmrc` 动态读取并输出 `flutter_version`，运行 `npm ci` → `npm run gui:pub-get -- --enforce-lockfile` → `npm run verify`。
 2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：复用 `verify` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version`（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号），先执行 `flutter pub get --enforce-lockfile` 锁定依赖，注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
 3. **`package-checksums`**（`ubuntu-latest`，继承只读 `contents: read`）：在标签触发与 `workflow_dispatch` 干跑中均运行，汇总产物生成并自检 `SHA256SUMS.txt`，上传 `release-checksums-<tag>` 产物。
 4. **`publish`**（`ubuntu-latest`，仅在 `should_publish == 'true'` 的标签触发时运行，独占 `contents: write`、`id-token: write` 与 `attestations: write`）：重新下载产物与 `SHA256SUMS.txt` 并再次执行 `sha256sum -c SHA256SUMS.txt` 校验，随后调用 `actions/attest-build-provenance` 生成 SLSA 构建溯源证明并发布 GitHub Release（附带自动生成的发布说明）。

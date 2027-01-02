@@ -856,22 +856,53 @@ runs:
   )
 })
 
+interface AuditWorkflowDocument extends WorkflowDocument {
+  on?: {
+    schedule?: unknown
+    workflow_dispatch?: unknown
+  }
+  permissions?: Record<string, string>
+}
+
+function expandWorkflowSteps(
+  steps: WorkflowStep[],
+  resolveLocalAction: LocalActionResolver,
+): WorkflowStep[] {
+  const expanded: WorkflowStep[] = []
+  for (const step of steps) {
+    if (typeof step?.uses === 'string' && step.uses.startsWith('./')) {
+      const localAction = resolveLocalAction(step.uses)
+      if (localAction) {
+        const actionDoc = parseYaml(localAction.content) as CompositeActionDocument | null
+        if (actionDoc?.runs?.using === 'composite' && Array.isArray(actionDoc.runs.steps)) {
+          expanded.push(...(actionDoc.runs.steps as WorkflowStep[]))
+          continue
+        }
+      }
+    }
+    expanded.push(step)
+  }
+  return expanded
+}
+
 function validateWorkflowNpmAuditGate(
   workflowPath: string,
   jobName: string,
   workflowContent: string,
+  resolveLocalAction: LocalActionResolver = resolveLocalCompositeAction,
 ): void {
-  const workflow = parseYaml(workflowContent) as WorkflowDocument | null
+  const workflow = parseYaml(workflowContent) as AuditWorkflowDocument | null
   const job = workflow?.jobs?.[jobName]
   assert.ok(job && typeof job === 'object', `${workflowPath} must define job "${jobName}"`)
 
-  const steps = Array.isArray(job.steps) ? (job.steps as WorkflowStep[]) : []
+  const rawSteps = Array.isArray(job.steps) ? (job.steps as WorkflowStep[]) : []
+  const steps = expandWorkflowSteps(rawSteps, resolveLocalAction)
   const installIdx = steps.findIndex(
     (step) => typeof step?.run === 'string' && /(?:^|\s)npm ci(?:\s|$)/.test(step.run),
   )
   assert.ok(
     installIdx >= 0,
-    `${workflowPath} job "${jobName}" must run \`npm ci\` before auditing dependencies`,
+    `${workflowPath} job "${jobName}" must run \`npm ci\` (inline or via a local composite action) before auditing dependencies`,
   )
 
   const auditIdx = steps.findIndex(
@@ -879,7 +910,7 @@ function validateWorkflowNpmAuditGate(
   )
   assert.ok(
     auditIdx >= 0,
-    `${workflowPath} job "${jobName}" must invoke \`npm run audit:deps\` to gate high/critical production vulnerabilities`,
+    `${workflowPath} job "${jobName}" must invoke \`npm run audit:deps\` to check high/critical production vulnerabilities`,
   )
   assert.ok(
     auditIdx > installIdx,
@@ -887,7 +918,7 @@ function validateWorkflowNpmAuditGate(
   )
 }
 
-test('CI and release workflows invoke npm run audit:deps after npm ci', () => {
+test('dependency-audit workflow schedules npm run audit:deps after npm ci with read-only permissions', () => {
   const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
     scripts?: Record<string, string>
   }
@@ -897,19 +928,68 @@ test('CI and release workflows invoke npm run audit:deps after npm ci', () => {
     'package.json must define scripts["audit:deps"] as "npm audit --omit=dev --audit-level=high"',
   )
 
-  const ciContent = readFileSync(resolve(ROOT, '.github/workflows/ci.yml'), 'utf8')
-  validateWorkflowNpmAuditGate('.github/workflows/ci.yml', 'backend-verify', ciContent)
+  const auditWorkflowPath = '.github/workflows/dependency-audit.yml'
+  const auditContent = readFileSync(resolve(ROOT, auditWorkflowPath), 'utf8')
+  const parsed = parseYaml(auditContent) as AuditWorkflowDocument | null
+  assert.ok(
+    Array.isArray(parsed?.on?.schedule) && parsed.on.schedule.length > 0,
+    `${auditWorkflowPath} must configure a schedule trigger`,
+  )
+  assert.ok(
+    parsed?.on && Object.prototype.hasOwnProperty.call(parsed.on, 'workflow_dispatch'),
+    `${auditWorkflowPath} must allow manual workflow_dispatch runs`,
+  )
+  assert.equal(
+    parsed?.permissions?.contents,
+    'read',
+    `${auditWorkflowPath} must declare read-only contents permissions`,
+  )
 
-  const releaseContent = readFileSync(resolve(ROOT, '.github/workflows/release.yml'), 'utf8')
-  validateWorkflowNpmAuditGate('.github/workflows/release.yml', 'verify', releaseContent)
+  validateWorkflowNpmAuditGate(auditWorkflowPath, 'npm-audit', auditContent)
 })
 
-test('validateWorkflowNpmAuditGate fails when audit:deps is missing or runs before npm ci', () => {
-  const missingAuditWorkflow = `
-name: CI
-on: push
+test('validateWorkflowNpmAuditGate supports local composite actions and rejects missing or misordered audit:deps', () => {
+  const compositeWorkflow = `
+name: Dependency Audit
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
 jobs:
-  backend-verify:
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/setup-node
+      - name: Audit production dependencies
+        run: npm run audit:deps
+`
+  const setupNodeCompositeAction = `
+name: Set up Node.js
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+`
+  validateWorkflowNpmAuditGate(
+    '.github/workflows/dependency-audit.yml',
+    'npm-audit',
+    compositeWorkflow,
+    (usesRef) =>
+      usesRef === './.github/actions/setup-node'
+        ? {
+            actionPath: '.github/actions/setup-node/action.yml',
+            content: setupNodeCompositeAction,
+          }
+        : null,
+  )
+
+  const missingAuditWorkflow = `
+name: Dependency Audit
+on: workflow_dispatch
+jobs:
+  npm-audit:
     runs-on: ubuntu-latest
     steps:
       - name: Install dependencies
@@ -920,30 +1000,30 @@ jobs:
   assert.throws(
     () =>
       validateWorkflowNpmAuditGate(
-        '.github/workflows/ci.yml',
-        'backend-verify',
+        '.github/workflows/dependency-audit.yml',
+        'npm-audit',
         missingAuditWorkflow,
       ),
     /must invoke `npm run audit:deps`/,
   )
 
   const misorderedAuditWorkflow = `
-name: Release
-on: push
+name: Dependency Audit
+on: workflow_dispatch
 jobs:
-  verify:
+  npm-audit:
     runs-on: ubuntu-latest
     steps:
       - name: Audit dependencies
         run: npm run audit:deps
-      - name: Install Node.js dependencies
+      - name: Install dependencies
         run: npm ci
 `
   assert.throws(
     () =>
       validateWorkflowNpmAuditGate(
-        '.github/workflows/release.yml',
-        'verify',
+        '.github/workflows/dependency-audit.yml',
+        'npm-audit',
         misorderedAuditWorkflow,
       ),
     /must run `npm run audit:deps` after `npm ci`/,

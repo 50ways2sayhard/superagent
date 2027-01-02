@@ -136,9 +136,6 @@ jobs:
       - name: Install Node.js dependencies
         run: npm ci
 
-      - name: Audit dependencies
-        run: npm run audit:deps
-
       - name: Install Flutter dependencies
         run: npm run gui:pub-get -- --enforce-lockfile
 
