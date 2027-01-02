@@ -292,3 +292,40 @@ export function sliceSafeUtf16(
     hasMore: end < raw.length,
   }
 }
+
+const SECRET_URL_CRED_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s@]+)@/g
+const SECRET_BEARER_RE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{6,}/gi
+const SECRET_BASIC_RE = /\b(Basic)\s+[A-Za-z0-9+/=]{6,}/gi
+const SECRET_KV_RE =
+  /(\b(?:[A-Z0-9_]*(?:TOKEN|API_KEY|APIKEY|SECRET|PASSWORD|PASSWD|AUTH_HEADER|PRIVATE_KEY|AUTHORIZATION))[A-Z0-9_]*\s*[=:]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi
+const SECRET_QUERY_RE =
+  /([?&](?:access_token|api_key|apikey|token|secret|password|passwd|auth|key)=)([^&#\s]+)/gi
+const SECRET_GH_TOKEN_RE = /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g
+
+/**
+ * Redacts credentials, tokens, URL userinfo, sensitive query parameters, and any
+ * caller-supplied secret values from diagnostic text (such as error messages,
+ * subprocess stderr, or HTTP error bodies).
+ */
+export function redactSensitiveText(raw: string, extraSecrets?: Iterable<string>): string {
+  if (!raw) return raw
+  let out = raw
+  if (extraSecrets) {
+    const uniqueSecrets = [...new Set<string>(extraSecrets)]
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 6)
+      .sort((a, b) => b.length - a.length)
+    for (const secret of uniqueSecrets) {
+      if (out.includes(secret)) {
+        out = out.split(secret).join('[REDACTED]')
+      }
+    }
+  }
+  return out
+    .replace(SECRET_URL_CRED_RE, '$1[REDACTED]@')
+    .replace(SECRET_BEARER_RE, '$1 [REDACTED]')
+    .replace(SECRET_BASIC_RE, '$1 [REDACTED]')
+    .replace(SECRET_KV_RE, '$1[REDACTED]')
+    .replace(SECRET_QUERY_RE, '$1[REDACTED]')
+    .replace(SECRET_GH_TOKEN_RE, '[REDACTED]')
+}

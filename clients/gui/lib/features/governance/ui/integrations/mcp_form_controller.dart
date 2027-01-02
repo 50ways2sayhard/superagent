@@ -239,8 +239,14 @@ class McpFormController {
     final blocked = splitIntegrationList(blockedToolsCtrl.text);
     if (allowed.isNotEmpty) settings['allowedTools'] = allowed;
     if (blocked.isNotEmpty) settings['blockedTools'] = blocked;
-    final timeout = int.tryParse(timeoutCtrl.text.trim());
-    if (timeout != null && timeout >= 1000 && timeout <= 300000) {
+    final timeoutText = timeoutCtrl.text.trim();
+    if (timeoutText.isNotEmpty) {
+      final timeout = int.tryParse(timeoutText);
+      if (timeout == null || timeout < 1000 || timeout > 300000) {
+        return const McpFormSettingsResult.error(
+          '超时时间须为 1000–300000 之间的整数（毫秒）',
+        );
+      }
       settings['timeoutMs'] = timeout;
     }
 

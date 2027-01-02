@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { McpClient } from '../../src/adapters/sources/mcp/client.ts'
 import { McpDriverManager } from '../../src/adapters/sources/mcp/driver.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
+import { validateIntegrationConfig } from '../../src/config/integrations.ts'
 import { isMcpToolReadOnly, type IntegrationConfig } from '../../src/domain/integration.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -494,4 +495,88 @@ test('IntegrationRegistry.syncNow queries MCP servers with bounded parallelism, 
     cachedAfterSync.map((x) => x.name),
     ['s1_v2'],
   )
+})
+
+test('validateIntegrationConfig redacts URL credentials and tokens in invalid HTTP MCP URL errors', () => {
+  assert.throws(
+    () =>
+      validateIntegrationConfig({
+        id: 'bad-url-mcp',
+        kind: 'mcp',
+        name: 'Bad URL MCP',
+        enabled: true,
+        settings: {
+          transport: 'http',
+          url: 'ftp://alice:super-secret-pass@mcp.example.com/sse?token=draft-tok-999',
+          accessMode: 'read_only',
+        },
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /invalid mcp url/i)
+      assert.doesNotMatch(err.message, /super-secret-pass/)
+      assert.doesNotMatch(err.message, /alice:/)
+      assert.doesNotMatch(err.message, /draft-tok-999/)
+      assert.match(err.message, /\[REDACTED\]/)
+      return true
+    },
+  )
+})
+
+test('McpClient redacts draft secrets and credentials from stdio stderr and HTTP error bodies', async () => {
+  // 1. stdio stderr redaction
+  const stdioClient = new McpClient({
+    transport: 'stdio',
+    command: process.execPath,
+    args: [
+      '-e',
+      'process.stderr.write("boom secret=draft-env-val-9876 Bearer eyJhbGciOiJIUzI1NiJ9 https://bob:my-pw-555@host/mcp\\n"); process.exit(1);',
+    ],
+    env: { CUSTOM_KEY: 'draft-env-val-9876' },
+    accessMode: 'read_only',
+    timeoutMs: 5_000,
+  })
+  await assert.rejects(
+    () => stdioClient.initialize(),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.doesNotMatch(err.message, /draft-env-val-9876/)
+      assert.doesNotMatch(err.message, /eyJhbGciOiJIUzI1NiJ9/)
+      assert.doesNotMatch(err.message, /my-pw-555/)
+      assert.match(err.message, /\[REDACTED\]/)
+      return true
+    },
+  )
+  await stdioClient.close()
+
+  // 2. HTTP non-OK response body redaction
+  const httpClient = new McpClient(
+    {
+      transport: 'http',
+      url: 'https://mcp.example.com/rpc',
+      headers: { 'X-Custom-Key': 'draft-header-secret-777' },
+      accessMode: 'read_only',
+      timeoutMs: 5_000,
+    },
+    {
+      fetchImpl: (async () =>
+        new Response(
+          'unauthorized: key=draft-header-secret-777 Authorization: Bearer tok_secret_abc12345 via https://u:pw123@mcp.example.com/rpc',
+          { status: 401, statusText: 'Unauthorized' },
+        )) as typeof fetch,
+    },
+  )
+  await assert.rejects(
+    () => httpClient.initialize(),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /MCP HTTP 401/)
+      assert.doesNotMatch(err.message, /draft-header-secret-777/)
+      assert.doesNotMatch(err.message, /tok_secret_abc12345/)
+      assert.doesNotMatch(err.message, /pw123/)
+      assert.match(err.message, /\[REDACTED\]/)
+      return true
+    },
+  )
+  await httpClient.close()
 })

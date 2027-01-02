@@ -259,15 +259,22 @@ void main() {
       controller.nameCtrl.text = 'Timeout Test';
       controller.commandCtrl.text = 'node';
 
-      for (final omitted in ['999', '0', '-1000', '300001', 'abc', '']) {
-        controller.timeoutCtrl.text = omitted;
+      for (final empty in ['', '   ']) {
+        controller.timeoutCtrl.text = empty;
         final res = controller.validateAndBuildSettings();
-        expect(res.isValid, isTrue, reason: 'timeout=$omitted');
+        expect(res.isValid, isTrue, reason: 'timeout="$empty"');
         expect(
           res.settings!.containsKey('timeoutMs'),
           isFalse,
-          reason: 'timeout=$omitted should be omitted',
+          reason: 'empty timeout should be omitted',
         );
+      }
+
+      for (final invalid in ['999', '0', '-1000', '300001', 'abc']) {
+        controller.timeoutCtrl.text = invalid;
+        final res = controller.validateAndBuildSettings();
+        expect(res.isValid, isFalse, reason: 'timeout=$invalid should fail');
+        expect(res.error, '超时时间须为 1000–300000 之间的整数（毫秒）');
       }
 
       for (final included in [1000, 30000, 300000]) {

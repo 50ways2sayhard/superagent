@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parse, stringify } from 'yaml'
+import { redactSensitiveText } from '../protocol/text.ts'
 import type {
   IntegrationConfig,
   IntegrationKind,
@@ -148,8 +149,9 @@ function parseMcpSettings(raw: Record<string, unknown>, id: string): McpIntegrat
       throw new Error('protocol must be http or https')
     }
   } catch (e) {
+    const safeUrl = redactSensitiveText(url)
     throw new Error(
-      `integration "${id}": invalid mcp url "${url}" (${e instanceof Error ? e.message : String(e)})`,
+      `integration "${id}": invalid mcp url "${safeUrl}" (${e instanceof Error ? e.message : String(e)})`,
     )
   }
   const headers = asStringMap(raw.headers, `integration "${id}".headers`, 'headers')

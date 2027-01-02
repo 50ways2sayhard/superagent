@@ -5,6 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import type { PluginIntegrationSettings } from '../../../domain/integration.ts'
 import { SA_EXT_PROTOCOL_VERSION, type JsonRpcResponse } from '../../../protocol/extension.ts'
+import { redactSensitiveText } from '../../../protocol/text.ts'
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_FRAME_BYTES = 256 * 1024
@@ -130,8 +131,24 @@ export class PluginProcessClient {
     return this.proc?.pid
   }
 
+  private secretValues(): string[] {
+    const out: string[] = []
+    if (this.settings.env) {
+      for (const v of Object.values(this.settings.env)) {
+        if (typeof v === 'string' && v.trim()) out.push(v)
+      }
+    }
+    if (this.settings.secrets) {
+      for (const v of Object.values(this.settings.secrets)) {
+        if (typeof v === 'string' && v.trim()) out.push(v)
+      }
+    }
+    return out
+  }
+
   get stderrTail(): string {
-    return this.stderrBuf.trim()
+    const raw = this.stderrBuf.trim()
+    return raw ? redactSensitiveText(raw, this.secretValues()) : ''
   }
 
   get stats(): {

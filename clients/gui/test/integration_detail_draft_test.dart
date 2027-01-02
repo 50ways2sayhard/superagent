@@ -281,6 +281,35 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('http://'), findsOneWidget);
+
+        // 6. Valid URL + out-of-range timeoutMs shows inline _formError and does NOT call Hub.
+        await tester.ensureVisible(urlField);
+        await tester.enterText(
+          urlField,
+          'https://mcp-v2.gitlab.example.com/mcp',
+        );
+        await tester.pump();
+        final advToggle = find.byKey(
+          const Key('shell.mcps.detail.advancedToggle'),
+        );
+        await tester.ensureVisible(advToggle);
+        await tester.tap(advToggle);
+        await tester.pumpAndSettle();
+        final timeoutField = find.byKey(const Key('shell.mcps.detail.timeout'));
+        await tester.ensureVisible(timeoutField);
+        await tester.enterText(timeoutField, '500');
+        await tester.pump();
+
+        await tester.ensureVisible(testBtn);
+        await tester.tap(testBtn);
+        await tester.pumpAndSettle();
+
+        expect(fake.testCalls, hasLength(3));
+        expect(
+          find.byKey(const Key('shell.mcps.detail.formError')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('1000–300000'), findsOneWidget);
       },
     );
   });

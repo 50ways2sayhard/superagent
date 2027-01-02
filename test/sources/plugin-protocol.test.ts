@@ -703,3 +703,32 @@ test('PluginDriverManager pauses reconnect on setup_required with remediation an
   assert.equal(mgr.getStatus('setup-bot').state, 'connected')
   assert.equal(mgr.getStatus('setup-bot').remediation, undefined)
 })
+
+test('PluginDriverManager.testConnection redacts draft secrets and credentials from plugin stderr', async (t) => {
+  const mgr = new PluginDriverManager({ publicUrl: 'http://127.0.0.1:0' })
+  t.after(() => mgr.close())
+
+  const cfg = validateIntegrationConfig({
+    id: 'leaky-draft-plugin',
+    kind: 'plugin',
+    name: 'Leaky Draft Plugin',
+    enabled: true,
+    settings: {
+      command: process.execPath,
+      args: [
+        '-e',
+        'process.stderr.write("fatal: raw=draft-plugin-secret-4242 env=draft-env-secret-9001 Bearer tok_plugin_xyz123 https://u:pass999@ext.example/hook\\n"); process.exit(1);',
+      ],
+      env: { MY_ENV: 'draft-env-secret-9001' },
+      secrets: { appSecret: 'draft-plugin-secret-4242' },
+    },
+  })
+
+  const res = await mgr.testConnection(cfg)
+  assert.equal(res.ok, false)
+  assert.doesNotMatch(res.summary, /draft-plugin-secret-4242/)
+  assert.doesNotMatch(res.summary, /draft-env-secret-9001/)
+  assert.doesNotMatch(res.summary, /tok_plugin_xyz123/)
+  assert.doesNotMatch(res.summary, /pass999/)
+  assert.match(res.summary, /\[REDACTED\]/)
+})
