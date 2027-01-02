@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -25,6 +26,21 @@ import 'package:superagent_ui/superagent_ui.dart';
 
 enum _ProjectSourceMode { local, github, git }
 
+/// Pattern for valid POSIX environment variable names.
+final RegExp kProjectEnvKeyPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+
+const Set<String> _kBlockedProjectEnvVars = {
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CODEX_THREAD_ID',
+  'PI_SESSION_ID',
+  'SUPERAGENT_CONFIG',
+  'GITHUB_WEBHOOK_SECRET',
+  'LD_PRELOAD',
+  'NODE_OPTIONS',
+};
+
 /// Validates project editor fields and returns a localized error message, or `null` when valid.
 String? validateProjectForm({
   required String name,
@@ -34,6 +50,8 @@ String? validateProjectForm({
   required String branch,
   required Iterable<String> existingProjectNames,
   String? editingOriginalName,
+  List<({String key, String value})> envEntries = const [],
+  Set<String> savedEnvKeys = const {},
 }) {
   final cleanName = name.trim();
   if (cleanName.isEmpty) {
@@ -62,7 +80,62 @@ String? validateProjectForm({
       return '仓库地址或分支名称不能以 - 开头';
     }
   }
+  final seenEnvKeys = <String>{};
+  for (final entry in envEntries) {
+    final k = entry.key.trim();
+    final v = entry.value;
+    if (k.isEmpty && v.isEmpty) continue;
+    if (k.isEmpty) {
+      return '环境变量名称不能为空';
+    }
+    if (!kProjectEnvKeyPattern.hasMatch(k)) {
+      return '环境变量名称「$k」格式无效（仅支持字母、数字和下划线，且不能以数字开头）';
+    }
+    final upper = k.toUpperCase();
+    if (upper.startsWith('SA_')) {
+      return '环境变量「$k」使用了系统保留前缀 SA_，不允许覆盖';
+    }
+    if (upper.startsWith('DYLD_') || _kBlockedProjectEnvVars.contains(upper)) {
+      return '环境变量「$k」为系统受限变量，不允许在项目中配置';
+    }
+    if (v == kProfileEnvMask && !savedEnvKeys.contains(k)) {
+      return '环境变量「$k」不能直接使用脱敏占位符，请输入真实变量值';
+    }
+    if (!seenEnvKeys.add(k)) {
+      return '环境变量「$k」重复';
+    }
+  }
   return null;
+}
+
+class _ProjectEnvRow {
+  final TextEditingController keyCtrl;
+  final TextEditingController valueCtrl;
+  final FocusNode valueFocusNode;
+  final String? originalSavedKey;
+  bool isReplacing;
+  bool obscure;
+
+  _ProjectEnvRow({
+    String key = '',
+    String value = '',
+    this.originalSavedKey,
+    this.isReplacing = false,
+    this.obscure = false,
+  }) : keyCtrl = TextEditingController(text: key),
+       valueCtrl = TextEditingController(text: value),
+       valueFocusNode = FocusNode();
+
+  bool get hasUnchangedSavedValue =>
+      originalSavedKey != null &&
+      !isReplacing &&
+      keyCtrl.text.trim() == originalSavedKey;
+
+  void dispose() {
+    keyCtrl.dispose();
+    valueCtrl.dispose();
+    valueFocusNode.dispose();
+  }
 }
 
 /// Form card for creating or editing a `projects.yaml` entry.
@@ -97,6 +170,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   final _githubRepoController = TextEditingController();
   final _linearTeamKeyController = TextEditingController();
   final _githubSearchController = TextEditingController();
+  final List<_ProjectEnvRow> _envRows = [];
 
   String _kind = 'local';
   _ProjectSourceMode _sourceMode = _ProjectSourceMode.local;
@@ -144,6 +218,18 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       _descriptionController.text = project.description ?? '';
       _githubRepoController.text = project.githubRepo ?? '';
       _linearTeamKeyController.text = project.linearTeamKey ?? '';
+      for (final entry in project.env.entries) {
+        final isMasked = entry.value == kProfileEnvMask;
+        _envRows.add(
+          _ProjectEnvRow(
+            key: entry.key,
+            value: isMasked ? '' : entry.value,
+            originalSavedKey: isMasked ? entry.key : null,
+            isReplacing: false,
+            obscure: false,
+          ),
+        );
+      }
       _nameManuallyEdited = true;
     }
   }
@@ -163,8 +249,60 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     }
   }
 
+  Map<String, String> _parsedEnvMap() {
+    final map = <String, String>{};
+    for (final row in _envRows) {
+      final k = row.keyCtrl.text.trim();
+      final v = row.valueCtrl.text;
+      if (k.isEmpty && v.isEmpty) continue;
+      if (k.isNotEmpty) {
+        map[k] = row.hasUnchangedSavedValue ? kProfileEnvMask : v;
+      }
+    }
+    return map;
+  }
+
+  bool get _hasIncompleteEnvRow => _envRows.any((row) {
+    final k = row.keyCtrl.text.trim();
+    final v = row.valueCtrl.text;
+    return (k.isEmpty && v.isNotEmpty) ||
+        (row.originalSavedKey == null && (k.isNotEmpty || v.isNotEmpty));
+  });
+
+  void _addEnvRow() {
+    setState(() {
+      _envRows.add(_ProjectEnvRow());
+      _formError = null;
+    });
+  }
+
+  void _replaceEnvRow(int index) {
+    if (index < 0 || index >= _envRows.length) return;
+    final row = _envRows[index];
+    setState(() {
+      row.isReplacing = true;
+      row.valueCtrl.clear();
+      _formError = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        row.valueFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _removeEnvRow(int index) {
+    if (index < 0 || index >= _envRows.length) return;
+    final removed = _envRows.removeAt(index);
+    setState(() {
+      _formError = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
+  }
+
   bool get _isDirty {
     final p = widget.initialProject;
+    final currentEnv = _parsedEnvMap();
     if (p == null) {
       return (_kind == 'local' && _isolation != 'worktree') ||
           _nameController.text.trim().isNotEmpty ||
@@ -174,7 +312,9 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           _descriptionController.text.trim().isNotEmpty ||
           _githubRepoController.text.trim().isNotEmpty ||
           _linearTeamKeyController.text.trim().isNotEmpty ||
-          _ownerRole.isNotEmpty;
+          _ownerRole.isNotEmpty ||
+          currentEnv.isNotEmpty ||
+          _hasIncompleteEnvRow;
     }
     return _kind != p.kind ||
         (_kind == 'local' &&
@@ -187,7 +327,12 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         _descriptionController.text.trim() != (p.description ?? '') ||
         _githubRepoController.text.trim() != (p.githubRepo ?? '') ||
         _linearTeamKeyController.text.trim().toUpperCase() !=
-            (p.linearTeamKey ?? '').toUpperCase();
+            (p.linearTeamKey ?? '').toUpperCase() ||
+        !mapEquals(currentEnv, p.env) ||
+        _envRows.any(
+          (row) =>
+              row.keyCtrl.text.trim().isEmpty && row.valueCtrl.text.isNotEmpty,
+        );
   }
 
   Future<void> _handleCancel() async {
@@ -230,6 +375,9 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     _githubRepoController.dispose();
     _linearTeamKeyController.dispose();
     _githubSearchController.dispose();
+    for (final row in _envRows) {
+      row.dispose();
+    }
     super.dispose();
   }
 
@@ -377,6 +525,19 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   }
 
   void _save() {
+    final envEntries = [
+      for (final row in _envRows)
+        (
+          key: row.keyCtrl.text,
+          value: row.hasUnchangedSavedValue
+              ? kProfileEnvMask
+              : row.valueCtrl.text,
+        ),
+    ];
+    final savedEnvKeys = {
+      for (final row in _envRows)
+        if (row.originalSavedKey != null) row.originalSavedKey!,
+    };
     final error = validateProjectForm(
       name: _nameController.text,
       kind: _kind,
@@ -385,6 +546,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       branch: _branchController.text,
       existingProjectNames: widget.gov.projects.map((p) => p.name),
       editingOriginalName: _editingOriginalName,
+      envEntries: envEntries,
+      savedEnvKeys: savedEnvKeys,
     );
     if (error != null) {
       setState(() => _formError = error);
@@ -398,6 +561,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     final description = _descriptionController.text.trim();
     final githubRepo = _githubRepoController.text.trim();
     final linearTeamKey = _linearTeamKeyController.text.trim().toUpperCase();
+    final env = _parsedEnvMap();
 
     final project = ProjectView(
       id: widget.initialProject?.id,
@@ -412,9 +576,299 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       description: description.isNotEmpty ? description : null,
       githubRepo: githubRepo.isNotEmpty ? githubRepo : null,
       linearTeamKey: linearTeamKey.isNotEmpty ? linearTeamKey : null,
+      env: env,
     );
     setState(() => _formError = null);
     widget.onSave(project, _editingOriginalName);
+  }
+
+  Widget _buildEnvSection(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+
+    if (_envRows.isEmpty) {
+      return Container(
+        key: const Key('shell.projects.envSection'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+          border: Border.all(color: tokens.borderSubtle),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '环境变量',
+                    style: theme.typography.body.sm.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colors.foreground,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '仅覆盖此项目的全局执行器环境变量，系统保留前缀 SA_* 将自动拦截。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            SaButton.custom(
+              key: const Key('shell.projects.addEnvButton'),
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
+              mainAxisSize: MainAxisSize.min,
+              leading: const Icon(LucideIcons.plus, size: 13),
+              onPressed: _addEnvRow,
+              child: const Text('添加变量'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      key: const Key('shell.projects.envSection'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '环境变量',
+          style: theme.typography.body.sm.copyWith(
+            fontWeight: FontWeight.w600,
+            color: theme.colors.foreground,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '仅覆盖此项目的全局执行器环境变量，已保存的值默认脱敏显示。',
+          style: theme.typography.body.xs.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.hover,
+                  border: Border(
+                    bottom: BorderSide(color: tokens.borderSubtle),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: Text(
+                        'Key',
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 6,
+                      child: Text(
+                        'Value',
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 36),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < _envRows.length; i++) ...[
+                if (i > 0) const AppDivider(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Semantics(
+                          label: '环境变量名 ${i + 1}',
+                          child: SaTextField(
+                            key: Key('shell.projects.envKey.$i'),
+                            controller: _envRows[i].keyCtrl,
+                            onChanged: (_) => setState(() {
+                              if (_formError != null) _formError = null;
+                            }),
+                            hint: 'NEW_KEY',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 6,
+                        child: _envRows[i].hasUnchangedSavedValue
+                            ? Container(
+                                key: Key('shell.projects.envMasked.$i'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.hover,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusSm,
+                                  ),
+                                  border: Border.all(
+                                    color: tokens.borderSubtle,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      LucideIcons.lock,
+                                      size: 13,
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        kProfileEnvMask,
+                                        style: theme.typography.body.sm
+                                            .copyWith(
+                                              color:
+                                                  theme.colors.mutedForeground,
+                                              letterSpacing: 1.5,
+                                            ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    SaButton.custom(
+                                      key: Key('shell.projects.envReplace.$i'),
+                                      variant: SaButtonVariant.outline,
+                                      size: SaButtonSize.xs,
+                                      mainAxisSize: MainAxisSize.min,
+                                      onPressed: () => _replaceEnvRow(i),
+                                      child: const Text('替换'),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Row(
+                                children: [
+                                  Expanded(
+                                    child: Semantics(
+                                      label: '环境变量值 ${i + 1}',
+                                      child: SaTextField(
+                                        key: Key('shell.projects.envValue.$i'),
+                                        controller: _envRows[i].valueCtrl,
+                                        focusNode: _envRows[i].valueFocusNode,
+                                        onChanged: (_) => setState(() {
+                                          if (_formError != null) {
+                                            _formError = null;
+                                          }
+                                        }),
+                                        obscureText: _envRows[i].obscure,
+                                        clearable: true,
+                                        hint: _envRows[i].isReplacing
+                                            ? '输入新变量值'
+                                            : '输入变量值',
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  AppIconButton.compact(
+                                    key: Key('shell.projects.envReveal.$i'),
+                                    semanticLabel: _envRows[i].obscure
+                                        ? '显示变量值'
+                                        : '隐藏变量值',
+                                    tooltip: _envRows[i].obscure
+                                        ? '显示变量值'
+                                        : '隐藏变量值',
+                                    onPress: () => setState(
+                                      () => _envRows[i].obscure =
+                                          !_envRows[i].obscure,
+                                    ),
+                                    child: Icon(
+                                      _envRows[i].obscure
+                                          ? LucideIcons.eye
+                                          : LucideIcons.eyeOff,
+                                      size: 14,
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                      const SizedBox(width: 4),
+                      AppIconButton.compact(
+                        key: Key('shell.projects.envRemove.$i'),
+                        semanticLabel: '删除环境变量',
+                        tooltip: '删除环境变量',
+                        onPress: () => _removeEnvRow(i),
+                        child: Icon(
+                          LucideIcons.trash2,
+                          size: 15,
+                          color: theme.colors.destructive,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            SaButton.custom(
+              key: const Key('shell.projects.addEnvButton'),
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
+              mainAxisSize: MainAxisSize.min,
+              leading: const Icon(LucideIcons.plus, size: 13),
+              onPressed: _addEnvRow,
+              child: const Text('添加变量'),
+            ),
+            Text(
+              '系统保留前缀 SA_* 将自动拦截',
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   @override
@@ -832,6 +1286,10 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             );
           },
         ),
+        const SizedBox(height: 14),
+        const AppDivider(),
+        const SizedBox(height: 14),
+        _buildEnvSection(context),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),
           FormErrorBanner(

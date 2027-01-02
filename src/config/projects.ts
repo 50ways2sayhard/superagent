@@ -1,6 +1,6 @@
 // Pure project configuration validation & lookup helpers (zero DB / mention dependencies).
 import { randomBytes } from 'node:crypto'
-import type { ProjectWorkspace } from '../protocol/assignment.ts'
+import { parseProfileEnv, type ProjectWorkspace } from '../protocol/assignment.ts'
 import { normalizeGithubRepoSlug, normalizeLinearTeamKey } from '../protocol/external-issues.ts'
 import type { ProjectConfig, RoleConfig } from './defaults.ts'
 
@@ -111,6 +111,8 @@ export function validateProjects(
       }
     }
 
+    const env = parseProfileEnv(raw.env, `project ${name}: env`)
+
     if (kind === 'local') {
       if (!path) throw new Error(`project ${name}: local project needs path`)
     } else {
@@ -134,11 +136,13 @@ export function validateProjects(
       ...(description ? { description } : {}),
       ...(githubRepo ? { githubRepo } : {}),
       ...(linearTeamKey ? { linearTeamKey } : {}),
+      ...(env ? { env } : {}),
     }
   })
 }
 
 export function projectWorkspaceOf(project: ProjectConfig): ProjectWorkspace {
+  const env = project.env && Object.keys(project.env).length > 0 ? { ...project.env } : undefined
   if (project.kind === 'local') {
     return {
       kind: 'local',
@@ -146,6 +150,7 @@ export function projectWorkspaceOf(project: ProjectConfig): ProjectWorkspace {
       path: project.path!,
       ...(project.isolation ? { isolation: project.isolation } : {}),
       ...(project.baseBranch ? { baseBranch: project.baseBranch } : {}),
+      ...(env ? { env } : {}),
     }
   }
   return {
@@ -155,6 +160,7 @@ export function projectWorkspaceOf(project: ProjectConfig): ProjectWorkspace {
     ...(project.branch ? { branch: project.branch } : {}),
     ...(project.isolation ? { isolation: project.isolation } : {}),
     ...(project.baseBranch ? { baseBranch: project.baseBranch } : {}),
+    ...(env ? { env } : {}),
   }
 }
 

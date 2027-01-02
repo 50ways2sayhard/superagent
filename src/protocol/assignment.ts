@@ -23,6 +23,7 @@ export type ProjectWorkspace =
       path: string
       isolation?: ProjectIsolation
       baseBranch?: string
+      env?: Record<string, string>
     }
   | {
       kind: 'git'
@@ -31,6 +32,7 @@ export type ProjectWorkspace =
       branch?: string
       isolation?: ProjectIsolation
       baseBranch?: string
+      env?: Record<string, string>
     }
 
 // Controlled read-only diagnostic MCP mount passed by the Hub only for roles with
