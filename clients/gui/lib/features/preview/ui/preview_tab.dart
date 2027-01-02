@@ -27,6 +27,7 @@ import 'server_logs_drawer.dart';
 /// embedded webview viewport, and drag-resizable Server Logs split pane.
 class PreviewTab extends StatelessWidget {
   final String tabId;
+  final bool isActive;
   final String? rootPath;
   final String? projectName;
   final String? initialUrl;
@@ -38,6 +39,7 @@ class PreviewTab extends StatelessWidget {
   const PreviewTab({
     super.key,
     required this.tabId,
+    this.isActive = true,
     this.rootPath,
     this.projectName,
     this.initialUrl,
@@ -55,8 +57,10 @@ class PreviewTab extends StatelessWidget {
         projectName: projectName,
         rootPath: rootPath,
         initialUrl: initialUrl,
+        isActive: isActive,
       ),
       child: _PreviewTabView(
+        isActive: isActive,
         rootPath: rootPath,
         projectName: projectName,
         initialUrl: initialUrl,
@@ -70,6 +74,7 @@ class PreviewTab extends StatelessWidget {
 }
 
 class _PreviewTabView extends StatefulWidget {
+  final bool isActive;
   final String? rootPath;
   final String? projectName;
   final String? initialUrl;
@@ -79,6 +84,7 @@ class _PreviewTabView extends StatefulWidget {
   final void Function(String path, {String? projectName})? onOpenFile;
 
   const _PreviewTabView({
+    this.isActive = true,
     this.rootPath,
     this.projectName,
     this.initialUrl,
@@ -110,6 +116,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
   @override
   void didUpdateWidget(covariant _PreviewTabView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isActive != oldWidget.isActive) {
+      context.read<PreviewCubit>().setTabActive(widget.isActive);
+    }
     if (widget.rootPath != oldWidget.rootPath ||
         widget.projectName != oldWidget.projectName ||
         widget.openSeq != oldWidget.openSeq) {
@@ -170,12 +179,62 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
 
   Future<void> _handleStartServer(PreviewServerStateView server) async {
     final cubit = context.read<PreviewCubit>();
-    var confirmed = server.approved;
-    if (!confirmed) {
-      confirmed = await showConfirmStartServerDialog(context, server: server);
+    if (!server.approved) {
+      final confirmed = await showConfirmStartServerDialog(
+        context,
+        server: server,
+      );
       if (!mounted || !confirmed) return;
+      await cubit.startServer(server.name, confirmed: true);
+      return;
     }
-    await cubit.startServer(server.name, confirmed: confirmed);
+    final outcome = await cubit.startServer(server.name, confirmed: false);
+    if (!mounted ||
+        outcome != PreviewServerActionOutcome.confirmationRequired) {
+      return;
+    }
+    await cubit.refresh(silent: true);
+    if (!mounted) return;
+    final latest =
+        cubit.state.servers.where((s) => s.name == server.name).firstOrNull ??
+        server;
+    final reconfirmed = await showConfirmStartServerDialog(
+      context,
+      server: latest,
+    );
+    if (!mounted || !reconfirmed) return;
+    await cubit.startServer(server.name, confirmed: true);
+  }
+
+  Future<void> _handleRestartServer(PreviewServerStateView server) async {
+    final cubit = context.read<PreviewCubit>();
+    if (!server.approved) {
+      final confirmed = await showConfirmStartServerDialog(
+        context,
+        server: server,
+        isRestart: true,
+      );
+      if (!mounted || !confirmed) return;
+      await cubit.restartServer(server.name, confirmed: true);
+      return;
+    }
+    final outcome = await cubit.restartServer(server.name, confirmed: false);
+    if (!mounted ||
+        outcome != PreviewServerActionOutcome.confirmationRequired) {
+      return;
+    }
+    await cubit.refresh(silent: true);
+    if (!mounted) return;
+    final latest =
+        cubit.state.servers.where((s) => s.name == server.name).firstOrNull ??
+        server;
+    final reconfirmed = await showConfirmStartServerDialog(
+      context,
+      server: latest,
+      isRestart: true,
+    );
+    if (!mounted || !reconfirmed) return;
+    await cubit.restartServer(server.name, confirmed: true);
   }
 
   String _viewportHeaderLabel(PreviewViewportPreset preset) {
@@ -457,7 +516,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       onSelectServer: cubit.selectServer,
       onStartServer: _handleStartServer,
       onStopServer: (s) => cubit.stopServer(s.name),
-      onRestartServer: (s) => cubit.restartServer(s.name),
+      onRestartServer: _handleRestartServer,
       onDetectServers: _handleDetectServers,
       onEditLaunchJson:
           (state.workspace?.configPath.isNotEmpty ?? false) &&

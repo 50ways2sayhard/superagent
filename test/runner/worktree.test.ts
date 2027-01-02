@@ -728,7 +728,18 @@ async function withGitShim<T>(
 ): Promise<T> {
   mkdirSync(binDir, { recursive: true })
   const shimPath = join(binDir, 'git')
-  writeFileSync(shimPath, `#!/usr/bin/env bash\nset -euo pipefail\n${scriptBody}\n`, 'utf8')
+  writeFileSync(
+    shimPath,
+    `#!/usr/bin/env bash
+set -euo pipefail
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ $# -ge 2 ]; do
+  shift 2
+done
+${scriptBody}
+`,
+    'utf8',
+  )
   chmodSync(shimPath, 0o755)
   const prevPath = process.env.PATH ?? ''
   process.env.PATH = `${binDir}:${prevPath}`
@@ -776,6 +787,11 @@ LOCAL_B=${JSON.stringify(localWtB)}
 GIT_A=${JSON.stringify(gitWtA)}
 GIT_B=${JSON.stringify(gitWtB)}
 
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
 if [ "\${1:-}" = "-C" ] && [ "\${3:-}" = "checkout" ] && [ "\${4:-}" = "--force" ]; then
   TARGET="\${2:-}"
   if [ "$TARGET" = "$LOCAL_A" ]; then
@@ -798,7 +814,7 @@ if [ "\${1:-}" = "-C" ] && [ "\${3:-}" = "checkout" ] && [ "\${4:-}" = "--force"
     touch "$BARRIER_DIR/git-b-entered"
   fi
 fi
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
@@ -866,6 +882,11 @@ FETCH_LOG=${JSON.stringify(fetchLog)}
 STATE_DIR=${JSON.stringify(stateDir)}
 SAME_WT=${JSON.stringify(sameWt)}
 
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
 if [ "\${1:-}" = "--git-dir" ] && [ "\${3:-}" = "fetch" ] && [ "\${4:-}" = "--prune" ]; then
   echo "fetch" >> "$FETCH_LOG"
   sleep 0.15
@@ -879,7 +900,7 @@ if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "$SAME_WT" ] && [ "\${3:-}" = "checkout
   done
 fi
 
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
@@ -1039,6 +1060,11 @@ REAL_GIT=${JSON.stringify(realGit)}
 FAIL_WT=${JSON.stringify(failWt)}
 FAIL_ONCE=${JSON.stringify(failOnceMarker)}
 
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
 if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "$FAIL_WT" ] && [ "\${3:-}" = "checkout" ] && [ "\${4:-}" = "--force" ]; then
   if [ ! -f "$FAIL_ONCE" ]; then
     touch "$FAIL_ONCE"
@@ -1046,7 +1072,7 @@ if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "$FAIL_WT" ] && [ "\${3:-}" = "checkout
     exit 1
   fi
 fi
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
@@ -1117,12 +1143,17 @@ test('fetchMirror waits for withRepoLock(mirrorDir) before running git fetch whi
 REAL_GIT=${JSON.stringify(realGit)}
 FETCH_LOG=${JSON.stringify(fetchLog)}
 
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
 if [ "\${1:-}" = "--git-dir" ] && [ "\${3:-}" = "fetch" ] && [ "\${4:-}" = "--prune" ]; then
   echo "fetch" >> "$FETCH_LOG"
   sleep 0.1
 fi
 
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
