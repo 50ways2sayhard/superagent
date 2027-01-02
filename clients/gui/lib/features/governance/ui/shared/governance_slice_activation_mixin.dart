@@ -11,13 +11,16 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   /// Deferred [GovernanceSlice]s required while this widget is mounted.
   Set<GovernanceSlice> get requiredGovernanceSlices;
 
+  /// When true, the subclass calls [syncGovernanceSliceActivationInBuild] from
+  /// `build` (using `context.select` on bloc identity) instead of subscribing
+  /// via `context.watch` in [didChangeDependencies], avoiding rebuilds on
+  /// unrelated [GovernanceState] emissions.
+  bool get selectGovernanceBlocIdentityInBuild => false;
+
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation({required bool listen}) {
-    final nextBloc = listen
-        ? context.watch<GovernanceBloc?>()
-        : context.read<GovernanceBloc?>();
+  void _applyGovernanceSliceActivation(GovernanceBloc? nextBloc) {
     final nextSlices = Set<GovernanceSlice>.unmodifiable(
       requiredGovernanceSlices,
     );
@@ -44,10 +47,28 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// Subscribes only to ancestor [GovernanceBloc] instance identity changes
+  /// (not [GovernanceState] emissions) and synchronizes slice activation.
+  void syncGovernanceSliceActivationInBuild(BuildContext context) {
+    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
+      (bloc) => bloc,
+    );
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
+  void _syncGovernanceSliceActivation({required bool listen}) {
+    final nextBloc = listen
+        ? context.watch<GovernanceBloc?>()
+        : context.read<GovernanceBloc?>();
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncGovernanceSliceActivation(listen: true);
+    if (!selectGovernanceBlocIdentityInBuild) {
+      _syncGovernanceSliceActivation(listen: true);
+    }
   }
 
   @override
