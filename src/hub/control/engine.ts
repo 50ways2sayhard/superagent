@@ -6141,8 +6141,12 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (typeof args.autoVerify !== 'boolean') {
           return { ok: false, error: 'autoVerify (boolean) is required' }
         }
-        const snapshot = await deps.preview.setAutoVerify(workspaceRoot, args.autoVerify)
-        return { ok: true, snapshot }
+        try {
+          const snapshot = await deps.preview.setAutoVerify(workspaceRoot, args.autoVerify)
+          return { ok: true, snapshot }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
       }
 
       if (args.action === 'screenshot') {

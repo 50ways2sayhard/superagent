@@ -1636,3 +1636,203 @@ test('launch config helpers and preview API enforce realpath confinement and rej
     rmSync(baseDir, { recursive: true, force: true })
   }
 })
+
+test('DevServerSupervisor propagates configError and preview/auto-verify returns HTTP 400 without valid config', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-cfg-err-'))
+  const supervisor = new DevServerSupervisor()
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [{ id: 'cfg-app', name: 'cfg-app', kind: 'local', path: dir }],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const server = createServer(clientApi)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${baseUrl}/api/v1/${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+  }
+
+  try {
+    // 1. Missing config -> no configError, preview/auto-verify returns 400
+    const missingSnap = await post('preview/state', { project: 'cfg-app' })
+    assert.equal(missingSnap.status, 200)
+    assert.equal(missingSnap.json.hasLaunchConfig, false)
+    assert.equal(missingSnap.json.configError, undefined)
+
+    const missingAutoVerify = await post('preview/auto-verify', {
+      project: 'cfg-app',
+      enabled: false,
+    })
+    assert.equal(missingAutoVerify.status, 400)
+
+    // 2. Invalid JSON -> configError populated, preview/auto-verify returns 400
+    mkdirSync(join(dir, '.superagent'), { recursive: true })
+    writeFileSync(join(dir, '.superagent/launch.json'), '{ invalid json', 'utf8')
+
+    const syntaxSnap = await post('preview/state', { project: 'cfg-app' })
+    assert.equal(syntaxSnap.status, 200)
+    assert.equal(syntaxSnap.json.hasLaunchConfig, true)
+    assert.equal(typeof syntaxSnap.json.configError, 'string')
+    assert.ok((syntaxSnap.json.configError as string).length > 0)
+
+    const syntaxAutoVerify = await post('preview/auto-verify', {
+      project: 'cfg-app',
+      enabled: false,
+    })
+    assert.equal(syntaxAutoVerify.status, 400)
+
+    // 3. Schema validation error (invalid port) -> exact validation message in configError
+    writeFileSync(
+      join(dir, '.superagent/launch.json'),
+      JSON.stringify({
+        version: 1,
+        autoVerify: true,
+        servers: [
+          {
+            name: 'web',
+            command: 'npm run dev',
+            cwd: '.',
+            port: 99999,
+            url: 'http://localhost:99999',
+          },
+        ],
+      }),
+      'utf8',
+    )
+    const schemaSnap = await post('preview/state', { project: 'cfg-app' })
+    assert.equal(schemaSnap.status, 200)
+    assert.equal(schemaSnap.json.hasLaunchConfig, true)
+    assert.equal(
+      schemaSnap.json.configError,
+      'servers[0].port must be an integer between 1 and 65535',
+    )
+
+    const schemaAutoVerify = await post('preview/auto-verify', {
+      project: 'cfg-app',
+      enabled: false,
+    })
+    assert.equal(schemaAutoVerify.status, 400)
+    assert.equal(
+      schemaAutoVerify.json.error,
+      'servers[0].port must be an integer between 1 and 65535',
+    )
+
+    // 4. Fixing launch.json clears configError and allows preview/auto-verify
+    const saveRes = await post('preview/save-config', {
+      project: 'cfg-app',
+      confirmed: true,
+      config: {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          {
+            name: 'web',
+            command: 'npm run dev',
+            cwd: '.',
+            port: 5173,
+            url: 'http://localhost:5173',
+          },
+        ],
+      },
+    })
+    assert.equal(saveRes.status, 200)
+    assert.equal(saveRes.json.configError, undefined)
+
+    const okAutoVerify = await post('preview/auto-verify', {
+      project: 'cfg-app',
+      enabled: false,
+    })
+    assert.equal(okAutoVerify.status, 200)
+    assert.equal(okAutoVerify.json.autoVerify, false)
+  } finally {
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('detectLaunchServers scans depth-2 monorepo dirs (apps/*, packages/*, services/*) and skips ignored dirs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'sa-launch-monorepo-'))
+  try {
+    // Valid depth-2 monorepo targets
+    mkdirSync(join(root, 'apps/web'), { recursive: true })
+    writeFileSync(
+      join(root, 'apps/web/package.json'),
+      JSON.stringify({ scripts: { dev: 'vite' }, devDependencies: { vite: '^6.0.0' } }),
+    )
+    writeFileSync(join(root, 'apps/web/pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')
+
+    mkdirSync(join(root, 'services/api'), { recursive: true })
+    writeFileSync(
+      join(root, 'services/api/package.json'),
+      JSON.stringify({ scripts: { dev: 'node server.js' } }),
+    )
+
+    mkdirSync(join(root, 'packages/docs'), { recursive: true })
+    writeFileSync(
+      join(root, 'packages/docs/package.json'),
+      JSON.stringify({ scripts: { dev: 'astro dev' }, devDependencies: { astro: '^5.0.0' } }),
+    )
+
+    // Ignored directories under monorepo roots
+    for (const ignored of ['node_modules', '.git', 'build', 'dist']) {
+      mkdirSync(join(root, 'apps', ignored), { recursive: true })
+      writeFileSync(
+        join(root, 'apps', ignored, 'package.json'),
+        JSON.stringify({ scripts: { dev: 'vite' }, devDependencies: { vite: '^6.0.0' } }),
+      )
+    }
+
+    // Depth-3 directory should NOT be scanned
+    mkdirSync(join(root, 'apps/nested/deep-app'), { recursive: true })
+    writeFileSync(
+      join(root, 'apps/nested/deep-app/package.json'),
+      JSON.stringify({ scripts: { dev: 'vite' }, devDependencies: { vite: '^6.0.0' } }),
+    )
+
+    const detected = await detectLaunchServers(root)
+    assert.equal(detected.length, 3)
+
+    const byCwd = new Map(detected.map((d) => [d.cwd, d]))
+    assert.equal(byCwd.get('apps/web')?.name, 'web')
+    assert.equal(byCwd.get('apps/web')?.framework, 'vite')
+    assert.equal(byCwd.get('apps/web')?.port, 5173)
+    assert.equal(byCwd.get('apps/web')?.command, 'pnpm run dev')
+
+    assert.equal(byCwd.get('services/api')?.name, 'api')
+    assert.equal(byCwd.get('services/api')?.framework, 'node')
+    assert.equal(byCwd.get('services/api')?.port, 8080)
+
+    assert.equal(byCwd.get('packages/docs')?.name, 'docs')
+    assert.equal(byCwd.get('packages/docs')?.framework, 'astro')
+    assert.equal(byCwd.get('packages/docs')?.port, 4321)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

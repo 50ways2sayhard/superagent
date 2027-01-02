@@ -494,6 +494,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       workspaceRoot: root,
       configPath: read.configPath,
       hasLaunchConfig: read.hasLaunchConfig,
+      ...(read.error ? { configError: read.error } : {}),
       autoVerify: read.config?.autoVerify ?? true,
       servers,
       detected,
@@ -538,13 +539,16 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const root = resolve(workspaceRoot)
     const ws = this.#getWorkspace(root)
     const read = await this.#readConfigOrDefault(root)
-    if (read.config) {
-      const written = await writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
-      if (!written.ok) {
-        throw new Error(written.error)
-      }
-      this.#invalidateWorkspaceCache(ws)
+    if (!read.config) {
+      throw new Error(
+        read.error ?? 'A valid .superagent/launch.json config is required to change autoVerify',
+      )
     }
+    const written = await writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
+    if (!written.ok) {
+      throw new Error(written.error)
+    }
+    this.#invalidateWorkspaceCache(ws)
     this.#emitChange(root)
     return this.getSnapshot(root)
   }

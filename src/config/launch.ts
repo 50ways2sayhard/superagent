@@ -1,6 +1,15 @@
 // `.superagent/launch.json` schema parser, validator, writer, and zero-config
 // web framework auto-detector (Vite, Next.js, Flutter Web, Node, Astro, Nuxt, Svelte, CRA).
-import { access, constants, lstat, mkdir, open, readFile, realpath } from 'node:fs/promises'
+import {
+  access,
+  constants,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+} from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   isLoopbackUrl,
@@ -628,6 +637,8 @@ async function detectInDirectory(
       const isApi =
         preferredName === 'api' ||
         preferredName === 'server' ||
+        fallbackName === 'api' ||
+        fallbackName === 'server' ||
         'express' in deps ||
         'fastify' in deps ||
         'hono' in deps ||
@@ -688,9 +699,37 @@ const SUBDIR_CANDIDATES: ReadonlyArray<{ rel: string; name: string }> = [
   { rel: 'clients/gui', name: 'gui' },
 ]
 
+const MONOREPO_ROOT_DIRS = ['apps', 'packages', 'services'] as const
+const IGNORED_SCAN_DIRS = new Set(['node_modules', '.git', 'build', 'dist'])
+
+async function listMonorepoCandidates(
+  root: string,
+): Promise<Array<{ dir: string; preferredName?: string }>> {
+  const perRoot = await Promise.all(
+    MONOREPO_ROOT_DIRS.map(async (parentRel) => {
+      const parentDir = join(root, parentRel)
+      try {
+        const entries = await readdir(parentDir, { withFileTypes: true })
+        entries.sort((a, b) => a.name.localeCompare(b.name))
+        const found: Array<{ dir: string; preferredName?: string }> = []
+        for (const entry of entries) {
+          if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+          if (IGNORED_SCAN_DIRS.has(entry.name)) continue
+          found.push({ dir: join(parentDir, entry.name) })
+        }
+        return found
+      } catch {
+        return []
+      }
+    }),
+  )
+  return perRoot.flat()
+}
+
 /**
- * Inspects a workspace root and common subdirectories to propose `.superagent/launch.json`
- * dev-server entries. Deduplicates names and ports.
+ * Inspects a workspace root, common subdirectories, and bounded depth-2 monorepo
+ * directories (`apps/*`, `packages/*`, `services/*`) to propose `.superagent/launch.json`
+ * dev-server entries. Deduplicates directories, names, and ports.
  */
 export async function detectLaunchServers(workspaceRoot: string): Promise<DetectedLaunchServer[]> {
   const root = resolve(workspaceRoot)
@@ -717,14 +756,29 @@ export async function detectLaunchServers(workspaceRoot: string): Promise<Detect
     results.push({ ...entry, name, port, url })
   }
 
-  const candidateEntries = await Promise.all([
-    detectInDirectory(root, root),
-    ...SUBDIR_CANDIDATES.map(async (cand) => {
-      const dir = join(root, cand.rel)
-      if (!(await pathExists(dir))) return null
-      return detectInDirectory(root, dir, cand.name)
+  const monorepoCandidates = await listMonorepoCandidates(root)
+  const seenDirs = new Set<string>([root])
+  const targets: Array<{ dir: string; preferredName?: string }> = [{ dir: root }]
+
+  for (const cand of SUBDIR_CANDIDATES) {
+    const dir = resolve(root, cand.rel)
+    if (seenDirs.has(dir)) continue
+    seenDirs.add(dir)
+    targets.push({ dir, preferredName: cand.name })
+  }
+  for (const cand of monorepoCandidates) {
+    const dir = resolve(cand.dir)
+    if (seenDirs.has(dir)) continue
+    seenDirs.add(dir)
+    targets.push({ dir, preferredName: cand.preferredName })
+  }
+
+  const candidateEntries = await Promise.all(
+    targets.map(async (target) => {
+      if (target.dir !== root && !(await pathExists(target.dir))) return null
+      return detectInDirectory(root, target.dir, target.preferredName)
     }),
-  ])
+  )
 
   for (const entry of candidateEntries) {
     pushUnique(entry)
