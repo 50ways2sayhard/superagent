@@ -110,7 +110,7 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
         _ShortcutEntry('关闭面板', 'Esc'),
       ]),
       _ShortcutSection('看板批量处理', [
-        _ShortcutEntry('勾选 / 取消勾选当前工单', 'X'),
+        _ShortcutEntry('勾选 / 取消勾选已聚焦的看板工单卡片', 'X'),
         _ShortcutEntry('连续范围多选', 'Shift + 点击勾选框'),
         _ShortcutEntry('全选当前可见工单', mod('⌘ A', 'Ctrl + A')),
         _ShortcutEntry('清空当前多选', 'Esc'),

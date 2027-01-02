@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -89,15 +90,15 @@ class _ActiveToast {
 }
 
 /// Controller exposed via [ActionToastScope] so any shell widget can surface
-/// reversible action toasts (with 5s auto-dismiss), lightweight confirmations,
-/// or destructive error alerts.
+/// persistent reversible action toasts, lightweight timed confirmations,
+/// or destructive error alerts (persistent by default when retryable).
 class ActionToastController {
   final VoidCallback Function({
     required String message,
     ActionToastSeverity severity,
     String? actionLabel,
     VoidCallback? onAction,
-    Duration duration,
+    Duration? duration,
   })
   _show;
 
@@ -105,11 +106,15 @@ class ActionToastController {
 
   /// Shows a reversible toast with an undo action and returns a targeted
   /// dismiss handle that closes only this toast instance if it is still active.
+  ///
+  /// Defaults to [duration] = `null` (persistent until activated, dismissed, or
+  /// replaced) so keyboard and screen-reader users do not lose the Undo control
+  /// to a fixed timeout. Pass an explicit [duration] to opt into auto-dismiss.
   VoidCallback showUndo({
     required String message,
     String undoLabel = '撤销',
     required VoidCallback onUndo,
-    Duration duration = const Duration(seconds: 5),
+    Duration? duration,
   }) {
     return _show(
       message: message,
@@ -122,7 +127,7 @@ class ActionToastController {
 
   void showInfo(
     String message, {
-    Duration duration = const Duration(seconds: 4),
+    Duration? duration = const Duration(seconds: 4),
   }) {
     _show(
       message: message,
@@ -131,18 +136,25 @@ class ActionToastController {
     );
   }
 
+  /// Shows an error alert toast.
+  ///
+  /// When [onRetry] is provided and [duration] is omitted, the toast stays
+  /// persistent (`duration: null`) so users can reach the Retry control without
+  /// a fixed time limit. Non-actionable error toasts default to 6 seconds.
   void showError(
     String message, {
     String retryLabel = '重试',
     VoidCallback? onRetry,
-    Duration duration = const Duration(seconds: 6),
+    Duration? duration,
   }) {
+    final effectiveDuration =
+        duration ?? (onRetry != null ? null : const Duration(seconds: 6));
     _show(
       message: message,
       severity: ActionToastSeverity.error,
       actionLabel: onRetry != null ? retryLabel : null,
       onAction: onRetry,
-      duration: duration,
+      duration: effectiveDuration,
     );
   }
 }
@@ -202,18 +214,136 @@ class ActionToastHost extends StatefulWidget {
 }
 
 class _ActionToastHostState extends State<ActionToastHost> {
+  static const Duration _timerTick = Duration(milliseconds: 50);
+
   late final ActionToastController _controller = ActionToastController._(
     _enqueueToast,
   );
   _ActiveToast? _toast;
   Timer? _dismissTimer;
+  Duration? _remainingDuration;
+  final Stopwatch _timerStopwatch = Stopwatch();
+  Duration _timerTicksElapsed = Duration.zero;
+  bool _isHovered = false;
+  bool _hasFocus = false;
   int _nextId = 0;
 
   @override
   void dispose() {
+    _cancelTimer();
+    super.dispose();
+  }
+
+  Duration _currentElapsed() {
+    final wallElapsed = _timerStopwatch.elapsed;
+    return wallElapsed > _timerTicksElapsed ? wallElapsed : _timerTicksElapsed;
+  }
+
+  void _cancelTimer() {
     _dismissTimer?.cancel();
     _dismissTimer = null;
-    super.dispose();
+    _timerStopwatch
+      ..stop()
+      ..reset();
+    _timerTicksElapsed = Duration.zero;
+  }
+
+  void _startTimer(int id) {
+    _cancelTimer();
+    final remaining = _remainingDuration;
+    if (remaining == null || _isHovered || _hasFocus) return;
+    if (remaining <= Duration.zero) {
+      _dismissTimer = Timer(Duration.zero, () => _onTimerExpired(id));
+      return;
+    }
+    _timerStopwatch
+      ..reset()
+      ..start();
+    _timerTicksElapsed = Duration.zero;
+    if (remaining < _timerTick) {
+      _dismissTimer = Timer(remaining, () => _onTimerExpired(id));
+      return;
+    }
+    _dismissTimer = Timer.periodic(_timerTick, (_) {
+      if (!mounted || _toast?.id != id) {
+        _cancelTimer();
+        return;
+      }
+      _timerTicksElapsed += _timerTick;
+      final elapsed = _currentElapsed();
+      final currentRemaining = _remainingDuration;
+      if (currentRemaining == null || elapsed >= currentRemaining) {
+        _onTimerExpired(id);
+        return;
+      }
+      final left = currentRemaining - elapsed;
+      if (left < _timerTick) {
+        _remainingDuration = left;
+        _cancelTimer();
+        _timerStopwatch
+          ..reset()
+          ..start();
+        _dismissTimer = Timer(left, () => _onTimerExpired(id));
+      }
+    });
+  }
+
+  void _pauseTimer() {
+    if (_dismissTimer == null) return;
+    final elapsed = _currentElapsed();
+    final remaining = _remainingDuration;
+    if (remaining != null) {
+      final next = remaining - elapsed;
+      _remainingDuration = next.isNegative ? Duration.zero : next;
+    }
+    _cancelTimer();
+  }
+
+  void _resumeTimer() {
+    final toast = _toast;
+    if (!mounted || toast == null || _isHovered || _hasFocus) return;
+    if (_remainingDuration == null || _dismissTimer != null) return;
+    _startTimer(toast.id);
+  }
+
+  void _onTimerExpired(int id) {
+    _cancelTimer();
+    if (!mounted || _toast?.id != id) return;
+    _remainingDuration = null;
+    _isHovered = false;
+    _hasFocus = false;
+    setState(() => _toast = null);
+  }
+
+  void _handleHoverChanged(bool hovered) {
+    if (!mounted || _toast == null) return;
+    if (_isHovered == hovered) return;
+    _isHovered = hovered;
+    if (_isHovered || _hasFocus) {
+      _pauseTimer();
+    } else {
+      _resumeTimer();
+    }
+  }
+
+  void _handleFocusChanged(bool hasFocus) {
+    if (!mounted || _toast == null) return;
+    if (_hasFocus == hasFocus) return;
+    _hasFocus = hasFocus;
+    if (_isHovered || _hasFocus) {
+      _pauseTimer();
+    } else {
+      _resumeTimer();
+    }
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _dismiss();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   VoidCallback _enqueueToast({
@@ -221,11 +351,12 @@ class _ActionToastHostState extends State<ActionToastHost> {
     ActionToastSeverity severity = ActionToastSeverity.info,
     String? actionLabel,
     VoidCallback? onAction,
-    Duration duration = const Duration(seconds: 5),
+    Duration? duration,
   }) {
     if (!mounted) return () {};
-    _dismissTimer?.cancel();
+    _cancelTimer();
     final id = ++_nextId;
+    _remainingDuration = duration;
     setState(() {
       _toast = _ActiveToast(
         id: id,
@@ -235,17 +366,18 @@ class _ActionToastHostState extends State<ActionToastHost> {
         onAction: onAction,
       );
     });
-    _dismissTimer = Timer(duration, () {
-      if (!mounted || _toast?.id != id) return;
-      setState(() => _toast = null);
-    });
+    if (duration != null && !_isHovered && !_hasFocus) {
+      _startTimer(id);
+    }
     return () => _dismissById(id);
   }
 
   void _dismissById(int id) {
     if (!mounted || _toast?.id != id) return;
-    _dismissTimer?.cancel();
-    _dismissTimer = null;
+    _cancelTimer();
+    _remainingDuration = null;
+    _isHovered = false;
+    _hasFocus = false;
     if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle) {
       setState(() => _toast = null);
     } else {
@@ -257,8 +389,10 @@ class _ActionToastHostState extends State<ActionToastHost> {
   }
 
   void _dismiss() {
-    _dismissTimer?.cancel();
-    _dismissTimer = null;
+    _cancelTimer();
+    _remainingDuration = null;
+    _isHovered = false;
+    _hasFocus = false;
     if (_toast == null) return;
     setState(() => _toast = null);
   }
@@ -289,26 +423,37 @@ class _ActionToastHostState extends State<ActionToastHost> {
                 alignment: Alignment.bottomCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
-                  child: Container(
-                    key: const Key('shell.actionToast'),
-                    decoration: BoxDecoration(
-                      color: isError ? tokens.dangerSurface : t.overlayBg,
-                      borderRadius: outerRadius,
-                      boxShadow: t.overlayShadow,
-                    ),
-                    foregroundDecoration: BoxDecoration(
-                      borderRadius: outerRadius,
-                      border: Border.all(
-                        color: isError ? tokens.alertBorder : t.overlayBorder,
-                      ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: innerRadius,
-                      child: _buildToastContent(
-                        theme: theme,
-                        tokens: tokens,
-                        toast: toast,
-                        isError: isError,
+                  child: MouseRegion(
+                    onEnter: (_) => _handleHoverChanged(true),
+                    onExit: (_) => _handleHoverChanged(false),
+                    child: Focus(
+                      skipTraversal: true,
+                      onFocusChange: _handleFocusChanged,
+                      onKeyEvent: _handleKeyEvent,
+                      child: Container(
+                        key: const Key('shell.actionToast'),
+                        decoration: BoxDecoration(
+                          color: isError ? tokens.dangerSurface : t.overlayBg,
+                          borderRadius: outerRadius,
+                          boxShadow: t.overlayShadow,
+                        ),
+                        foregroundDecoration: BoxDecoration(
+                          borderRadius: outerRadius,
+                          border: Border.all(
+                            color: isError
+                                ? tokens.alertBorder
+                                : t.overlayBorder,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: innerRadius,
+                          child: _buildToastContent(
+                            theme: theme,
+                            tokens: tokens,
+                            toast: toast,
+                            isError: isError,
+                          ),
+                        ),
                       ),
                     ),
                   ),

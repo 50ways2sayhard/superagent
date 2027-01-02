@@ -59,6 +59,7 @@ class ExecutorCard extends StatelessWidget {
         child: MetaInfoChip(label: label),
       );
     }
+    // live-region-static
     return Container(
       key: Key('shell.executors.permissionChip.${profile.id}'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

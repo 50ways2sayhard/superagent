@@ -34,6 +34,10 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   final Color borderFocus;
   final Color focusRingSubtle;
 
+  // Scroll & minimap indicators (>= 3.0:1 non-text contrast against canvas).
+  final Color scrollIndicatorIdle;
+  final Color scrollIndicatorActive;
+
   // Text & actions.
   final Color textPrimary;
   final Color textSecondary;
@@ -160,6 +164,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     required this.borderSubtle,
     required this.borderFocus,
     required this.focusRingSubtle,
+    required this.scrollIndicatorIdle,
+    required this.scrollIndicatorActive,
     required this.textPrimary,
     required this.textSecondary,
     required this.textTertiary,
@@ -233,6 +239,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     borderSubtle: Color(0xFFE4E4E7),
     borderFocus: Color(0xFF71717A),
     focusRingSubtle: Color(0x7318181B),
+    scrollIndicatorIdle: Color(0xFF85858E),
+    scrollIndicatorActive: Color(0xFF52525B),
     textPrimary: Color(0xFF18181B),
     textSecondary: Color(0xFF52525B),
     textTertiary: Color(0xFF5D5D66),
@@ -316,6 +324,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     borderSubtle: Color(0xFF27272A),
     borderFocus: Color(0xFF82828C),
     focusRingSubtle: Color(0x73FFFFFF),
+    scrollIndicatorIdle: Color(0xFF71717A),
+    scrollIndicatorActive: Color(0xFFA1A1AA),
     textPrimary: Color(0xFFFAFAFA),
     textSecondary: Color(0xFFA1A1AA),
     textTertiary: Color(0xFFA1A1AA),
@@ -400,6 +410,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     Color? borderSubtle,
     Color? borderFocus,
     Color? focusRingSubtle,
+    Color? scrollIndicatorIdle,
+    Color? scrollIndicatorActive,
     Color? textPrimary,
     Color? textSecondary,
     Color? textTertiary,
@@ -472,6 +484,9 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       borderSubtle: borderSubtle ?? this.borderSubtle,
       borderFocus: borderFocus ?? this.borderFocus,
       focusRingSubtle: focusRingSubtle ?? this.focusRingSubtle,
+      scrollIndicatorIdle: scrollIndicatorIdle ?? this.scrollIndicatorIdle,
+      scrollIndicatorActive:
+          scrollIndicatorActive ?? this.scrollIndicatorActive,
       textPrimary: textPrimary ?? this.textPrimary,
       textSecondary: textSecondary ?? this.textSecondary,
       textTertiary: textTertiary ?? this.textTertiary,
@@ -563,6 +578,14 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       borderSubtle: lerpColor(borderSubtle, other.borderSubtle),
       borderFocus: lerpColor(borderFocus, other.borderFocus),
       focusRingSubtle: lerpColor(focusRingSubtle, other.focusRingSubtle),
+      scrollIndicatorIdle: lerpColor(
+        scrollIndicatorIdle,
+        other.scrollIndicatorIdle,
+      ),
+      scrollIndicatorActive: lerpColor(
+        scrollIndicatorActive,
+        other.scrollIndicatorActive,
+      ),
       textPrimary: lerpColor(textPrimary, other.textPrimary),
       textSecondary: lerpColor(textSecondary, other.textSecondary),
       textTertiary: lerpColor(textTertiary, other.textTertiary),

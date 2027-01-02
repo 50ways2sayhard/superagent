@@ -606,13 +606,57 @@ void main() {
         expect(quoteCount, 1);
       },
     );
+
+    testWidgets(
+      'FocusableInteractiveControl forwards onTapUp and vertical drag callbacks while honoring enabled',
+      (tester) async {
+        Offset? lastTapLocal;
+        var dragStarts = 0;
+        var dragDeltaY = 0.0;
+        var dragEnds = 0;
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Center(
+              child: FocusableInteractiveControl(
+                key: const Key('track.control'),
+                button: false,
+                semanticLabel: '轨道控件',
+                onTap: null,
+                onTapUp: (details) => lastTapLocal = details.localPosition,
+                onVerticalDragStart: (_) => dragStarts++,
+                onVerticalDragUpdate: (details) =>
+                    dragDeltaY += details.delta.dy,
+                onVerticalDragEnd: (_) => dragEnds++,
+                child: const SizedBox(width: 24, height: 120),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final finder = find.byKey(const Key('track.control'));
+        final rect = tester.getRect(finder);
+        expect(rect.width, greaterThanOrEqualTo(AppVisualTokens.minTargetSize));
+
+        await tester.tapAt(Offset(rect.center.dx, rect.top + 16));
+        await tester.pump();
+        expect(lastTapLocal, isNotNull);
+        expect(lastTapLocal!.dy, closeTo(16.0, 1.0));
+
+        await tester.drag(finder, const Offset(0, -40));
+        await tester.pump();
+        expect(dragStarts, 1);
+        expect(dragDeltaY, lessThan(-10.0));
+        expect(dragEnds, 1);
+      },
+    );
   });
 
   group('Static accessibility guardrails', () {
     const allowedGestureDetectorFiles = <String>{
       'lib/core/widgets/focusable_interactive_control.dart',
       'lib/core/platform/macos_window_chrome.dart',
-      'lib/features/conversation/ui/lazy_conversation_list.dart',
       // Non-focusable 24x24 pointer hit-area expansion around SaCheckbox in
       // _ChangedFileTile so SaCheckbox stays the sole focus and semantics node.
       'lib/features/git_diff/ui/git_diff_tab.dart',
