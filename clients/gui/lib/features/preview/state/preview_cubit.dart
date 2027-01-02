@@ -84,6 +84,7 @@ class PreviewState extends Equatable {
   final int reloadSeq;
   final PreviewViewportPreset viewport;
   final bool logsOpen;
+  final List<PreviewLogEntryView>? _filteredLogs;
 
   const PreviewState({
     this.projectName,
@@ -104,6 +105,28 @@ class PreviewState extends Equatable {
     this.reloadSeq = 0,
     this.viewport = PreviewViewportPreset.desktop,
     this.logsOpen = false,
+  }) : _filteredLogs = null;
+
+  const PreviewState._(
+    this._filteredLogs, {
+    this.projectName,
+    this.rootPath,
+    required this.status,
+    required this.busyActions,
+    this.failure,
+    required this.mountMode,
+    this.workspace,
+    required this.logs,
+    required this.lastLogSeq,
+    this.logServerFilter,
+    required this.logStreamFilters,
+    required this.logTransportMode,
+    required this.currentUrl,
+    required this.history,
+    required this.historyIndex,
+    required this.reloadSeq,
+    required this.viewport,
+    required this.logsOpen,
   });
 
   bool get isUnconfigured => status == PreviewLoadStatus.unconfigured;
@@ -154,21 +177,47 @@ class PreviewState extends Equatable {
     return list.first;
   }
 
-  List<PreviewLogEntryView> get filteredLogs {
+  static bool _sameStringSet(Set<String> a, Set<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (final value in a) {
+      if (!b.contains(value)) return false;
+    }
+    return true;
+  }
+
+  static List<PreviewLogEntryView> _computeFilteredLogs({
+    required List<PreviewLogEntryView> logs,
+    required String? logServerFilter,
+    required Set<String> logStreamFilters,
+  }) {
+    if (logs.isEmpty) return const [];
+    final hasServerFilter =
+        logServerFilter != null && logServerFilter.isNotEmpty;
     final showAllStreams =
         logStreamFilters.contains('stdout') &&
         logStreamFilters.contains('stderr');
-    return logs.where((entry) {
-      if (logServerFilter != null &&
-          logServerFilter!.isNotEmpty &&
-          entry.server != logServerFilter) {
-        return false;
-      }
-      if (showAllStreams) return true;
-      if (logStreamFilters.isEmpty) return false;
-      return logStreamFilters.contains(entry.stream);
-    }).toList();
+    if (!hasServerFilter && showAllStreams) {
+      return logs;
+    }
+    if (logStreamFilters.isEmpty) {
+      return const [];
+    }
+    return [
+      for (final entry in logs)
+        if ((!hasServerFilter || entry.server == logServerFilter) &&
+            (showAllStreams || logStreamFilters.contains(entry.stream)))
+          entry,
+    ];
   }
+
+  List<PreviewLogEntryView> get filteredLogs =>
+      _filteredLogs ??
+      _computeFilteredLogs(
+        logs: logs,
+        logServerFilter: logServerFilter,
+        logStreamFilters: logStreamFilters,
+      );
 
   PreviewState copyWith({
     String? projectName,
@@ -195,7 +244,30 @@ class PreviewState extends Equatable {
     PreviewViewportPreset? viewport,
     bool? logsOpen,
   }) {
-    return PreviewState(
+    final nextLogs = logs ?? this.logs;
+    final nextServerFilter = clearLogServerFilter
+        ? null
+        : (logServerFilter ?? this.logServerFilter);
+    final nextStreamFilters = logStreamFilters ?? this.logStreamFilters;
+    final filterInputsChanged =
+        !identical(nextLogs, this.logs) ||
+        nextServerFilter != this.logServerFilter ||
+        !_sameStringSet(nextStreamFilters, this.logStreamFilters);
+    final nextFilteredLogs = filterInputsChanged
+        ? _computeFilteredLogs(
+            logs: nextLogs,
+            logServerFilter: nextServerFilter,
+            logStreamFilters: nextStreamFilters,
+          )
+        : (_filteredLogs ??
+              _computeFilteredLogs(
+                logs: nextLogs,
+                logServerFilter: nextServerFilter,
+                logStreamFilters: nextStreamFilters,
+              ));
+
+    return PreviewState._(
+      nextFilteredLogs,
       projectName: clearProjectName ? null : (projectName ?? this.projectName),
       rootPath: clearRootPath ? null : (rootPath ?? this.rootPath),
       status: status ?? this.status,
@@ -203,12 +275,10 @@ class PreviewState extends Equatable {
       failure: clearFailure ? null : (failure ?? this.failure),
       mountMode: mountMode ?? this.mountMode,
       workspace: clearWorkspace ? null : (workspace ?? this.workspace),
-      logs: logs ?? this.logs,
+      logs: nextLogs,
       lastLogSeq: lastLogSeq ?? this.lastLogSeq,
-      logServerFilter: clearLogServerFilter
-          ? null
-          : (logServerFilter ?? this.logServerFilter),
-      logStreamFilters: logStreamFilters ?? this.logStreamFilters,
+      logServerFilter: nextServerFilter,
+      logStreamFilters: nextStreamFilters,
       logTransportMode: logTransportMode ?? this.logTransportMode,
       currentUrl: currentUrl ?? this.currentUrl,
       history: history ?? this.history,
@@ -787,7 +857,7 @@ class PreviewCubit extends Cubit<PreviewState> {
             clearFailure: true,
           ),
         );
-        unawaited(_syncLogTransport(backfill: false));
+        unawaited(_syncLogTransport(backfill: state.logsOpen));
       }
     } catch (e) {
       _emitActionFailure(
@@ -1168,10 +1238,20 @@ class PreviewCubit extends Cubit<PreviewState> {
 
     // Polling fallback when WS is disconnected or Hub doesn't support streaming.
     _wsSubscribeDesired = false;
-    _startLogPolling();
-    if (!isClosed &&
-        state.logTransportMode != PreviewLogTransportMode.polling) {
-      emit(state.copyWith(logTransportMode: PreviewLogTransportMode.polling));
+    final shouldPoll =
+        state.servers.isEmpty ||
+        state.servers.any((s) => s.isStarting || s.isRunning);
+    if (shouldPoll) {
+      _startLogPolling();
+      if (!isClosed &&
+          state.logTransportMode != PreviewLogTransportMode.polling) {
+        emit(state.copyWith(logTransportMode: PreviewLogTransportMode.polling));
+      }
+    } else {
+      _stopLogPolling();
+      if (!isClosed && state.logTransportMode != PreviewLogTransportMode.idle) {
+        emit(state.copyWith(logTransportMode: PreviewLogTransportMode.idle));
+      }
     }
     if (backfill) {
       await fetchLogs();

@@ -1371,6 +1371,254 @@ test('preview subsystem uses zero synchronous node:fs imports or calls during ge
   }
 })
 
+test('DevServerSupervisor decouples stdout/stderr log bursts from onChange broadcasts while buffering up to MAX_LOG_ENTRIES_PER_WORKSPACE', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-log-burst-'))
+  const port = await getFreePort()
+  const serverScript = join(dir, 'noisy-server.mjs')
+  writeFileSync(
+    serverScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  if (req.url === '/burst') {
+    let i = 0;
+    const emitNext = () => {
+      for (let j = 0; j < 20 && i < 600; j++, i++) {
+        if (i % 10 === 0) {
+          process.stderr.write('burst-err-' + i + '\\n');
+        } else {
+          process.stdout.write('burst-out-' + i + '\\n');
+        }
+      }
+      if (i < 600) {
+        setTimeout(emitNext, 1);
+      } else {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('burst-complete');
+      }
+    };
+    emitNext();
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok');
+});
+srv.listen(port, '127.0.0.1', () => {
+  console.log('noisy-server-ready');
+});
+`,
+  )
+
+  let onChangeCount = 0
+  const supervisor = new DevServerSupervisor({
+    onChange: () => {
+      onChangeCount++
+    },
+    stopGraceMs: 1000,
+  })
+
+  try {
+    await writeLaunchConfig(dir, {
+      version: 1,
+      autoVerify: true,
+      servers: [
+        {
+          name: 'web',
+          framework: 'node',
+          command: `node ${JSON.stringify(serverScript)}`,
+          cwd: '.',
+          port,
+          url: `http://127.0.0.1:${port}`,
+          readyPath: '/',
+          readyTimeoutMs: 5000,
+        },
+      ],
+    })
+
+    const started = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(started.ok, true)
+    // Only structural lifecycle transitions (starting + running), never log-driven duplicates.
+    assert.equal(onChangeCount, 2)
+
+    onChangeCount = 0
+    const burstRes = await fetch(`http://127.0.0.1:${port}/burst`)
+    assert.equal(burstRes.status, 200)
+    assert.equal(await burstRes.text(), 'burst-complete')
+
+    // Wait until all 600 lines have been buffered in the supervisor.
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const current = supervisor.getLogs(dir, { server: 'web', limit: 1000 })
+      if (current.entries.some((e) => e.line === 'burst-out-599')) break
+      await new Promise((r) => setTimeout(r, 20))
+    }
+
+    // Regression assertion: reverting this.#onChange?.(ws.root) into #appendLog fails here.
+    assert.equal(onChangeCount, 0)
+
+    const allLogs = supervisor.getLogs(dir, { server: 'web', limit: 1000 })
+    assert.ok(allLogs.entries.length >= 600)
+    assert.ok(allLogs.entries.length <= 1000)
+    assert.ok(allLogs.entries.some((e) => e.stream === 'stdout' && e.line === 'burst-out-599'))
+    assert.ok(allLogs.entries.some((e) => e.stream === 'stderr' && e.line === 'burst-err-590'))
+
+    // Incremental afterSeq + limit contract remains intact.
+    const firstSeq = allLogs.entries[0]!.seq
+    const afterRes = supervisor.getLogs(dir, { server: 'web', afterSeq: firstSeq, limit: 10 })
+    assert.equal(afterRes.entries.length, 10)
+    assert.ok(afterRes.entries.every((e) => e.seq > firstSeq))
+  } finally {
+    await supervisor.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('DevServerSupervisor emits immediate structural onChange notifications without log-plus-state double fires', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-lifecycle-'))
+  const port = await getFreePort()
+  const serverScript = join(dir, 'lifecycle-server.mjs')
+  writeFileSync(
+    serverScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  if (req.url === '/exit') {
+    res.writeHead(200);
+    res.end('bye');
+    setTimeout(() => process.exit(0), 20);
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok');
+});
+srv.listen(port, '127.0.0.1');
+`,
+  )
+
+  let onChangeCount = 0
+  const supervisor = new DevServerSupervisor({
+    onChange: () => {
+      onChangeCount++
+    },
+    stopGraceMs: 1000,
+    verifier: {
+      screenshot: async ({ url, viewportWidth, viewportHeight }) => ({
+        ok: true,
+        url,
+        width: viewportWidth,
+        height: viewportHeight,
+        httpStatus: 200,
+        title: 'Lifecycle App',
+        consoleErrorCount: 0,
+        consoleWarningCount: 0,
+        consoleLogs: [],
+        screenshotBase64: 'iVBORw0KGgo=',
+        screenshotDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        summary: `Verified ${url}`,
+      }),
+      consoleLogs: async ({ url }) => ({
+        ok: true,
+        url,
+        httpStatus: 200,
+        consoleErrorCount: 0,
+        consoleWarningCount: 0,
+        logs: [],
+      }),
+      interact: async (input) => ({
+        ok: true,
+        url: input.url,
+        action: input.action,
+        title: 'Lifecycle App',
+        domSummary: '{"found":true}',
+        consoleErrorCount: 0,
+        consoleLogs: [],
+      }),
+    },
+  })
+
+  try {
+    // 1. saveConfig emits exactly 1 onChange (no log + emitChange double fire)
+    onChangeCount = 0
+    await supervisor.saveConfig(
+      dir,
+      {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          {
+            name: 'web',
+            framework: 'node',
+            command: `node ${JSON.stringify(serverScript)}`,
+            cwd: '.',
+            port,
+            url: `http://127.0.0.1:${port}`,
+            readyPath: '/',
+            readyTimeoutMs: 5000,
+          },
+        ],
+      },
+      { approveCommands: true },
+    )
+    assert.equal(onChangeCount, 1)
+
+    // 2. setAutoVerify emits exactly 1 onChange
+    onChangeCount = 0
+    await supervisor.setAutoVerify(dir, false)
+    assert.equal(onChangeCount, 1)
+
+    // 3. startServer emits exactly 2 onChange (starting + running)
+    onChangeCount = 0
+    const started = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(started.ok, true)
+    assert.equal(onChangeCount, 2)
+
+    // 4. screenshot emits exactly 2 onChange (verifying + verified)
+    onChangeCount = 0
+    const shot = await supervisor.screenshot({ workspaceRoot: dir, server: 'web' })
+    assert.equal(shot.ok, true)
+    assert.equal(onChangeCount, 2)
+
+    // 5. consoleLogs emits exactly 1 onChange
+    onChangeCount = 0
+    const cl = await supervisor.consoleLogs({ workspaceRoot: dir, server: 'web' })
+    assert.equal(cl.ok, true)
+    assert.equal(onChangeCount, 1)
+
+    // 6. interact emits exactly 1 onChange
+    onChangeCount = 0
+    const inter = await supervisor.interact({
+      workspaceRoot: dir,
+      url: `http://127.0.0.1:${port}`,
+      action: 'click',
+      selector: '#btn',
+    })
+    assert.equal(inter.ok, true)
+    assert.equal(onChangeCount, 1)
+
+    // 7. stopServer emits immediate onChange without log-driven double fires
+    onChangeCount = 0
+    const stopped = await supervisor.stopServer(dir, 'web')
+    assert.equal(stopped.ok, true)
+    assert.ok(onChangeCount >= 1 && onChangeCount <= 2)
+
+    // 8. Spontaneous process exit emits exactly 1 onChange
+    const restarted = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(restarted.ok, true)
+    onChangeCount = 0
+    await fetch(`http://127.0.0.1:${port}/exit`)
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline && onChangeCount === 0) {
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    assert.equal(onChangeCount, 1)
+  } finally {
+    await supervisor.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('launch config helpers and preview API enforce realpath confinement and reject symlinks', async () => {
   const baseDir = mkdtempSync(join(tmpdir(), 'sa-launch-symlink-'))
   const wsA = join(baseDir, 'ws-a')
