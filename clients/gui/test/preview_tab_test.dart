@@ -1604,7 +1604,6 @@ void main() {
 
   testWidgets(
     'ServerLogsDrawer preserves visual order and newlines on Ctrl+C after scrolling up, handles duplicate seqs, and keeps auto-scroll across wrapped lines',
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(640, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
