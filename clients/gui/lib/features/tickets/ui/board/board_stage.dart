@@ -2669,7 +2669,10 @@ class _BoardListViewState extends State<_BoardListView> {
   List<TicketSummary> _sortTicketsDesc(List<TicketSummary> source) {
     if (source.isEmpty) return const <TicketSummary>[];
     if (source.length == 1) return <TicketSummary>[source.first];
-    debugBoardListSortCount++;
+    assert(() {
+      debugBoardListSortCount++;
+      return true;
+    }());
     final entries = <({TicketSummary ticket, int ts, int created})>[
       for (final t in source)
         (
@@ -3125,6 +3128,10 @@ class _BoardListViewState extends State<_BoardListView> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final outerPad = constraints.maxWidth < 500 ? 16.0 : 24.0;
+        final listHorizontalPad = math.max(
+          outerPad,
+          (constraints.maxWidth - 1020.0) / 2,
+        );
         final innerWidth = math.min(
           1020.0,
           math.max(0.0, constraints.maxWidth - outerPad * 2),
@@ -3196,7 +3203,12 @@ class _BoardListViewState extends State<_BoardListView> {
             Expanded(
               child: ListView.builder(
                 key: const Key('shell.board.listView'),
-                padding: EdgeInsets.fromLTRB(outerPad, 0, outerPad, outerPad),
+                padding: EdgeInsets.fromLTRB(
+                  listHorizontalPad,
+                  0,
+                  listHorizontalPad,
+                  outerPad,
+                ),
                 itemCount: hasAnyRow ? totalItems : 1,
                 findChildIndexCallback: hasAnyRow
                     ? (key) {
@@ -3213,20 +3225,17 @@ class _BoardListViewState extends State<_BoardListView> {
                     : null,
                 itemBuilder: (context, index) {
                   if (!hasAnyRow) {
-                    return ListPageScaffold.centered(
-                      1020,
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 36,
-                        ),
-                        child: Center(
-                          child: Text(
-                            widget.hasFilter ? '暂无匹配当前筛选条件的任务' : '暂无工单',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: tokens.textTertiary,
-                            ),
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 36,
+                      ),
+                      child: Center(
+                        child: Text(
+                          widget.hasFilter ? '暂无匹配当前筛选条件的任务' : '暂无工单',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: tokens.textTertiary,
                           ),
                         ),
                       ),
@@ -3235,40 +3244,32 @@ class _BoardListViewState extends State<_BoardListView> {
                   if (showArchivedDivider && index == visibleActive.length) {
                     return KeyedSubtree(
                       key: _archivedDividerKey,
-                      child: ListPageScaffold.centered(
-                        1020,
-                        _buildArchivedDivider(
-                          context,
-                          count: visibleArchived.length,
-                        ),
+                      child: _buildArchivedDivider(
+                        context,
+                        count: visibleArchived.length,
                       ),
                     );
                   }
                   final ticket = index < visibleActive.length
                       ? visibleActive[index]
                       : visibleArchived[index - archivedStartIndex];
-                  return KeyedSubtree(
+                  return Container(
                     key: ValueKey<String>(ticket.id),
-                    child: ListPageScaffold.centered(
-                      1020,
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: sa.outlineVariant),
-                          ),
-                        ),
-                        child: _buildTicketRow(
-                          context,
-                          ticket,
-                          monoMuted: monoMuted,
-                          isCompact: isCompact,
-                          showSource: showSource,
-                          showRole: showRole,
-                          showMeta: showMeta,
-                          isDark: isDark,
-                          reducedMotion: reducedMotion,
-                        ),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(color: sa.outlineVariant),
                       ),
+                    ),
+                    child: _buildTicketRow(
+                      context,
+                      ticket,
+                      monoMuted: monoMuted,
+                      isCompact: isCompact,
+                      showSource: showSource,
+                      showRole: showRole,
+                      showMeta: showMeta,
+                      isDark: isDark,
+                      reducedMotion: reducedMotion,
                     ),
                   );
                 },
