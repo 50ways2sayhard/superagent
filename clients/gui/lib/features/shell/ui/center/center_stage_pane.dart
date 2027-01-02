@@ -308,121 +308,129 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                 }
                               }
 
-                              return ListenableBuilder(
-                                listenable: _scrollCoordinator,
-                                builder: (context, _) {
-                                  final highlightedMessageKey =
-                                      _scrollCoordinator.highlightedMessageKey;
-                                  final content = RouterConversationView(
-                                    conn: conn,
-                                    gov: gov,
-                                    board: board,
-                                    session: session,
-                                    scrollControllerFor:
-                                        _scrollCoordinator.controllerFor,
-                                    onUserScroll: (notification) =>
-                                        _scrollCoordinator.handleUserScroll(
-                                          context,
+                              return ConversationScrollFrame(
+                                coordinator: _scrollCoordinator,
+                                isMounted: () => mounted,
+                                showScrollToBottom: true,
+                                child: NotificationListener<ScrollMetricsNotification>(
+                                  onNotification: (notification) {
+                                    if (!_scrollCoordinator
+                                        .isActiveChatScrollMetrics(
                                           notification,
-                                        ),
-                                    highlightedMessageKey:
-                                        highlightedMessageKey,
-                                    wrapTarget: _scrollCoordinator.wrapTarget,
-                                    onJumpToMessage: (targetId) =>
-                                        _scrollCoordinator.jumpToMessage(
-                                          context,
-                                          targetId,
-                                          slotId: 'shell.scroll.router',
-                                          isMounted: () => mounted,
-                                          loadOlderBatch:
-                                              _loadOlderMainSessionBatch,
-                                        ),
-                                    onJumpToLoadedMessage:
-                                        (targetId, resolveLoadedTarget) =>
-                                            _scrollCoordinator.jumpToMessage(
+                                        )) {
+                                      return false;
+                                    }
+                                    syncHeaderHairline(notification.metrics);
+                                    return false;
+                                  },
+                                  child: NotificationListener<ScrollNotification>(
+                                    onNotification: (notification) {
+                                      if (notification.depth == 0) {
+                                        syncHeaderHairline(
+                                          notification.metrics,
+                                        );
+                                      }
+                                      return false;
+                                    },
+                                    child: QuoteIntentScope(
+                                      handleQuote: _handleQuote,
+                                      child: ValueListenableBuilder<String?>(
+                                        valueListenable: _scrollCoordinator
+                                            .highlightedMessageKeyListenable,
+                                        builder:
+                                            (
                                               context,
-                                              targetId,
-                                              slotId: 'shell.scroll.router',
-                                              resolveLoadedTarget:
-                                                  resolveLoadedTarget,
-                                              isMounted: () => mounted,
-                                              loadOlderBatch:
-                                                  _loadOlderMainSessionBatch,
+                                              highlightedMessageKey,
+                                              _,
+                                            ) => RouterConversationView(
+                                              conn: conn,
+                                              gov: gov,
+                                              board: board,
+                                              session: session,
+                                              scrollControllerFor:
+                                                  _scrollCoordinator
+                                                      .controllerFor,
+                                              onUserScroll: (notification) =>
+                                                  _scrollCoordinator
+                                                      .handleUserScroll(
+                                                        context,
+                                                        notification,
+                                                      ),
+                                              highlightedMessageKey:
+                                                  highlightedMessageKey,
+                                              wrapTarget:
+                                                  _scrollCoordinator.wrapTarget,
+                                              onJumpToMessage: (targetId) =>
+                                                  _scrollCoordinator.jumpToMessage(
+                                                    context,
+                                                    targetId,
+                                                    slotId:
+                                                        'shell.scroll.router',
+                                                    isMounted: () => mounted,
+                                                    loadOlderBatch:
+                                                        _loadOlderMainSessionBatch,
+                                                  ),
+                                              onJumpToLoadedMessage:
+                                                  (
+                                                    targetId,
+                                                    resolveLoadedTarget,
+                                                  ) => _scrollCoordinator
+                                                      .jumpToMessage(
+                                                        context,
+                                                        targetId,
+                                                        slotId: 'shell.scroll.router',
+                                                        resolveLoadedTarget:
+                                                            resolveLoadedTarget,
+                                                        isMounted: () =>
+                                                            mounted,
+                                                        loadOlderBatch:
+                                                            _loadOlderMainSessionBatch,
+                                                      ),
+                                              onSelectReplyTarget:
+                                                  _composerController
+                                                      .selectReplyTarget,
+                                              onPrefillPrompt:
+                                                  _composerController
+                                                      .prefillAndFocus,
+                                              readPaginationAnchor: (slotId) =>
+                                                  _scrollCoordinator
+                                                      .paginationAnchorFor(
+                                                        context,
+                                                        slotId,
+                                                      ),
+                                              writePaginationAnchor:
+                                                  (slotId, anchor) =>
+                                                      _scrollCoordinator
+                                                          .setPaginationAnchor(
+                                                            context,
+                                                            slotId,
+                                                            anchor,
+                                                          ),
+                                              isSlotReadyForLoadMore:
+                                                  (slotId) => _scrollCoordinator
+                                                      .isSlotReadyForLoadMore(
+                                                        context,
+                                                        slotId,
+                                                      ),
+                                              isSlotVisuallySettled: (slotId) =>
+                                                  _scrollCoordinator
+                                                      .isSlotVisuallySettled(
+                                                        context,
+                                                        slotId,
+                                                      ),
+                                              measuredExtentsFor:
+                                                  _scrollCoordinator
+                                                      .measuredExtentsFor,
+                                              onLoadMoreOlder: () => context
+                                                  .read<MainSessionBloc>()
+                                                  .add(
+                                                    const MainSessionOlderRequested(),
+                                                  ),
                                             ),
-                                    onSelectReplyTarget:
-                                        _composerController.selectReplyTarget,
-                                    onPrefillPrompt:
-                                        _composerController.prefillAndFocus,
-                                    readPaginationAnchor: (slotId) =>
-                                        _scrollCoordinator.paginationAnchorFor(
-                                          context,
-                                          slotId,
-                                        ),
-                                    writePaginationAnchor: (slotId, anchor) =>
-                                        _scrollCoordinator.setPaginationAnchor(
-                                          context,
-                                          slotId,
-                                          anchor,
-                                        ),
-                                    isSlotReadyForLoadMore: (slotId) =>
-                                        _scrollCoordinator
-                                            .isSlotReadyForLoadMore(
-                                              context,
-                                              slotId,
-                                            ),
-                                    isSlotVisuallySettled: (slotId) =>
-                                        _scrollCoordinator
-                                            .isSlotVisuallySettled(
-                                              context,
-                                              slotId,
-                                            ),
-                                    measuredExtentsFor:
-                                        _scrollCoordinator.measuredExtentsFor,
-                                    onLoadMoreOlder: () => context
-                                        .read<MainSessionBloc>()
-                                        .add(const MainSessionOlderRequested()),
-                                  );
-
-                                  return ConversationScrollFrame(
-                                    coordinator: _scrollCoordinator,
-                                    isMounted: () => mounted,
-                                    showScrollToBottom: true,
-                                    child:
-                                        NotificationListener<
-                                          ScrollMetricsNotification
-                                        >(
-                                          onNotification: (notification) {
-                                            if (!_scrollCoordinator
-                                                .isActiveChatScrollMetrics(
-                                                  notification,
-                                                )) {
-                                              return false;
-                                            }
-                                            syncHeaderHairline(
-                                              notification.metrics,
-                                            );
-                                            return false;
-                                          },
-                                          child:
-                                              NotificationListener<
-                                                ScrollNotification
-                                              >(
-                                                onNotification: (notification) {
-                                                  if (notification.depth == 0) {
-                                                    syncHeaderHairline(
-                                                      notification.metrics,
-                                                    );
-                                                  }
-                                                  return false;
-                                                },
-                                                child: QuoteIntentScope(
-                                                  handleQuote: _handleQuote,
-                                                  child: content,
-                                                ),
-                                              ),
-                                        ),
-                                  );
-                                },
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               );
                             },
                           ),
