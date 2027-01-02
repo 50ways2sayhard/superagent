@@ -1,7 +1,11 @@
 import 'dart:math' as math;
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_icon_button.dart';
@@ -139,12 +143,13 @@ class SegmentedPillControl<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final t = context.saTokens;
     return Container(
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: tokens.hover,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        color: t.surfaceContainer,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: t.outlineVariant),
       ),
       child: Row(
         mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -182,29 +187,27 @@ class _SegmentedPillOption<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = context.saTokens;
     final tokens = context.visualTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
+    final radius = BorderRadius.circular(SaTokens.radiusSm);
+    final activeBg = isDark ? t.surfaceContainerHighest : t.surface;
+    final activeBorder = isDark ? t.controlBorder : t.outlineVariant;
+    final trackColor = t.surfaceContainer;
     return FocusableInteractiveControl(
       key: item.key,
       onTap: onTap,
       selected: selected,
       semanticLabel: item.label,
       borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected
-              ? (isDark ? tokens.active : tokens.elevated)
-              : hovered
-              ? (isDark
-                    ? Color.lerp(tokens.hover, tokens.elevated, 0.55)!
-                    : tokens.hoverSubtle)
-              : Colors.transparent,
-          borderRadius: radius,
-          boxShadow: selected && !isDark ? tokens.segmentShadow : null,
-        ),
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: trackColor,
+        color: selected ? activeBg : (hovered ? t.hoverOverlay : null),
+        borderColor: selected ? activeBorder : null,
+        borderRadius: radius,
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        boxShadow: selected && !isDark ? tokens.segmentShadow : null,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
@@ -220,9 +223,10 @@ class _SegmentedPillOption<T> extends StatelessWidget {
             Text(
               item.label,
               style: TextStyle(
-                fontSize: 12.5,
+                fontSize: 12,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 color: selected ? tokens.textPrimary : tokens.textSecondary,
+                height: 1.15,
               ),
             ),
             if (item.trailing != null) ...[
@@ -395,7 +399,7 @@ class CompactActionItem {
   final bool showIconInline;
   final bool isBusy;
   final VoidCallback? onPress;
-  final FButtonVariant variant;
+  final SaButtonVariant variant;
   final bool destructive;
 
   const CompactActionItem({
@@ -405,7 +409,7 @@ class CompactActionItem {
     this.showIconInline = false,
     this.isBusy = false,
     required this.onPress,
-    this.variant = FButtonVariant.ghost,
+    this.variant = SaButtonVariant.ghost,
     this.destructive = false,
   });
 
@@ -452,17 +456,17 @@ class CompactActionCluster extends StatelessWidget {
 
   Widget _buildInlineButton(BuildContext context, CompactActionItem item) {
     final theme = context.theme;
-    return FButton(
+    return SaButton.custom(
       key: item.key,
       variant: item.variant,
-      size: FButtonSizeVariant.xs,
+      size: SaButtonSize.xs,
       mainAxisSize: MainAxisSize.min,
-      prefix: item.isBusy
+      leading: item.isBusy
           ? const ButtonLoadingSpinner(dimension: 12)
           : (item.showIconInline && item.icon != null
                 ? Icon(item.icon, size: 12)
                 : null),
-      onPress: item.enabled ? item.onPress : null,
+      onPressed: item.enabled ? item.onPress : null,
       child: Text(
         item.label,
         style: item.destructive && item.enabled
@@ -486,58 +490,38 @@ class CompactActionCluster extends StatelessWidget {
       }
     }
 
-    FItem buildMenuItem(
-      CompactActionItem item,
-      FPopoverController controller,
-    ) => FItem(
+    SaMenuItem buildMenuItem(CompactActionItem item) => SaMenuItem(
       key: item.key,
-      variant: item.destructive
-          ? FItemVariant.destructive
-          : FItemVariant.primary,
+      label: item.label,
+      destructive: item.destructive,
       enabled: item.enabled,
-      prefix: item.isBusy
+      icon: item.isBusy
           ? const ButtonLoadingSpinner(dimension: 12)
           : (item.icon != null ? Icon(item.icon, size: 14) : null),
-      title: Text(item.label),
-      onPress: item.enabled
-          ? () {
-              controller.hide();
-              item.onPress!();
-            }
-          : null,
+      onSelected: () {
+        if (item.enabled) item.onPress!();
+      },
     );
 
     final hasBothGroups = normalItems.isNotEmpty && destructiveItems.isNotEmpty;
 
-    return FPopoverMenu(
-      menuAnchor: menuAnchor,
-      childAnchor: childAnchor,
-      spacing: const FPortalSpacing(4),
-      divider: hasBothGroups ? FItemDivider.full : FItemDivider.none,
-      menuBuilder: (menuContext, controller, _) => [
-        if (normalItems.isNotEmpty)
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final item in normalItems) buildMenuItem(item, controller),
-            ],
-          ),
-        if (destructiveItems.isNotEmpty)
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              for (final item in destructiveItems)
-                buildMenuItem(item, controller),
-            ],
-          ),
+    return SaMenu(
+      alignEnd:
+          menuAnchor == Alignment.topRight ||
+          menuAnchor == Alignment.bottomRight,
+      popupGap: 4,
+      entriesBuilder: (_) => <SaMenuEntry>[
+        for (final item in normalItems) buildMenuItem(item),
+        if (hasBothGroups) const SaMenuDivider(),
+        for (final item in destructiveItems) buildMenuItem(item),
       ],
-      builder: (ctx, controller, _) => AppIconButton(
+      triggerBuilder: (ctx, _, toggle) => AppIconButton(
         key: overflowButtonKey,
         semanticLabel: overflowSemanticLabel,
-        variant: FButtonVariant.ghost,
-        size: FButtonSizeVariant.xs,
-        onPress: controller.toggle,
-        child: const Icon(FLucideIcons.ellipsis, size: 16),
+        variant: SaButtonVariant.ghost,
+        size: SaButtonSize.xs,
+        onPress: toggle,
+        child: const Icon(LucideIcons.ellipsis, size: 16),
       ),
     );
   }

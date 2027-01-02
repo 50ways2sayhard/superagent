@@ -4,12 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
@@ -504,7 +506,7 @@ class _DrawerHeader extends StatelessWidget {
       color: theme.colors.background,
       child: Row(
         children: [
-          Icon(FLucideIcons.inbox, size: 16, color: theme.colors.foreground),
+          Icon(LucideIcons.inbox, size: 16, color: theme.colors.foreground),
           const SizedBox(width: 8),
           Text(
             '外部 Issue',
@@ -537,19 +539,17 @@ class _DrawerHeader extends StatelessWidget {
             key: const Key('shell.externalIssues.refreshButton'),
             semanticLabel: '刷新外部 Issue',
             tooltip: '刷新外部 Issue（绕过缓存）',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.sm,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.sm,
             onPress: loading ? null : onRefresh,
             child: loading
                 ? const SizedBox(
                     width: 14,
                     height: 14,
-                    child: FCircularProgress(
-                      size: FCircularProgressSizeVariant.xs,
-                    ),
+                    child: SaSpinner(size: SaSpinnerSize.sm),
                   )
                 : Icon(
-                    FLucideIcons.refreshCw,
+                    LucideIcons.refreshCw,
                     size: 15,
                     color: theme.colors.mutedForeground,
                   ),
@@ -559,11 +559,11 @@ class _DrawerHeader extends StatelessWidget {
             key: const Key('shell.externalIssues.closeButton'),
             semanticLabel: '关闭外部 Issue 抽屉',
             tooltip: '关闭 (Esc)',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.sm,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.sm,
             onPress: onClose,
             child: Icon(
-              FLucideIcons.x,
+              LucideIcons.x,
               size: 16,
               color: theme.colors.mutedForeground,
             ),
@@ -627,20 +627,16 @@ class _IssueListPane extends StatelessWidget {
               children: [
                 Semantics(
                   label: '搜索外部 Issue',
-                  child: FTextField(
+                  child: SaTextField(
                     key: const Key('shell.externalIssues.searchField'),
-                    control: FTextFieldControl.managed(
-                      controller: searchController,
-                      onChange: (value) => onSearchChanged(value.text),
-                    ),
+                    semanticLabel: '搜索外部 Issue',
+                    controller: searchController,
+                    onChanged: onSearchChanged,
                     hint: '搜索 GitHub 与 Linear Issue...',
-                    prefixBuilder: (context, style, states) => Padding(
-                      padding: const EdgeInsets.only(left: 10, right: 6),
-                      child: Icon(
-                        FLucideIcons.search,
-                        size: 14,
-                        color: theme.colors.mutedForeground,
-                      ),
+                    leading: Icon(
+                      LucideIcons.search,
+                      size: 14,
+                      color: theme.colors.mutedForeground,
                     ),
                   ),
                 ),
@@ -673,14 +669,15 @@ class _IssueListPane extends StatelessWidget {
                   const SizedBox(height: 8),
                   Semantics(
                     label: '按项目筛选外部 Issue',
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.externalIssues.projectFilter'),
-                      items: projectItems,
-                      control: FSelectControl.lifted(
-                        value: currentProjectVal,
-                        onChange: (v) =>
-                            onSelectProject(v == null || v.isEmpty ? null : v),
-                      ),
+                      semanticLabel: '按项目筛选外部 Issue',
+                      options: [
+                        for (final e in projectItems.entries)
+                          SaSelectOption<String>(value: e.value, label: e.key),
+                      ],
+                      value: currentProjectVal,
+                      onChanged: (v) => onSelectProject(v.isEmpty ? null : v),
                     ),
                   ),
                 ],
@@ -723,7 +720,7 @@ class _IssueListPane extends StatelessWidget {
   Widget _buildListBody(BuildContext context) {
     final theme = context.theme;
     if (state.loading && state.issues.isEmpty) {
-      return const Center(child: FCircularProgress());
+      return const Center(child: SaSpinner(size: SaSpinnerSize.md));
     }
     if (state.error != null && state.issues.isEmpty) {
       return Center(
@@ -845,8 +842,11 @@ class _IssueListRow extends StatelessWidget {
         : null;
     final firstLabel = issue.labels.isNotEmpty ? issue.labels.first : null;
 
-    return InkWell(
+    return FocusableInteractiveControl(
       onTap: onTap,
+      selected: selected,
+      semanticLabel: '${issue.identifier} ${issue.title}',
+      borderRadius: BorderRadius.zero,
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
         decoration: BoxDecoration(
@@ -1115,18 +1115,16 @@ class _IssueDetailPane extends StatelessWidget {
                         child: SizedBox(
                           width: 13,
                           height: 13,
-                          child: FCircularProgress(
-                            size: FCircularProgressSizeVariant.xs,
-                          ),
+                          child: SaSpinner(size: SaSpinnerSize.sm),
                         ),
                       ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.externalIssues.openExternalButton'),
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      suffix: const Icon(FLucideIcons.externalLink, size: 12),
-                      onPress:
+                      trailing: const Icon(LucideIcons.externalLink, size: 12),
+                      onPressed:
                           isAllowedExternalIssueUrl(
                             item.url,
                             provider: item.provider,
@@ -1157,18 +1155,18 @@ class _IssueDetailPane extends StatelessWidget {
                   children: [
                     if (item.repo != null)
                       _MetaBadge(
-                        icon: FLucideIcons.gitBranch,
+                        icon: LucideIcons.gitBranch,
                         label: item.repo!,
                         monoFamilyOverride: monoFamilyOverride,
                       ),
                     if (item.teamName != null || item.teamKey != null)
                       _MetaBadge(
-                        icon: FLucideIcons.layers,
+                        icon: LucideIcons.layers,
                         label: item.teamName ?? item.teamKey!,
                       ),
                     if (item.priority != null)
                       _MetaBadge(
-                        icon: FLucideIcons.signalHigh,
+                        icon: LucideIcons.signalHigh,
                         label: item.priority!,
                       ),
                     for (final label in item.labels)
@@ -1240,29 +1238,30 @@ class _IssueDetailPane extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.externalIssues.launchProject'),
-                      label: const Text('项目'),
-                      items: projectItems,
-                      control: FSelectControl.lifted(
-                        value: effectiveProject,
-                        onChange: (v) =>
-                            onProjectChanged(v == null || v.isEmpty ? null : v),
-                      ),
+                      labelWidget: const Text('项目'),
+                      semanticLabel: '项目',
+                      options: [
+                        for (final e in projectItems.entries)
+                          SaSelectOption<String>(value: e.value, label: e.key),
+                      ],
+                      value: effectiveProject,
+                      onChanged: (v) => onProjectChanged(v.isEmpty ? null : v),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.externalIssues.launchRole'),
-                      label: const Text('角色'),
-                      items: roleItems,
-                      control: FSelectControl.lifted(
-                        value: effectiveRole,
-                        onChange: (v) {
-                          if (v != null) onRoleChanged(v);
-                        },
-                      ),
+                      labelWidget: const Text('角色'),
+                      semanticLabel: '角色',
+                      options: [
+                        for (final e in roleItems.entries)
+                          SaSelectOption<String>(value: e.value, label: e.key),
+                      ],
+                      value: effectiveRole,
+                      onChanged: onRoleChanged,
                     ),
                   ),
                 ],
@@ -1271,30 +1270,31 @@ class _IssueDetailPane extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.externalIssues.addToBacklogButton'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.sm,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.listPlus, size: 14),
-                    onPress: submitting ? null : onAddToBacklog,
+                    leading: const Icon(LucideIcons.listPlus, size: 14),
+                    onPressed: submitting ? null : onAddToBacklog,
                     child: const Text('加入待办'),
                   ),
                   const SizedBox(width: 8),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.externalIssues.launchTaskButton'),
-                    size: FButtonSizeVariant.sm,
+                    size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
-                    prefix: submitting
+                    leading: submitting
                         ? const SizedBox(
                             width: 12,
                             height: 12,
-                            child: FCircularProgress(
-                              size: FCircularProgressSizeVariant.xs,
+                            child: SaSpinner(
+                              size: SaSpinnerSize.sm,
+                              inverted: true,
                             ),
                           )
-                        : const Icon(FLucideIcons.rocket, size: 14),
-                    onPress: submitting ? null : onLaunchTask,
+                        : const Icon(LucideIcons.rocket, size: 14),
+                    onPressed: submitting ? null : onLaunchTask,
                     child: Text(submitting ? '启动中…' : '启动任务'),
                   ),
                 ],

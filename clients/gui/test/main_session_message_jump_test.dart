@@ -312,8 +312,7 @@ void main() {
         await tester.tap(planQuestionTile);
         await tester.pumpAndSettle();
 
-        expect(env.layoutCubit.state.section, NavSection.work);
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
+        expect(env.layoutCubit.state.section, NavSection.plans);
         expect(env.layoutCubit.state.pendingMainSessionJump, isNull);
       },
     );

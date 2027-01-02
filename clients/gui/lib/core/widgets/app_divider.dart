@@ -1,23 +1,17 @@
 import 'package:flutter/widgets.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
-import '../theme/app_visual_tokens.dart';
-
-/// Thin one-pixel separator matching the shell's existing dense layouts.
-///
-/// Forui's default divider carries large vertical padding intended for loose
-/// content sections. Workbench rows and inspector lists already own their
-/// spacing, so this wrapper keeps only the themed line itself.
+/// Thin one-pixel separator backed by [SaDivider] from `superagent_ui`.
 class AppDivider extends StatelessWidget {
   final Color? color;
 
   const AppDivider({super.key, this.color});
 
   @override
-  Widget build(BuildContext context) => FDivider(
-    style: .delta(
-      color: color ?? context.visualTokens.hairline,
-      padding: const .value(EdgeInsets.zero),
-    ),
-  );
+  Widget build(BuildContext context) {
+    if (color != null) {
+      return Container(height: 1, width: double.infinity, color: color);
+    }
+    return const SaDivider();
+  }
 }

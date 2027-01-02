@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
@@ -18,6 +20,8 @@ import '../../../../core/widgets/stage_scaffold.dart';
 import '../roles/role_card.dart';
 import '../shared/main_session_activation_form.dart';
 import '../shared/thinking_level_options.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// 主会话模型配置管理面板（`hub.yaml` `main_session.model`）
 class MainSessionStage extends StatelessWidget {
@@ -337,7 +341,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                             Row(
                               children: [
                                 Icon(
-                                  FLucideIcons.triangleAlert,
+                                  LucideIcons.triangleAlert,
                                   size: 16,
                                   color: tokens.dangerText,
                                 ),
@@ -367,14 +371,14 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                       if (widget.conn.localHubSupported &&
                           widget.conn.isLocalMode) ...[
                         const SizedBox(height: 10),
-                        FButton(
+                        SaButton.custom(
                           key: const Key(
                             'shell.mainSession.restartLocalButton',
                           ),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () async {
+                          onPressed: () async {
                             final bloc = context.read<ConnectionBloc>();
                             if (widget.conn.localInspection?.running == false) {
                               bloc.add(const LocalHubRestartRequested());
@@ -411,170 +415,180 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                 key: const Key('shell.mainSession.activationCard'),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: tokens.elevated,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                  border: Border.all(color: tokens.borderSubtle),
+                  color: context.saTokens.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  border: Border.all(color: context.saTokens.outlineVariant),
                 ),
                 child: MainSessionActivationForm(gov: gov),
               )
             else
               const StageEmptyCard(
                 cardKey: Key('shell.mainSession.unconfigured'),
-                icon: FLucideIcons.sparkles,
+                icon: LucideIcons.sparkles,
                 title: '等待管理员启用主会话模型',
                 description: '当前账号为只读成员，需由 Hub 管理员完成主会话凭据与模型配置。',
+                borderless: true,
               ),
           ] else
-            FCard(
+            Container(
               key: const Key('shell.mainSession.card'),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: context.saTokens.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                border: Border.all(color: context.saTokens.outlineVariant),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          current != null
+                              ? '当前生效模型：${roleProviderLabel(current.provider)} / ${current.modelId}${current.thinkingLevel != null && current.thinkingLevel!.isNotEmpty ? '（思考强度：${thinkingLevelLabel(current.thinkingLevel!)}）' : ''}'
+                              : '尚未获取当前模型',
+                          key: const Key('shell.mainSession.currentModel'),
+                          style: theme.typography.body.sm.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      SaBadge.custom(
+                        variant: gov.mainSessionConfigurable
+                            ? SaBadgeVariant.neutral
+                            : SaBadgeVariant.outline,
+                        child: Text(
+                          gov.mainSessionConfigurable ? '支持热切换' : '只读',
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (isAdmin && gov.mainSessionConfigurable) ...[
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            current != null
-                                ? '当前生效模型：${roleProviderLabel(current.provider)} / ${current.modelId}${current.thinkingLevel != null && current.thinkingLevel!.isNotEmpty ? '（思考强度：${thinkingLevelLabel(current.thinkingLevel!)}）' : ''}'
-                                : '尚未获取当前模型',
-                            key: const Key('shell.mainSession.currentModel'),
-                            style: theme.typography.body.sm.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
+                          child: SaSelect<String>(
+                            key: const Key('shell.mainSession.providerSelect'),
+                            labelWidget: const Text('模型服务商'),
+                            placeholder: '选择服务商',
+                            options: [
+                              for (final entry in (_providerItems()).entries)
+                                SaSelectOption<String>(
+                                  value: entry.value,
+                                  label: entry.key,
+                                ),
+                            ],
+                            value: _provider,
+                            onChangedNullable: _onProviderChanged,
                           ),
                         ),
-                        FBadge(
-                          variant: gov.mainSessionConfigurable
-                              ? FBadgeVariant.secondary
-                              : FBadgeVariant.outline,
-                          child: Text(
-                            gov.mainSessionConfigurable ? '支持热切换' : '只读',
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: SaSelect<String>(
+                            key: const Key('shell.mainSession.modelSelect'),
+                            labelWidget: const Text('使用模型'),
+                            placeholder: '选择模型',
+                            options: [
+                              for (final entry in (_modelItems()).entries)
+                                SaSelectOption<String>(
+                                  value: entry.value,
+                                  label: entry.key,
+                                ),
+                            ],
+                            value: _customModelMode
+                                ? _customModelSentinel
+                                : _modelId,
+                            onChangedNullable: (v) {
+                              if (v == null) return;
+                              setState(() {
+                                _dirty = true;
+                                _formError = null;
+                                if (v == _customModelSentinel) {
+                                  _customModelMode = true;
+                                  if (_customModelController.text.isEmpty) {
+                                    _customModelController.text = _modelId;
+                                  }
+                                } else {
+                                  _customModelMode = false;
+                                  _modelId = v;
+                                  _customModelController.text = v;
+                                }
+                              });
+                            },
                           ),
                         ),
                       ],
                     ),
-                    if (isAdmin && gov.mainSessionConfigurable) ...[
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FSelect<String>(
-                              key: const Key(
-                                'shell.mainSession.providerSelect',
-                              ),
-                              label: const Text('模型服务商'),
-                              hint: '选择服务商',
-                              items: _providerItems(),
-                              control: FSelectControl.lifted(
-                                value: _provider,
-                                onChange: _onProviderChanged,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: FSelect<String>(
-                              key: const Key('shell.mainSession.modelSelect'),
-                              label: const Text('使用模型'),
-                              hint: '选择模型',
-                              items: _modelItems(),
-                              control: FSelectControl.lifted(
-                                value: _customModelMode
-                                    ? _customModelSentinel
-                                    : _modelId,
-                                onChange: (v) {
-                                  if (v == null) return;
-                                  setState(() {
-                                    _dirty = true;
-                                    _formError = null;
-                                    if (v == _customModelSentinel) {
-                                      _customModelMode = true;
-                                      if (_customModelController.text.isEmpty) {
-                                        _customModelController.text = _modelId;
-                                      }
-                                    } else {
-                                      _customModelMode = false;
-                                      _modelId = v;
-                                      _customModelController.text = v;
-                                    }
-                                  });
-                                },
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_customModelMode) ...[
-                        const SizedBox(height: 10),
-                        FTextField(
-                          key: const Key('shell.mainSession.customModelField'),
-                          control: FTextFieldControl.managed(
-                            controller: _customModelController,
-                            onChange: (_) => setState(() {
-                              _dirty = true;
-                              _formError = null;
-                            }),
-                          ),
-                          label: const Text('自定义模型标识'),
-                          hint: '输入完整模型名称',
-                        ),
-                      ],
+                    if (_customModelMode) ...[
                       const SizedBox(height: 10),
-                      FSelect<String>(
-                        key: const Key('shell.mainSession.thinkingSelect'),
-                        label: const Text('思考强度'),
-                        hint: '选择思考强度',
-                        items: thinkingLevelSelectItems(
+                      SaTextField(
+                        key: const Key('shell.mainSession.customModelField'),
+                        controller: _customModelController,
+                        onChanged: (_) => setState(() {
+                          _dirty = true;
+                          _formError = null;
+                        }),
+                        labelWidget: const Text('自定义模型标识'),
+                        hint: '输入完整模型名称',
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    SaSelect<String>(
+                      key: const Key('shell.mainSession.thinkingSelect'),
+                      labelWidget: const Text('思考强度'),
+                      placeholder: '选择思考强度',
+                      options: [
+                        for (final entry in (thinkingLevelSelectItems(
                           allowedLevels: kAllThinkingLevels,
                           currentValue:
                               _thinkingLevel == kDefaultThinkingSentinel
                               ? null
                               : _thinkingLevel,
-                        ),
-                        control: FSelectControl.lifted(
-                          value: _thinkingLevel,
-                          onChange: (v) {
-                            if (v == null) return;
-                            setState(() {
-                              _dirty = true;
-                              _formError = null;
-                              _thinkingLevel = v;
-                            });
-                          },
-                        ),
-                      ),
-                      if (_formError != null ||
-                          (!_awaitingSave &&
-                              gov.lastSaveAction == 'main_session.save' &&
-                              gov.saveError != null)) ...[
-                        const SizedBox(height: 10),
-                        FormErrorBanner(
-                          message: _formError ?? gov.saveError!,
-                          messageKey: const Key('shell.mainSession.formError'),
-                        ),
+                        )).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
                       ],
-                      const SizedBox(height: 12),
-                      FButton(
-                        key: const Key('shell.mainSession.saveButton'),
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        prefix: gov.isSaving
-                            ? const SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: FCircularProgress(
-                                  size: FCircularProgressSizeVariant.xs,
-                                ),
-                              )
-                            : null,
-                        onPress: (gov.isSaving || !_hasChanges) ? null : _save,
-                        child: Text(gov.isSaving ? '保存中…' : '保存并应用'),
+                      value: _thinkingLevel,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _dirty = true;
+                          _formError = null;
+                          _thinkingLevel = v;
+                        });
+                      },
+                    ),
+                    if (_formError != null ||
+                        (!_awaitingSave &&
+                            gov.lastSaveAction == 'main_session.save' &&
+                            gov.saveError != null)) ...[
+                      const SizedBox(height: 10),
+                      FormErrorBanner(
+                        message: _formError ?? gov.saveError!,
+                        messageKey: const Key('shell.mainSession.formError'),
                       ),
                     ],
+                    const SizedBox(height: 12),
+                    SaButton.custom(
+                      key: const Key('shell.mainSession.saveButton'),
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      leading: gov.isSaving
+                          ? const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: SaSpinner(size: SaSpinnerSize.sm),
+                            )
+                          : null,
+                      onPressed: (gov.isSaving || !_hasChanges) ? null : _save,
+                      child: Text(gov.isSaving ? '保存中…' : '保存并应用'),
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
         ],

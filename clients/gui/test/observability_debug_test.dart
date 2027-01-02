@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/ui_labels.dart';
@@ -359,7 +359,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: BlocBuilder<InsightsBloc, InsightsState>(
                   builder: (context, state) => ObservabilityStage(
@@ -492,7 +492,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: ObservabilityStage(
                   conn: const HubConnectionState(
@@ -584,7 +584,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: ObservabilityStage(
                   conn: const HubConnectionState(
@@ -762,7 +762,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: BlocBuilder<InsightsBloc, InsightsState>(
                   builder: (context, state) => ObservabilityStage(
@@ -963,7 +963,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: ObservabilityStage(
                   conn: const HubConnectionState(
@@ -1034,7 +1034,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: BlocBuilder<InsightsBloc, InsightsState>(
                   builder: (context, state) => ObservabilityStage(
@@ -1248,7 +1248,7 @@ void main() {
             ],
             child: MaterialApp(
               builder: (context, child) =>
-                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                  AppTheme(data: systemCjkLightDesktopTheme, child: child!),
               home: Scaffold(
                 body: ObservabilityStage(
                   conn: const HubConnectionState(
@@ -1369,6 +1369,7 @@ void main() {
         );
         expect(codexCopyBtn, findsOneWidget);
         await tester.ensureVisible(codexCopyBtn);
+        await tester.pumpAndSettle();
         await tester.tap(codexCopyBtn);
         await tester.pumpAndSettle();
         expect(copiedText, 'codex login');

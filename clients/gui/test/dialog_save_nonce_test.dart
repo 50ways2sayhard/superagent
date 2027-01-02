@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -209,11 +210,9 @@ Widget _wrapForui(Widget child) {
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
-      child: FToaster(
-        child: ActionToastHost(child: Scaffold(body: child)),
-      ),
+      child: ActionToastHost(child: Scaffold(body: child)),
     ),
   );
 }
@@ -388,7 +387,7 @@ void main() {
         );
         await tester.tap(find.byKey(const Key('plans.editor.addStepButton')));
         await tester.pumpAndSettle();
-        final stepTitleField = find.widgetWithText(FTextField, '步骤标题 *');
+        final stepTitleField = find.widgetWithText(SaTextField, '步骤标题 *');
         await tester.enterText(stepTitleField, 'Migrate JWT middleware');
         await tester.pump();
 
@@ -988,15 +987,15 @@ void main() {
 
         final scopeField = find.descendant(
           of: dialogFinder,
-          matching: find.widgetWithText(FTextField, memoryScopeTargetLabel),
+          matching: find.widgetWithText(SaTextField, memoryScopeTargetLabel),
         );
         final keyField = find.descendant(
           of: dialogFinder,
-          matching: find.widgetWithText(FTextField, 'Key'),
+          matching: find.widgetWithText(SaTextField, 'Key'),
         );
         final abstractField = find.descendant(
           of: dialogFinder,
-          matching: find.widgetWithText(FTextField, '精简摘要（≤100 字符）'),
+          matching: find.widgetWithText(SaTextField, '精简摘要（≤100 字符）'),
         );
 
         await tester.enterText(scopeField, 'payments-service');

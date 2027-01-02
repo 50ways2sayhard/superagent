@@ -2,7 +2,8 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -16,6 +17,7 @@ import 'package:superagent_gui/core/widgets/structured_search_bar.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/conversation/ui/child_report_receipt_tile.dart';
 import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 Widget _wrapForui(Widget child) {
   return MaterialApp(
@@ -23,7 +25,7 @@ Widget _wrapForui(Widget child) {
       brightness: Brightness.light,
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: Center(child: child)),
     ),
@@ -40,7 +42,7 @@ void main() {
           _wrapForui(
             const AppTooltip(
               message: '查看帮助',
-              child: Icon(FLucideIcons.info, size: 14),
+              child: Icon(LucideIcons.info, size: 14),
             ),
           ),
         );
@@ -60,7 +62,7 @@ void main() {
           const AppTooltip(
             message: '查看帮助',
             excludeFromSemantics: true,
-            child: Icon(FLucideIcons.info, size: 14),
+            child: Icon(LucideIcons.info, size: 14),
           ),
         ),
       );
@@ -78,7 +80,7 @@ void main() {
         _wrapForui(
           const AppTooltip(
             message: '   ',
-            child: Icon(FLucideIcons.info, size: 14),
+            child: Icon(LucideIcons.info, size: 14),
           ),
         ),
       );
@@ -96,7 +98,7 @@ void main() {
           _wrapForui(
             AppTooltip(
               message: '查看工作区设置',
-              child: FButton(onPress: () {}, child: const Text('设置')),
+              child: SaButton.custom(onPressed: () {}, child: const Text('设置')),
             ),
           ),
         );
@@ -114,7 +116,7 @@ void main() {
         () => AppIconButton(
           semanticLabel: '',
           onPress: () {},
-          child: const Icon(FLucideIcons.x),
+          child: const Icon(LucideIcons.x),
         ),
         throwsAssertionError,
       );
@@ -122,7 +124,7 @@ void main() {
         () => AppIconButton(
           semanticLabel: '   ',
           onPress: () {},
-          child: const Icon(FLucideIcons.x),
+          child: const Icon(LucideIcons.x),
         ),
         throwsAssertionError,
       );
@@ -139,7 +141,7 @@ void main() {
               key: const Key('test.iconButton'),
               semanticLabel: '关闭面板',
               onPress: () => pressed = true,
-              child: const Icon(FLucideIcons.x, size: 14),
+              child: const Icon(LucideIcons.x, size: 14),
             ),
           ),
         );
@@ -176,7 +178,7 @@ void main() {
             key: const Key('test.disabledIconButton'),
             semanticLabel: '上一题',
             onPress: null,
-            child: const Icon(FLucideIcons.chevronLeft, size: 13),
+            child: const Icon(LucideIcons.chevronLeft, size: 13),
           ),
         ),
       );
@@ -208,7 +210,7 @@ void main() {
             semanticLabel: '打开关联文件',
             tooltip: '在右侧面板打开 report.md',
             onPress: () {},
-            child: const Icon(FLucideIcons.folderOpen, size: 13),
+            child: const Icon(LucideIcons.folderOpen, size: 13),
           ),
         ),
       );
@@ -233,7 +235,7 @@ void main() {
             semanticLabel: '关闭',
             showTooltip: false,
             onPress: () {},
-            child: const Icon(FLucideIcons.x, size: 14),
+            child: const Icon(LucideIcons.x, size: 14),
           ),
         ),
       );
@@ -436,7 +438,7 @@ void main() {
         () => AppIconButton.compact(
           semanticLabel: '',
           onPress: () {},
-          child: const Icon(FLucideIcons.x, size: 12),
+          child: const Icon(LucideIcons.x, size: 12),
         ),
         throwsAssertionError,
       );
@@ -444,7 +446,7 @@ void main() {
         () => AppIconButton.compact(
           semanticLabel: '  ',
           onPress: () {},
-          child: const Icon(FLucideIcons.x, size: 12),
+          child: const Icon(LucideIcons.x, size: 12),
         ),
         throwsAssertionError,
       );
@@ -464,7 +466,7 @@ void main() {
               expanded: false,
               selected: true,
               onPress: () => tapped = true,
-              child: const Icon(FLucideIcons.slidersHorizontal, size: 13),
+              child: const Icon(LucideIcons.slidersHorizontal, size: 13),
             ),
           ),
         );
@@ -504,7 +506,7 @@ void main() {
               semanticLabel: '返回上一级',
               showTooltip: false,
               onPress: null,
-              child: const Icon(FLucideIcons.arrowUp, size: 13),
+              child: const Icon(LucideIcons.arrowUp, size: 13),
             ),
           ),
         );

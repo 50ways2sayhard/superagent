@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
@@ -14,6 +15,8 @@ import '../../../../core/widgets/structured_search_bar.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'role_card.dart';
 import 'role_editor_card.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Manages viewing, creating, editing, and deleting `roles.yaml` entries for admins.
 class RolesSection extends StatefulWidget {
@@ -122,7 +125,6 @@ class _RolesSectionState extends State<RolesSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
     final gov = widget.gov;
     final isAdmin = widget.conn.user?.admin == true;
     final parsedQuery = parseRoleSearchQuery(_searchQuery);
@@ -154,21 +156,15 @@ class _RolesSectionState extends State<RolesSection> {
         ],
         const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              child: Text(
-                countLabel,
-                key: const Key('shell.roles.countPill'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
-                ),
+            Text(
+              countLabel,
+              key: const Key('shell.roles.countPill'),
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: context.saTokens.onSurfaceVariant,
               ),
             ),
             const SizedBox(width: 12),
@@ -205,39 +201,58 @@ class _RolesSectionState extends State<RolesSection> {
         else if (gov.roles.isEmpty)
           StageEmptyCard.roleAware(
             cardKey: const Key('shell.roles.empty'),
-            icon: FLucideIcons.users,
+            icon: LucideIcons.users,
             title: '暂未配置团队角色',
             isAdmin: isAdmin,
+            borderless: true,
             adminDescription: '点击右上角「新建角色」配置团队协作角色与职责分工。',
             readOnlyDescription: '暂未配置团队角色，请联系管理员添加。',
           )
         else if (filtered.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.roles.emptyFiltered'),
-            icon: FLucideIcons.users,
+            icon: LucideIcons.users,
             title: '没有匹配的团队角色',
             description: '当前筛选条件下未找到匹配的角色，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            borderless: true,
+            action: SaButton.custom(
               key: const Key('shell.roles.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )
         else
-          for (final role in filtered)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: RoleCard(
-                role: role,
-                isAdmin: isAdmin,
-                onEdit: () => _openEditor(role),
-                onDelete: () => _confirmDelete(role),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: context.saTokens.outlineVariant),
+                bottom: BorderSide(color: context.saTokens.outlineVariant),
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < filtered.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      height: 1,
+                      color: context.saTokens.outlineVariant,
+                    ),
+                  RoleCard(
+                    role: filtered[i],
+                    isAdmin: isAdmin,
+                    grouped: true,
+                    onEdit: () => _openEditor(filtered[i]),
+                    onDelete: () => _confirmDelete(filtered[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
       ],
     );
   }

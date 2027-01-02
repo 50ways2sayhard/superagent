@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -133,15 +135,15 @@ void main() {
       expect(find.byKey(const Key('shell.nav.welcome')), findsNothing);
       final routerIcon = find.descendant(
         of: find.byKey(const Key('shell.routerEntryTile')),
-        matching: find.byIcon(FLucideIcons.sparkles),
+        matching: find.byIcon(LucideIcons.sparkles),
       );
       final cronIcon = find.descendant(
         of: find.byKey(const Key('shell.nav.cron')),
-        matching: find.byIcon(FLucideIcons.clock),
+        matching: find.byIcon(LucideIcons.clock),
       );
       final workIcon = find.descendant(
         of: find.byKey(const Key('shell.nav.work')),
-        matching: find.byIcon(FLucideIcons.kanban),
+        matching: find.byIcon(LucideIcons.kanban),
       );
       final settingsRectOpen = tester.getRect(
         find.byKey(const Key('shell.openSettingsButton')),
@@ -544,7 +546,7 @@ void main() {
       expect(find.byKey(const Key('shell.boardStage')), findsOneWidget);
       expect(
         tester
-            .widget<FBottomNavigationBar>(
+            .widget<SaBottomNavBar>(
               find.byKey(const Key('shell.bottomNavigationBar')),
             )
             .index,
@@ -560,7 +562,7 @@ void main() {
       expect(find.byKey(const Key('shell.cronStage')), findsOneWidget);
       expect(
         tester
-            .widget<FBottomNavigationBar>(
+            .widget<SaBottomNavBar>(
               find.byKey(const Key('shell.bottomNavigationBar')),
             )
             .index,
@@ -633,12 +635,12 @@ void main() {
           find.byKey(const Key('shell.toggleLeftSidebarButton')),
         );
         expect(foldedSem.flagsCollection.isExpanded, Tristate.isFalse);
-        final workSem = tester.getSemantics(
-          find.byKey(const Key('shell.nav.work')),
+        final plansSem = tester.getSemantics(
+          find.byKey(const Key('shell.nav.plans')),
         );
-        expect(workSem.label, contains('工作'));
+        expect(plansSem.label, contains('计划'));
 
-        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.tap(find.byKey(const Key('shell.nav.plans')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.nav.plans.flyout.all')),
@@ -729,7 +731,7 @@ void main() {
           ],
           child: MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: const Directionality(
                 textDirection: TextDirection.rtl,
@@ -755,7 +757,7 @@ void main() {
 
       final routerIcon = find.descendant(
         of: find.byKey(const Key('shell.routerEntryTile')),
-        matching: find.byIcon(FLucideIcons.sparkles),
+        matching: find.byIcon(LucideIcons.sparkles),
       );
       expect(1440.0 - tester.getCenter(routerIcon).dx, closeTo(34.0, 0.5));
 
@@ -1082,46 +1084,27 @@ void main() {
           macOsChrome: false,
         );
 
-        // Collapse plans sublist so the work nav entry displays its attention dot.
+        // Collapse plans sublist so the plans nav entry displays its attention dot.
         await tester.tap(find.byKey(const Key('shell.nav.plans.expandToggle')));
         await tester.pumpAndSettle();
-        final workSem = tester.getSemantics(
-          find.byKey(const Key('shell.nav.work')),
+        final plansSem = tester.getSemantics(
+          find.byKey(const Key('shell.nav.plans')),
         );
-        expect(workSem.label, contains('工作'));
-        expect(workSem.label, contains('有待处理提醒'));
+        expect(plansSem.label, contains('计划'));
+        expect(plansSem.label, contains('有待处理提醒'));
 
-        // Sidebar must not render a duplicate project switcher.
+        // Neither sidebar nor top header renders a duplicate project switcher pill.
         expect(
           find.byKey(const Key('shell.sidebar.projectSwitcher')),
           findsNothing,
         );
-
-        // Open shared top-bar project scope selector and verify _itemDetails StatusDot semantics.
-        final switcher = find.byKey(
-          const Key('shell.header.projectScopeSelector'),
+        expect(
+          find.byKey(const Key('shell.header.projectScopeSelector')),
+          findsNothing,
         );
-        await tester.tap(switcher);
-        await tester.pumpAndSettle();
-
-        final betaDot = find.byKey(
-          const Key('shell.header.projectScope.beta.needsPerson'),
-        );
-        expect(betaDot, findsOneWidget);
-        expect(tester.getSemantics(betaDot).label, contains('1 项待你决定'));
-
-        // Select 'alpha' so 'beta' attention becomes hidden other-project attention.
-        await tester.tap(
-          find.byKey(const Key('shell.header.projectScope.alpha')),
-        );
-        await tester.pumpAndSettle();
-
-        final switcherSem = tester.getSemantics(switcher);
-        expect(switcherSem.label, contains('项目范围：alpha'));
-        expect(switcherSem.label, contains('其他项目有 1 项待你决定'));
         expect(
           find.byKey(const Key('shell.header.projectScope.hiddenAttentionDot')),
-          findsOneWidget,
+          findsNothing,
         );
       } finally {
         semanticsHandle.dispose();
@@ -1321,11 +1304,13 @@ void main() {
   );
 
   testWidgets(
-    'primaryNavSections binds Ctrl+1..5 (ignoring 6..9) and compact drawer exposes cron, decisions, and observability',
+    'primaryNavSections binds Ctrl+1..7 (ignoring 8..9) and compact drawer exposes cron, decisions, and observability',
     (tester) async {
       expect(primaryNavSections, const [
         NavSection.workbench,
         NavSection.work,
+        NavSection.plans,
+        NavSection.artifacts,
         NavSection.cron,
         NavSection.decisions,
         NavSection.observability,
@@ -1347,15 +1332,17 @@ void main() {
       await sendCtrlDigit(LogicalKeyboardKey.digit2);
       expect(ctx.layoutCubit.state.section, NavSection.work);
       await sendCtrlDigit(LogicalKeyboardKey.digit3);
-      expect(ctx.layoutCubit.state.section, NavSection.cron);
+      expect(ctx.layoutCubit.state.section, NavSection.plans);
       await sendCtrlDigit(LogicalKeyboardKey.digit4);
-      expect(ctx.layoutCubit.state.section, NavSection.decisions);
+      expect(ctx.layoutCubit.state.section, NavSection.artifacts);
       await sendCtrlDigit(LogicalKeyboardKey.digit5);
+      expect(ctx.layoutCubit.state.section, NavSection.cron);
+      await sendCtrlDigit(LogicalKeyboardKey.digit6);
+      expect(ctx.layoutCubit.state.section, NavSection.decisions);
+      await sendCtrlDigit(LogicalKeyboardKey.digit7);
       expect(ctx.layoutCubit.state.section, NavSection.observability);
 
       for (final key in const [
-        LogicalKeyboardKey.digit6,
-        LogicalKeyboardKey.digit7,
         LogicalKeyboardKey.digit8,
         LogicalKeyboardKey.digit9,
       ]) {
@@ -1379,7 +1366,7 @@ void main() {
         expect(ctx.layoutCubit.state.section, NavSection.cron);
         expect(
           tester
-              .widget<FBottomNavigationBar>(
+              .widget<SaBottomNavBar>(
                 find.byKey(const Key('shell.bottomNavigationBar')),
               )
               .index,
@@ -1399,7 +1386,7 @@ void main() {
         expect(ctx.layoutCubit.state.section, NavSection.observability);
         expect(
           tester
-              .widget<FBottomNavigationBar>(
+              .widget<SaBottomNavBar>(
                 find.byKey(const Key('shell.bottomNavigationBar')),
               )
               .index,
@@ -1748,7 +1735,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: ThemeData(extensions: const [AppVisualTokens.light]),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: const Directionality(
               textDirection: TextDirection.rtl,
@@ -1895,8 +1882,12 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('shell.centerStageHeader')),
-          matching: find.textContaining('记忆 ('),
+          matching: find.text('记忆'),
         ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('shell.header.breadcrumbSummary')),
         findsOneWidget,
       );
       expect(find.textContaining('设置 ·'), findsNothing);
@@ -2023,8 +2014,8 @@ void main() {
         final routerTileRect = tester.getRect(
           find.byKey(const Key('shell.routerEntryTile')),
         );
-        final workTileRect = tester.getRect(
-          find.byKey(const Key('shell.nav.work')),
+        final plansTileRect = tester.getRect(
+          find.byKey(const Key('shell.nav.plans')),
         );
         final expandToggleRect = tester.getRect(
           find.byKey(const Key('shell.nav.plans.expandToggle')),
@@ -2034,17 +2025,21 @@ void main() {
         final cmd3Rect = tester.getRect(find.text('⌘3'));
         final cmd4Rect = tester.getRect(find.text('⌘4'));
         final cmd5Rect = tester.getRect(find.text('⌘5'));
+        final cmd6Rect = tester.getRect(find.text('⌘6'));
+        final cmd7Rect = tester.getRect(find.text('⌘7'));
 
         expect(cmd1Rect.right, closeTo(routerTileRect.right - 10, 1.0));
-        expect(cmd3Rect.right, closeTo(cmd1Rect.right, 1.0));
+        expect(cmd2Rect.right, closeTo(cmd1Rect.right, 1.0));
         expect(cmd4Rect.right, closeTo(cmd1Rect.right, 1.0));
         expect(cmd5Rect.right, closeTo(cmd1Rect.right, 1.0));
-        expect(cmd2Rect.right, closeTo(workTileRect.right - 34, 1.0));
-        expect(cmd2Rect.right, lessThanOrEqualTo(expandToggleRect.left + 1.0));
+        expect(cmd6Rect.right, closeTo(cmd1Rect.right, 1.0));
+        expect(cmd7Rect.right, closeTo(cmd1Rect.right, 1.0));
+        expect(cmd3Rect.right, closeTo(plansTileRect.right - 34, 1.0));
+        expect(cmd3Rect.right, lessThanOrEqualTo(expandToggleRect.left + 1.0));
 
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
         await tester.pump();
-        for (var i = 1; i <= 5; i++) {
+        for (var i = 1; i <= 7; i++) {
           expect(find.text('⌘$i'), findsNothing);
         }
 

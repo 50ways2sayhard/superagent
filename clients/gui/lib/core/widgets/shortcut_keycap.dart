@@ -1,12 +1,9 @@
-import 'package:material_ui/material_ui.dart';
-
-import '../platform/system_fonts.dart';
-import '../theme/app_visual_tokens.dart';
+import 'package:flutter/widgets.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 export '../platform/shortcut_platform.dart' show isMacOsShortcutPlatform;
 
-/// Compact monospace keyboard shortcut keycap pill shared by the quick-search
-/// command palette and keyboard shortcuts cheat sheet dialog.
+/// Compact monospace keyboard shortcut keycap pill backed by [SaKeycap].
 class ShortcutKeycap extends StatelessWidget {
   final String label;
   final bool active;
@@ -21,22 +18,9 @@ class ShortcutKeycap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: active ? tokens.canvas : tokens.panel,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Text(
-        label,
-        style: buildMonoTextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          color: active ? tokens.textPrimary : tokens.textSecondary,
-        ),
-      ),
+    return SaKeycap(
+      label,
+      variant: active ? SaKeycapVariant.elevated : SaKeycapVariant.flat,
     );
   }
 }

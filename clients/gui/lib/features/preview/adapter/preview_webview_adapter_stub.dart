@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/preview_models.dart';
@@ -148,7 +151,7 @@ class _PreviewFallbackCanvasState extends State<PreviewFallbackCanvas> {
                 ),
               ),
               child: Icon(
-                FLucideIcons.globe,
+                LucideIcons.globe,
                 size: 20,
                 color: isLiveMount
                     ? tokens.statusSuccess
