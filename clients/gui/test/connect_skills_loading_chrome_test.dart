@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/local_hub/local_hub_supervisor.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/ui_labels.dart';
@@ -734,7 +735,10 @@ void main() {
                       isLoading: false,
                       hasLoaded: true,
                       hooksSupported: true,
-                      hooks: const [hook],
+                      hooksSlice: const AsyncDataSlice(
+                        data: [hook],
+                        hasLoaded: true,
+                      ),
                     ),
                     scrollController: scrollController,
                   ),
