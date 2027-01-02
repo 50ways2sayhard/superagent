@@ -12,6 +12,7 @@ import {
 
 export const LAUNCH_CONFIG_REL_PATH = '.superagent/launch.json'
 const VALID_SERVER_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/
+const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
 const ALLOWED_FRAMEWORKS = new Set<LaunchFramework>([
   'vite',
   'nextjs',
@@ -34,6 +35,51 @@ function isInsideRoot(root: string, candidate: string): boolean {
     rel === '' ||
     (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !isAbsolute(rel))
   )
+}
+
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+export function validateReadyPath(
+  rawValue: unknown,
+  rawUrl: string,
+  fieldLabel = 'readyPath',
+): { ok: true; readyPath: string; resolvedUrl: string } | { ok: false; error: string } {
+  if (rawValue !== undefined && typeof rawValue !== 'string') {
+    return { ok: false, error: `${fieldLabel} must be a string` }
+  }
+  if (typeof rawValue === 'string' && hasAsciiControlChar(rawValue)) {
+    return { ok: false, error: `${fieldLabel} must not contain ASCII control characters` }
+  }
+  const trimmed = typeof rawValue === 'string' ? rawValue.trim() : ''
+  if (trimmed.startsWith('//') || trimmed.includes('\\') || URL_SCHEME_RE.test(trimmed)) {
+    return { ok: false, error: `${fieldLabel} must be a same-origin relative path` }
+  }
+  const readyPath = trimmed ? (trimmed.startsWith('/') ? trimmed : `/${trimmed}`) : '/'
+  if (readyPath.startsWith('//') || readyPath.includes('\\') || hasAsciiControlChar(readyPath)) {
+    return { ok: false, error: `${fieldLabel} must be a same-origin relative path` }
+  }
+  try {
+    const base = new URL(rawUrl)
+    if (!isLoopbackUrl(base.toString())) {
+      return { ok: false, error: `${fieldLabel} requires a loopback base URL` }
+    }
+    const resolved = new URL(readyPath, base)
+    if (resolved.origin !== base.origin || !isLoopbackUrl(resolved.toString())) {
+      return {
+        ok: false,
+        error: `${fieldLabel} must resolve to the same loopback origin`,
+      }
+    }
+    return { ok: true, readyPath, resolvedUrl: resolved.toString() }
+  } catch {
+    return { ok: false, error: `${fieldLabel} must be a valid relative path` }
+  }
 }
 
 async function resolveRealPathOrAncestor(
@@ -340,12 +386,11 @@ export async function validateLaunchConfig(
       }
     }
 
-    const readyPath =
-      typeof s.readyPath === 'string' && s.readyPath.trim()
-        ? s.readyPath.trim().startsWith('/')
-          ? s.readyPath.trim()
-          : `/${s.readyPath.trim()}`
-        : '/'
+    const checkedReadyPath = validateReadyPath(s.readyPath, rawUrl, `servers[${i}].readyPath`)
+    if (!checkedReadyPath.ok) {
+      return checkedReadyPath
+    }
+    const readyPath = checkedReadyPath.readyPath
     const rawTimeout = s.readyTimeoutMs
     const readyTimeoutMs =
       typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout >= 500

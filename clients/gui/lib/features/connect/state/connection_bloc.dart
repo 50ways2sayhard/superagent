@@ -577,6 +577,7 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
       ownership: ensured.ownership,
       allowLocalTokenRefreshOn401: true,
       logFile: ensured.logFile,
+      portOverride: ensured.port,
     );
   }
 
@@ -1002,6 +1003,7 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
     required bool allowLocalTokenRefreshOn401,
     String? profileName,
     String? logFile,
+    int? portOverride,
   }) async {
     final isSwitching = state.canCancelSwitch;
     final previousClient = _client;
@@ -1115,8 +1117,10 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
 
       LocalHubInspection? refreshedInspection = state.localInspection;
       if (mode == HubConnectionMode.local && _localHubSupervisor.isSupported) {
+        final activePort = portOverride ?? _extractPort(hubUrl);
         refreshedInspection = await _localHubSupervisor.inspect(
           prefs: state.localPreferences,
+          portOverride: activePort,
         );
       }
 
@@ -1224,6 +1228,14 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
       }
     }
     return false;
+  }
+
+  int? _extractPort(String hubUrl) {
+    final uri = Uri.tryParse(hubUrl);
+    if (uri == null || !uri.hasPort || uri.port < 1 || uri.port > 65535) {
+      return null;
+    }
+    return uri.port;
   }
 
   String _deriveProfileName(String hubUrl) {
