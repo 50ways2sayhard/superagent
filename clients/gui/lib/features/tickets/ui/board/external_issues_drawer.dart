@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,9 +16,10 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../governance/state/governance_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
@@ -214,191 +215,164 @@ class _ExternalIssuesDrawerOverlayState
         ?.state
         .monoFontFamily;
 
-    return BoardShortcutIsolationScope(
-      child: Focus(
-        autofocus: true,
-        onKeyEvent: (_, event) {
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.escape) {
-            widget.onClose();
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final maxWidth = constraints.maxWidth;
-            final drawerWidth = maxWidth < 680
-                ? maxWidth
-                : math.min(860.0, math.max(640.0, maxWidth * 0.72));
-            final isSplit = drawerWidth >= 680;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        final drawerWidth = maxWidth < 680
+            ? maxWidth
+            : math.min(860.0, math.max(640.0, maxWidth * 0.72));
+        final isSplit = drawerWidth >= 680;
 
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: ExcludeSemantics(
-                    child: ExcludeFocus(
-                      child: FocusableInteractiveControl(
-                        key: const Key('shell.externalIssues.scrim'),
-                        onTap: widget.onClose,
-                        borderRadius: BorderRadius.zero,
-                        child: ColoredBox(color: tokens.scrim),
+        return Align(
+          alignment: Alignment.centerRight,
+          child: SizedBox(
+            width: drawerWidth,
+            height: double.infinity,
+            child: BlockSemantics(
+              child: Semantics(
+                role: SemanticsRole.dialog,
+                container: true,
+                explicitChildNodes: true,
+                scopesRoute: true,
+                namesRoute: true,
+                label: '外部 Issue',
+                child: Material(
+                  color: theme.colors.background,
+                  elevation: 0,
+                  child: DecoratedBox(
+                    key: const Key('shell.externalIssues.drawer'),
+                    decoration: BoxDecoration(
+                      color: theme.colors.background,
+                      boxShadow: tokens.floatingShadow,
+                      border: Border(
+                        left: BorderSide(color: tokens.borderSubtle, width: 1),
                       ),
                     ),
-                  ),
-                ),
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  bottom: 0,
-                  width: drawerWidth,
-                  child: Material(
-                    color: theme.colors.background,
-                    elevation: 0,
-                    child: DecoratedBox(
-                      key: const Key('shell.externalIssues.drawer'),
-                      decoration: BoxDecoration(
-                        color: theme.colors.background,
-                        boxShadow: tokens.floatingShadow,
-                        border: Border(
-                          left: BorderSide(
-                            color: tokens.borderSubtle,
-                            width: 1,
-                          ),
+                    child:
+                        BlocConsumer<ExternalIssuesCubit, ExternalIssuesState>(
+                          listenWhen: (prev, curr) =>
+                              prev.selectedIssue?.uniqueKey !=
+                              curr.selectedIssue?.uniqueKey,
+                          listener: (context, state) {
+                            setState(
+                              () => _syncLaunchDefaultsForIssue(
+                                state.selectedIssue,
+                              ),
+                            );
+                          },
+                          builder: (context, state) {
+                            final selected = state.selectedIssue;
+                            final cubit = context.read<ExternalIssuesCubit>();
+
+                            final listPane = _IssueListPane(
+                              state: state,
+                              projects: widget.gov.projects,
+                              searchController: _searchController,
+                              onSearchChanged: _onSearchChanged,
+                              onSelectSource: cubit.setSourceFilter,
+                              onSelectProject: cubit.setProjectFilter,
+                              onSelectIssue: (issue) =>
+                                  cubit.selectIssue(issue, fetchDetail: true),
+                              onRetry: () => cubit.loadIssues(refresh: true),
+                              onClearFilters: _clearFilters,
+                              onJumpToTicket: (ticketId) {
+                                widget.onClose();
+                                widget.onJumpToTicket(ticketId);
+                              },
+                              monoFamilyOverride: monoFamilyOverride,
+                            );
+
+                            final detailPane = _IssueDetailPane(
+                              issue: selected,
+                              loadingDetail: state.loadingDetail,
+                              detailError: state.detailError,
+                              onRetryDetail: selected == null
+                                  ? null
+                                  : () => cubit.selectIssue(
+                                      selected,
+                                      fetchDetail: true,
+                                    ),
+                              projects: widget.gov.projects,
+                              roles: widget.gov.roles,
+                              selectedProject: _selectedProject,
+                              selectedRole: _selectedRole,
+                              submitting: _submitting,
+                              onProjectChanged: (v) =>
+                                  setState(() => _selectedProject = v),
+                              onRoleChanged: (v) =>
+                                  setState(() => _selectedRole = v),
+                              onOpenExternalUrl: (url) => _openExternalUrl(
+                                url,
+                                provider: selected?.provider,
+                              ),
+                              onJumpToTicket: (ticketId) {
+                                widget.onClose();
+                                widget.onJumpToTicket(ticketId);
+                              },
+                              onAddToBacklog: selected == null
+                                  ? null
+                                  : () => _launchIssue(
+                                      selected,
+                                      startMode: 'backlog',
+                                    ),
+                              onLaunchTask: selected == null
+                                  ? null
+                                  : () => _launchIssue(
+                                      selected,
+                                      startMode: 'immediate',
+                                    ),
+                              monoFamilyOverride: monoFamilyOverride,
+                            );
+
+                            return Column(
+                              children: [
+                                _DrawerHeader(
+                                  shortcutLabel: _shortcutLabel(),
+                                  loading: state.loading,
+                                  onRefresh: () =>
+                                      cubit.loadIssues(refresh: true),
+                                  onClose: widget.onClose,
+                                  monoFamilyOverride: monoFamilyOverride,
+                                ),
+                                const AppDivider(),
+                                Expanded(
+                                  child: isSplit
+                                      ? Row(
+                                          children: [
+                                            SizedBox(
+                                              width: 320,
+                                              child: listPane,
+                                            ),
+                                            VerticalDivider(
+                                              width: 1,
+                                              thickness: 1,
+                                              color: tokens.borderSubtle,
+                                            ),
+                                            Expanded(child: detailPane),
+                                          ],
+                                        )
+                                      : Column(
+                                          children: [
+                                            Expanded(flex: 5, child: listPane),
+                                            const AppDivider(),
+                                            Expanded(
+                                              flex: 6,
+                                              child: detailPane,
+                                            ),
+                                          ],
+                                        ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
-                      ),
-                      child:
-                          BlocConsumer<
-                            ExternalIssuesCubit,
-                            ExternalIssuesState
-                          >(
-                            listenWhen: (prev, curr) =>
-                                prev.selectedIssue?.uniqueKey !=
-                                curr.selectedIssue?.uniqueKey,
-                            listener: (context, state) {
-                              setState(
-                                () => _syncLaunchDefaultsForIssue(
-                                  state.selectedIssue,
-                                ),
-                              );
-                            },
-                            builder: (context, state) {
-                              final selected = state.selectedIssue;
-                              final cubit = context.read<ExternalIssuesCubit>();
-
-                              final listPane = _IssueListPane(
-                                state: state,
-                                projects: widget.gov.projects,
-                                searchController: _searchController,
-                                onSearchChanged: _onSearchChanged,
-                                onSelectSource: cubit.setSourceFilter,
-                                onSelectProject: cubit.setProjectFilter,
-                                onSelectIssue: (issue) =>
-                                    cubit.selectIssue(issue, fetchDetail: true),
-                                onRetry: () => cubit.loadIssues(refresh: true),
-                                onClearFilters: _clearFilters,
-                                onJumpToTicket: (ticketId) {
-                                  widget.onClose();
-                                  widget.onJumpToTicket(ticketId);
-                                },
-                                monoFamilyOverride: monoFamilyOverride,
-                              );
-
-                              final detailPane = _IssueDetailPane(
-                                issue: selected,
-                                loadingDetail: state.loadingDetail,
-                                detailError: state.detailError,
-                                onRetryDetail: selected == null
-                                    ? null
-                                    : () => cubit.selectIssue(
-                                        selected,
-                                        fetchDetail: true,
-                                      ),
-                                projects: widget.gov.projects,
-                                roles: widget.gov.roles,
-                                selectedProject: _selectedProject,
-                                selectedRole: _selectedRole,
-                                submitting: _submitting,
-                                onProjectChanged: (v) =>
-                                    setState(() => _selectedProject = v),
-                                onRoleChanged: (v) =>
-                                    setState(() => _selectedRole = v),
-                                onOpenExternalUrl: (url) => _openExternalUrl(
-                                  url,
-                                  provider: selected?.provider,
-                                ),
-                                onJumpToTicket: (ticketId) {
-                                  widget.onClose();
-                                  widget.onJumpToTicket(ticketId);
-                                },
-                                onAddToBacklog: selected == null
-                                    ? null
-                                    : () => _launchIssue(
-                                        selected,
-                                        startMode: 'backlog',
-                                      ),
-                                onLaunchTask: selected == null
-                                    ? null
-                                    : () => _launchIssue(
-                                        selected,
-                                        startMode: 'immediate',
-                                      ),
-                                monoFamilyOverride: monoFamilyOverride,
-                              );
-
-                              return Column(
-                                children: [
-                                  _DrawerHeader(
-                                    shortcutLabel: _shortcutLabel(),
-                                    loading: state.loading,
-                                    onRefresh: () =>
-                                        cubit.loadIssues(refresh: true),
-                                    onClose: widget.onClose,
-                                    monoFamilyOverride: monoFamilyOverride,
-                                  ),
-                                  const AppDivider(),
-                                  Expanded(
-                                    child: isSplit
-                                        ? Row(
-                                            children: [
-                                              SizedBox(
-                                                width: 320,
-                                                child: listPane,
-                                              ),
-                                              VerticalDivider(
-                                                width: 1,
-                                                thickness: 1,
-                                                color: tokens.borderSubtle,
-                                              ),
-                                              Expanded(child: detailPane),
-                                            ],
-                                          )
-                                        : Column(
-                                            children: [
-                                              Expanded(
-                                                flex: 5,
-                                                child: listPane,
-                                              ),
-                                              const AppDivider(),
-                                              Expanded(
-                                                flex: 6,
-                                                child: detailPane,
-                                              ),
-                                            ],
-                                          ),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                    ),
                   ),
                 ),
-              ],
-            );
-          },
-        ),
-      ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -430,12 +404,15 @@ class _DrawerHeader extends StatelessWidget {
         children: [
           Icon(LucideIcons.inbox, size: 16, color: theme.colors.foreground),
           const SizedBox(width: 8),
-          Text(
-            '外部 Issue',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: theme.colors.foreground,
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              '外部 Issue',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: theme.colors.foreground,
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -612,29 +589,39 @@ class _IssueListPane extends StatelessWidget {
           ),
           const AppDivider(),
           if (notices.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.statusWarningSurface,
-                border: Border(
-                  bottom: BorderSide(color: tokens.statusWarningBorder),
+            LiveStatusRegion(
+              kind: LiveStatusKind.alert,
+              label: [
+                for (final p in notices)
+                  '${p.provider == 'github' ? 'GitHub' : 'Linear'}: ${p.notice}',
+              ].join('；'),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final p in notices)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 1.5),
-                      child: Text(
-                        '${p.provider == 'github' ? 'GitHub' : 'Linear'}: ${p.notice}',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: tokens.textPrimary,
+                decoration: BoxDecoration(
+                  color: tokens.statusWarningSurface,
+                  border: Border(
+                    bottom: BorderSide(color: tokens.statusWarningBorder),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final p in notices)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 1.5),
+                        child: Text(
+                          '${p.provider == 'github' ? 'GitHub' : 'Linear'}: ${p.notice}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: tokens.textPrimary,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           if (state.error != null && state.issues.isNotEmpty)
@@ -650,12 +637,16 @@ class _IssueListPane extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      state.error!,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.35,
-                        color: tokens.dangerText,
+                    child: LiveStatusRegion(
+                      kind: LiveStatusKind.alert,
+                      label: state.error!,
+                      child: Text(
+                        state.error!,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: tokens.dangerText,
+                        ),
                       ),
                     ),
                   ),
@@ -681,7 +672,13 @@ class _IssueListPane extends StatelessWidget {
     final theme = context.theme;
     final tokens = context.visualTokens;
     if (state.loading && state.issues.isEmpty) {
-      return const Center(child: SaSpinner(size: SaSpinnerSize.md));
+      return const Center(
+        child: LiveStatusRegion(
+          kind: LiveStatusKind.status,
+          label: '正在加载外部 Issue',
+          child: SaSpinner(size: SaSpinnerSize.md),
+        ),
+      );
     }
     if (state.error != null && state.issues.isEmpty) {
       return Center(
@@ -691,13 +688,17 @@ class _IssueListPane extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                state.error!,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.45,
-                  color: tokens.dangerText,
+              LiveStatusRegion(
+                kind: LiveStatusKind.alert,
+                label: state.error!,
+                child: Text(
+                  state.error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: tokens.dangerText,
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -717,6 +718,7 @@ class _IssueListPane extends StatelessWidget {
     }
     if (state.issues.isEmpty) {
       if (state.hasActiveFilters) {
+        const filteredEmptyMessage = '没有符合当前筛选条件的外部 Issue。';
         return Center(
           key: const Key('shell.externalIssues.filteredEmptyView'),
           child: Padding(
@@ -724,13 +726,17 @@ class _IssueListPane extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  '没有符合当前筛选条件的外部 Issue。',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.5,
-                    color: theme.colors.mutedForeground,
+                LiveStatusRegion(
+                  kind: LiveStatusKind.status,
+                  label: filteredEmptyMessage,
+                  child: Text(
+                    filteredEmptyMessage,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.5,
+                      color: theme.colors.mutedForeground,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -747,17 +753,23 @@ class _IssueListPane extends StatelessWidget {
           ),
         );
       }
+      const setupEmptyMessage =
+          '暂无匹配的外部 Issue。\n请在项目设置中绑定 GitHub 仓库或 Linear Team Key。';
       return Center(
         key: const Key('shell.externalIssues.setupEmptyView'),
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Text(
-            '暂无匹配的外部 Issue。\n请在项目设置中绑定 GitHub 仓库或 Linear Team Key。',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.5,
-              color: theme.colors.mutedForeground,
+          child: LiveStatusRegion(
+            kind: LiveStatusKind.status,
+            label: '暂无匹配的外部 Issue。请在项目设置中绑定 GitHub 仓库或 Linear Team Key。',
+            child: Text(
+              setupEmptyMessage,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.5,
+                color: theme.colors.mutedForeground,
+              ),
             ),
           ),
         ),
@@ -855,86 +867,108 @@ class _IssueListRow extends StatelessWidget {
         : null;
     final firstLabel = issue.labels.isNotEmpty ? issue.labels.first : null;
 
-    return FocusableInteractiveControl(
-      onTap: onTap,
-      selected: selected,
-      semanticLabel: '${issue.identifier} ${issue.title}',
-      borderRadius: BorderRadius.zero,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-        decoration: BoxDecoration(
-          color: selected ? theme.colors.background : Colors.transparent,
-          border: Border(
-            left: BorderSide(
-              color: selected ? theme.colors.primary : Colors.transparent,
-              width: 3,
-            ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: selected ? theme.colors.background : Colors.transparent,
+        border: Border(
+          left: BorderSide(
+            color: selected ? theme.colors.primary : Colors.transparent,
+            width: 3,
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                _ProviderMonogram(provider: issue.provider),
-                const SizedBox(width: 6),
-                Text(
-                  issue.identifier,
-                  style: buildMonoTextStyle(
-                    fontFamilyOverride: monoFamilyOverride,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: theme.colors.mutedForeground,
+      ),
+      child: Stack(
+        children: [
+          FocusableInteractiveControl(
+            onTap: onTap,
+            selected: selected,
+            semanticLabel: '${issue.identifier} ${issue.title}',
+            borderRadius: BorderRadius.zero,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: primaryLinked != null ? 24 : 18,
+                    ),
+                    child: Row(
+                      children: [
+                        _ProviderMonogram(provider: issue.provider),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            issue.identifier,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: buildMonoTextStyle(
+                              fontFamilyOverride: monoFamilyOverride,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
+                        ),
+                        if (primaryLinked != null)
+                          const SizedBox(width: 96)
+                        else if (firstLabel != null) ...[
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.softCard,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radius2xs,
+                              ),
+                            ),
+                            child: Text(
+                              firstLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: theme.colors.mutedForeground,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
-                const Spacer(),
-                if (primaryLinked != null)
-                  _LinkedTicketChip(
-                    key: Key(
-                      'shell.externalIssues.linkedChip.${primaryLinked.ticketId}',
-                    ),
-                    ticketId: primaryLinked.ticketId,
-                    monoFamilyOverride: monoFamilyOverride,
-                    onTap: () => onJumpToTicket(primaryLinked.ticketId),
-                  )
-                else if (firstLabel != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tokens.softCard,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radius2xs,
-                      ),
-                    ),
-                    child: Text(
-                      firstLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: theme.colors.mutedForeground,
-                      ),
+                  const SizedBox(height: 5),
+                  Text(
+                    issue.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      height: 1.35,
+                      color: theme.colors.foreground,
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Text(
-              issue.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                height: 1.35,
-                color: theme.colors.foreground,
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+          if (primaryLinked != null)
+            PositionedDirectional(
+              top: 11,
+              end: 12,
+              child: _LinkedTicketChip(
+                key: Key(
+                  'shell.externalIssues.linkedChip.${primaryLinked.ticketId}',
+                ),
+                ticketId: primaryLinked.ticketId,
+                monoFamilyOverride: monoFamilyOverride,
+                onTap: () => onJumpToTicket(primaryLinked.ticketId),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1244,12 +1278,16 @@ class _IssueDetailPane extends StatelessWidget {
                     child: Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            detailError!,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.35,
-                              color: tokens.dangerText,
+                          child: LiveStatusRegion(
+                            kind: LiveStatusKind.alert,
+                            label: detailError!,
+                            child: Text(
+                              detailError!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: tokens.dangerText,
+                              ),
                             ),
                           ),
                         ),
