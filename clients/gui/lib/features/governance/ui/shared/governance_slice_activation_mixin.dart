@@ -14,10 +14,7 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation({required bool listen}) {
-    final nextBloc = listen
-        ? context.watch<GovernanceBloc?>()
-        : context.read<GovernanceBloc?>();
+  void _syncGovernanceSliceActivation(GovernanceBloc? nextBloc) {
     final nextSlices = Set<GovernanceSlice>.unmodifiable(
       requiredGovernanceSlices,
     );
@@ -44,16 +41,31 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// Subclasses implement this instead of [build] so the mixin can register an
+  /// identity-only [BuildContext.select] dependency on the nearest
+  /// [GovernanceBloc] without rebuilding on unrelated [GovernanceState]
+  /// emissions.
+  Widget buildWithGovernanceSlices(BuildContext context);
+
+  @override
+  Widget build(BuildContext context) {
+    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
+      (bloc) => bloc,
+    );
+    _syncGovernanceSliceActivation(nextBloc);
+    return buildWithGovernanceSlices(context);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncGovernanceSliceActivation(listen: true);
+    _syncGovernanceSliceActivation(context.read<GovernanceBloc?>());
   }
 
   @override
   void didUpdateWidget(covariant T oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncGovernanceSliceActivation(listen: false);
+    _syncGovernanceSliceActivation(context.read<GovernanceBloc?>());
   }
 
   @override

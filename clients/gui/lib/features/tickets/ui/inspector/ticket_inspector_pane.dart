@@ -115,7 +115,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildWithGovernanceSlices(BuildContext context) {
     final gov = widget.gov;
     final detail = widget.detail;
     final theme = context.theme;
