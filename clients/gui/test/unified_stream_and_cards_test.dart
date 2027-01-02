@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -29,7 +29,7 @@ Widget _host(
     theme: ThemeData(extensions: const [AppVisualTokens.light]),
     home: MediaQuery(
       data: MediaQueryData(size: Size(viewportWidth ?? width, height)),
-      child: FTheme(
+      child: AppTheme(
         data: systemCjkLightDesktopTheme,
         child: Scaffold(
           body: Align(

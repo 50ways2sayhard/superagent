@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -13,6 +15,8 @@ import '../../conversation/ui/main_session_progress.dart';
 import '../../conversation/ui/telegram_widgets.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/live_status_region.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Live reply card shown in the main session beneath an unanswered `person`
 /// bubble on a working ticket (e.g., Turn 2+ follow-ups or sessions whose local
@@ -118,13 +122,13 @@ class LiveWorkingReplyCard extends StatelessWidget {
                 AppIconButton(
                   key: Key('shell.conversation.workingStop.${personItem.id}'),
                   semanticLabel: '停止执行',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: () => context.read<TicketDetailBloc>().add(
                     TicketStopRequested(ticketId: ticket.id),
                   ),
                   child: Icon(
-                    FLucideIcons.circleStop,
+                    LucideIcons.circleStop,
                     size: 13,
                     color: tokens.dangerText,
                   ),
@@ -132,22 +136,22 @@ class LiveWorkingReplyCard extends StatelessWidget {
               AppIconButton(
                 key: Key('shell.conversation.workingClose.${personItem.id}'),
                 semanticLabel: '结束工单',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 onPress: () => closeTicketWithGuard(
                   context,
                   ticket: ticket,
                   ticketId: ticket.id,
                 ),
-                child: const Icon(FLucideIcons.circleCheck, size: 13),
+                child: const Icon(LucideIcons.circleCheck, size: 13),
               ),
               AppIconButton(
                 key: Key('shell.conversation.workingOpen.${personItem.id}'),
                 semanticLabel: '查看工单详情',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 onPress: () => openTicketInRightPanel(context, ticket.id),
-                child: const Icon(FLucideIcons.squareArrowOutUpRight, size: 13),
+                child: const Icon(LucideIcons.squareArrowOutUpRight, size: 13),
               ),
             ],
           ),
@@ -181,7 +185,7 @@ class _RetryNoticeRow extends StatelessWidget {
     return Row(
       key: noticeKey,
       children: [
-        Icon(FLucideIcons.clock, size: 12, color: theme.colors.mutedForeground),
+        Icon(LucideIcons.clock, size: 12, color: theme.colors.mutedForeground),
         const SizedBox(width: 6),
         Expanded(
           child: LiveStatusRegion(

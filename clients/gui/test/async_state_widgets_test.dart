@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -26,6 +27,8 @@ import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/worker_stream_tab.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class _ControlledTransport extends FakeTransport {
   Future<PlanDetailView> Function(Object planRef)? onPlanDetail;
@@ -170,7 +173,7 @@ Widget _wrapThemed({required Widget child, bool dark = false}) {
       brightness: dark ? Brightness.dark : Brightness.light,
       extensions: [dark ? AppVisualTokens.dark : AppVisualTokens.light],
     ),
-    builder: (context, content) => FTheme(
+    builder: (context, content) => AppTheme(
       data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
       child: ActionToastHost(child: content!),
     ),
@@ -1129,9 +1132,9 @@ void main() {
         await tester.pumpWidget(
           _wrapThemed(
             child: Builder(
-              builder: (context) => FButton(
+              builder: (context) => SaButton.custom(
                 key: const Key('open.dirPicker'),
-                onPress: () => showDirectoryPickerDialog(
+                onPressed: () => showDirectoryPickerDialog(
                   context: context,
                   listDirectories: ({path, showHidden = false}) async {
                     throw TimeoutException('fs/dirs timed out');
@@ -1231,7 +1234,7 @@ void main() {
         expect(
           find.descendant(
             of: toastFinder,
-            matching: find.byIcon(FLucideIcons.triangleAlert),
+            matching: find.byIcon(LucideIcons.triangleAlert),
           ),
           findsOneWidget,
         );

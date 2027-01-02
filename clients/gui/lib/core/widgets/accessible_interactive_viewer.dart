@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
@@ -395,7 +395,7 @@ class _AccessibleInteractiveViewerState
                             AppVisualTokens.radiusSm,
                           ),
                           child: Icon(
-                            FLucideIcons.x,
+                            LucideIcons.x,
                             size: 14,
                             color: tokens.textSecondary,
                           ),
@@ -523,7 +523,7 @@ class _ViewerControlBar extends StatelessWidget {
                         AppVisualTokens.radiusXs,
                       ),
                       child: Icon(
-                        FLucideIcons.chevronLeft,
+                        LucideIcons.chevronLeft,
                         size: 12,
                         color: tokens.textSecondary,
                       ),
@@ -539,7 +539,7 @@ class _ViewerControlBar extends StatelessWidget {
                         AppVisualTokens.radiusXs,
                       ),
                       child: Icon(
-                        FLucideIcons.chevronUp,
+                        LucideIcons.chevronUp,
                         size: 12,
                         color: tokens.textSecondary,
                       ),
@@ -555,7 +555,7 @@ class _ViewerControlBar extends StatelessWidget {
                         AppVisualTokens.radiusXs,
                       ),
                       child: Icon(
-                        FLucideIcons.chevronDown,
+                        LucideIcons.chevronDown,
                         size: 12,
                         color: tokens.textSecondary,
                       ),
@@ -571,7 +571,7 @@ class _ViewerControlBar extends StatelessWidget {
                         AppVisualTokens.radiusXs,
                       ),
                       child: Icon(
-                        FLucideIcons.chevronRight,
+                        LucideIcons.chevronRight,
                         size: 12,
                         color: tokens.textSecondary,
                       ),
@@ -591,7 +591,7 @@ class _ViewerControlBar extends StatelessWidget {
                         AppVisualTokens.radiusXs,
                       ),
                       child: Icon(
-                        FLucideIcons.minus,
+                        LucideIcons.minus,
                         size: 11.5,
                         color: canZoomOut
                             ? tokens.textSecondary
@@ -625,7 +625,7 @@ class _ViewerControlBar extends StatelessWidget {
                         AppVisualTokens.radiusXs,
                       ),
                       child: Icon(
-                        FLucideIcons.plus,
+                        LucideIcons.plus,
                         size: 11.5,
                         color: canZoomIn
                             ? tokens.textSecondary

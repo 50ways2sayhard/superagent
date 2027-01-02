@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/config/model_presets.dart';
 import '../../../../core/models/hub_models.dart';
@@ -16,6 +18,8 @@ import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import '../shared/thinking_level_options.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Extracts the `--permission-mode` value from a Claude Code CLI argument list.
 String? extractClaudePermissionModeArg(List<String> args) {
@@ -915,123 +919,127 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: FTextField(
+              child: SaTextField(
                 key: const Key('shell.executors.idField'),
-                control: FTextFieldControl.managed(
-                  controller: _idController,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('执行器标识'),
+                controller: _idController,
+                onChanged: (_) => setState(() {}),
+                labelWidget: const Text('执行器标识'),
                 hint: '例如：claude-opus / codex-review',
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.executors.agentSelect'),
-                label: const Text('Agent 类型'),
-                hint: '选择本地编码 Agent',
-                items: agentItems,
-                control: FSelectControl.lifted(
-                  value: _agent,
-                  onChange: _onAgentChanged,
-                ),
+                labelWidget: const Text('Agent 类型'),
+                placeholder: '选择本地编码 Agent',
+                options: [
+                  for (final entry in (agentItems).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _agent,
+                onChangedNullable: _onAgentChanged,
               ),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        FMultiSelect<String>(
+        SaMultiSelect<String>(
           key: const Key('shell.executors.satisfiesSelect'),
-          label: const Text('适用能力类'),
-          hint: const Text('选择该执行器可承接的能力类型'),
+          labelWidget: const Text('适用能力类'),
+          hintWidget: const Text('选择该执行器可承接的能力类型'),
           items: satisfiesItems,
-          control: FMultiValueControl.lifted(
-            value: _selectedSatisfies,
-            onChange: _onSatisfiesChanged,
-          ),
+          selectedValues: _selectedSatisfies,
+          onChanged: _onSatisfiesChanged,
         ),
         const SizedBox(height: 10),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.executors.modelSelect'),
-                label: const Text('指定模型（可选）'),
-                hint: '选择模型',
-                items: modelItems,
-                control: FSelectControl.lifted(
-                  value: _customModelMode ? _customModelSentinel : _model,
-                  onChange: (v) {
-                    if (v == null) return;
-                    setState(() {
-                      if (v == _customModelSentinel) {
-                        _customModelMode = true;
-                        if (_customModelController.text.isEmpty &&
-                            _model.isNotEmpty) {
-                          _customModelController.text = _model;
-                        }
-                      } else {
-                        _customModelMode = false;
-                        _model = v;
-                        _customModelController.text = v;
+                labelWidget: const Text('指定模型（可选）'),
+                placeholder: '选择模型',
+                options: [
+                  for (final entry in (modelItems).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _customModelMode ? _customModelSentinel : _model,
+                onChangedNullable: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    if (v == _customModelSentinel) {
+                      _customModelMode = true;
+                      if (_customModelController.text.isEmpty &&
+                          _model.isNotEmpty) {
+                        _customModelController.text = _model;
                       }
-                    });
-                  },
-                ),
+                    } else {
+                      _customModelMode = false;
+                      _model = v;
+                      _customModelController.text = v;
+                    }
+                  });
+                },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.executors.effortSelect'),
-                label: const Text('思考强度'),
-                hint: '选择思考强度',
-                items: thinkingLevelSelectItems(
-                  allowedLevels: allowedThinkingLevelsForAgent(_agent),
-                  currentValue: _effort == kDefaultThinkingSentinel
-                      ? null
-                      : _effort,
-                ),
-                control: FSelectControl.lifted(
-                  value: _effort,
-                  onChange: (v) {
-                    if (v != null) {
-                      setState(() => _effort = v);
-                    }
-                  },
-                ),
+                labelWidget: const Text('思考强度'),
+                placeholder: '选择思考强度',
+                options: [
+                  for (final entry in (thinkingLevelSelectItems(
+                    allowedLevels: allowedThinkingLevelsForAgent(_agent),
+                    currentValue: _effort == kDefaultThinkingSentinel
+                        ? null
+                        : _effort,
+                  )).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _effort,
+                onChangedNullable: (v) {
+                  if (v != null) {
+                    setState(() => _effort = v);
+                  }
+                },
               ),
             ),
           ],
         ),
         if (_customModelMode) ...[
           const SizedBox(height: 10),
-          FTextField(
+          SaTextField(
             key: const Key('shell.executors.customModelField'),
-            control: FTextFieldControl.managed(
-              controller: _customModelController,
-            ),
-            label: const Text('自定义模型标识'),
+            controller: _customModelController,
+            labelWidget: const Text('自定义模型标识'),
             hint: '输入完整模型名称，例如：opus / gpt-5.5',
           ),
         ],
         if (_agent == 'pi') ...[
           const SizedBox(height: 10),
-          FTextField(
+          SaTextField(
             key: const Key('shell.executors.piProviderField'),
-            control: FTextFieldControl.managed(
-              controller: _piProviderController,
-              onChange: (v) {
-                setState(() {
-                  if (!_providerCustomized && v.text.trim().isNotEmpty) {
-                    _providerNameController.text = v.text.trim();
-                  }
-                });
-              },
-            ),
-            label: const Text('pi 模型服务标识（pi_provider）'),
+            controller: _piProviderController,
+            onChanged: (v) {
+              setState(() {
+                if (!_providerCustomized && v.trim().isNotEmpty) {
+                  _providerNameController.text = v.trim();
+                }
+              });
+            },
+            labelWidget: const Text('pi 模型服务标识（pi_provider）'),
             hint: '对应 ~/.pi/agent/models.json 中的 provider 键名',
           ),
         ],
@@ -1058,50 +1066,58 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.executors.permissionModeSelect'),
                       enabled: _agent == 'claude_code',
-                      label: const Text('权限模式（Permission Mode）'),
-                      hint: _agent == 'claude_code'
+                      labelWidget: const Text('权限模式（Permission Mode）'),
+                      placeholder: _agent == 'claude_code'
                           ? '选择 Claude Code 权限模式'
                           : '仅 Claude Code 适用',
-                      items: _permissionModeItems(),
-                      control: FSelectControl.lifted(
-                        value: _agent == 'claude_code' ? _permissionMode : null,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _permissionMode = v;
-                            if (!isDangerousPermissionMode(v)) {
-                              _isolatedSandboxConfirmed = false;
-                            }
-                          });
-                        },
-                      ),
+                      options: [
+                        for (final entry in (_permissionModeItems()).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _agent == 'claude_code' ? _permissionMode : null,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _permissionMode = v;
+                          if (!isDangerousPermissionMode(v)) {
+                            _isolatedSandboxConfirmed = false;
+                          }
+                        });
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.executors.sandboxPolicySelect'),
                       enabled: _agent == 'codex',
-                      label: const Text('沙箱策略（Sandbox Policy）'),
-                      hint: _agent == 'codex'
+                      labelWidget: const Text('沙箱策略（Sandbox Policy）'),
+                      placeholder: _agent == 'codex'
                           ? '选择 Codex 沙箱策略'
                           : '仅 Codex CLI 适用',
-                      items: _sandboxPolicyItems(),
-                      control: FSelectControl.lifted(
-                        value: _agent == 'codex' ? _sandboxPolicy : null,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _sandboxPolicy = v;
-                            if (!isDangerousSandboxPolicy(v)) {
-                              _isolatedSandboxConfirmed = false;
-                            }
-                          });
-                        },
-                      ),
+                      options: [
+                        for (final entry in (_sandboxPolicyItems()).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _agent == 'codex' ? _sandboxPolicy : null,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _sandboxPolicy = v;
+                          if (!isDangerousSandboxPolicy(v)) {
+                            _isolatedSandboxConfirmed = false;
+                          }
+                        });
+                      },
                     ),
                   ),
                 ],
@@ -1122,7 +1138,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                       Padding(
                         padding: const EdgeInsets.only(top: 1),
                         child: Icon(
-                          FLucideIcons.shieldAlert,
+                          LucideIcons.shieldAlert,
                           size: 15,
                           color: context.visualTokens.dangerText,
                         ),
@@ -1151,15 +1167,17 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                FCheckbox(
+                SaCheckbox(
                   key: const Key('shell.executors.isolatedSandboxCheckbox'),
-                  label: Text(
+                  labelWidget: Text(
                     '我确认此执行器运行在隔离沙箱环境中',
                     style: theme.typography.body.xs,
                   ),
                   value: _isolatedSandboxConfirmed,
-                  onChange: (v) =>
-                      setState(() => _isolatedSandboxConfirmed = v),
+                  onChanged: (raw) {
+                    final v = raw ?? false;
+                    setState(() => _isolatedSandboxConfirmed = v);
+                  },
                 ),
               ],
             ],
@@ -1186,44 +1204,38 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
               const SizedBox(height: 10),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final maxConcurrentField = FTextField(
+                  final maxConcurrentField = SaTextField(
                     key: const Key('shell.executors.maxConcurrentField'),
-                    control: FTextFieldControl.managed(
-                      controller: _maxConcurrentController,
-                      onChange: (_) => setState(() {}),
-                    ),
+                    controller: _maxConcurrentController,
+                    onChanged: (_) => setState(() {}),
                     keyboardType: TextInputType.number,
-                    label: const Text('最大并发数'),
+                    labelWidget: const Text('最大并发数'),
                     hint: '例如：2',
-                    description: const Text('留空表示不限制'),
+                    descriptionWidget: const Text('留空表示不限制'),
                   );
-                  final maxCostUsdField = FTextField(
+                  final maxCostUsdField = SaTextField(
                     key: const Key('shell.executors.maxCostUsdField'),
-                    control: FTextFieldControl.managed(
-                      controller: _maxCostUsdController,
-                      onChange: (_) => setState(() {}),
-                    ),
+                    controller: _maxCostUsdController,
+                    onChanged: (_) => setState(() {}),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
-                    label: const Text('单次费用上限 (USD)'),
+                    labelWidget: const Text('单次费用上限 (USD)'),
                     hint: '例如：5.00',
-                    description: Text(
+                    descriptionWidget: Text(
                       _agent == 'codex'
                           ? '仅 Claude Code / pi 生效（Codex 不上报费用）'
                           : '单次运行硬上限',
                     ),
                   );
-                  final maxTurnsField = FTextField(
+                  final maxTurnsField = SaTextField(
                     key: const Key('shell.executors.maxTurnsField'),
-                    control: FTextFieldControl.managed(
-                      controller: _maxTurnsController,
-                      onChange: (_) => setState(() {}),
-                    ),
+                    controller: _maxTurnsController,
+                    onChanged: (_) => setState(() {}),
                     keyboardType: TextInputType.number,
-                    label: const Text('最大轮次'),
+                    labelWidget: const Text('最大轮次'),
                     hint: '例如：40',
-                    description: const Text('最大 Agent 轮次'),
+                    descriptionWidget: const Text('最大 Agent 轮次'),
                   );
                   final compact =
                       constraints.maxWidth < 520 ||
@@ -1295,70 +1307,66 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
               Row(
                 children: [
                   Expanded(
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.executors.providerNameField'),
-                      control: FTextFieldControl.managed(
-                        controller: _providerNameController,
-                        onChange: (_) =>
-                            setState(() => _providerCustomized = true),
-                      ),
-                      label: const Text('模型服务商名称'),
+                      controller: _providerNameController,
+                      onChanged: (_) =>
+                          setState(() => _providerCustomized = true),
+                      labelWidget: const Text('模型服务商名称'),
                       hint: '例如：anthropic / openai / corp-llm',
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.executors.providerKindSelect'),
-                      label: const Text('服务商类型'),
-                      hint: '选择服务商类型',
-                      items: providerKindItems,
-                      control: FSelectControl.lifted(
-                        value: _providerKind,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _providerCustomized = true;
-                            _providerKind = v;
-                          });
-                        },
-                      ),
+                      labelWidget: const Text('服务商类型'),
+                      placeholder: '选择服务商类型',
+                      options: [
+                        for (final entry in (providerKindItems).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _providerKind,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _providerCustomized = true;
+                          _providerKind = v;
+                        });
+                      },
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
-              FTextField(
+              SaTextField(
                 key: const Key('shell.executors.capabilitiesField'),
-                control: FTextFieldControl.managed(
-                  controller: _capabilitiesController,
-                  onChange: (_) => _capabilitiesCustomized = true,
-                ),
-                label: const Text('声明权限（逗号分隔）'),
+                controller: _capabilitiesController,
+                onChanged: (_) => _capabilitiesCustomized = true,
+                labelWidget: const Text('声明权限（逗号分隔）'),
                 hint: '例如：tools:write, network:git 或 tools:readonly',
               ),
               const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.executors.binField'),
-                      control: FTextFieldControl.managed(
-                        controller: _binController,
-                      ),
-                      label: const Text('可执行文件路径（可选）'),
+                      controller: _binController,
+                      labelWidget: const Text('可执行文件路径（可选）'),
                       hint: '留空使用 PATH 中的默认命令',
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.executors.argsField'),
-                      control: FTextFieldControl.managed(
-                        controller: _argsController,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      label: const Text('附加 CLI 参数（可选）'),
+                      controller: _argsController,
+                      onChanged: (_) => setState(() {}),
+                      labelWidget: const Text('附加 CLI 参数（可选）'),
                       hint: '空格分隔，例如：--verbose',
                     ),
                   ),
@@ -1402,13 +1410,13 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        FButton(
+                        SaButton.custom(
                           key: const Key('shell.executors.addEnvButton'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.plus, size: 13),
-                          onPress: _addEnvRow,
+                          leading: const Icon(LucideIcons.plus, size: 13),
+                          onPressed: _addEnvRow,
                           child: const Text('添加变量'),
                         ),
                       ],
@@ -1432,12 +1440,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                               flex: 2,
                               child: Semantics(
                                 label: '环境变量名 ${i + 1}',
-                                child: FTextField(
+                                child: SaTextField(
                                   key: Key('shell.executors.envKey.$i'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _envRows[i].keyCtrl,
-                                    onChange: (_) => setState(() {}),
-                                  ),
+                                  controller: _envRows[i].keyCtrl,
+                                  onChanged: (_) => setState(() {}),
                                   hint: '例如：ANTHROPIC_BASE_URL',
                                 ),
                               ),
@@ -1447,12 +1453,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                               flex: 3,
                               child: Semantics(
                                 label: '环境变量值 ${i + 1}',
-                                child: FTextField(
+                                child: SaTextField(
                                   key: Key('shell.executors.envValue.$i'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _envRows[i].valueCtrl,
-                                    onChange: (_) => setState(() {}),
-                                  ),
+                                  controller: _envRows[i].valueCtrl,
+                                  onChanged: (_) => setState(() {}),
                                   obscureText: _envRows[i].obscure,
                                   hint: _envRows[i].hasUnchangedSavedValue
                                       ? '已保存（留空保持不变）'
@@ -1477,8 +1481,8 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                                   : null,
                               child: Icon(
                                 _envRows[i].obscure
-                                    ? FLucideIcons.eye
-                                    : FLucideIcons.eyeOff,
+                                    ? LucideIcons.eye
+                                    : LucideIcons.eyeOff,
                                 size: 15,
                                 color: _envRows[i].canReveal
                                     ? theme.colors.mutedForeground
@@ -1494,7 +1498,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                               tooltip: '删除环境变量',
                               onPress: () => _removeEnvRow(i),
                               child: Icon(
-                                FLucideIcons.trash2,
+                                LucideIcons.trash2,
                                 size: 15,
                                 color: theme.colors.destructive,
                               ),
@@ -1519,29 +1523,27 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         const SizedBox(height: 10),
         Row(
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.executors.saveButton'),
-              size: FButtonSizeVariant.xs,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: widget.gov.isSaving
+              leading: widget.gov.isSaving
                   ? const SizedBox(
                       width: 12,
                       height: 12,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
+                      child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : null,
-              onPress: _canSave ? _save : null,
+              onPressed: _canSave ? _save : null,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存并应用'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.executors.cancelButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.gov.isSaving ? null : _handleCancel,
+              onPressed: widget.gov.isSaving ? null : _handleCancel,
               child: const Text('取消'),
             ),
           ],
@@ -1555,7 +1557,8 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         child: formContent,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.executors.editorCard'),
       child: Padding(padding: const EdgeInsets.all(14), child: formContent),
     );

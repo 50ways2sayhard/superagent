@@ -1,11 +1,15 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Groups [tickets] into topological layers based on their `dependsOn` edges
 /// within the provided list. Layer 0 contains tickets with no in-list
@@ -265,7 +269,7 @@ class _DependencyLayerColumn extends StatelessWidget {
                                   Row(
                                     children: [
                                       Icon(
-                                        FLucideIcons.gitBranch,
+                                        LucideIcons.gitBranch,
                                         size: 12,
                                         color: visualTokens.textTertiary,
                                       ),
@@ -327,7 +331,7 @@ class _DependencyLayerColumn extends StatelessWidget {
                                     key: Key('shell.board.tokens.${t.id}'),
                                     children: [
                                       Icon(
-                                        FLucideIcons.coins,
+                                        LucideIcons.coins,
                                         size: 12,
                                         color: visualTokens.textTertiary,
                                       ),
@@ -367,12 +371,12 @@ class _DependencyLayerColumn extends StatelessWidget {
                                 ),
                                 if (t.isBacklog) ...[
                                   const SizedBox(width: 8),
-                                  FButton(
+                                  SaButton.custom(
                                     key: Key('shell.board.start.${t.id}'),
-                                    variant: FButtonVariant.outline,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.outline,
+                                    size: SaButtonSize.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () => onStartBacklog(t),
+                                    onPressed: () => onStartBacklog(t),
                                     child: const Text('立即开始'),
                                   ),
                                 ],

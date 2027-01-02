@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/search/structured_search_query.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -39,7 +39,7 @@ void main() {
         brightness: dark ? Brightness.dark : Brightness.light,
         extensions: [tokens],
       ),
-      home: FTheme(
+      home: AppTheme(
         data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
         child: Scaffold(
           body: Padding(

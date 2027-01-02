@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -7,6 +10,8 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/copyable_command_chip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Formats an ISO-8601 `updatedAt` timestamp from `gh repo list` into a
 /// compact Chinese relative label (e.g. `更新于 2h 前` or `更新于 2026-12-20`).
@@ -104,14 +109,12 @@ class GithubRepoPickerPanel extends StatelessWidget {
         const SizedBox(height: 10),
         Semantics(
           label: '搜索 GitHub 仓库',
-          child: FTextField(
+          child: SaTextField(
             key: const Key('shell.projects.github.searchField'),
-            control: FTextFieldControl.managed(
-              controller: searchController,
-              onChange: (value) => onSearchChanged(value.text),
-            ),
+            controller: searchController,
+            onChanged: (value) => onSearchChanged(value),
             hint: '搜索 GitHub 仓库…',
-            clearable: (v) => v.text.isNotEmpty,
+            clearable: true,
           ),
         ),
         const SizedBox(height: 10),
@@ -119,6 +122,9 @@ class GithubRepoPickerPanel extends StatelessWidget {
           key: const Key('shell.projects.github.repoList'),
           decoration: BoxDecoration(
             color: tokens.card,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          ),
+          foregroundDecoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
             border: Border.all(color: tokens.borderSubtle),
           ),
@@ -131,7 +137,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
 
   Widget _buildStatusBar(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens, {
     required bool hasWarning,
     required bool hasError,
@@ -167,18 +173,18 @@ class GithubRepoPickerPanel extends StatelessWidget {
               child: SizedBox(
                 width: 14,
                 height: 14,
-                child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+                child: SaSpinner(size: SaSpinnerSize.sm),
               ),
             )
           else if (hasWarning)
             Icon(
-              FLucideIcons.triangleAlert,
+              LucideIcons.triangleAlert,
               size: 15,
               color: tokens.statusWarning,
             )
           else
             Icon(
-              FLucideIcons.circleCheck,
+              LucideIcons.circleCheck,
               size: 15,
               color: tokens.statusSuccess,
             ),
@@ -194,13 +200,13 @@ class GithubRepoPickerPanel extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          FButton(
+          SaButton.custom(
             key: const Key('shell.projects.github.refreshButton'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            prefix: const Icon(FLucideIcons.refreshCw, size: 12),
-            onPress: isLoading ? null : onRefresh,
+            leading: const Icon(LucideIcons.refreshCw, size: 12),
+            onPressed: isLoading ? null : onRefresh,
             child: const Text('刷新'),
           ),
         ],
@@ -210,7 +216,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
 
   Widget _buildNoticeBanner(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     GithubRepoListView? res,
   ) {
@@ -247,7 +253,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 1),
                 child: Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 16,
                   color: tokens.statusWarning,
                 ),
@@ -285,22 +291,22 @@ class GithubRepoPickerPanel extends StatelessWidget {
             spacing: 8,
             runSpacing: 6,
             children: [
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.github.retryButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.refreshCw, size: 12),
-                onPress: isLoading ? null : onRefresh,
+                leading: const Icon(LucideIcons.refreshCw, size: 12),
+                onPressed: isLoading ? null : onRefresh,
                 child: Text(isLoading ? '刷新中…' : '重试'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.github.fallbackManualButton'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.gitBranch, size: 12),
-                onPress: onSwitchToManualGit,
+                leading: const Icon(LucideIcons.gitBranch, size: 12),
+                onPressed: onSwitchToManualGit,
                 child: const Text('手动输入 Git URL'),
               ),
             ],
@@ -312,7 +318,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
 
   Widget _buildRepoListBody(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     List<GithubRepoView> repos,
   ) {
@@ -326,7 +332,7 @@ class GithubRepoPickerPanel extends StatelessWidget {
               child: SizedBox(
                 width: 14,
                 height: 14,
-                child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+                child: SaSpinner(size: SaSpinnerSize.sm),
               ),
             ),
             const SizedBox(width: 8),
@@ -426,7 +432,7 @@ class _GithubRepoRow extends StatelessWidget {
                     width: 16,
                     child: isSelected
                         ? Icon(
-                            FLucideIcons.check,
+                            LucideIcons.check,
                             size: 14,
                             color: tokens.statusInfo,
                           )
@@ -485,7 +491,7 @@ class _GithubRepoRow extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          FLucideIcons.gitBranch,
+                          LucideIcons.gitBranch,
                           size: 12,
                           color: tokens.textTertiary,
                         ),

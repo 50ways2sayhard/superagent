@@ -2,7 +2,10 @@ import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -17,16 +20,20 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 Future<bool?> showPluginAuthDialog(
   BuildContext context, {
   required IntegrationView integration,
   InstalledPluginView? plugin,
 }) {
   final govBloc = context.read<GovernanceBloc>();
-  return showFDialog<bool>(
+  return showAppDialog<bool>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
+    builder: (dialogCtx) => BlocProvider.value(
       value: govBloc,
       child: Semantics(
         role: SemanticsRole.dialog,
@@ -36,16 +43,16 @@ Future<bool?> showPluginAuthDialog(
         namesRoute: true,
         label:
             '登录授权 · ${integration.name.isEmpty ? integration.id : integration.name}',
-        child: FDialog(
-          style: style,
-          animation: animation,
+        child: SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 440,
             maxWidth: 600,
           ),
-          builder: (_, _) =>
-              _PluginAuthDialogBody(integration: integration, plugin: plugin),
+          child: _PluginAuthDialogBody(
+            integration: integration,
+            plugin: plugin,
+          ),
         ),
       ),
     ),
@@ -295,7 +302,7 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.shieldCheck,
+                    LucideIcons.shieldCheck,
                     size: 17,
                     color: tokens.textPrimary,
                   ),
@@ -321,14 +328,14 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                   runSpacing: 6,
                   children: [
                     for (final m in _availableModes)
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.plugins.auth.mode.$m'),
                         variant: _selectedMode == m
-                            ? FButtonVariant.primary
-                            : FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                            ? SaButtonVariant.primary
+                            : SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: _loading ? null : () => _startBegin(mode: m),
+                        onPressed: _loading ? null : () => _startBegin(mode: m),
                         child: Text(_modeLabel(m)),
                       ),
                   ],
@@ -410,12 +417,12 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               Row(
                 children: [
                   if (activeVault != null && activeVault.configured) ...[
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.plugins.auth.logoutButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: _loading ? null : _logout,
+                      onPressed: _loading ? null : _logout,
                       child: Text(
                         '清除登录态',
                         style: TextStyle(color: tokens.dangerText),
@@ -423,13 +430,13 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                     ),
                   ],
                   const Spacer(),
-                  FButton(
+                  SaButton.custom(
                     variant: _completed
-                        ? FButtonVariant.primary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.primary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(_completed),
+                    onPressed: () => Navigator.of(context).pop(_completed),
                     child: Text(_completed ? '完成' : '关闭'),
                   ),
                 ],
@@ -481,16 +488,16 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                         ),
                       ),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.plugins.auth.copyCode'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         Clipboard.setData(ClipboardData(text: code));
                         ActionToastScope.maybeOf(context)?.showInfo('已复制设备码');
                       },
-                      prefix: const Icon(FLucideIcons.copy, size: 12),
+                      leading: const Icon(LucideIcons.copy, size: 12),
                       child: const Text('复制'),
                     ),
                   ],
@@ -514,22 +521,22 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
             runSpacing: 6,
             children: [
               if (url.isNotEmpty)
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.plugins.auth.openBrowserButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => _openUrl(url),
-                  prefix: const Icon(FLucideIcons.externalLink, size: 12),
+                  onPressed: () => _openUrl(url),
+                  leading: const Icon(LucideIcons.externalLink, size: 12),
                   child: const Text('打开浏览器授权'),
                 ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.plugins.auth.pollButton'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: _loading ? null : _pollStatus,
-                prefix: const Icon(FLucideIcons.refreshCw, size: 12),
+                onPressed: _loading ? null : _pollStatus,
+                leading: const Icon(LucideIcons.refreshCw, size: 12),
                 child: Text(_loading ? '检查中…' : '检查授权状态'),
               ),
             ],
@@ -589,22 +596,22 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
             runSpacing: 6,
             children: [
               if (url.isNotEmpty)
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.plugins.auth.openBrowserButton'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => _openUrl(url),
-                  prefix: const Icon(FLucideIcons.externalLink, size: 12),
+                  onPressed: () => _openUrl(url),
+                  leading: const Icon(LucideIcons.externalLink, size: 12),
                   child: const Text('打开浏览器授权'),
                 ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.plugins.auth.pollButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: _loading ? null : _pollStatus,
-                prefix: const Icon(FLucideIcons.refreshCw, size: 12),
+                onPressed: _loading ? null : _pollStatus,
+                leading: const Icon(LucideIcons.refreshCw, size: 12),
                 child: Text(_loading ? '检查中…' : '检查授权状态'),
               ),
             ],
@@ -612,12 +619,12 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerLeft,
-            child: FButton(
+            child: SaButton.custom(
               key: const Key('shell.plugins.auth.manualToggle'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _manualOpen = !_manualOpen),
+              onPressed: () => setState(() => _manualOpen = !_manualOpen),
               child: Text(_manualOpen ? '收起手动输入授权码' : '无法自动回调？手动输入授权码'),
             ),
           ),
@@ -628,23 +635,21 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox(height: 6),
-                FTextField(
+                SaTextField(
                   key: const Key('shell.plugins.auth.manualCodeField'),
-                  control: FTextFieldControl.managed(
-                    controller: _manualCodeCtrl,
-                  ),
-                  label: const Text('授权码 (code)'),
+                  controller: _manualCodeCtrl,
+                  labelWidget: const Text('授权码 (code)'),
                   hint: '粘贴回调 URL 中的 code 参数',
                 ),
                 const SizedBox(height: 8),
                 Align(
                   alignment: Alignment.centerRight,
-                  child: FButton(
+                  child: SaButton.custom(
                     key: const Key('shell.plugins.auth.manualCompleteButton'),
-                    variant: FButtonVariant.primary,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.primary,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _loading ? null : _submitManualCode,
+                    onPressed: _loading ? null : _submitManualCode,
                     child: const Text('提交授权码'),
                   ),
                 ),
@@ -691,13 +696,13 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
                     ),
                     AppIconButton(
                       semanticLabel: '复制登录命令',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: () {
                         Clipboard.setData(ClipboardData(text: cmd));
                         ActionToastScope.maybeOf(context)?.showInfo('已复制登录命令');
                       },
-                      child: const Icon(FLucideIcons.copy, size: 12),
+                      child: const Icon(LucideIcons.copy, size: 12),
                     ),
                   ],
                 ),
@@ -708,18 +713,18 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerLeft,
-          child: FButton(
+          child: SaButton.custom(
             key: const Key('shell.plugins.auth.recheckButton'),
-            variant: FButtonVariant.primary,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.primary,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: () {
+            onPressed: () {
               final gov = context.read<GovernanceBloc>();
               gov.add(GovernanceIntegrationsSynced(id: widget.integration.id));
               gov.add(GovernanceIntegrationTested(id: widget.integration.id));
               Navigator.of(context).pop(false);
             },
-            prefix: const Icon(FLucideIcons.refreshCw, size: 12),
+            leading: const Icon(LucideIcons.refreshCw, size: 12),
             child: const Text('重新检测连接'),
           ),
         ),

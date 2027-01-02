@@ -1010,7 +1010,7 @@ void main() {
       expect(find.byKey(const Key('shell.board.card.T-102')), findsNothing);
 
       // Switch to Plans -> board query must not leak or hide plans.
-      await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+      await tester.tap(find.byKey(const Key('shell.nav.plans')));
       await tester.pumpAndSettle();
       final plansStage = find.byKey(const Key('shell.plansStage'));
       final planSearch = find.byKey(const Key('plans.searchField'));
@@ -1052,7 +1052,9 @@ void main() {
       );
       expect(boardCubit.state.searchQuery, 'has:pr nomatch-ticket');
 
-      // Returning to Kanban preserves the board search query and filtering.
+      // Returning to Tasks Kanban preserves the board search query and filtering.
+      await tester.tap(find.byKey(const Key('shell.nav.work')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shell.board.view.kanban')));
       await tester.pumpAndSettle();
       expect(boardCubit.state.searchQuery, 'has:pr nomatch-ticket');

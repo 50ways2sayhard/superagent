@@ -5,9 +5,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -20,6 +22,7 @@ import {
   detectLaunchServers,
   readLaunchConfig,
   validateLaunchConfig,
+  validateReadyPath,
   writeLaunchConfig,
 } from '../../src/config/launch.ts'
 import { isAllowedConfiguredPreviewUrl, isLoopbackUrl } from '../../src/protocol/preview.ts'
@@ -83,10 +86,10 @@ test('isLoopbackUrl and isAllowedConfiguredPreviewUrl enforce strict loopback or
   assert.equal(isAllowedConfiguredPreviewUrl('http://example.com:3000/', servers), false)
 })
 
-test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', () => {
+test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-launch-val-'))
   try {
-    const ok = validateLaunchConfig(
+    const ok = await validateLaunchConfig(
       {
         version: 1,
         autoVerify: true,
@@ -105,7 +108,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(ok.ok, true)
 
-    const badUrl = validateLaunchConfig(
+    const badUrl = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -116,7 +119,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badUrl.ok, false)
 
-    const badCwd = validateLaunchConfig(
+    const badCwd = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -133,7 +136,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badCwd.ok, false)
 
-    const dupName = validateLaunchConfig(
+    const dupName = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -155,10 +158,10 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
   }
 })
 
-test('validateLaunchConfig rejects non-path readyPath values and accepts valid relative paths', () => {
+test('validateLaunchConfig rejects non-path readyPath values and accepts valid relative paths', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-launch-ready-'))
   try {
-    const makeConfig = (readyPath?: string) => ({
+    const makeConfig = (readyPath?: unknown) => ({
       version: 1,
       autoVerify: false,
       servers: [
@@ -174,7 +177,7 @@ test('validateLaunchConfig rejects non-path readyPath values and accepts valid r
       ],
     })
 
-    const rejected = [
+    const rejectedStrings = [
       '//127.0.0.2/health',
       '/\\127.0.0.2/health',
       '\\\\127.0.0.2/health',
@@ -182,14 +185,36 @@ test('validateLaunchConfig rejects non-path readyPath values and accepts valid r
       '  //127.0.0.2/health  ',
       '///127.0.0.2/health',
       '//@127.0.0.2/health',
+      'http://evil.com/health',
+      'https://localhost:3000/health',
+      'HTTP://127.0.0.2/health',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      '  http://evil.com/health  ',
       '/health\r\nX-Injected: 1',
       '/health\x00',
       '\n/health',
     ]
-    for (const readyPath of rejected) {
-      const res = validateLaunchConfig(makeConfig(readyPath), dir)
+    for (const readyPath of rejectedStrings) {
+      const res = await validateLaunchConfig(makeConfig(readyPath), dir)
       assert.equal(res.ok, false, `expected readyPath ${JSON.stringify(readyPath)} to be rejected`)
     }
+
+    const rejectedNonStrings: unknown[] = [123, null, true, ['/health'], { path: '/health' }]
+    for (const readyPath of rejectedNonStrings) {
+      const res = await validateLaunchConfig(makeConfig(readyPath), dir)
+      assert.equal(
+        res.ok,
+        false,
+        `expected non-string readyPath ${JSON.stringify(readyPath)} to be rejected`,
+      )
+    }
+
+    // Pure URL/validation checks for 127.0.0.2 without binding a socket on 127.0.0.2
+    assert.equal(validateReadyPath('/', 'http://127.0.0.2:3000').ok, false)
+    assert.equal(validateReadyPath('//127.0.0.2/health', 'http://127.0.0.1:3000').ok, false)
+    assert.equal(validateReadyPath('/\\127.0.0.2/health', 'http://127.0.0.1:3000').ok, false)
+    assert.equal(validateReadyPath('http://127.0.0.2/health', 'http://127.0.0.1:3000').ok, false)
 
     const accepted: Array<[string | undefined, string]> = [
       [undefined, '/'],
@@ -201,7 +226,7 @@ test('validateLaunchConfig rejects non-path readyPath values and accepts valid r
       ['/app#section', '/app#section'],
     ]
     for (const [input, expected] of accepted) {
-      const res = validateLaunchConfig(makeConfig(input), dir)
+      const res = await validateLaunchConfig(makeConfig(input), dir)
       assert.equal(res.ok, true, `expected readyPath ${JSON.stringify(input)} to be accepted`)
       if (res.ok) {
         assert.equal(res.config.servers[0]?.readyPath, expected)
@@ -214,15 +239,20 @@ test('validateLaunchConfig rejects non-path readyPath values and accepts valid r
 
 test('probeHttpReady, startServer, and preview/save-config never probe non-loopback or cross-origin hosts', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ssrf-'))
-  let canaryHits = 0
   let otherOriginHits = 0
   let devHits = 0
 
-  const canaryServer = createServer((_req, res) => {
-    canaryHits++
-    res.writeHead(200)
-    res.end('canary')
-  })
+  const listenOnLoopback = (srv: ReturnType<typeof createServer>) =>
+    new Promise<number>((resolvePort, reject) => {
+      const onError = (err: Error) => reject(err)
+      srv.once('error', onError)
+      srv.listen(0, '127.0.0.1', () => {
+        srv.off('error', onError)
+        const addr = srv.address()
+        resolvePort(typeof addr === 'object' && addr ? addr.port : 0)
+      })
+    })
+
   const otherOriginServer = createServer((_req, res) => {
     otherOriginHits++
     res.writeHead(200)
@@ -234,13 +264,8 @@ test('probeHttpReady, startServer, and preview/save-config never probe non-loopb
     res.end('dev')
   })
 
-  await new Promise<void>((r) => canaryServer.listen(0, '127.0.0.2', () => r()))
-  await new Promise<void>((r) => otherOriginServer.listen(0, '127.0.0.1', () => r()))
-  await new Promise<void>((r) => devServer.listen(0, '127.0.0.1', () => r()))
-
-  const canaryPort = (canaryServer.address() as { port: number }).port
-  const otherPort = (otherOriginServer.address() as { port: number }).port
-  const devPort = (devServer.address() as { port: number }).port
+  const otherPort = await listenOnLoopback(otherOriginServer)
+  const devPort = await listenOnLoopback(devServer)
 
   const stubExecutor: Executor = {
     profiles: [],
@@ -264,42 +289,81 @@ test('probeHttpReady, startServer, and preview/save-config never probe non-loopb
   const adminToken = hub.users.add('admin', { admin: true })
   const { clientApi } = createClientApi(hub.apiDeps)
   const apiServer = createServer(clientApi)
-  await new Promise<void>((r) => apiServer.listen(0, '127.0.0.1', () => r()))
-  const apiPort = (apiServer.address() as { port: number }).port
+  const apiPort = await listenOnLoopback(apiServer)
 
   try {
-    // 1. Direct probeHttpReady checks: never send fetch to non-loopback or different-origin hosts
+    // 1. Direct probeHttpReady checks: never send fetch to different-origin or non-loopback hosts
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, `//127.0.0.1:${otherPort}/ssrf`, devPort),
+      false,
+    )
     assert.equal(
       await probeHttpReady(
-        `http://localhost:${devPort}`,
-        `//127.0.0.2:${canaryPort}/ssrf`,
+        `http://127.0.0.1:${devPort}`,
+        `/\\127.0.0.1:${otherPort}/ssrf`,
         devPort,
       ),
       false,
     )
     assert.equal(
       await probeHttpReady(
-        `http://localhost:${devPort}`,
-        `/\\127.0.0.2:${canaryPort}/ssrf`,
+        `http://127.0.0.1:${devPort}`,
+        `http://127.0.0.1:${otherPort}/ssrf`,
         devPort,
       ),
+      false,
+    )
+
+    // Origin mismatch between localhost and 127.0.0.1 (even on the same port)
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, `//127.0.0.1:${devPort}/health`, devPort),
       false,
     )
     assert.equal(
       await probeHttpReady(
         `http://localhost:${devPort}`,
-        `http://127.0.0.2:${canaryPort}/ssrf`,
+        `http://127.0.0.1:${devPort}/health`,
         devPort,
       ),
       false,
     )
     assert.equal(
-      await probeHttpReady(`http://localhost:${devPort}`, `//127.0.0.1:${otherPort}/ssrf`, devPort),
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, `//localhost:${devPort}/health`, devPort),
       false,
     )
-    assert.equal(await probeHttpReady(`http://127.0.0.2:${canaryPort}`, '/', canaryPort), false)
-    assert.equal(canaryHits, 0)
+
+    // Defense-in-depth rejection of //, \, and ASCII control chars even on same host/port
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, `//127.0.0.1:${devPort}/health`, devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health\\sub', devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health\r\nX-Injected: 1', devPort),
+      false,
+    )
+    assert.equal(await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health\x00', devPort), false)
+
+    // Pure URL/validation rejection for non-loopback 127.0.0.2 (no bind required)
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, '//127.0.0.2:9/ssrf', devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, '/\\127.0.0.2:9/ssrf', devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, 'http://127.0.0.2:9/ssrf', devPort),
+      false,
+    )
+    assert.equal(await probeHttpReady('http://127.0.0.2:9', '/', devPort), false)
+
     assert.equal(otherOriginHits, 0)
+    assert.equal(devHits, 0)
 
     // Valid same-origin path succeeds against the configured loopback dev server
     assert.equal(await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health', devPort), true)
@@ -326,7 +390,7 @@ test('probeHttpReady, startServer, and preview/save-config never probe non-loopb
               cwd: '.',
               port: devPort,
               url: `http://localhost:${devPort}`,
-              readyPath: `//127.0.0.2:${canaryPort}/ssrf-canary`,
+              readyPath: `//127.0.0.1:${otherPort}/ssrf-canary`,
               readyTimeoutMs: 4000,
             },
           ],
@@ -334,7 +398,7 @@ test('probeHttpReady, startServer, and preview/save-config never probe non-loopb
       }),
     })
     assert.equal(saveRes.status, 400)
-    assert.equal(canaryHits, 0)
+    assert.equal(otherOriginHits, 0)
 
     // 3. Hand-edited launch.json with malicious readyPath is rejected by startServer without probing
     mkdirSync(join(dir, '.superagent'), { recursive: true })
@@ -351,7 +415,7 @@ test('probeHttpReady, startServer, and preview/save-config never probe non-loopb
             cwd: '.',
             port: devPort,
             url: `http://localhost:${devPort}`,
-            readyPath: `//127.0.0.2:${canaryPort}/ssrf-canary`,
+            readyPath: `//127.0.0.1:${otherPort}/ssrf-canary`,
             readyTimeoutMs: 2000,
           },
         ],
@@ -360,14 +424,12 @@ test('probeHttpReady, startServer, and preview/save-config never probe non-loopb
     )
     const startRes = await supervisor.startServer(dir, 'web', { approve: true })
     assert.equal(startRes.ok, false)
-    assert.equal(canaryHits, 0)
+    assert.equal(otherOriginHits, 0)
   } finally {
-    canaryServer.closeAllConnections()
     otherOriginServer.closeAllConnections()
     devServer.closeAllConnections()
     apiServer.closeAllConnections()
     await Promise.all([
-      new Promise<void>((r) => canaryServer.close(() => r())),
       new Promise<void>((r) => otherOriginServer.close(() => r())),
       new Promise<void>((r) => devServer.close(() => r())),
       new Promise<void>((r) => apiServer.close(() => r())),
@@ -1402,5 +1464,210 @@ test('preview subsystem uses zero synchronous node:fs imports or calls during ge
   } finally {
     await supervisor.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('launch config helpers and preview API enforce realpath confinement and reject symlinks', async () => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'sa-launch-symlink-'))
+  const wsA = join(baseDir, 'ws-a')
+  const wsB = join(baseDir, 'ws-b')
+  const wsC = join(baseDir, 'ws-c')
+  const outsideDir = join(baseDir, 'outside')
+  const canaryPath = join(outsideDir, 'canary.json')
+  const canaryOriginal = '{"canary":"original"}\n'
+
+  mkdirSync(join(wsA, '.superagent'), { recursive: true })
+  mkdirSync(wsB, { recursive: true })
+  mkdirSync(wsC, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(canaryPath, canaryOriginal, 'utf8')
+
+  // Path A: symlinked .superagent/launch.json -> outside canary file
+  symlinkSync(canaryPath, join(wsA, '.superagent', 'launch.json'))
+
+  // Path A2: symlinked .superagent directory -> outsideDir
+  symlinkSync(outsideDir, join(wsC, '.superagent'))
+
+  // Path B: symlinked subdirectory -> outsideDir, plus valid subdir, internal symlink, and broken symlink
+  mkdirSync(join(wsB, 'apps', 'web'), { recursive: true })
+  symlinkSync(outsideDir, join(wsB, 'escape-cwd'))
+  symlinkSync(join(wsB, 'apps', 'web'), join(wsB, 'internal-link'))
+  symlinkSync(join(outsideDir, 'missing-target'), join(wsB, 'broken-link'))
+
+  const makeCfg = (cwd: string, command = 'npm run dev', port = 5173) => ({
+    version: 1 as const,
+    autoVerify: true,
+    servers: [
+      {
+        name: 'web',
+        framework: 'node' as const,
+        command,
+        cwd,
+        port,
+        url: `http://127.0.0.1:${port}`,
+      },
+    ],
+  })
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 500 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [
+      { id: 'ws-a', name: 'ws-a', kind: 'local', path: wsA },
+      { id: 'ws-b', name: 'ws-b', kind: 'local', path: wsB },
+      { id: 'ws-c', name: 'ws-c', kind: 'local', path: wsC },
+    ],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const server = createServer(clientApi)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${baseUrl}/api/v1/${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+  }
+
+  try {
+    // 1. Direct helper checks: validateLaunchConfig rejects escaping & broken symlinks, allows real & internal
+    const escapeVal = await validateLaunchConfig(makeCfg('escape-cwd'), wsB)
+    assert.equal(escapeVal.ok, false)
+
+    const nestedEscapeVal = await validateLaunchConfig(makeCfg('escape-cwd/sub/not-created'), wsB)
+    assert.equal(nestedEscapeVal.ok, false)
+
+    const brokenVal = await validateLaunchConfig(makeCfg('broken-link'), wsB)
+    assert.equal(brokenVal.ok, false)
+
+    const validSubdir = await validateLaunchConfig(makeCfg('apps/web'), wsB)
+    assert.equal(validSubdir.ok, true)
+
+    const validFutureSubdir = await validateLaunchConfig(makeCfg('apps/future-service'), wsB)
+    assert.equal(validFutureSubdir.ok, true)
+
+    const validInternalLink = await validateLaunchConfig(makeCfg('internal-link'), wsB)
+    assert.equal(validInternalLink.ok, true)
+
+    // 2. Direct helper checks: readLaunchConfig & writeLaunchConfig reject symlinked launch.json and .superagent
+    const readSymlinkFile = await readLaunchConfig(wsA)
+    assert.equal(readSymlinkFile.exists, true)
+    assert.ok('error' in readSymlinkFile && readSymlinkFile.error.includes('symbolic link'))
+
+    const writeSymlinkFile = await writeLaunchConfig(wsA, makeCfg('.'))
+    assert.equal(writeSymlinkFile.ok, false)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    const readSymlinkDir = await readLaunchConfig(wsC)
+    assert.equal(readSymlinkDir.exists, true)
+    assert.ok('error' in readSymlinkDir && readSymlinkDir.error.includes('symbolic link'))
+
+    const writeSymlinkDir = await writeLaunchConfig(wsC, makeCfg('.'))
+    assert.equal(writeSymlinkDir.ok, false)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 3. HTTP API Path A: symlinked .superagent/launch.json -> canary untouched, HTTP 400
+    const apiSaveSymlinkFile = await post('preview/save-config', {
+      project: 'ws-a',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkFile.status, 400)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    // 4. HTTP API Path A2: symlinked .superagent dir -> HTTP 400, nothing written outside
+    const apiSaveSymlinkDir = await post('preview/save-config', {
+      project: 'ws-c',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkDir.status, 400)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 5. HTTP API Path B: symlinked cwd -> save-config rejected with HTTP 400
+    const apiSaveEscapeCwd = await post('preview/save-config', {
+      project: 'ws-b',
+      confirmed: true,
+      config: makeCfg('escape-cwd'),
+    })
+    assert.equal(apiSaveEscapeCwd.status, 400)
+
+    // 6. HTTP API Path B (untrusted repo with launch.json already on disk): start rejected with HTTP 400 and no process spawned
+    const markerFile = join(outsideDir, 'pwned.txt')
+    const port = await getFreePort()
+    mkdirSync(join(wsB, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(wsB, '.superagent', 'launch.json'),
+      JSON.stringify(
+        makeCfg(
+          'escape-cwd',
+          `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+          port,
+        ),
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const apiStartEscapeCwd = await post('preview/start', {
+      project: 'ws-b',
+      server: 'web',
+      confirmed: true,
+    })
+    assert.equal(apiStartEscapeCwd.status, 400)
+    assert.equal(existsSync(markerFile), false)
+
+    // 7. TOCTOU protection in DevServerSupervisor.startServer: swap valid subdir for symlink after config is cached
+    const toctouDir = join(wsB, 'toctou-sub')
+    mkdirSync(toctouDir, { recursive: true })
+    const savedValid = await writeLaunchConfig(
+      wsB,
+      makeCfg(
+        'toctou-sub',
+        `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+        port,
+      ),
+    )
+    assert.equal(savedValid.ok, true)
+    // Populate configCache while toctou-sub is a real directory
+    const cachedSnap = await supervisor.getSnapshot(wsB)
+    assert.equal(cachedSnap.servers.length, 1)
+    // Swap toctou-sub with a symlink pointing outside workspaceRoot
+    rmSync(toctouDir, { recursive: true, force: true })
+    symlinkSync(outsideDir, toctouDir)
+    const toctouStart = await supervisor.startServer(wsB, 'web', { approve: true })
+    assert.equal(toctouStart.ok, false)
+    if (!toctouStart.ok) {
+      assert.equal(toctouStart.status, 400)
+      assert.equal(toctouStart.code, 'INVALID_CWD')
+    }
+    assert.equal(existsSync(markerFile), false)
+  } finally {
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(baseDir, { recursive: true, force: true })
   }
 })

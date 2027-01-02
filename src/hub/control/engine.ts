@@ -1385,13 +1385,23 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const project =
           typeof p.project === 'string' && p.project.trim() ? p.project.trim() : undefined
         if (prop.action === 'save_config') {
-          const validated = validateLaunchConfig(p.config, workspaceRoot)
+          const validated = await validateLaunchConfig(p.config, workspaceRoot)
           if (!validated.ok) {
             return { ok: false, status: 400, code: 'INVALID_CONFIG', error: validated.error }
           }
-          const snapshot = await deps.preview.saveConfig(workspaceRoot, validated.config, {
-            approveCommands: true,
-          })
+          let snapshot: Awaited<ReturnType<typeof deps.preview.saveConfig>>
+          try {
+            snapshot = await deps.preview.saveConfig(workspaceRoot, validated.config, {
+              approveCommands: true,
+            })
+          } catch (err) {
+            return {
+              ok: false,
+              status: 400,
+              code: 'INVALID_CONFIG',
+              error: err instanceof Error ? err.message : String(err),
+            }
+          }
           const firstServer = snapshot.servers[0]
           if (firstServer) {
             deps.uiActions?.dispatch({
@@ -6018,7 +6028,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       if (args.action === 'save_config') {
         const adminAuth = authorize(triggerId, { requireAdmin: true })
         if (!adminAuth.ok) return { ...adminAuth }
-        const validated = validateLaunchConfig(args.config, workspaceRoot)
+        const validated = await validateLaunchConfig(args.config, workspaceRoot)
         if (!validated.ok) return { ok: false, error: validated.error }
         return createProposalResponse(adminAuth.caller, triggerId, {
           domain: 'preview',

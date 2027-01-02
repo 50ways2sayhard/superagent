@@ -185,7 +185,7 @@ CodeReviewFinding? _parseFinding(Object? raw, int index) {
 /// [text]. Returns `null` when no valid structured block exists so the caller
 /// falls back cleanly to standard Markdown rendering.
 ParsedCodeReviewCard? parseCodeReviewCard(String text) {
-  if (text.isEmpty) return null;
+  if (text.isEmpty || !text.contains('```')) return null;
   final match = _codeReviewFenceRe.firstMatch(text);
   if (match == null) return null;
 
