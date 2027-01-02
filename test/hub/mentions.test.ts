@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { openHub } from '../../src/hub/hub.ts'
-import { readConversation } from '../../src/hub/store/conversation.ts'
+import { readConversationPage } from '../../src/hub/store/conversation.ts'
 import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
 import { buildReadableShortName, summarizeTicketTitle } from '../../src/hub/engine/eval.ts'
 import {
@@ -648,7 +648,7 @@ test('direct @reviewer mention places on readonly reviewer capability even with 
   await hub.close()
 
   const verifyDb = new DatabaseSync(dbPath)
-  const conv = readConversation(verifyDb)
+  const conv = readConversationPage(verifyDb, { after: 0 }).items
   verifyDb.close()
   assert.ok(
     conv.some(

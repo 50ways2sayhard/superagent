@@ -25,7 +25,7 @@ import type { Ctx } from '../../src/hub/engine/context.ts'
 import type { PlanCardEvent } from '../../src/hub/store/plan-state.ts'
 import { listDueEffects } from '../../src/hub/repos/effects.ts'
 import { insertTriggerRow } from '../../src/hub/repos/triggers.ts'
-import { readConversation } from '../../src/hub/store/conversation.ts'
+import { readConversationPage } from '../../src/hub/store/conversation.ts'
 import { openStore } from '../../src/hub/store/db.ts'
 import { ExplicitAcceptSession } from '../../src/hub/session/main-session.ts'
 import { tempDir } from '../support/tmp.ts'
@@ -226,7 +226,9 @@ test('createPlanSession and forwardToPlan preserve trigger images on Plan conver
   })
   assert.equal(forwarded.ok, true)
 
-  const conv = readConversation(db, 0).filter((m) => m.to === `plan:${created.planId}`)
+  const conv = readConversationPage(db, { after: 0 }).items.filter(
+    (m) => m.to === `plan:${created.planId}`,
+  )
   assert.equal(conv.length, 2)
   assert.equal(conv[0].images?.[0].data, PNG_1PX_BASE64)
   assert.equal(conv[1].images?.[0].data, PNG_1PX_BASE64)

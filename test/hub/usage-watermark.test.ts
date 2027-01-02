@@ -4,8 +4,7 @@ import { performance } from 'node:perf_hooks'
 import { openStore, tx, type Db } from '../../src/hub/store/db.ts'
 import { inspector } from '../../src/hub/inspect/index.ts'
 import { usage, usageSummaryByTicket } from '../../src/hub/inspect/usage.ts'
-import { listAssignmentSessionMap } from '../../src/hub/repos/assignments.ts'
-import { insertJournalEntry, listAssignmentEndedJournalRows } from '../../src/hub/repos/journal.ts'
+import { insertJournalEntry } from '../../src/hub/repos/journal.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import { tempDbPath } from '../support/fakes.ts'
 
@@ -13,12 +12,40 @@ function referenceUsageSummaryByTicket(
   db: Db,
   filterTicketIds?: string | readonly string[],
 ): Map<string, { totalTokens: number; costUsd?: number }> {
-  if (Array.isArray(filterTicketIds) && filterTicketIds.length === 0) {
-    return new Map()
+  type RawEnded = { ticket_id: string | null; assignment_id: string | null; data: string }
+  type RawSession = { id: string; session_ref: string | null }
+  let rawRows: RawEnded[]
+  let rawSessions: RawSession[]
+  if (filterTicketIds === undefined) {
+    rawRows = db
+      .prepare(
+        "SELECT ticket_id, assignment_id, data FROM journal WHERE kind = 'assignment.ended' ORDER BY seq",
+      )
+      .all() as unknown as RawEnded[]
+    if (rawRows.length === 0) return new Map()
+    rawSessions = db
+      .prepare('SELECT id, session_ref FROM assignment')
+      .all() as unknown as RawSession[]
+  } else {
+    const ids = typeof filterTicketIds === 'string' ? [filterTicketIds] : filterTicketIds
+    if (ids.length === 0) return new Map()
+    const placeholders = ids.map(() => '?').join(', ')
+    rawRows = db
+      .prepare(
+        `SELECT ticket_id, assignment_id, data FROM journal WHERE kind = 'assignment.ended' AND ticket_id IN (${placeholders}) ORDER BY seq`,
+      )
+      .all(...ids) as unknown as RawEnded[]
+    if (rawRows.length === 0) return new Map()
+    rawSessions = db
+      .prepare(`SELECT id, session_ref FROM assignment WHERE ticket_id IN (${placeholders})`)
+      .all(...ids) as unknown as RawSession[]
   }
-  const rows = listAssignmentEndedJournalRows(db, filterTicketIds)
-  if (rows.length === 0) return new Map()
-  const sessions = listAssignmentSessionMap(db, filterTicketIds)
+  const rows = rawRows.map((r) => ({
+    ticketId: r.ticket_id,
+    assignmentId: r.assignment_id,
+    data: r.data,
+  }))
+  const sessions = new Map(rawSessions.map((a) => [a.id, a.session_ref]))
   const byTicket = new Map<
     string,
     {

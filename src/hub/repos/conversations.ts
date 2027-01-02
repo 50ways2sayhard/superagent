@@ -766,10 +766,6 @@ export function listUserFacingMainConversationTextsSince(
   return { lastId, texts }
 }
 
-export function listUserFacingMainConversationTexts(db: Db): string[] {
-  return listUserFacingMainConversationTextsSince(db, 0).texts
-}
-
 export function getLatestConversationAt(db: Db): number {
   const row = db.prepare('SELECT COALESCE(MAX(at), 0) AS at FROM conversation').get() as
     | { at: number }

@@ -872,16 +872,6 @@ export function getTicketCounts(db: Db): { total: number; archived: number; ende
   return { total, archived, ended }
 }
 
-export function getTicketLastActiveAt(db: Db, ticketId: string): number {
-  const row = db
-    .prepare(
-      `SELECT COALESCE((SELECT MAX(j.at) FROM journal j WHERE j.ticket_id = t.id), t.created_at) AS last_at
-         FROM ticket t WHERE t.id = ?`,
-    )
-    .get(ticketId) as { last_at: number } | undefined
-  return row?.last_at ?? 0
-}
-
 export function isTicketLongLived(db: Db, ticketId: string): boolean {
   const row = db
     .prepare("SELECT json_extract(mandate, '$.longLived') AS l FROM ticket WHERE id = ?")
@@ -908,16 +898,6 @@ export function listTicketInspectRowsByLifecycle(
     .prepare(`${TICKET_INSPECT_SELECT}${where} ORDER BY created_at, id`)
     .all() as unknown as RawInspectTicketRow[]
   return rows.map(mapInspectTicketRow)
-}
-
-export function listTicketInspectRows(
-  db: Db,
-  opts?: { includeArchived?: boolean },
-): TicketInspectRow[] {
-  return listTicketInspectRowsByLifecycle(
-    db,
-    opts?.includeArchived === true ? 'all' : 'non_archived',
-  )
 }
 
 export function getTicketInspectRow(db: Db, ticketId: string): TicketInspectRow | undefined {
