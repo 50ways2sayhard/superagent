@@ -9,6 +9,31 @@ export type GitCompareMode = (typeof GIT_COMPARE_MODES)[number]
 
 export const MAX_DIFF_TARGETS = 20
 
+/**
+ * Git `-c` config overrides that disable repository-local command execution
+ * vectors (`core.fsmonitor`, `core.hooksPath`, `protocol.ext.allow`).
+ */
+export const SAFE_GIT_CONFIG_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'protocol.ext.allow=never',
+] as const
+
+/**
+ * Git `-c` config overrides for user-initiated hook-aware commands (`commit`,
+ * `push`) that preserve repository hooks while still disabling `core.fsmonitor`
+ * and `protocol.ext.allow`.
+ */
+export const SAFE_GIT_HOOK_PRESERVING_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'protocol.ext.allow=never',
+] as const
+
 const MAX_REPO_PATH_LEN = 1024
 const MAX_REF_LEN = 256
 const MAX_LABEL_LEN = 120
