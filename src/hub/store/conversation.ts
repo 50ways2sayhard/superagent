@@ -42,11 +42,12 @@ import {
 } from '../repos/plans.ts'
 import { listQuestionInitiatorsByIds, listQuestionsByIds } from '../repos/questions.ts'
 import { listActiveSnoozeMap } from '../repos/snooze.ts'
+import { actorTextPairKey, type ActorTextPair } from '../repos/sql.ts'
 import {
-  findTicketIdByInputAuthorText,
   getTicketCardSnapshot,
   getTicketMandateRaw,
   getTicketPlanId,
+  listLatestTicketIdsByInputAuthorTextPairs,
   listPlanExecutionTicketCountsByPlans,
   listTicketCardSnapshotsByIds,
   listTicketIdsByInputTriggers,
@@ -54,7 +55,7 @@ import {
   listTicketInputTriggerIds,
 } from '../repos/tickets.ts'
 import {
-  findTicketIdByDecisionActorText,
+  listLatestTicketIdsByDecisionActorTextPairs,
   listLatestTicketIdsByTriggerDecisions,
   listTriggerActorLoginsByIds,
 } from '../repos/triggers.ts'
@@ -533,6 +534,7 @@ function hydrateConversationRows(
   const parsedRows: { id: number; at: number; parsed: ConversationEntry; imageCount?: number }[] =
     []
   const personTriggerIds = new Set<string>()
+  const personActorTextPairs = new Map<string, ActorTextPair>()
   const ticketIds = new Set<string>()
   const titleTicketIds = new Set<string>()
   const planSnapshotIds = new Set<number>()
@@ -564,8 +566,15 @@ function hydrateConversationRows(
       ...(typeof r.imageCount === 'number' && r.imageCount > 0 ? { imageCount: r.imageCount } : {}),
     })
 
-    if (parsed.speaker === 'person' && !parsed.ticketId && parsed.triggerId) {
-      personTriggerIds.add(parsed.triggerId)
+    if (parsed.speaker === 'person' && !parsed.ticketId) {
+      if (parsed.triggerId) {
+        personTriggerIds.add(parsed.triggerId)
+      } else if (typeof parsed.author === 'string' && typeof parsed.text === 'string') {
+        const pairKey = actorTextPairKey(parsed.author, parsed.text)
+        if (!personActorTextPairs.has(pairKey)) {
+          personActorTextPairs.set(pairKey, { author: parsed.author, text: parsed.text })
+        }
+      }
     }
     if (
       parsed.planCard &&
@@ -614,6 +623,19 @@ function hydrateConversationRows(
   const triggerInputTickets =
     unresolvedTriggerIds.length > 0
       ? listTicketIdsByInputTriggers(db, unresolvedTriggerIds)
+      : new Map<string, string>()
+
+  const actorTextDecisionTickets =
+    personActorTextPairs.size > 0
+      ? listLatestTicketIdsByDecisionActorTextPairs(db, [...personActorTextPairs.values()])
+      : new Map<string, string>()
+  const unresolvedActorTextPairs: ActorTextPair[] = []
+  for (const [key, pair] of personActorTextPairs) {
+    if (!actorTextDecisionTickets.has(key)) unresolvedActorTextPairs.push(pair)
+  }
+  const actorTextInputTickets =
+    unresolvedActorTextPairs.length > 0
+      ? listLatestTicketIdsByInputAuthorTextPairs(db, unresolvedActorTextPairs)
       : new Map<string, string>()
 
   const ticketSnapshots =
@@ -673,9 +695,6 @@ function hydrateConversationRows(
     questionIds.size > 0 ? listQuestionsByIds(db, [...questionIds]) : new Map()
   const activeSnoozes =
     questionIds.size > 0 ? listActiveSnoozeMap(db, now) : new Map<string, number>()
-
-  // Legacy fallback cache for person rows without a triggerId.
-  const actorTextTicketCache = new Map<string, string | undefined>()
 
   const resolvePlanSlug = (planId: number): string | undefined =>
     planSnapshots.get(planId)?.slug ?? planSlugs.get(planId)
@@ -766,16 +785,9 @@ function hydrateConversationRows(
       if (parsed.triggerId) {
         resolved =
           triggerDecisionTickets.get(parsed.triggerId) ?? triggerInputTickets.get(parsed.triggerId)
-      } else {
-        const cacheKey = `${parsed.author}\0${parsed.text}`
-        if (actorTextTicketCache.has(cacheKey)) {
-          resolved = actorTextTicketCache.get(cacheKey)
-        } else {
-          resolved =
-            findTicketIdByDecisionActorText(db, parsed.author, parsed.text) ??
-            findTicketIdByInputAuthorText(db, parsed.author, parsed.text)
-          actorTextTicketCache.set(cacheKey, resolved)
-        }
+      } else if (typeof parsed.author === 'string' && typeof parsed.text === 'string') {
+        const pairKey = actorTextPairKey(parsed.author, parsed.text)
+        resolved = actorTextDecisionTickets.get(pairKey) ?? actorTextInputTickets.get(pairKey)
       }
       if (resolved) parsed.ticketId = resolved
     }
