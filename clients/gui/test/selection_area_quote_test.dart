@@ -545,9 +545,8 @@ void main() {
 
   testWidgets(
     'keyboard Ctrl+C copies multi-line selection with newlines even without QuoteIntentScope',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -636,9 +635,8 @@ void main() {
 
   testWidgets(
     'selectedPlainText orders virtualized ListView rows visually after scrolling up',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -766,9 +764,8 @@ void main() {
 
   testWidgets(
     'CopySelectionTextIntent passes through when selection is empty or focus is in a nested EditableText',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);

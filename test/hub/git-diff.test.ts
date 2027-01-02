@@ -15,13 +15,16 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import type { ProjectConfig } from '../../src/config/defaults.ts'
 import {
   buildReadOnlyGitArgs,
+  findGitRepoRoot,
   getGitFileDiff,
   getGitStatus,
   listGitRefs,
   MAX_DIFF_BYTES,
+  verifyGitDiffTargets,
   verifyGitDiffTargetsSync,
 } from '../../src/hub/shared/git-diff.ts'
 
@@ -1473,6 +1476,104 @@ test('getGitStatus and getGitFileDiff handle detached HEAD and unborn repositori
   const detachedStatus = await getGitStatus({ path: detachedDir, scope: 'working' })
   assert.ok(!('error' in detachedStatus))
   assert.match(detachedStatus.branch ?? '', /^HEAD \([0-9a-f]+\)$/)
+})
+
+test('verifyGitDiffTargets matches sync behavior for subdirs, symlinks, files, missing paths, and deduplication', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-async-verify-')
+  initRepo(repoDir)
+  const subDir = join(repoDir, 'packages', 'sub')
+  mkdirSync(subDir, { recursive: true })
+  const regularFile = join(repoDir, 'README.md')
+  const nonGit = makeTempDir(t, 'sa-git-async-nongit-')
+  const linkHolder = makeTempDir(t, 'sa-git-async-link-')
+  const symlinkToSub = join(linkHolder, 'linked-sub')
+  symlinkSync(subDir, symlinkToSub)
+  const realRoot = realpathSync(repoDir)
+
+  assert.equal(await findGitRepoRoot(subDir), realRoot)
+  assert.equal(await findGitRepoRoot(nonGit), null)
+
+  const inputs = [
+    { repoPath: subDir, scope: 'compare', sourceRef: 'feat', targetRef: 'main', label: 'Sub' },
+    {
+      repoPath: symlinkToSub,
+      scope: 'compare',
+      sourceRef: 'feat',
+      targetRef: 'main',
+      label: 'SymlinkDup',
+    },
+    { repoPath: repoDir, scope: 'compare', sourceRef: 'feat', targetRef: 'main', label: 'Dup' },
+    { repoPath: regularFile, scope: 'working' },
+    { repoPath: nonGit, scope: 'working' },
+    { repoPath: join(nonGit, 'missing-dir'), scope: 'working' },
+  ]
+
+  const syncRes = verifyGitDiffTargetsSync(inputs)
+  const asyncRes = await verifyGitDiffTargets(inputs)
+
+  assert.deepEqual(asyncRes, syncRes)
+  assert.equal(asyncRes.verified.length, 1)
+  assert.equal(asyncRes.verified[0].repoPath, realRoot)
+  assert.equal(asyncRes.verified[0].label, 'Sub')
+  assert.equal(asyncRes.errors.length, 3)
+  assert.match(asyncRes.errors[0], /repoPath is not a directory/)
+  assert.match(asyncRes.errors[1], /repoPath is not a git repository/)
+  assert.match(asyncRes.errors[2], /repoPath not found/)
+
+  assert.deepEqual(await verifyGitDiffTargets([]), { verified: [], errors: [] })
+  const allInvalid = await verifyGitDiffTargets([{ repoPath: '', scope: 'bogus' }])
+  assert.deepEqual(allInvalid, verifyGitDiffTargetsSync([{ repoPath: '', scope: 'bogus' }]))
+})
+
+test('verifyGitDiffTargets yields to the event loop on deep directories without starving timers', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-eld-')
+  initRepo(repoDir)
+  let deepDir = repoDir
+  for (let i = 0; i < 24; i++) {
+    deepDir = join(deepDir, `d${i}`)
+  }
+  mkdirSync(deepDir, { recursive: true })
+
+  const targets = Array.from({ length: 20 }, (_, i) => ({
+    repoPath: deepDir,
+    scope: 'compare' as const,
+    sourceRef: `feat-${i}`,
+    targetRef: 'main',
+  }))
+
+  const syncRes = verifyGitDiffTargetsSync(targets)
+
+  let yieldCount = 0
+  let running = true
+  const scheduleProbe = () => {
+    if (!running) return
+    setImmediate(() => {
+      if (!running) return
+      yieldCount += 1
+      scheduleProbe()
+    })
+  }
+  const asyncH = monitorEventLoopDelay({ resolution: 1 })
+  asyncH.enable()
+  scheduleProbe()
+  let asyncRes: Awaited<ReturnType<typeof verifyGitDiffTargets>>
+  try {
+    asyncRes = await verifyGitDiffTargets(targets)
+    await new Promise((r) => setTimeout(r, 2))
+  } finally {
+    running = false
+    asyncH.disable()
+  }
+
+  assert.deepEqual(asyncRes, syncRes)
+  assert.equal(asyncRes.verified.length, 20)
+  // Async path yields to the event loop between libuv fs calls rather than blocking synchronously.
+  assert.ok(yieldCount >= 2, `expected multiple event-loop yields, got ${yieldCount}`)
+  const asyncP95Ms = asyncH.percentile(95) / 1e6
+  assert.ok(
+    Number.isFinite(asyncP95Ms) && asyncP95Ms < 100,
+    `expected async p95 event-loop lag < 100 ms, got ${asyncP95Ms.toFixed(2)} ms`,
+  )
 })
 
 test('buildReadOnlyGitArgs disables diff.external and textconv for diff subcommands', async (t) => {
