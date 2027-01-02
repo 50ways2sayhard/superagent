@@ -42,6 +42,16 @@ enum GitCompareMode {
 
 enum GitDiffViewMode { unified, split }
 
+typedef ViewedScopeKey = (
+  String,
+  GitDiffScope,
+  String,
+  String,
+  String,
+  String,
+  String,
+);
+
 /// Live loaded state for one repository/branch-compare target inside [GitDiffState].
 class GitDiffTargetEntry extends Equatable {
   final String id;
@@ -82,6 +92,40 @@ class GitDiffTargetEntry extends Equatable {
   GitCompareMode get compareMode => GitCompareMode.fromWire(target.compareMode);
   bool get isCommitFilterActive =>
       activeCommitSha != null && activeCommitSha!.trim().isNotEmpty;
+
+  bool get _statusHasCommitOverride =>
+      isCommitFilterActive ||
+      (status?.commitSha != null && status!.commitSha!.trim().isNotEmpty);
+
+  String? get effectiveBaseRef {
+    final targetRef = target.targetRef?.trim();
+    if (targetRef != null && targetRef.isNotEmpty) return targetRef;
+    if (_statusHasCommitOverride) {
+      final def = refs?.defaultBaseRef?.trim();
+      return (def != null && def.isNotEmpty) ? def : null;
+    }
+    final s = status?.baseRef?.trim();
+    return (s != null && s.isNotEmpty) ? s : null;
+  }
+
+  String? get effectiveSourceRef {
+    final src = target.sourceRef?.trim();
+    if (src != null && src.isNotEmpty) return src;
+    if (_statusHasCommitOverride) return null;
+    final s = status?.sourceRef?.trim();
+    return (s != null && s.isNotEmpty) ? s : null;
+  }
+
+  String? get effectiveTargetRef {
+    final dst = target.targetRef?.trim();
+    if (dst != null && dst.isNotEmpty) return dst;
+    if (_statusHasCommitOverride) {
+      final def = refs?.defaultBaseRef?.trim();
+      return (def != null && def.isNotEmpty) ? def : null;
+    }
+    final s = status?.targetRef?.trim();
+    return (s != null && s.isNotEmpty) ? s : null;
+  }
 
   GitCommitInfoView? get activeCommit {
     final sha = activeCommitSha?.trim();
@@ -246,7 +290,7 @@ class GitDiffState extends Equatable {
   final bool mutationBusy;
   final String? mutationError;
   final String? mutationNotice;
-  final Map<(String, GitDiffScope, String), Set<String>> viewedFilesByScope;
+  final Map<ViewedScopeKey, Set<String>> viewedFilesByScope;
 
   const GitDiffState._(
     this._commentsByFile,
@@ -296,8 +340,7 @@ class GitDiffState extends Equatable {
     bool mutationBusy = false,
     String? mutationError,
     String? mutationNotice,
-    Map<(String, GitDiffScope, String), Set<String>> viewedFilesByScope =
-        const {},
+    Map<ViewedScopeKey, Set<String>> viewedFilesByScope = const {},
   }) {
     final (byFile, byLine, repoCount, fileCount) = _indexComments(
       reviewComments,
@@ -424,9 +467,15 @@ class GitDiffState extends Equatable {
   bool get isCommitFilterActive => activeEntry?.isCommitFilterActive ?? false;
   bool get isCrossBranchReadOnly => activeEntry?.isCrossBranchReadOnly ?? false;
 
-  static (String, GitDiffScope, String) viewedScopeKey(
-    GitDiffTargetEntry entry,
-  ) => (entry.id, entry.scope, entry.activeCommitSha?.trim() ?? '');
+  static ViewedScopeKey viewedScopeKey(GitDiffTargetEntry entry) => (
+    entry.id,
+    entry.scope,
+    entry.activeCommitSha?.trim() ?? '',
+    entry.scope == GitDiffScope.base ? (entry.effectiveBaseRef ?? '') : '',
+    entry.scope == GitDiffScope.compare ? (entry.effectiveSourceRef ?? '') : '',
+    entry.scope == GitDiffScope.compare ? (entry.effectiveTargetRef ?? '') : '',
+    entry.scope == GitDiffScope.compare ? entry.compareMode.wireValue : '',
+  );
 
   Set<String> viewedFilesForEntry(String targetId) {
     final entry = entryById(targetId);
@@ -603,7 +652,7 @@ class GitDiffState extends Equatable {
     bool clearMutationError = false,
     String? mutationNotice,
     bool clearMutationNotice = false,
-    Map<(String, GitDiffScope, String), Set<String>>? viewedFilesByScope,
+    Map<ViewedScopeKey, Set<String>>? viewedFilesByScope,
   }) {
     final nextComments = reviewComments ?? this.reviewComments;
     final (
@@ -1095,7 +1144,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         nextTarget = nextTarget.copyWith(sourceRef: src);
       }
       if (nextTarget.targetRef == null || nextTarget.targetRef!.isEmpty) {
-        final def = active.refs?.defaultBaseRef ?? active.status?.baseRef;
+        final def =
+            active.refs?.defaultBaseRef ??
+            (active._statusHasCommitOverride ? null : active.status?.baseRef);
         if (def != null && def.isNotEmpty) {
           nextTarget = nextTarget.copyWith(targetRef: def);
         }
@@ -1168,8 +1219,8 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   Future<void> swapCompareRefs() async {
     final active = state.activeEntry;
     if (active == null || active.scope != GitDiffScope.compare) return;
-    final src = active.status?.sourceRef ?? active.target.sourceRef;
-    final dst = active.status?.targetRef ?? active.target.targetRef;
+    final src = active.effectiveSourceRef;
+    final dst = active.effectiveTargetRef;
     if (src == null || src.isEmpty || dst == null || dst.isEmpty) return;
     await updateActiveCompare(sourceRef: dst, targetRef: src);
   }
@@ -1199,7 +1250,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     } else {
       nextSet.remove(filePath);
     }
-    final nextMap = Map<(String, GitDiffScope, String), Set<String>>.of(
+    final nextMap = Map<ViewedScopeKey, Set<String>>.of(
       state.viewedFilesByScope,
     );
     if (nextSet.isEmpty) {
@@ -1255,13 +1306,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         path: repoPath,
         scope: entry.scope.wireValue,
         baseRef: entry.scope == GitDiffScope.base
-            ? (entry.status?.baseRef ?? entry.target.targetRef)
+            ? entry.effectiveBaseRef
             : null,
         sourceRef: entry.scope == GitDiffScope.compare
-            ? (entry.status?.sourceRef ?? entry.target.sourceRef)
+            ? entry.effectiveSourceRef
             : null,
         targetRef: entry.scope == GitDiffScope.compare
-            ? (entry.status?.targetRef ?? entry.target.targetRef)
+            ? entry.effectiveTargetRef
             : null,
         query: query,
         planId: state.planId,
@@ -1759,13 +1810,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         oldPath: matchedFile?.oldPath,
         scope: entry.scope.wireValue,
         baseRef: entry.scope == GitDiffScope.base
-            ? (entry.status?.baseRef ?? entry.target.targetRef)
+            ? entry.effectiveBaseRef
             : null,
         sourceRef: entry.scope == GitDiffScope.compare
-            ? (entry.status?.sourceRef ?? entry.target.sourceRef)
+            ? entry.effectiveSourceRef
             : null,
         targetRef: entry.scope == GitDiffScope.compare
-            ? (entry.status?.targetRef ?? entry.target.targetRef)
+            ? entry.effectiveTargetRef
             : null,
         compareMode: entry.scope == GitDiffScope.compare
             ? entry.compareMode.wireValue

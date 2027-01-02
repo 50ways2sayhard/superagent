@@ -1554,6 +1554,36 @@ test('listGitCommits lists commits in reverse chronological order, supports quer
   assert.ok(!('error' in unborn))
   assert.equal(unborn.isGitRepo, true)
   assert.deepEqual(unborn.commits, [])
+
+  // Non-finite limits fall back safely to default limit
+  const nanLimit = await listGitCommits({
+    path: repoDir,
+    limit: Number.NaN,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in nanLimit))
+  assert.equal(nanLimit.commits.length, 3)
+
+  const infLimit = await listGitCommits({
+    path: repoDir,
+    limit: Number.POSITIVE_INFINITY,
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in infLimit))
+  assert.equal(infLimit.commits.length, 3)
+
+  // Branch name matching an existing file path does not trigger git log ambiguity
+  git(repoDir, ['checkout', '-b', 'a.ts'])
+  const sameAsPath = await listGitCommits({
+    path: repoDir,
+    sourceRef: 'a.ts',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in sameAsPath))
+  assert.equal(sameAsPath.commits.length, 3)
 })
 
 test('getGitStatus and getGitFileDiff with commitSha handle normal, root, and merge commits plus invalid SHAs', async (t) => {

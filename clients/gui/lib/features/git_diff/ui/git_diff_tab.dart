@@ -1248,10 +1248,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
   ) {
     final sa = context.saTokens;
     final theme = context.theme;
-    final currentTarget =
-        activeEntry.status?.targetRef ?? activeEntry.target.targetRef;
-    final currentSource =
-        activeEntry.status?.sourceRef ?? activeEntry.target.sourceRef;
+    final currentTarget = activeEntry.effectiveTargetRef;
+    final currentSource = activeEntry.effectiveSourceRef;
     final isExternal = !_localProjects.any(
       (p) => (p.path?.trim() ?? '') == activeEntry.effectiveRepoPath,
     );

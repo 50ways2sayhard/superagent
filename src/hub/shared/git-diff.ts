@@ -1351,10 +1351,11 @@ export async function listGitCommits(input: {
   }
   const sourceCommitSha = headCheck.stdout.toString('utf8').trim()
 
-  const limit = Math.min(
-    MAX_COMMITS_LIMIT,
-    Math.max(1, Math.floor(input.limit ?? DEFAULT_COMMITS_LIMIT)),
-  )
+  const rawLimit =
+    typeof input.limit === 'number' && Number.isFinite(input.limit)
+      ? input.limit
+      : DEFAULT_COMMITS_LIMIT
+  const limit = Math.min(MAX_COMMITS_LIMIT, Math.max(1, Math.floor(rawLimit)))
   const queryLower = (input.query ?? '').trim().toLowerCase()
   const fetchCount = queryLower ? MAX_COMMITS_LIMIT + 1 : limit + 1
 
@@ -1394,10 +1395,11 @@ export async function listGitCommits(input: {
 
   const logRes = await runGit(repoRoot, [
     'log',
-    `-n`,
+    '-n',
     String(fetchCount),
     '--format=%H%x00%h%x00%s%x00%an%x00%ct%x00%P%x1e',
     logRange,
+    '--',
   ])
   if (logRes.timedOut) return { status: 504, error: 'git log timed out' }
   if (logRes.exitCode !== 0) {

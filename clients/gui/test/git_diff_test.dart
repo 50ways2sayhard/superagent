@@ -5075,5 +5075,220 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         );
       },
     );
+
+    test('loadCommits and swapCompareRefs preserve entry.target compare refs when commitSha is active', () async {
+      const parentSha = '0000000000000000000000000000000000000001';
+      final fake = FakeTransport();
+      final recordedCommitArgs = <Map<String, String?>>[];
+      fake.onGitCommits =
+          ({
+            required String path,
+            required String scope,
+            String? baseRef,
+            String? sourceRef,
+            String? targetRef,
+            String? query,
+            int? limit,
+          }) async {
+            recordedCommitArgs.add({
+              'scope': scope,
+              'baseRef': baseRef,
+              'sourceRef': sourceRef,
+              'targetRef': targetRef,
+            });
+            return const GitCommitsView(
+              isGitRepo: true,
+              repoRoot: repoPath,
+              baseRef: 'main',
+              sourceRef: 'feat/a',
+              commits: [
+                GitCommitInfoView(
+                  sha: commit1Sha,
+                  shortSha: 'a8f3d1c',
+                  subject: 'feat: first',
+                  authorName: 'Alice',
+                  committedAt: 1700000000000,
+                ),
+                GitCommitInfoView(
+                  sha: commit2Sha,
+                  shortSha: '91c4b2e',
+                  subject: 'fix: second',
+                  authorName: 'Bob',
+                  committedAt: 1700000010000,
+                ),
+              ],
+            );
+          };
+      // Simulate server rewriting baseRef/targetRef/sourceRef to parentSha/commit1Sha when commitSha is active.
+      fake.gitStatuses['$repoPath:compare:commit:$commit1Sha'] =
+          const GitStatusView(
+            isGitRepo: true,
+            repoRoot: repoPath,
+            branch: 'feat/a',
+            checkedOutBranch: 'feat/a',
+            scope: 'compare',
+            baseRef: parentSha,
+            targetRef: parentSha,
+            sourceRef: commit1Sha,
+            commitSha: commit1Sha,
+            files: [
+              GitChangedFileView(
+                path: 'lib/a.dart',
+                absolutePath: '$repoPath/lib/a.dart',
+                status: 'M',
+                added: 2,
+                removed: 0,
+              ),
+            ],
+          );
+      fake.gitStatuses[repoPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/a',
+        checkedOutBranch: 'feat/a',
+        scope: 'compare',
+        baseRef: 'feat/a',
+        targetRef: 'feat/a',
+        sourceRef: 'main',
+        files: [],
+      );
+      fake.gitDiffs['lib/a.dart'] = const GitFileDiffView(
+        repoRoot: repoPath,
+        filePath: 'lib/a.dart',
+        absolutePath: '$repoPath/lib/a.dart',
+        status: 'M',
+        diff: _sampleDiff,
+      );
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      addTearDown(conn.close);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      final cubit = GitDiffCubit(sessionPort: conn);
+      addTearDown(cubit.close);
+
+      await cubit.initialize(
+        initialTargets: const [
+          GitDiffTarget(
+            repoPath: repoPath,
+            scope: 'compare',
+            sourceRef: 'feat/a',
+            targetRef: 'main',
+            compareMode: 'three-dot',
+            commitSha: commit1Sha,
+          ),
+        ],
+        localProjects: const [projView],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(recordedCommitArgs, isNotEmpty);
+      expect(recordedCommitArgs.first['sourceRef'], 'feat/a');
+      expect(recordedCommitArgs.first['targetRef'], 'main');
+      expect(cubit.state.activeEntry?.effectiveSourceRef, 'feat/a');
+      expect(cubit.state.activeEntry?.effectiveTargetRef, 'main');
+
+      // Swapping compare refs must swap feat/a <-> main, never bare commit/parent SHAs.
+      await cubit.swapCompareRefs();
+      expect(cubit.state.activeTarget?.sourceRef, 'main');
+      expect(cubit.state.activeTarget?.targetRef, 'feat/a');
+      expect(cubit.state.activeCommitSha, isNull);
+    });
+
+    test('viewedScopeKey isolates viewed state across compare branches, compareMode, and baseRef', () async {
+      final fake = FakeTransport();
+      fake.gitStatuses[repoPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: repoPath,
+        branch: 'feat/a',
+        checkedOutBranch: 'feat/a',
+        scope: 'compare',
+        sourceRef: 'feat/a',
+        targetRef: 'main',
+        compareMode: 'three-dot',
+        files: [
+          GitChangedFileView(
+            path: 'lib/a.dart',
+            absolutePath: '$repoPath/lib/a.dart',
+            status: 'M',
+            added: 3,
+            removed: 1,
+          ),
+        ],
+      );
+      fake.gitDiffs['lib/a.dart'] = const GitFileDiffView(
+        repoRoot: repoPath,
+        filePath: 'lib/a.dart',
+        absolutePath: '$repoPath/lib/a.dart',
+        status: 'M',
+        diff: _sampleDiff,
+      );
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      addTearDown(conn.close);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      final cubit = GitDiffCubit(sessionPort: conn);
+      addTearDown(cubit.close);
+
+      await cubit.initialize(
+        initialTargets: const [
+          GitDiffTarget(
+            repoPath: repoPath,
+            scope: 'compare',
+            sourceRef: 'feat/a',
+            targetRef: 'main',
+            compareMode: 'three-dot',
+          ),
+        ],
+        localProjects: const [projView],
+      );
+      final entryId = cubit.state.activeEntry!.id;
+
+      cubit.setFileViewed('lib/a.dart', true, targetId: entryId);
+      expect(cubit.state.isFileViewed('lib/a.dart'), isTrue);
+
+      // Switching compare sourceRef isolates viewed state
+      await cubit.updateActiveCompare(sourceRef: 'feat/b');
+      expect(cubit.state.isFileViewed('lib/a.dart'), isFalse);
+
+      // Switching back to feat/a restores viewed state
+      await cubit.updateActiveCompare(sourceRef: 'feat/a');
+      expect(cubit.state.isFileViewed('lib/a.dart'), isTrue);
+
+      // Switching compareMode (three-dot -> two-dot) isolates viewed state
+      await cubit.updateActiveCompare(compareMode: GitCompareMode.twoDot);
+      expect(cubit.state.isFileViewed('lib/a.dart'), isFalse);
+
+      // Switching baseRef in base scope isolates viewed state
+      await cubit.updateActiveCompare(
+        scope: GitDiffScope.base,
+        targetRef: 'main',
+      );
+      cubit.setFileViewed('lib/a.dart', true, targetId: entryId);
+      expect(cubit.state.isFileViewed('lib/a.dart'), isTrue);
+
+      await cubit.updateActiveCompare(
+        scope: GitDiffScope.base,
+        targetRef: 'release',
+      );
+      expect(cubit.state.isFileViewed('lib/a.dart'), isFalse);
+    });
   });
 }
