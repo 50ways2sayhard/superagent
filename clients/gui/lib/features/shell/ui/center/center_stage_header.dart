@@ -17,6 +17,7 @@ import '../../../governance/ui/integrations/plugin_entry_model.dart';
 import '../../../governance/state/governance_bloc.dart';
 import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../insights/state/insights_bloc.dart';
+import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../plans/ui/plan_header_actions.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
@@ -32,6 +33,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../conversation/ui/activity_widgets.dart';
+import '../../../conversation/ui/export_transcript_dialog.dart';
 
 /// Top header bar of the center stage: section title, mobile/sidebar toggle,
 /// active ticket phase badge, quick close action, and admin Pause/Resume.
@@ -681,6 +683,34 @@ class CenterStageHeader extends StatelessWidget {
                       ),
                       SizedBox(width: isCompact ? 2 : 6),
                     ],
+                    if (layout.section == NavSection.workbench &&
+                        activePlan == null &&
+                        sizeClass != WindowSizeClass.compact) ...[
+                      _HeaderIconButton(
+                        key: const Key('shell.header.exportConversation'),
+                        icon: LucideIcons.download,
+                        size: 16,
+                        hitSize: 28,
+                        semanticLabel: '导出对话转录',
+                        tooltip: '导出对话转录 (/export)',
+                        onTap: () {
+                          final mainBloc = context.read<MainSessionBloc?>();
+                          if (mainBloc == null) return;
+                          showExportTranscriptDialog(
+                            context,
+                            loader:
+                                ({
+                                  required includeTimestamps,
+                                  required includeToolSummaries,
+                                }) => mainBloc.exportConversation(
+                                  includeTimestamps: includeTimestamps,
+                                  includeToolSummaries: includeToolSummaries,
+                                ),
+                          );
+                        },
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     if (onOpenQuickSearch != null) ...[
                       _HeaderIconButton(
                         key: const Key('shell.header.quickSearchButton'),
@@ -715,6 +745,23 @@ class CenterStageHeader extends StatelessWidget {
                             final connBloc = actionContext
                                 .read<ConnectionBloc>();
                             switch (action) {
+                              case 'export':
+                                final mainBloc = actionContext
+                                    .read<MainSessionBloc?>();
+                                if (mainBloc != null) {
+                                  await showExportTranscriptDialog(
+                                    actionContext,
+                                    loader:
+                                        ({
+                                          required includeTimestamps,
+                                          required includeToolSummaries,
+                                        }) => mainBloc.exportConversation(
+                                          includeTimestamps: includeTimestamps,
+                                          includeToolSummaries:
+                                              includeToolSummaries,
+                                        ),
+                                  );
+                                }
                               case 'inspect':
                                 layoutCubit.openInspector(sizeClass: sizeClass);
                                 actionContext
@@ -782,6 +829,15 @@ class CenterStageHeader extends StatelessWidget {
                                 includeFilter: true,
                                 includeQuiet: true,
                               ),
+                              if (activePlan == null)
+                                item(
+                                  'export',
+                                  '导出对话转录',
+                                  key: const Key(
+                                    'shell.compactOverflow.exportConversation',
+                                  ),
+                                  icon: LucideIcons.download,
+                                ),
                               const SaMenuDivider(),
                             ],
                             item(

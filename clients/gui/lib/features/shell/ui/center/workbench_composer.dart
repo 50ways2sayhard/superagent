@@ -20,7 +20,9 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/platform/directory_picker.dart';
 import '../../../../core/platform/image_picker.dart';
 import '../../../../core/platform/pasteboard_images.dart';
+import '../../../../core/platform/transcript_saver.dart';
 import '../../../connect/state/connection_bloc.dart';
+import '../../../conversation/ui/export_transcript_dialog.dart';
 import '../../../git_diff/state/review_comment.dart';
 import '../../../governance/state/governance_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
@@ -818,6 +820,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       if (_activeRewindTicketId() != null) BuiltinSlashCommandId.rewind,
       if (_activeRewindTicketId() != null) BuiltinSlashCommandId.branch,
       BuiltinSlashCommandId.codeReview,
+      if (isMainSession || _activeRewindTicketId() != null)
+        BuiltinSlashCommandId.export,
     };
   }
 
@@ -1919,6 +1923,138 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         return '当前没有打开的工单详情，请在工单详情中使用 /branch';
       case BuiltinSlashCommandId.codeReview:
         return '当前会话暂不支持 /code-review';
+      case BuiltinSlashCommandId.export:
+        return '当前会话暂不支持 /export，请在主会话或工单详情中使用 /export';
+    }
+  }
+
+  Future<void> _runExportSlashCommand({
+    required String rawText,
+    required String body,
+  }) async {
+    final submitSessionId = widget.controller.currentSessionId;
+    final isMainSession = widget.onSubmitOverride == null;
+    final ticketId = isMainSession ? null : _activeRewindTicketId();
+    if (!widget.conn.isConnected) {
+      setState(() {
+        _slashNotice = (message: '尚未连接到 Hub，无法导出转录', isError: true);
+      });
+      _restoreComposerFocus();
+      return;
+    }
+    final detailBloc = ticketId != null ? _tryRead<TicketDetailBloc>() : null;
+    final mainBloc = ticketId == null ? _tryRead<MainSessionBloc>() : null;
+    if (ticketId != null && detailBloc == null) {
+      setState(() {
+        _slashNotice = (message: '工单详情未就绪，无法导出转录', isError: true);
+      });
+      _restoreComposerFocus();
+      return;
+    }
+    if (ticketId == null && mainBloc == null) {
+      setState(() {
+        _slashNotice = (message: '主会话未就绪，无法导出转录', isError: true);
+      });
+      _restoreComposerFocus();
+      return;
+    }
+
+    Future<TranscriptExportResult> loader({
+      required bool includeTimestamps,
+      required bool includeToolSummaries,
+    }) {
+      if (ticketId != null) {
+        return detailBloc!.exportTicket(
+          ticketId,
+          includeTimestamps: includeTimestamps,
+          includeToolSummaries: includeToolSummaries,
+        );
+      }
+      return mainBloc!.exportConversation(
+        includeTimestamps: includeTimestamps,
+        includeToolSummaries: includeToolSummaries,
+      );
+    }
+
+    final rawFilename = body.trim();
+    if (rawFilename.isEmpty) {
+      widget.controller.recordSentPrompt(rawText);
+      _textController.clear();
+      setState(() {
+        _slashNotice = null;
+      });
+      await showExportTranscriptDialog(context, loader: loader);
+      if (mounted) _restoreComposerFocus();
+      return;
+    }
+
+    String safeFilename;
+    try {
+      safeFilename = sanitizeTranscriptExportFilename(
+        rawFilename,
+        rejectTraversal: true,
+      );
+    } on ArgumentError catch (e) {
+      setState(() {
+        _slashNotice = (
+          message: e.message?.toString() ?? '文件名无效',
+          isError: true,
+        );
+      });
+      _restoreComposerFocus();
+      return;
+    }
+
+    final epoch = ++_slashActionEpoch;
+    setState(() {
+      _runningSlashActionSessionId = submitSessionId;
+      _slashNotice = null;
+    });
+    try {
+      final result = await loader(
+        includeTimestamps: true,
+        includeToolSummaries: true,
+      );
+      if (!mounted) return;
+      final savedPath = await activeTranscriptSaver.saveMarkdown(
+        filename: safeFilename,
+        content: result.markdown,
+      );
+      if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
+      widget.controller.recordSentPrompt(rawText);
+      _textController.clear();
+      setState(() {
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
+        _slashNotice = (
+          message: savedPath != null
+              ? '已导出转录到 $savedPath（${result.messageCount} 条消息）'
+              : '已取消导出转录',
+          isError: false,
+        );
+      });
+      _restoreComposerFocus();
+    } catch (e) {
+      if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
+      setState(() {
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
+        _slashNotice = (
+          message: formatHubError(e, fallbackPrefix: '导出转录失败'),
+          isError: true,
+        );
+      });
+      _restoreComposerFocus();
     }
   }
 
@@ -2499,6 +2635,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             images: images,
             replyTarget: target,
           ),
+        );
+        return;
+      }
+      if (parsedSlash.builtinCommand == BuiltinSlashCommandId.export) {
+        unawaited(
+          _runExportSlashCommand(rawText: text, body: parsedSlash.body),
         );
         return;
       }

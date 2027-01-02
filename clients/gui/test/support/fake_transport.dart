@@ -4814,6 +4814,102 @@ class FakeTransport implements SuperAgentTransport {
     );
   }
 
+  Future<TranscriptExportResult> Function({
+    String? to,
+    bool includeTimestamps,
+    bool includeToolSummaries,
+  })?
+  onExportConversation;
+
+  Future<TranscriptExportResult> Function(
+    String ticketId, {
+    bool includeTimestamps,
+    bool includeToolSummaries,
+  })?
+  onExportTicket;
+
+  @override
+  Future<TranscriptExportResult> exportConversation({
+    String? to,
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) async {
+    calls.add(
+      'conversation/export:${to ?? ''}:$includeTimestamps:$includeToolSummaries',
+    );
+    final handler = onExportConversation;
+    if (handler != null) {
+      return handler(
+        to: to,
+        includeTimestamps: includeTimestamps,
+        includeToolSummaries: includeToolSummaries,
+      );
+    }
+    final items = currentConversation;
+    if (items.isEmpty) {
+      return const TranscriptExportResult(
+        markdown: '# Conversation Transcript\n\n_No messages in this conversation yet._\n',
+        suggestedFilename: 'conversation-2026-12-30.md',
+        messageCount: 0,
+      );
+    }
+    final buf = StringBuffer('# Conversation Transcript\n');
+    for (final item in items) {
+      final role = item.speaker == 'person' ? 'User' : 'Assistant';
+      final ts = includeTimestamps ? ' (14:02)' : '';
+      buf.writeln('\n## $role$ts\n${item.text}');
+    }
+    return TranscriptExportResult(
+      markdown: buf.toString(),
+      suggestedFilename: 'conversation-2026-12-30.md',
+      messageCount: items.length,
+    );
+  }
+
+  @override
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) async {
+    calls.add(
+      'tickets/export:$ticketId:$includeTimestamps:$includeToolSummaries',
+    );
+    final handler = onExportTicket;
+    if (handler != null) {
+      return handler(
+        ticketId,
+        includeTimestamps: includeTimestamps,
+        includeToolSummaries: includeToolSummaries,
+      );
+    }
+    final msgs = ticketMessages[ticketId] ?? const [];
+    final inputs = ticketInputs[ticketId] ?? const [];
+    final total = msgs.length + inputs.length;
+    if (total == 0) {
+      return TranscriptExportResult(
+        markdown:
+            '# Ticket Transcript: $ticketId\n\n_No messages in this ticket yet._\n',
+        suggestedFilename: 'ticket-$ticketId-2026-12-30.md',
+        messageCount: 0,
+      );
+    }
+    final buf = StringBuffer('# Ticket Transcript: $ticketId\n');
+    for (final input in inputs) {
+      final ts = includeTimestamps ? ' (14:02)' : '';
+      buf.writeln('\n## User (${input.author})$ts\n${input.text}');
+    }
+    for (final msg in msgs) {
+      final ts = includeTimestamps ? ' (14:03)' : '';
+      buf.writeln('\n## Assistant$ts\n${msg.body}');
+    }
+    return TranscriptExportResult(
+      markdown: buf.toString(),
+      suggestedFilename: 'ticket-$ticketId-2026-12-30.md',
+      messageCount: total,
+    );
+  }
+
   @override
   Future<({int planId, String sessionId, int messageId})> sendPlanMessage({
     required Object planRef,

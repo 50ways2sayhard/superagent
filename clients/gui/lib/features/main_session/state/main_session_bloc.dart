@@ -328,6 +328,22 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
 
   WorkspaceFsRepository? get _fsRepo => _repos?.workspaceFs;
 
+  Future<TranscriptExportResult> exportConversation({
+    String? to,
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) {
+    final conv = _convRepo;
+    if (conv == null) {
+      return Future.error(StateError('尚未连接到 Hub'));
+    }
+    return conv.exportConversation(
+      to: to,
+      includeTimestamps: includeTimestamps,
+      includeToolSummaries: includeToolSummaries,
+    );
+  }
+
   /// Creates a task directly via `instruct` (used by the Board create-task
   /// dialog and External Issues triage drawer) and refreshes the ticket board.
   Future<AskResult?> createTask({

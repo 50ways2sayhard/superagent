@@ -28,7 +28,7 @@ class ProjectMentionQuery {
   int get hashCode => Object.hash(start, end, query, isSlash);
 }
 
-enum BuiltinSlashCommandId { plan, compact, rewind, branch, codeReview }
+enum BuiltinSlashCommandId { plan, compact, rewind, branch, codeReview, export }
 
 class SlashCommandSpec {
   final BuiltinSlashCommandId id;
@@ -96,12 +96,21 @@ const SlashCommandSpec _slashCodeReviewSpec = SlashCommandSpec(
   chipTooltip: '对当前分支或工作区变更执行 AI 代码评审（点击移除）',
 );
 
+const SlashCommandSpec _slashExportSpec = SlashCommandSpec(
+  id: BuiltinSlashCommandId.export,
+  name: 'export',
+  description: '将当前对话或工单转录导出为 Markdown（可附带文件名直接保存）',
+  chipLabel: '导出转录',
+  chipTooltip: '将当前对话或工单导出为 Markdown 转录（点击移除）',
+);
+
 const List<SlashCommandSpec> builtinSlashCommands = [
   _slashPlanSpec,
   _slashCompactSpec,
   _slashRewindSpec,
   _slashBranchSpec,
   _slashCodeReviewSpec,
+  _slashExportSpec,
 ];
 
 const Set<BuiltinSlashCommandId> allBuiltinSlashCommands = {
@@ -110,6 +119,7 @@ const Set<BuiltinSlashCommandId> allBuiltinSlashCommands = {
   BuiltinSlashCommandId.rewind,
   BuiltinSlashCommandId.branch,
   BuiltinSlashCommandId.codeReview,
+  BuiltinSlashCommandId.export,
 };
 
 SlashCommandSpec? builtinSlashCommandByName(String name) {

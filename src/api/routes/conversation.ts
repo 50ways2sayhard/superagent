@@ -1,5 +1,12 @@
 // Conversation, proposals, questions, and ticket message/update routes.
+import { isSecretDataClass } from '../../protocol/assignment.ts'
 import { parseSlashCommand } from '../../hub/shared/mentions.ts'
+import {
+  DEFAULT_MAX_TRANSCRIPT_BYTES,
+  MAX_TRANSCRIPT_ITEMS,
+  renderConversationTranscript,
+} from '../../hub/inspect/transcript.ts'
+import type { ConversationItem } from '../../hub/store/conversation.ts'
 import { toProposalCard, type ControlProposalStatus } from '../../hub/control/proposals.ts'
 import type {
   QuestionAnswerItem,
@@ -322,6 +329,111 @@ export const conversationRoutes: Record<string, RouteDef> = {
         to,
         ownerLogin: user.admin ? undefined : user.login,
         waitMs: Math.min(Number(b.waitMs) || 0, MAX_WAIT_MS),
+      })
+    },
+  },
+  'conversation/export': {
+    run: async (d, user, b) => {
+      const parseBoolOpt = (
+        val: unknown,
+        name: string,
+      ): { ok: true; value?: boolean } | { ok: false; error: string } => {
+        if (val === undefined || val === null || val === '') return { ok: true }
+        if (typeof val === 'boolean') return { ok: true, value: val }
+        if (val === 'true') return { ok: true, value: true }
+        if (val === 'false') return { ok: true, value: false }
+        return { ok: false, error: `${name} must be a boolean` }
+      }
+      const tsOpt = parseBoolOpt(b?.includeTimestamps, 'includeTimestamps')
+      if (!tsOpt.ok) return fail(400, tsOpt.error)
+      const toolOpt = parseBoolOpt(b?.includeToolSummaries, 'includeToolSummaries')
+      if (!toolOpt.ok) return fail(400, toolOpt.error)
+      const to = typeof b?.to === 'string' && b.to.trim() ? b.to.trim() : undefined
+      const restrictSecret = !user.admin || user.scope === 'readonly_debug'
+      if (restrictSecret && to && to !== 'main' && !/^plan:\d+$/.test(to)) {
+        // Only reveal secret-ticket 403 when the caller can read the ticket (or is readonly_debug admin);
+        // for non-admins targeting another user's ticket, fall through to ownerLogin-scoped empty response
+        // so to=<alice-secret-ticketId> and to=<alice-non-secret-ticketId> are indistinguishable.
+        if (user.admin || canReadTicket(d, user, to)) {
+          const placement = d.queries.getTicketPlacement(to)
+          if (isSecretDataClass(placement?.dataClass)) {
+            return fail(
+              403,
+              'transcript export is restricted to admins on secret data-class tickets',
+            )
+          }
+        }
+      }
+      const PAGE_SIZE = 500
+      const APPROX_BYTE_CAP = DEFAULT_MAX_TRANSCRIPT_BYTES * 2
+      const ownerLogin = user.admin ? undefined : user.login
+      const chunks: ConversationItem[][] = []
+      let totalItems = 0
+      let approxBytes = 0
+      let before: number | undefined
+      let truncated = false
+      while (totalItems < MAX_TRANSCRIPT_ITEMS && approxBytes < APPROX_BYTE_CAP) {
+        const remaining = MAX_TRANSCRIPT_ITEMS - totalItems
+        const page = d.queries.readConversationPage({
+          ...(before !== undefined ? { before } : { after: 0 }),
+          limit: Math.min(PAGE_SIZE, remaining),
+          to,
+          ownerLogin,
+          excludeImages: true,
+        })
+        if (page.items.length === 0) break
+        chunks.push(page.items)
+        totalItems += page.items.length
+        for (const item of page.items) {
+          approxBytes += Buffer.byteLength(item.text ?? '', 'utf8') + 128
+        }
+        if (!page.hasMore) break
+        const oldestId = page.items[0]?.id
+        if (typeof oldestId !== 'number' || (before !== undefined && oldestId >= before)) {
+          truncated = true
+          break
+        }
+        if (totalItems >= MAX_TRANSCRIPT_ITEMS || approxBytes >= APPROX_BYTE_CAP) {
+          truncated = true
+          break
+        }
+        before = oldestId
+      }
+      const orderedItems: ConversationItem[] = []
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        orderedItems.push(...chunks[i])
+      }
+      let exportItems = orderedItems
+      if (restrictSecret && orderedItems.length > 0) {
+        const secretTicketCache = new Map<string, boolean>()
+        const isSecretTicket = (ticketId: string | undefined): boolean => {
+          const id = ticketId?.trim()
+          if (!id || id === 'main' || /^plan:\d+$/.test(id)) return false
+          const cached = secretTicketCache.get(id)
+          if (cached !== undefined) return cached
+          const secret = isSecretDataClass(d.queries.getTicketPlacement(id)?.dataClass)
+          secretTicketCache.set(id, secret)
+          return secret
+        }
+        exportItems = orderedItems.filter((item) => {
+          if (isSecretTicket(item.ticketId)) return false
+          if (isSecretTicket(item.to)) return false
+          if (isSecretTicket(item.originMeta?.ticketId)) return false
+          if (isSecretTicket(item.taskCard?.ticketId)) return false
+          if (item.taskCards?.some((c) => isSecretTicket(c.ticketId))) return false
+          if (isSecretTicket(item.planNotice?.ticketId)) return false
+          if (isSecretTicket(item.questionCard?.ticketId)) return false
+          if (item.questionCard?.relatedTicketIds?.some((id) => isSecretTicket(id))) return false
+          return true
+        })
+      }
+      return renderConversationTranscript(exportItems, {
+        includeTimestamps: tsOpt.value,
+        includeToolSummaries: toolOpt.value,
+        scopeLabel: to,
+        maxBytes: DEFAULT_MAX_TRANSCRIPT_BYTES,
+        truncated,
+        now: d.now?.(),
       })
     },
   },
