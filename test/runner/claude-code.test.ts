@@ -396,6 +396,160 @@ test('probe reports the installed version, or why the agent cannot run', async (
   assert.match(String(missing.error), /ENOENT|not found/i)
 })
 
+function fakeAuthClaude(authBody: string): string {
+  const dir = tempDir('sa-claude-auth-')
+  const bin = join(dir, 'claude')
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+if (process.argv.includes('--version')) {
+  process.stdout.write('2.1.7 (Claude Code)\\n')
+  process.exit(0)
+}
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  ${authBody}
+} else {
+  process.exit(1)
+}
+`,
+  )
+  chmodSync(bin, 0o755)
+  return bin
+}
+
+test('probe parses Claude auth status across API keys, JSON, ANSI, malformed JSON, plain text, unknown subcommands, and timeouts', async () => {
+  const baseEnv = { PATH: process.env.PATH }
+
+  // API key fast path skips CLI auth probe.
+  const failingAuthBin = fakeAuthClaude('process.exit(1)')
+  assert.deepEqual(
+    await new ClaudeCodeAdapter({ bin: failingAuthBin }).probe({
+      ...baseEnv,
+      ANTHROPIC_API_KEY: 'sk-ant-test',
+    }),
+    {
+      ok: true,
+      version: '2.1.7',
+      authStatus: 'authenticated',
+      authDetail: 'ANTHROPIC_API_KEY set',
+    },
+  )
+
+  // JSON loggedIn with and without authMethod (including ANSI escapes).
+  const jsonWithMethod = fakeAuthClaude(
+    `process.stdout.write('\\x1b[32m{"loggedIn":true,"authMethod":" claude.ai "}\\x1b[0m\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: jsonWithMethod }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'authenticated',
+    authDetail: 'logged in (claude.ai)',
+  })
+
+  const jsonNoMethod = fakeAuthClaude(
+    `process.stdout.write(JSON.stringify({ loggedIn: true, authMethod: '   ' }) + '\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: jsonNoMethod }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'authenticated',
+    authDetail: 'logged in',
+  })
+
+  const jsonLoggedOut = fakeAuthClaude(
+    `process.stdout.write(JSON.stringify({ loggedIn: false }) + '\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: jsonLoggedOut }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'unauthenticated',
+    authDetail: 'not logged in (run `claude auth login`)',
+  })
+
+  // Claude JSON parser ignores `authenticated` (Codex-only field) and respects res.ok guard.
+  const jsonCodexOnlyField = fakeAuthClaude(
+    `process.stdout.write(JSON.stringify({ authenticated: true }) + '\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: jsonCodexOnlyField }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'unknown',
+  })
+
+  // Malformed JSON starting with `{` falls through to plain-text parsing.
+  const malformedUnauthed = fakeAuthClaude(
+    `process.stdout.write('{broken json: not logged in\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: malformedUnauthed }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'unauthenticated',
+    authDetail: 'not logged in (run `claude auth login`)',
+  })
+
+  const malformedAuthed = fakeAuthClaude(
+    `process.stdout.write('{broken json: logged in\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: malformedAuthed }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'authenticated',
+    authDetail: 'CLI session active',
+  })
+
+  // Unknown subcommand returns unknown.
+  const unknownCmd = fakeAuthClaude(
+    `process.stderr.write("error: unknown subcommand 'status'\\n"); process.exit(1)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: unknownCmd }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'unknown',
+  })
+
+  // Plain-text ANSI output: unauthenticated, authenticated when ok, unknown when non-zero exit.
+  const plainUnauthed = fakeAuthClaude(
+    `process.stderr.write('\\x1b[31mPlease log in\\x1b[0m\\n'); process.exit(1)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: plainUnauthed }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'unauthenticated',
+    authDetail: 'not logged in (run `claude auth login`)',
+  })
+
+  const plainAuthedOk = fakeAuthClaude(
+    `process.stdout.write('\\x1b[32mLogged in as dev@example.com\\x1b[0m\\n'); process.exit(0)`,
+  )
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: plainAuthedOk }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'authenticated',
+    authDetail: 'CLI session active',
+  })
+
+  const plainAuthedNonZero = fakeAuthClaude(`process.stdout.write('Logged in\\n'); process.exit(1)`)
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: plainAuthedNonZero }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'unknown',
+  })
+
+  // Timeout reports unknown with adapter-specific timeout detail.
+  const slowBin = fakeAuthClaude(`setTimeout(() => process.exit(0), 5000)`)
+  class FastTimeoutClaudeAdapter extends ClaudeCodeAdapter {
+    protected override execProbe(args: string[], env: NodeJS.ProcessEnv) {
+      return super.execProbe(args, env, 50)
+    }
+  }
+  assert.deepEqual(await new FastTimeoutClaudeAdapter({ bin: slowBin }).probe(baseEnv), {
+    ok: true,
+    version: '2.1.7',
+    authStatus: 'unknown',
+    authDetail: 'auth status check timed out',
+  })
+})
+
 test('skills are loaded through a throwaway plugin directory, not written into the workspace', async () => {
   const { bin, argsFile } = fakeClaude([
     { type: 'result', subtype: 'success', is_error: false, result: report },

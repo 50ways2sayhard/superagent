@@ -10,6 +10,7 @@ enum QuickSearchResultKind { command, ticket, plan, deliverable, applyToWork }
 enum QuickSearchCommandId {
   toggleRightDock('toggle_right_dock'),
   newTerminalTab('new_terminal_tab'),
+  openPreviewTab('open_preview_tab'),
   focusComposer('focus_composer'),
   showShortcuts('show_shortcuts'),
   toggleTheme('toggle_theme'),
@@ -70,6 +71,21 @@ List<QuickSearchCommand> defaultShellQuickSearchCommands({
         shortcutHint: mod('⌘J', 'Ctrl+J'),
         keywords: const ['terminal', 'shell', 'pty', 'console', '终端', '命令行'],
       ),
+    const QuickSearchCommand(
+      id: QuickSearchCommandId.openPreviewTab,
+      title: '打开预览',
+      subtitle: '在右侧工作区打开本地服务预览',
+      keywords: [
+        'preview',
+        'browser',
+        'web',
+        'localhost',
+        'dev',
+        '预览',
+        '本地服务',
+        '浏览器',
+      ],
+    ),
     QuickSearchCommand(
       id: QuickSearchCommandId.focusComposer,
       title: '聚焦主会话输入框',

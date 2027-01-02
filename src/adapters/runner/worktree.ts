@@ -2,7 +2,7 @@
 // shared bare mirrors for remote URLs, .worktreeinclude copying, per-repo locking, and cleanup.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
+import fsPromises, {
   access,
   copyFile,
   lstat,
@@ -412,10 +412,28 @@ async function prepareEmptyTargetDir(dir: string): Promise<void> {
   }
 }
 
+const DEFAULT_SKIP_DIRS = new Set(['node_modules'])
+
+function segmentReferencesDir(segment: string, dirName: string): boolean {
+  if (segment === dirName) return true
+  if (!/[^*?]/.test(segment)) return false
+  return new RegExp(`^${globToRegex(segment)}$`).test(dirName)
+}
+
 interface IncludeRule {
   negated: boolean
   dirOnly: boolean
+  anchored: boolean
+  segments: string[]
+  segmentRegexes: RegExp[]
+  hasGlobstar: boolean
+  firstGlobstarIndex: number
   regex: RegExp
+}
+
+interface ParsedIncludeRules {
+  rules: IncludeRule[]
+  referencedDirs: Set<string>
 }
 
 function globToRegex(pattern: string): string {
@@ -449,16 +467,12 @@ function globToRegex(pattern: string): string {
   return out
 }
 
-function parseWorktreeIncludeRules(content: string): {
-  rules: IncludeRule[]
-  mentionsNodeModules: boolean
-} {
+function parseWorktreeIncludeRules(content: string): ParsedIncludeRules {
   const rules: IncludeRule[] = []
-  let mentionsNodeModules = false
+  const referencedDirs = new Set<string>()
   for (const rawLine of content.split('\n')) {
     const line = rawLine.replace(/\r$/, '').trim()
     if (!line || line.startsWith('#')) continue
-    if (line.includes('node_modules')) mentionsNodeModules = true
     let pattern = line
     let negated = false
     if (pattern.startsWith('!')) {
@@ -472,19 +486,43 @@ function parseWorktreeIncludeRules(content: string): {
       pattern = pattern.replace(/\/+$/, '')
     }
     if (!pattern) continue
-    const anchored = pattern.startsWith('/')
-    if (anchored) pattern = pattern.slice(1)
+    const leadingSlash = pattern.startsWith('/')
+    if (leadingSlash) pattern = pattern.slice(1)
     const hasSlash = pattern.includes('/')
+    const anchored = leadingSlash || hasSlash
+    const segments = pattern.split('/').filter(Boolean)
+    if (segments.length === 0) continue
+    const firstGlobstarIndex = segments.findIndex((seg) => seg.includes('**'))
+    const hasGlobstar = firstGlobstarIndex !== -1
+    const prefixCount = hasGlobstar ? firstGlobstarIndex : segments.length
+    const segmentRegexes: RegExp[] = []
+    for (let i = 0; i < prefixCount; i++) {
+      segmentRegexes.push(new RegExp(`^${globToRegex(segments[i])}$`))
+    }
+    if (!negated) {
+      for (const seg of segments) {
+        for (const skipDir of DEFAULT_SKIP_DIRS) {
+          if (!referencedDirs.has(skipDir) && segmentReferencesDir(seg, skipDir)) {
+            referencedDirs.add(skipDir)
+          }
+        }
+      }
+    }
     const body = globToRegex(pattern)
-    const prefix = anchored || hasSlash ? '^' : '(?:^|/)'
+    const prefix = anchored ? '^' : '(?:^|/)'
     const suffix = dirOnly ? '(?:/.*)?$' : '(?:/.*)?$'
     rules.push({
       negated,
       dirOnly,
+      anchored,
+      segments,
+      segmentRegexes,
+      hasGlobstar,
+      firstGlobstarIndex,
       regex: new RegExp(`${prefix}${body}${suffix}`),
     })
   }
-  return { rules, mentionsNodeModules }
+  return { rules, referencedDirs }
 }
 
 function matchesIncludeRules(relPosix: string, isDir: boolean, rules: IncludeRule[]): boolean {
@@ -504,6 +542,42 @@ function matchesIncludeRules(relPosix: string, isDir: boolean, rules: IncludeRul
   return matched
 }
 
+function canRuleMatchDirOrDescendant(
+  rule: IncludeRule,
+  relPosix: string,
+  dirSegments: string[],
+): boolean {
+  if (!rule.anchored) return true
+  if (rule.regex.test(relPosix)) return true
+  if (!rule.hasGlobstar && dirSegments.length >= rule.segments.length) return false
+  const limit = rule.hasGlobstar ? rule.firstGlobstarIndex : rule.segments.length
+  const checkLen = Math.min(dirSegments.length, limit)
+  for (let i = 0; i < checkLen; i++) {
+    if (!rule.segmentRegexes[i].test(dirSegments[i])) return false
+  }
+  return true
+}
+
+function canDirContainMatch(relPosix: string, parsed: ParsedIncludeRules): boolean {
+  const dirSegments = relPosix.split('/')
+  for (const seg of dirSegments) {
+    if (DEFAULT_SKIP_DIRS.has(seg) && !parsed.referencedDirs.has(seg)) {
+      return false
+    }
+  }
+  let canMatch = false
+  for (const rule of parsed.rules) {
+    if (rule.negated) {
+      if (canMatch && rule.regex.test(relPosix)) {
+        canMatch = false
+      }
+    } else if (!canMatch && canRuleMatchDirOrDescendant(rule, relPosix, dirSegments)) {
+      canMatch = true
+    }
+  }
+  return canMatch
+}
+
 export async function copyWorktreeIncludes(
   sourceRoot: string,
   worktreeDir: string,
@@ -515,9 +589,8 @@ export async function copyWorktreeIncludes(
   } catch {
     return []
   }
-  const { rules, mentionsNodeModules } = parseWorktreeIncludeRules(
-    await readFile(includeFile, 'utf8'),
-  )
+  const parsed = parseWorktreeIncludeRules(await readFile(includeFile, 'utf8'))
+  const { rules } = parsed
   if (rules.length === 0) return []
 
   const canonicalSource = await safeRealpath(sourceRoot)
@@ -535,7 +608,6 @@ export async function copyWorktreeIncludes(
   }
 
   const copyMatchedFile = async (absPath: string, relPosix: string): Promise<void> => {
-    if (!matchesIncludeRules(relPosix, false, rules)) return
     const dest = join(worktreeDir, relPosix)
     await runLimited(async () => {
       if (await pathExists(dest)) return
@@ -548,23 +620,26 @@ export async function copyWorktreeIncludes(
   const walk = async (absDir: string, relDir: string): Promise<void> => {
     let entries
     try {
-      entries = await runLimited(() => readdir(absDir, { withFileTypes: true }))
+      entries = await runLimited(() => fsPromises.readdir(absDir, { withFileTypes: true }))
     } catch {
       return
     }
     const tasks: Promise<void>[] = []
     for (const entry of entries) {
       if (entry.name === '.git') continue
-      if (entry.name === 'node_modules' && !mentionsNodeModules) continue
       const absPath = join(absDir, entry.name)
       const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name
 
       if (entry.isDirectory()) {
+        if (!canDirContainMatch(relPosix, parsed)) continue
         tasks.push(walk(absPath, relPosix))
       } else if (entry.isFile()) {
         if (!matchesIncludeRules(relPosix, false, rules)) continue
         tasks.push(copyMatchedFile(absPath, relPosix))
       } else if (entry.isSymbolicLink()) {
+        const fileMatches = matchesIncludeRules(relPosix, false, rules)
+        const dirCanMatch = canDirContainMatch(relPosix, parsed)
+        if (!fileMatches && !dirCanMatch) continue
         tasks.push(
           (async () => {
             const targetKind = await runLimited(async () => {
@@ -580,9 +655,9 @@ export async function copyWorktreeIncludes(
               }
             })
             if (targetKind === 'dir') {
-              await walk(absPath, relPosix)
+              if (dirCanMatch) await walk(absPath, relPosix)
             } else if (targetKind === 'file') {
-              await copyMatchedFile(absPath, relPosix)
+              if (fileMatches) await copyMatchedFile(absPath, relPosix)
             }
           })(),
         )
@@ -592,6 +667,9 @@ export async function copyWorktreeIncludes(
         !entry.isFIFO() &&
         !entry.isSocket()
       ) {
+        const fileMatches = matchesIncludeRules(relPosix, false, rules)
+        const dirCanMatch = canDirContainMatch(relPosix, parsed)
+        if (!fileMatches && !dirCanMatch) continue
         // Fallback for filesystems where Dirent type is unknown (DT_UNKNOWN).
         tasks.push(
           (async () => {
@@ -616,9 +694,9 @@ export async function copyWorktreeIncludes(
               return 'skip' as const
             })
             if (targetKind === 'dir') {
-              await walk(absPath, relPosix)
+              if (dirCanMatch) await walk(absPath, relPosix)
             } else if (targetKind === 'file') {
-              await copyMatchedFile(absPath, relPosix)
+              if (fileMatches) await copyMatchedFile(absPath, relPosix)
             }
           })(),
         )

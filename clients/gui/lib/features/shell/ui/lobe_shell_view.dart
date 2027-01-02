@@ -507,6 +507,52 @@ class _LobeShellViewState extends State<LobeShellView> {
     context.read<ShellLayoutCubit>().openInspector(sizeClass: _lastSizeClass);
   }
 
+  void _openPreviewTab(BuildContext context) {
+    final dockCubit = context.read<RightDockCubit?>();
+    if (dockCubit == null) return;
+    final boardState = context.read<TicketBoardCubit?>()?.state;
+    final detailState = context.read<TicketDetailBloc?>()?.state;
+    final govState = context.read<GovernanceBloc?>()?.state;
+    final selectedTicket = boardState?.summaryById(detailState?.openTicketId);
+    final dockCtx = resolveDefaultDockContext(
+      selectedTicket: selectedTicket,
+      selectedProjectScope: boardState?.selectedProjectScope,
+      projects: govState?.projects ?? const [],
+    );
+    final hasWorkspaceContext =
+        (dockCtx.path != null && dockCtx.path!.trim().isNotEmpty) ||
+        (dockCtx.projectName != null && dockCtx.projectName!.trim().isNotEmpty);
+    if (!hasWorkspaceContext) {
+      final existing = dockCubit.state.tabs
+          .where((t) => t.kind == RightPanelTabKind.preview)
+          .firstOrNull;
+      if (existing != null) {
+        dockCubit.selectTab(existing.id);
+        context.read<ShellLayoutCubit>().openInspector(
+          sizeClass: _lastSizeClass,
+        );
+        return;
+      }
+    }
+    final opened = dockCubit.openPreviewTab(
+      rootPath: dockCtx.path,
+      projectName: dockCtx.projectName,
+    );
+    if (opened == null) {
+      final existing = dockCubit.state.tabs
+          .where((t) => t.kind == RightPanelTabKind.preview)
+          .firstOrNull;
+      if (existing != null) {
+        dockCubit.selectTab(existing.id);
+      } else {
+        ActionToastScope.maybeOf(context)
+            ?.showInfo('已达工作区标签上限 (${RightDockState.maxDynamicTabs})');
+        return;
+      }
+    }
+    context.read<ShellLayoutCubit>().openInspector(sizeClass: _lastSizeClass);
+  }
+
   Future<void> _focusMainComposer(BuildContext context) async {
     final cubit = context.read<ShellLayoutCubit>();
     if (cubit.state.section != NavSection.workbench) {
@@ -575,6 +621,8 @@ class _LobeShellViewState extends State<LobeShellView> {
         _toggleRightDock(context);
       case QuickSearchCommandId.newTerminalTab:
         _openNewTerminalTab(context);
+      case QuickSearchCommandId.openPreviewTab:
+        _openPreviewTab(context);
       case QuickSearchCommandId.focusComposer:
         _focusMainComposer(context);
       case QuickSearchCommandId.toggleTheme:
