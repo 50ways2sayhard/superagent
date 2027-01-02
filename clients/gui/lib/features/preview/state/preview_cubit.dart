@@ -775,7 +775,7 @@ class PreviewCubit extends Cubit<PreviewState> {
             clearFailure: true,
           ),
         );
-        unawaited(_syncLogTransport(backfill: false));
+        unawaited(_syncLogTransport(backfill: state.logsOpen));
       }
     } catch (e) {
       _emitActionFailure(
@@ -1145,10 +1145,20 @@ class PreviewCubit extends Cubit<PreviewState> {
 
     // Polling fallback when WS is disconnected or Hub doesn't support streaming.
     _wsSubscribeDesired = false;
-    _startLogPolling();
-    if (!isClosed &&
-        state.logTransportMode != PreviewLogTransportMode.polling) {
-      emit(state.copyWith(logTransportMode: PreviewLogTransportMode.polling));
+    final shouldPoll =
+        state.servers.isEmpty ||
+        state.servers.any((s) => s.isStarting || s.isRunning);
+    if (shouldPoll) {
+      _startLogPolling();
+      if (!isClosed &&
+          state.logTransportMode != PreviewLogTransportMode.polling) {
+        emit(state.copyWith(logTransportMode: PreviewLogTransportMode.polling));
+      }
+    } else {
+      _stopLogPolling();
+      if (!isClosed && state.logTransportMode != PreviewLogTransportMode.idle) {
+        emit(state.copyWith(logTransportMode: PreviewLogTransportMode.idle));
+      }
     }
     if (backfill) {
       await fetchLogs();
