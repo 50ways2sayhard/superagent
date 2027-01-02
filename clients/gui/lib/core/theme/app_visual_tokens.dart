@@ -314,7 +314,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     scrim: Color(0x85000000),
     hairline: Color(0xFF27272A),
     borderSubtle: Color(0xFF27272A),
-    borderFocus: Color(0xFF71717A),
+    borderFocus: Color(0xFF82828C),
     focusRingSubtle: Color(0x73FFFFFF),
     textPrimary: Color(0xFFFAFAFA),
     textSecondary: Color(0xFFA1A1AA),

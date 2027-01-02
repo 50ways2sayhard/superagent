@@ -63,6 +63,7 @@ void main() {
           ('card', t.card),
           ('softCard', t.softCard),
           ('elevated', t.elevated),
+          ('active', t.active),
         ];
         for (final (surfaceName, surface) in surfaces) {
           final ratio = _contrastRatio(t.borderFocus, surface);
@@ -109,6 +110,7 @@ void main() {
           ('card', entry.tokens.card),
           ('softCard', entry.tokens.softCard),
           ('elevated', entry.tokens.elevated),
+          ('active', entry.tokens.active),
         ];
         for (final (surfaceName, surface) in surfaces) {
           final ratio = _contrastRatio(focusColor, surface);

@@ -4569,21 +4569,23 @@ class _ChangedFileTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (onToggleViewed != null) ...[
-              FocusableInteractiveControl(
-                onTap: onToggleViewed,
-                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-                excludeSemantics: false,
-                child: SizedBox(
-                  width: AppVisualTokens.minTargetSize,
-                  height: AppVisualTokens.minTargetSize,
-                  child: Center(
-                    child: SaCheckbox(
-                      key: Key('shell.gitDiff.fileViewed.${file.path}'),
-                      value: viewed,
-                      semanticLabel: viewed
-                          ? 'Mark ${file.fileName} as unviewed'
-                          : 'Mark ${file.fileName} as viewed',
-                      onChanged: (_) => onToggleViewed?.call(),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onToggleViewed,
+                  child: SizedBox(
+                    width: AppVisualTokens.minTargetSize,
+                    height: AppVisualTokens.minTargetSize,
+                    child: Center(
+                      child: SaCheckbox(
+                        key: Key('shell.gitDiff.fileViewed.${file.path}'),
+                        value: viewed,
+                        semanticLabel: viewed
+                            ? 'Mark ${file.fileName} as unviewed'
+                            : 'Mark ${file.fileName} as viewed',
+                        onChanged: (_) => onToggleViewed?.call(),
+                      ),
                     ),
                   ),
                 ),

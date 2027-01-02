@@ -491,7 +491,7 @@ class _QuoteBubble extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       builder: (context, hovered, _) => Container(
         decoration: ShapeDecoration(
-          color: hovered ? context.visualTokens.hover : theme.colors.secondary,
+          color: hovered ? context.visualTokens.active : theme.colors.secondary,
           shape: RoundedRectangleBorder(
             side: BorderSide(color: context.visualTokens.borderSubtle),
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),

@@ -192,7 +192,7 @@ class EditorialMetaHeader extends StatelessWidget {
 }
 
 /// Borderless hover-tinted ghost footer action (`引用`, `暂缓 ⌄`, `恢复提醒`).
-class EditorialGhostAction extends StatefulWidget {
+class EditorialGhostAction extends StatelessWidget {
   final IconData? icon;
   final String label;
   final IconData? trailingIcon;
@@ -213,26 +213,21 @@ class EditorialGhostAction extends StatefulWidget {
   });
 
   @override
-  State<EditorialGhostAction> createState() => _EditorialGhostActionState();
-}
-
-class _EditorialGhostActionState extends State<EditorialGhostAction> {
-  @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final enabled = widget.onTap != null;
-    final hasLabel = widget.label.isNotEmpty;
-    final hasTooltip = widget.tooltip != null && widget.tooltip!.isNotEmpty;
+    final enabled = onTap != null;
+    final hasLabel = label.isNotEmpty;
+    final hasTooltip = tooltip != null && tooltip!.isNotEmpty;
     final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
 
     Widget content = FocusableInteractiveControl(
-      onTap: widget.onTap,
+      onTap: onTap,
       disabledMouseCursor: MouseCursor.defer,
       borderRadius: radius,
-      semanticLabel: !hasLabel && hasTooltip ? widget.tooltip : null,
+      semanticLabel: !hasLabel && hasTooltip ? tooltip : null,
       builder: (context, hovered, _) {
         final fg =
-            widget.foregroundColor ??
+            foregroundColor ??
             (enabled && hovered ? tokens.textPrimary : tokens.textSecondary);
         final effectiveFg = enabled ? fg : AppVisualTokens.disabledOf(fg);
         return DecoratedBox(
@@ -242,29 +237,29 @@ class _EditorialGhostActionState extends State<EditorialGhostAction> {
           ),
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: widget.compact ? 5 : 6,
-              vertical: widget.compact ? 3 : 4,
+              horizontal: compact ? 5 : 6,
+              vertical: compact ? 3 : 4,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.icon != null) ...[
-                  Icon(widget.icon, size: 12.5, color: effectiveFg),
-                  if (hasLabel) SizedBox(width: widget.compact ? 3.5 : 4.5),
+                if (icon != null) ...[
+                  Icon(icon, size: 12.5, color: effectiveFg),
+                  if (hasLabel) SizedBox(width: compact ? 3.5 : 4.5),
                 ],
                 if (hasLabel)
                   Text(
-                    widget.label,
+                    label,
                     style: TextStyle(
-                      fontSize: widget.compact ? 11.5 : 12,
+                      fontSize: compact ? 11.5 : 12,
                       fontWeight: FontWeight.w500,
                       color: effectiveFg,
                       height: 1.2,
                     ),
                   ),
-                if (widget.trailingIcon != null) ...[
+                if (trailingIcon != null) ...[
                   const SizedBox(width: 2.5),
-                  Icon(widget.trailingIcon, size: 12, color: effectiveFg),
+                  Icon(trailingIcon, size: 12, color: effectiveFg),
                 ],
               ],
             ),
@@ -275,7 +270,7 @@ class _EditorialGhostActionState extends State<EditorialGhostAction> {
 
     if (hasTooltip) {
       content = AppTooltip(
-        message: widget.tooltip!,
+        message: tooltip!,
         excludeFromSemantics: !hasLabel,
         child: content,
       );
