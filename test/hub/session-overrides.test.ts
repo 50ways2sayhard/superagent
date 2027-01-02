@@ -5,6 +5,7 @@ import { ScriptedAgent, tempDbPath } from '../support/fakes.ts'
 import { clientHub, type ClientHub } from '../support/client-hub.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import { DEFAULT_SETTINGS, type RoleConfig } from '../../src/config/defaults.ts'
+import type { ModelCatalog } from '../../src/config/models.ts'
 import type { ProfileInfo } from '../../src/protocol/assignment.ts'
 
 async function follow(h: ClientHub, ref: string, token?: string) {
@@ -69,11 +70,30 @@ test('ask, instruct, and reply validate permissionMode, sandboxPolicy, and effor
     agents: { 'claude-dev': agent, 'codex-dev': agent },
     profiles: [claudeProfile, codexProfile],
   })
+  const catalog: ModelCatalog = {
+    defaultModel: { provider: 'anthropic', modelId: 'claude-sonnet-4-6' },
+    providers: [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        local: false,
+        models: [
+          {
+            id: 'claude-sonnet-4-6',
+            name: 'Claude Sonnet 4.6',
+            contextWindow: 200_000,
+            effortLevels: ['low', 'medium', 'high', 'max'],
+          },
+        ],
+      },
+    ],
+  }
   const h = await clientHub(t, {
     agent,
     overrides: {
       executor: runner,
       roles: [devRole, codexRole, reviewRole],
+      modelCatalog: catalog,
       settings: { ...DEFAULT_SETTINGS, defaultRole: 'dev' },
     },
   })
@@ -100,7 +120,7 @@ test('ask, instruct, and reply validate permissionMode, sandboxPolicy, and effor
   })
   assert.equal(badEffort.status, 400)
 
-  // Claude profile only allows low/medium/high/max effort
+  // Effort validation derived from ModelCatalog metadata (claude-sonnet-4-6 excludes 'minimal')
   const badClaudeEffort = await h.call('/api/v1/instruct', {
     text: 'hello',
     requestId: 'bad-4',
@@ -108,6 +128,23 @@ test('ask, instruct, and reply validate permissionMode, sandboxPolicy, and effor
     effort: 'minimal',
   })
   assert.equal(badClaudeEffort.status, 400)
+
+  // Cross-agent invalid overrides -> 400
+  const crossCodexPerm = await h.call('/api/v1/instruct', {
+    text: 'hello',
+    requestId: 'cross-1',
+    role: 'codex-dev',
+    permissionMode: 'acceptEdits',
+  })
+  assert.equal(crossCodexPerm.status, 400)
+
+  const crossClaudeSandbox = await h.call('/api/v1/instruct', {
+    text: 'hello',
+    requestId: 'cross-2',
+    role: 'dev',
+    sandboxPolicy: 'workspace-write',
+  })
+  assert.equal(crossClaudeSandbox.status, 400)
 
   // Escalation above Claude profile ceiling (acceptEdits) -> 403
   const escalateClaude = await h.call('/api/v1/instruct', {
@@ -262,4 +299,207 @@ test('session overrides persist on TicketPlacement, propagate to runner/journal,
   const view3 = tickets3.body.tickets.find((x: { id: string }) => x.id === ticketId)
   assert.equal(view3.permissionMode, undefined)
   assert.equal(view3.effort, undefined)
+})
+
+test('unconfigured profiles fail closed, non-admins cannot use high-risk modes, and clamped overrides persist', async (t) => {
+  let turn = 0
+  const agent = new ScriptedAgent(() => {
+    turn++
+    return turn === 1
+      ? [{ type: 'report', status: 'waiting', summary: 'Waiting' }]
+      : [{ type: 'report', status: 'ready', summary: 'Done' }]
+  })
+  const unconfiguredClaude: ProfileInfo = {
+    id: 'claude-default',
+    agent: 'claude_code',
+    provider: { name: 'anthropic', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    capabilities: ['tools:write'],
+  }
+  const fullAccessClaude: ProfileInfo = {
+    id: 'claude-full',
+    agent: 'claude_code',
+    provider: { name: 'anthropic', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    capabilities: ['tools:write'],
+    permissionMode: 'bypassPermissions',
+  }
+  const unconfiguredCodex: ProfileInfo = {
+    id: 'codex-default',
+    agent: 'codex',
+    provider: { name: 'openai', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    capabilities: ['tools:write'],
+  }
+  const defaultRoleCfg: RoleConfig = {
+    ...devRole,
+    name: 'default-dev',
+    workers: ['claude-default'],
+  }
+  const fullRoleCfg: RoleConfig = {
+    ...devRole,
+    name: 'full-dev',
+    workers: ['claude-full'],
+  }
+  const codexDefaultRole: RoleConfig = {
+    ...codexRole,
+    name: 'codex-default',
+    workers: ['codex-default'],
+  }
+
+  const runner = new Runner({
+    workRoot: `${tempDbPath()}.work`,
+    agents: {
+      'claude-default': agent,
+      'claude-full': agent,
+      'codex-default': agent,
+    },
+    profiles: [unconfiguredClaude, fullAccessClaude, unconfiguredCodex],
+  })
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      executor: runner,
+      roles: [defaultRoleCfg, fullRoleCfg, codexDefaultRole],
+      settings: { ...DEFAULT_SETTINGS, defaultRole: 'default-dev' },
+      allowlist: ['alice', 'bob'],
+    },
+  })
+  const nonAdminToken = h.hub.users.add('bob', { admin: false })
+
+  // Unconfigured Claude profile fails closed to 'default': acceptEdits / auto / bypassPermissions -> 403
+  for (const mode of ['acceptEdits', 'auto', 'bypassPermissions']) {
+    const res = await h.call(
+      '/api/v1/instruct',
+      {
+        text: `try ${mode}`,
+        requestId: `fc-claude-${mode}`,
+        role: 'default-dev',
+        permissionMode: mode,
+      },
+      nonAdminToken,
+    )
+    assert.equal(res.status, 403, `expected 403 for unconfigured Claude profile requesting ${mode}`)
+  }
+
+  // Unconfigured Codex profile fails closed to 'workspace-write': danger-full-access -> 403
+  const fcCodex = await h.call(
+    '/api/v1/instruct',
+    {
+      text: 'try danger-full-access',
+      requestId: 'fc-codex',
+      role: 'codex-default',
+      sandboxPolicy: 'danger-full-access',
+    },
+    nonAdminToken,
+  )
+  assert.equal(fcCodex.status, 403)
+
+  // Non-admin cannot request bypassPermissions even when profile ceiling allows it -> 403
+  const nonAdminFull = await h.call(
+    '/api/v1/instruct',
+    {
+      text: 'try full access as non-admin',
+      requestId: 'non-admin-full',
+      role: 'full-dev',
+      permissionMode: 'bypassPermissions',
+    },
+    nonAdminToken,
+  )
+  assert.equal(nonAdminFull.status, 403)
+
+  // Admin CAN request bypassPermissions when profile explicitly allows it -> 200
+  const adminFull = await h.call('/api/v1/instruct', {
+    text: 'run with full access as admin',
+    requestId: 'admin-full',
+    role: 'full-dev',
+    permissionMode: 'bypassPermissions',
+  })
+  assert.equal(adminFull.status, 200)
+  const settled1 = await follow(h, adminFull.body.triggerId)
+  const ticketId = settled1.ticketId as string
+  assert.equal(agent.starts[0].permissionMode, 'bypassPermissions')
+
+  // Lower the profile ceiling to 'acceptEdits' and reply without changing override:
+  // launch must clamp to 'acceptEdits' AND persist the clamped value to TicketPlacement/TicketView.
+  const liveFullProfile = runner.profiles?.find((p) => p.id === 'claude-full')
+  assert.ok(liveFullProfile)
+  liveFullProfile.permissionMode = 'acceptEdits'
+  const replyRes = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'continue after ceiling lowered',
+    requestId: 'admin-full-clamp',
+  })
+  assert.equal(replyRes.status, 200)
+  await follow(h, ticketId)
+  assert.equal(agent.starts[1].permissionMode, 'acceptEdits')
+
+  const ticketsAfterClamp = await h.call('/api/v1/tickets', {})
+  const clampedView = ticketsAfterClamp.body.tickets.find((x: { id: string }) => x.id === ticketId)
+  assert.equal(clampedView.permissionMode, 'acceptEdits')
+})
+
+test('read-only guard uses settings.review and cannot be bypassed by overriding role on reply', async (t) => {
+  const agent = new ScriptedAgent(() => [
+    { type: 'report', status: 'waiting', summary: 'Reviewed' },
+  ])
+  const customReviewRole: RoleConfig = {
+    name: 'sec-auditor',
+    prompt: 'Audit changes',
+    model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-sonnet-4-6' },
+    workers: ['claude-dev'],
+    collaboration: 'solo',
+  }
+  const runner = new Runner({
+    workRoot: `${tempDbPath()}.work`,
+    agents: { 'claude-dev': agent },
+    profiles: [
+      {
+        ...claudeProfile,
+        satisfies: ['coder.high', 'audit.readonly'],
+      },
+    ],
+  })
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      executor: runner,
+      roles: [devRole, customReviewRole],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        defaultRole: 'dev',
+        review: { role: 'sec-auditor', capability: 'audit.readonly', maxRounds: 1 },
+      },
+    },
+  })
+
+  // Write-capable override on custom settings.review role -> 403
+  const blockedCustomReview = await h.call('/api/v1/instruct', {
+    text: 'audit this',
+    requestId: 'custom-ro-1',
+    role: 'sec-auditor',
+    permissionMode: 'acceptEdits',
+  })
+  assert.equal(blockedCustomReview.status, 403)
+
+  // Read-only plan override on custom review role -> 200
+  const okCustomReview = await h.call('/api/v1/instruct', {
+    text: 'audit this safely',
+    requestId: 'custom-ro-2',
+    role: 'sec-auditor',
+    permissionMode: 'plan',
+  })
+  assert.equal(okCustomReview.status, 200)
+  const settled = await follow(h, okCustomReview.body.triggerId)
+  const ticketId = settled.ticketId as string
+
+  // Reply attempting to pass role: 'dev' to weaken placement.role ('sec-auditor') -> STILL 403
+  const bypassAttempt = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'now edit files',
+    requestId: 'custom-ro-bypass',
+    role: 'dev',
+    permissionMode: 'acceptEdits',
+  })
+  assert.equal(bypassAttempt.status, 403)
 })

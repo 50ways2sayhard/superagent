@@ -381,6 +381,9 @@ const CODEX_SANDBOX_POLICY_RANK: Record<CodexSandboxPolicy, number> = {
   'danger-full-access': 2,
 }
 
+export const DEFAULT_CLAUDE_PERMISSION_CEILING: ClaudePermissionMode = 'default'
+export const DEFAULT_CODEX_SANDBOX_CEILING: CodexSandboxPolicy = 'workspace-write'
+
 export function claudePermissionModeRank(mode: ClaudePermissionMode): number {
   return CLAUDE_PERMISSION_MODE_RANK[mode]
 }
@@ -391,40 +394,47 @@ export function codexSandboxPolicyRank(policy: CodexSandboxPolicy): number {
 
 export function effectiveClaudePermissionCeiling(
   profile: Pick<ProfileInfo, 'permissionMode' | 'args'>,
-): ClaudePermissionMode | undefined {
+): ClaudePermissionMode {
   if (profile.permissionMode) return profile.permissionMode
   const argMode = extractClaudePermissionModeArg(profile.args)
   if (argMode && (CLAUDE_PERMISSION_MODES as readonly string[]).includes(argMode)) {
     return argMode as ClaudePermissionMode
   }
-  return undefined
+  return DEFAULT_CLAUDE_PERMISSION_CEILING
 }
 
 export function effectiveCodexSandboxCeiling(
   profile: Pick<ProfileInfo, 'sandboxPolicy' | 'args'>,
-): CodexSandboxPolicy | undefined {
+): CodexSandboxPolicy {
   if (profile.sandboxPolicy) return profile.sandboxPolicy
   const argSandbox = extractCodexSandboxArg(profile.args)
   if (argSandbox && (CODEX_SANDBOX_POLICIES as readonly string[]).includes(argSandbox)) {
     return argSandbox as CodexSandboxPolicy
   }
-  return undefined
+  return DEFAULT_CODEX_SANDBOX_CEILING
 }
 
 export function isPermissionModeWithinCeiling(
   requested: ClaudePermissionMode,
   ceiling?: ClaudePermissionMode,
 ): boolean {
-  if (!ceiling) return true
-  return claudePermissionModeRank(requested) <= claudePermissionModeRank(ceiling)
+  const effectiveCeiling = ceiling ?? DEFAULT_CLAUDE_PERMISSION_CEILING
+  return claudePermissionModeRank(requested) <= claudePermissionModeRank(effectiveCeiling)
 }
 
 export function isSandboxPolicyWithinCeiling(
   requested: CodexSandboxPolicy,
   ceiling?: CodexSandboxPolicy,
 ): boolean {
-  if (!ceiling) return true
-  return codexSandboxPolicyRank(requested) <= codexSandboxPolicyRank(ceiling)
+  const effectiveCeiling = ceiling ?? DEFAULT_CODEX_SANDBOX_CEILING
+  return codexSandboxPolicyRank(requested) <= codexSandboxPolicyRank(effectiveCeiling)
+}
+
+export function isHighRiskPermissionOverride(opts: {
+  permissionMode?: ClaudePermissionMode | null
+  sandboxPolicy?: CodexSandboxPolicy | null
+}): boolean {
+  return opts.permissionMode === 'bypassPermissions' || opts.sandboxPolicy === 'danger-full-access'
 }
 
 export function isReadOnlyOverride(opts: {
@@ -432,6 +442,34 @@ export function isReadOnlyOverride(opts: {
   sandboxPolicy?: CodexSandboxPolicy
 }): boolean {
   return opts.permissionMode === 'plan' || opts.sandboxPolicy === 'read-only'
+}
+
+export interface ReadOnlyTicketCheckInput {
+  mode?: string
+  role?: string
+  capability?: string
+  assignmentRole?: AssignmentRole
+  placement?: {
+    mode?: string
+    role?: string
+    capability?: string
+  }
+  review?: {
+    role?: string
+    capability?: string
+  }
+}
+
+export function isReadOnlyTicket(input: ReadOnlyTicketCheckInput): boolean {
+  if (input.assignmentRole === 'review') return true
+  if (input.mode === 'plan' || input.placement?.mode === 'plan') return true
+  const reviewRole = input.review?.role ?? 'reviewer'
+  const reviewCapability = input.review?.capability ?? 'reviewer.readonly'
+  if (input.placement?.role === reviewRole || input.role === reviewRole) return true
+  if (input.placement?.capability === reviewCapability || input.capability === reviewCapability) {
+    return true
+  }
+  return false
 }
 
 export function parsePermissionMode(

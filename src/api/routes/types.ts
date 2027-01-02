@@ -6,10 +6,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Source, SourceEvent } from '../../domain/source.ts'
 import {
-  allowedEffortsForAgent,
   effectiveClaudePermissionCeiling,
   effectiveCodexSandboxCeiling,
+  isHighRiskPermissionOverride,
   isPermissionModeWithinCeiling,
+  isReadOnlyTicket,
   isSandboxPolicyWithinCeiling,
   parsePermissionMode,
   parseSandboxPolicy,
@@ -32,7 +33,7 @@ import type {
   ResolvedPlanHookView,
 } from '../../protocol/hooks.ts'
 import { findRoleByRef, type ProjectConfig, type RoleConfig } from '../../config/defaults.ts'
-import type { ModelCatalog } from '../../config/models.ts'
+import { modelAllowedEfforts, type ModelCatalog } from '../../config/models.ts'
 import type { CliEvent } from '../../adapters/sources/cli.ts'
 import type { GuiEvent } from '../../adapters/sources/gui.ts'
 import type { ExternalIssuesService } from '../../adapters/issues/service.ts'
@@ -138,6 +139,7 @@ export interface ClientApiDeps
   users: Users
   roles?: RoleConfig[]
   defaultRole?: string
+  review?: { role?: string; capability?: string }
   projects?: ProjectConfig[]
   profiles?: ProfileInfo[]
   capabilityClasses?: string[]
@@ -740,7 +742,11 @@ function resolveCandidateProfiles(
 }
 
 export function parseSessionOverrideArgs(
-  d: Pick<ClientApiDeps, 'profiles' | 'roles' | 'defaultRole' | 'queries'>,
+  d: Pick<
+    ClientApiDeps,
+    'profiles' | 'roles' | 'defaultRole' | 'review' | 'modelCatalog' | 'queries'
+  >,
+  user: ReadAuthzCaller,
   b: any,
   opts?: {
     mode?: string
@@ -785,14 +791,52 @@ export function parseSessionOverrideArgs(
   }
 
   const { profiles: candidates, role } = resolveCandidateProfiles(d, opts)
-  const effectiveRoleName = opts?.role ?? opts?.placement?.role ?? role?.name
-  const isReadOnlyTicket =
-    opts?.mode === 'plan' ||
-    opts?.placement?.mode === 'plan' ||
-    effectiveRoleName === 'reviewer' ||
-    opts?.placement?.capability === 'reviewer.readonly'
 
-  if (isReadOnlyTicket) {
+  // Cross-agent invalid override checks (400): reject fields that cannot apply to any candidate.
+  if (candidates.length > 0) {
+    if (permissionMode) {
+      if (candidates.every((p) => p.agent === 'codex')) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'permissionMode is not supported for codex profiles; use sandboxPolicy instead',
+        }
+      }
+      if (permissionMode !== 'plan' && candidates.every((p) => p.agent === 'pi')) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'only permissionMode "plan" is supported for pi profiles',
+        }
+      }
+    }
+    if (sandboxPolicy) {
+      if (candidates.every((p) => p.agent === 'claude_code')) {
+        return {
+          ok: false,
+          status: 400,
+          error:
+            'sandboxPolicy is not supported for claude_code profiles; use permissionMode instead',
+        }
+      }
+      if (sandboxPolicy !== 'read-only' && candidates.every((p) => p.agent === 'pi')) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'only sandboxPolicy "read-only" is supported for pi profiles',
+        }
+      }
+    }
+  }
+
+  const readOnlyTicket = isReadOnlyTicket({
+    mode: opts?.mode,
+    role: opts?.role ?? role?.name,
+    placement: opts?.placement,
+    review: d.review,
+  })
+
+  if (readOnlyTicket) {
     if (permissionMode && permissionMode !== 'plan') {
       return {
         ok: false,
@@ -806,6 +850,14 @@ export function parseSessionOverrideArgs(
         status: 403,
         error: 'write-capable sandboxPolicy is not allowed on read-only tickets',
       }
+    }
+  }
+
+  if (isHighRiskPermissionOverride({ permissionMode, sandboxPolicy }) && !user.admin) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'only admins can select full-access permission modes',
     }
   }
 
@@ -841,13 +893,27 @@ export function parseSessionOverrideArgs(
     }
   }
 
-  if (effort && candidates.length > 0 && candidates.every((p) => p.agent === 'claude_code')) {
-    const allowed = allowedEffortsForAgent('claude_code')
-    if (!allowed.includes(effort)) {
-      return {
-        ok: false,
-        status: 400,
-        error: `effort must be one of: ${allowed.join(', ')}`,
+  if (effort && d.modelCatalog) {
+    const modelRefs: Array<{ provider?: string; modelId: string }> = []
+    for (const p of candidates) {
+      if (p.model) {
+        modelRefs.push({ provider: p.piProvider ?? p.provider.name, modelId: p.model })
+      }
+    }
+    if (modelRefs.length === 0 && role?.model?.modelId) {
+      modelRefs.push({ provider: role.model.provider.name, modelId: role.model.modelId })
+    }
+    if (modelRefs.length > 0) {
+      const allowedLists = modelRefs.map((ref) =>
+        modelAllowedEfforts(d.modelCatalog, ref.provider, ref.modelId),
+      )
+      if (!allowedLists.some((allowed) => allowed.includes(effort))) {
+        const union = [...new Set(allowedLists.flat())]
+        return {
+          ok: false,
+          status: 400,
+          error: `effort must be one of: ${union.join(', ')}`,
+        }
       }
     }
   }
@@ -1022,7 +1088,7 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
   if (!user.admin && placement?.initiator !== user.login) {
     return fail(403, 'only the person who asked or an admin can reply to this ticket')
   }
-  const overrides = parseSessionOverrideArgs(d, b, {
+  const overrides = parseSessionOverrideArgs(d, user, b, {
     role: sched.role,
     ticketId,
     placement: placement ?? undefined,

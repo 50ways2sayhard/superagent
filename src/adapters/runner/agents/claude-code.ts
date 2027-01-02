@@ -148,6 +148,11 @@ export class ClaudeCodeAdapter extends CliAgent {
     const contextDir = dirname(ctx.contextFile)
     const addDirs = [...new Set([contextDir, ...(ctx.extraDirs ?? []).filter(Boolean)])]
     const mcpConfigPath = ctx.debugMcp || ctx.externalMcps?.length ? writeMcpConfig(ctx) : undefined
+    // Per-assignment `--permission-mode <mode>` and `--effort <level>` follow the Claude Code
+    // 2.1.332 `-p --output-format stream-json` CLI contract (`--permission-mode plan` and
+    // `--disallowedTools` verified on 2.1.311; live CLI smoke verification for per-turn
+    // `--permission-mode`/`--effort` overrides across `--resume` turns awaits a non-sandbox
+    // environment with `claude` installed).
     const effectiveEffort = ctx.effort ?? this.effort
     const effectivePermissionMode = ctx.permissionMode ?? this.permissionMode
     const effectiveExtraArgs = readOnly

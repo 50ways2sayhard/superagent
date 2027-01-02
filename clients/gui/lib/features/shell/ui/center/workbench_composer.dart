@@ -67,7 +67,13 @@ class WorkbenchComposerController extends ChangeNotifier {
   final Map<String, bool> _historySelectionUntouchedBySession = {};
   final Map<String, SessionPermissionOption> _permissionBySession = {};
   final Map<String, String?> _effortBySession = {};
-  final Set<String> _sessionOverridesTouched = {};
+  final Set<String> _permissionTouchedBySession = {};
+  final Set<String> _effortTouchedBySession = {};
+  final Map<String, String?> _replyOverrideTicketIdBySession = {};
+  final Map<String, SessionPermissionOption?> _stashedPermissionBySession = {};
+  final Map<String, String?> _stashedEffortBySession = {};
+  final Map<String, bool> _stashedPermissionTouchedBySession = {};
+  final Map<String, bool> _stashedEffortTouchedBySession = {};
   SessionOverridePayload _lastSubmissionOverrides =
       SessionOverridePayload.empty;
   String _currentSessionId = 'router';
@@ -154,6 +160,12 @@ class WorkbenchComposerController extends ChangeNotifier {
   SessionOverridePayload get lastSubmissionOverrides =>
       _lastSubmissionOverrides;
 
+  bool isPermissionTouched({String? sessionId}) =>
+      _permissionTouchedBySession.contains(sessionId ?? _currentSessionId);
+
+  bool isEffortTouched({String? sessionId}) =>
+      _effortTouchedBySession.contains(sessionId ?? _currentSessionId);
+
   void setLastSubmissionOverrides(SessionOverridePayload payload) {
     _lastSubmissionOverrides = payload;
   }
@@ -164,7 +176,7 @@ class WorkbenchComposerController extends ChangeNotifier {
     bool notify = true,
   }) {
     final slot = sessionId ?? _currentSessionId;
-    _sessionOverridesTouched.add(slot);
+    _permissionTouchedBySession.add(slot);
     if (option == SessionPermissionOption.profileDefault) {
       _permissionBySession.remove(slot);
     } else {
@@ -175,7 +187,7 @@ class WorkbenchComposerController extends ChangeNotifier {
 
   void setEffort(String? effort, {String? sessionId, bool notify = true}) {
     final slot = sessionId ?? _currentSessionId;
-    _sessionOverridesTouched.add(slot);
+    _effortTouchedBySession.add(slot);
     final trimmed = effort?.trim();
     if (trimmed == null || trimmed.isEmpty) {
       _effortBySession.remove(slot);
@@ -186,39 +198,98 @@ class WorkbenchComposerController extends ChangeNotifier {
   }
 
   /// Initializes a ticket session's controls from [ticket]'s persisted
-  /// overrides unless the user has already edited them in this session.
+  /// overrides for whichever control the user has not yet edited in [sessionId].
   void syncSessionOverridesFromTicket(
     String sessionId,
     TicketSummary ticket, {
     bool notify = false,
   }) {
-    if (_sessionOverridesTouched.contains(sessionId)) return;
-    final nextPerm = permissionOptionFromTicket(ticket);
-    final nextEffort = ticket.effort?.trim();
     var changed = false;
-    final prevPerm =
-        _permissionBySession[sessionId] ??
-        SessionPermissionOption.profileDefault;
-    if (prevPerm != nextPerm) {
-      if (nextPerm == SessionPermissionOption.profileDefault) {
-        _permissionBySession.remove(sessionId);
-      } else {
-        _permissionBySession[sessionId] = nextPerm;
+    if (!_permissionTouchedBySession.contains(sessionId)) {
+      final nextPerm = permissionOptionFromTicket(ticket);
+      final prevPerm =
+          _permissionBySession[sessionId] ??
+          SessionPermissionOption.profileDefault;
+      if (prevPerm != nextPerm) {
+        if (nextPerm == SessionPermissionOption.profileDefault) {
+          _permissionBySession.remove(sessionId);
+        } else {
+          _permissionBySession[sessionId] = nextPerm;
+        }
+        changed = true;
       }
-      changed = true;
     }
-    final normalizedEffort = (nextEffort == null || nextEffort.isEmpty)
-        ? null
-        : nextEffort;
-    if (_effortBySession[sessionId] != normalizedEffort) {
-      if (normalizedEffort == null) {
-        _effortBySession.remove(sessionId);
-      } else {
-        _effortBySession[sessionId] = normalizedEffort;
+    if (!_effortTouchedBySession.contains(sessionId)) {
+      final nextEffort = ticket.effort?.trim();
+      final normalizedEffort = (nextEffort == null || nextEffort.isEmpty)
+          ? null
+          : nextEffort;
+      if (_effortBySession[sessionId] != normalizedEffort) {
+        if (normalizedEffort == null) {
+          _effortBySession.remove(sessionId);
+        } else {
+          _effortBySession[sessionId] = normalizedEffort;
+        }
+        changed = true;
       }
-      changed = true;
     }
     if (changed && notify) notifyListeners();
+  }
+
+  /// Synchronizes the current session's controls when switching between a
+  /// new-ticket draft and a main-session reply target ticket.
+  void syncReplyTargetTicket(
+    TicketSummary? ticket, {
+    String? sessionId,
+    bool notify = false,
+  }) {
+    final slot = sessionId ?? _currentSessionId;
+    final prevTicketId = _replyOverrideTicketIdBySession[slot];
+    final nextTicketId = ticket?.id;
+    if (prevTicketId != nextTicketId) {
+      if (prevTicketId == null && nextTicketId != null) {
+        // Entering ticket reply mode: stash the draft slot's own overrides.
+        _stashedPermissionBySession[slot] = _permissionBySession[slot];
+        _stashedEffortBySession[slot] = _effortBySession[slot];
+        _stashedPermissionTouchedBySession[slot] = _permissionTouchedBySession
+            .contains(slot);
+        _stashedEffortTouchedBySession[slot] = _effortTouchedBySession.contains(
+          slot,
+        );
+      }
+      _replyOverrideTicketIdBySession[slot] = nextTicketId;
+      _permissionTouchedBySession.remove(slot);
+      _effortTouchedBySession.remove(slot);
+      if (ticket != null) {
+        syncSessionOverridesFromTicket(slot, ticket, notify: notify);
+      } else {
+        // Leaving ticket reply mode: restore the draft slot's own overrides.
+        final stashedPerm = _stashedPermissionBySession.remove(slot);
+        final stashedEffort = _stashedEffortBySession.remove(slot);
+        final stashedPermTouched =
+            _stashedPermissionTouchedBySession.remove(slot) ?? false;
+        final stashedEffortTouched =
+            _stashedEffortTouchedBySession.remove(slot) ?? false;
+        if (stashedPerm == null ||
+            stashedPerm == SessionPermissionOption.profileDefault) {
+          _permissionBySession.remove(slot);
+        } else {
+          _permissionBySession[slot] = stashedPerm;
+        }
+        if (stashedEffort == null || stashedEffort.isEmpty) {
+          _effortBySession.remove(slot);
+        } else {
+          _effortBySession[slot] = stashedEffort;
+        }
+        if (stashedPermTouched) _permissionTouchedBySession.add(slot);
+        if (stashedEffortTouched) _effortTouchedBySession.add(slot);
+        if (notify) notifyListeners();
+      }
+      return;
+    }
+    if (ticket != null) {
+      syncSessionOverridesFromTicket(slot, ticket, notify: notify);
+    }
   }
 
   /// Switches the active session slot, saving the outgoing staged images and
@@ -1021,6 +1092,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     super.initState();
     _maybeRestoreFailedDraft();
     _syncTextControllerListener();
+    _syncActiveReplyTicketOverrides();
     widget.controller.addListener(_onControllerChanged);
     _composerFocus.addListener(_onFocusChanged);
     _composerFocus.onKeyEvent = _handleComposerKeyEvent;
@@ -1092,6 +1164,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         widget.controller.currentSessionId != _pasteListenerSessionId) {
       _attachPasteListener();
     }
+    _syncActiveReplyTicketOverrides();
     _maybeRestoreFailedDraft();
     final currentFailedNonce = _effectiveFailedDraftNonce;
     final oldSending =
@@ -1133,6 +1206,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final resetPrefill = widget.controller.consumePrefillReset();
     final needsFocus = widget.controller.consumeFocusRequest();
     _syncTextControllerListener();
+    _syncActiveReplyTicketOverrides();
     if (widget.controller.currentSessionId != _pasteListenerSessionId) {
       _attachPasteListener();
     }
@@ -2007,6 +2081,14 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     return null;
   }
 
+  void _syncActiveReplyTicketOverrides() {
+    if (widget.onSubmitOverride != null) return;
+    widget.controller.syncReplyTargetTicket(
+      _activeSessionTicket(),
+      notify: false,
+    );
+  }
+
   ResolvedSessionControls _resolveSessionControls() {
     return resolveSessionControls(
       profiles: widget.gov.profiles,
@@ -2016,6 +2098,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       activeProjectScope: widget.board.selectedProjectScope,
       draftText: _textController.text,
       openTicket: _activeSessionTicket(),
+      modelCatalog: widget.gov.modelCatalog,
+      isAdmin: widget.conn.user?.admin == true,
     );
   }
 
@@ -2691,6 +2775,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             selectedEffort: widget.controller.effort,
             resolved: _resolveSessionControls(),
             openTicket: _activeSessionTicket(),
+            permissionTouched: widget.controller.isPermissionTouched(),
+            effortTouched: widget.controller.isEffortTouched(),
           )
         : SessionOverridePayload.empty;
     widget.controller.setLastSubmissionOverrides(overrides);

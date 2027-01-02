@@ -2,6 +2,8 @@
 import type { SourceEvent } from '../../domain/source.ts'
 import type { Trigger } from '../../domain/trigger.ts'
 import {
+  isHighRiskPermissionOverride,
+  isReadOnlyTicket,
   parsePermissionMode,
   parseSandboxPolicy,
   parseThinkingLevel,
@@ -429,8 +431,11 @@ function applySessionOverrides(c: Ctx, ticketId: string, trigger: Trigger): void
   if (!hasPerm && !hasSandbox && !hasEffort) return
   const placement = ticketPlacement(c, ticketId)
   if (!placement) return
-  const isReadOnlyTicket =
-    placement.mode === 'plan' || placement.role === (c.settings.review?.role ?? 'reviewer')
+  const readOnlyTicket = isReadOnlyTicket({
+    placement,
+    review: c.settings.review,
+  })
+  const isAdminActor = !trigger.actor.login || isUserAdmin(c.db, trigger.actor.login)
   const updated = { ...placement }
   if (hasPerm) {
     if (trigger.meta.permissionMode === null || trigger.meta.permissionMode === '') {
@@ -438,7 +443,11 @@ function applySessionOverrides(c: Ctx, ticketId: string, trigger: Trigger): void
     } else {
       try {
         const parsed = parsePermissionMode(trigger.meta.permissionMode, 'permissionMode')
-        if (parsed && (!isReadOnlyTicket || parsed === 'plan')) {
+        if (
+          parsed &&
+          (!readOnlyTicket || parsed === 'plan') &&
+          (isAdminActor || !isHighRiskPermissionOverride({ permissionMode: parsed }))
+        ) {
           updated.permissionMode = parsed
         }
       } catch {
@@ -452,7 +461,11 @@ function applySessionOverrides(c: Ctx, ticketId: string, trigger: Trigger): void
     } else {
       try {
         const parsed = parseSandboxPolicy(trigger.meta.sandboxPolicy, 'sandboxPolicy')
-        if (parsed && (!isReadOnlyTicket || parsed === 'read-only')) {
+        if (
+          parsed &&
+          (!readOnlyTicket || parsed === 'read-only') &&
+          (isAdminActor || !isHighRiskPermissionOverride({ sandboxPolicy: parsed }))
+        ) {
           updated.sandboxPolicy = parsed
         }
       } catch {

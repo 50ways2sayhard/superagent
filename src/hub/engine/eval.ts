@@ -5,6 +5,8 @@
 import { randomUUID } from 'node:crypto'
 import type { Trigger } from '../../domain/trigger.ts'
 import {
+  isHighRiskPermissionOverride,
+  isReadOnlyTicket,
   parsePermissionMode,
   parseSandboxPolicy,
   parseThinkingLevel,
@@ -561,13 +563,26 @@ export function applyDecision(
     } catch {
       effortOverride = undefined
     }
-    if (isPlanMode || isDirectReviewRole) {
+    const readOnlyTicket = isReadOnlyTicket({
+      mode: isPlanMode ? 'plan' : undefined,
+      role: roleName,
+      capability: auto?.capability ?? defaultCapability,
+      review: c.settings.review,
+    })
+    if (readOnlyTicket) {
       if (permissionModeOverride && permissionModeOverride !== 'plan') {
         permissionModeOverride = undefined
       }
       if (sandboxPolicyOverride && sandboxPolicyOverride !== 'read-only') {
         sandboxPolicyOverride = undefined
       }
+    }
+    const isAdminActor = !trigger.actor.login || isUserAdmin(c.db, trigger.actor.login)
+    if (!isAdminActor && isHighRiskPermissionOverride({ permissionMode: permissionModeOverride })) {
+      permissionModeOverride = undefined
+    }
+    if (!isAdminActor && isHighRiskPermissionOverride({ sandboxPolicy: sandboxPolicyOverride })) {
+      sandboxPolicyOverride = undefined
     }
     const placement: TicketPlacement = {
       capability: auto?.capability ?? defaultCapability,

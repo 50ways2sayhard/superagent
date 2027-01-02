@@ -91,6 +91,9 @@ export class PiAdapter extends CliAgent {
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {
+    // Per-assignment `--thinking <level>` and read-only `--exclude-tools edit,write` follow the
+    // pi 1.5.0 (@earendil-works/pi-coding-agent) CLI contract across initial and `--session-id`
+    // resumed turns.
     const effectiveThinking = ctx.effort ?? this.o.thinkingLevel
     const readOnly =
       isReadOnlyContext(ctx) || ctx.permissionMode === 'plan' || ctx.sandboxPolicy === 'read-only'

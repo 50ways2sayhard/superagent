@@ -14,6 +14,7 @@ import 'composer_routing_bar.dart';
 enum SessionPermissionOption {
   profileDefault,
   plan,
+  defaultMode,
   acceptEdits,
   auto,
   fullAccess,
@@ -151,6 +152,8 @@ String? _claudeWireForOption(SessionPermissionOption option) {
       return null;
     case SessionPermissionOption.plan:
       return 'plan';
+    case SessionPermissionOption.defaultMode:
+      return 'default';
     case SessionPermissionOption.acceptEdits:
       return 'acceptEdits';
     case SessionPermissionOption.auto:
@@ -163,6 +166,7 @@ String? _claudeWireForOption(SessionPermissionOption option) {
 String? _codexWireForOption(SessionPermissionOption option) {
   switch (option) {
     case SessionPermissionOption.profileDefault:
+    case SessionPermissionOption.defaultMode:
       return null;
     case SessionPermissionOption.plan:
       return 'read-only';
@@ -183,6 +187,8 @@ SessionPermissionOption permissionOptionFromTicket(TicketSummary? ticket) {
     switch (pm) {
       case 'plan':
         return SessionPermissionOption.plan;
+      case 'default':
+        return SessionPermissionOption.defaultMode;
       case 'acceptEdits':
         return SessionPermissionOption.acceptEdits;
       case 'auto':
@@ -217,6 +223,8 @@ String sessionPermissionPillLabel(SessionPermissionOption option) {
       return '默认权限';
     case SessionPermissionOption.plan:
       return '只读规划';
+    case SessionPermissionOption.defaultMode:
+      return '标准权限';
     case SessionPermissionOption.acceptEdits:
       return '自动编辑';
     case SessionPermissionOption.auto:
@@ -261,6 +269,8 @@ ResolvedSessionControls resolveSessionControls({
   String? activeProjectScope,
   required String draftText,
   TicketSummary? openTicket,
+  ModelCatalogView? modelCatalog,
+  bool isAdmin = true,
 }) {
   final prediction = predictComposerResponder(
     isTicketMode: openTicket != null,
@@ -312,8 +322,10 @@ ResolvedSessionControls resolveSessionControls({
     final reqRank = _claudePermissionRank(wire);
     return claudeCandidates.any((p) {
       final ceiling = _extractClaudePermissionCeiling(p);
-      if (ceiling == null || ceiling.isEmpty) return true;
-      return reqRank <= _claudePermissionRank(ceiling);
+      final effectiveCeiling = (ceiling == null || ceiling.isEmpty)
+          ? 'default'
+          : ceiling;
+      return reqRank <= _claudePermissionRank(effectiveCeiling);
     });
   }
 
@@ -322,13 +334,16 @@ ResolvedSessionControls resolveSessionControls({
     final reqRank = _codexSandboxRank(wire);
     return codexCandidates.any((p) {
       final ceiling = _extractCodexSandboxCeiling(p);
-      if (ceiling == null || ceiling.isEmpty) return true;
-      return reqRank <= _codexSandboxRank(ceiling);
+      final effectiveCeiling = (ceiling == null || ceiling.isEmpty)
+          ? 'workspace-write'
+          : ceiling;
+      return reqRank <= _codexSandboxRank(effectiveCeiling);
     });
   }
 
   final ceilingReason = '受$executorLabel配置上限限制';
   const readOnlyReason = '只读或评审会话不支持写入权限';
+  const adminOnlyReason = '仅管理员可启用完全访问';
 
   SessionPermissionChoice buildChoice(
     SessionPermissionOption option, {
@@ -342,6 +357,9 @@ ResolvedSessionControls resolveSessionControls({
       if (isReadOnlyTicket) {
         locked = true;
         lockedReason = readOnlyReason;
+      } else if (option == SessionPermissionOption.fullAccess && !isAdmin) {
+        locked = true;
+        lockedReason = adminOnlyReason;
       } else if (primaryAgent == 'codex' ||
           (claudeCandidates.isEmpty && codexCandidates.isNotEmpty)) {
         final wire = _codexWireForOption(option);
@@ -398,6 +416,11 @@ ResolvedSessionControls resolveSessionControls({
   } else {
     choices.addAll([
       buildChoice(
+        SessionPermissionOption.defaultMode,
+        label: '标准权限 (Default)',
+        subtitle: '常规模式，执行敏感操作前确认',
+      ),
+      buildChoice(
         SessionPermissionOption.acceptEdits,
         label: '自动编辑',
         subtitle: '自动批准文件修改，命令仍受保护',
@@ -415,13 +438,40 @@ ResolvedSessionControls resolveSessionControls({
     ]);
   }
 
-  final allowedEfforts =
-      primaryAgent != null &&
-          (primaryAgent == 'claude_code' ||
-              (candidates.isNotEmpty &&
-                  candidates.every((p) => p.agent == 'claude_code')))
-      ? allowedThinkingLevelsForAgent('claude_code')
-      : kAllThinkingLevels;
+  List<String> resolveAllowedEfforts() {
+    if (modelCatalog != null) {
+      final declared = <String>{};
+      var foundMetadata = false;
+      for (final p in candidates) {
+        final levels = modelCatalog.effortLevelsFor(
+          p.piProvider ?? p.providerName,
+          p.model,
+        );
+        if (levels != null && levels.isNotEmpty) {
+          foundMetadata = true;
+          declared.addAll(levels);
+        }
+      }
+      if (!foundMetadata && resolvedRole != null) {
+        final levels = modelCatalog.effortLevelsFor(
+          resolvedRole.providerName,
+          resolvedRole.modelId,
+        );
+        if (levels != null && levels.isNotEmpty) {
+          foundMetadata = true;
+          declared.addAll(levels);
+        }
+      }
+      if (foundMetadata) {
+        return kAllThinkingLevels
+            .where((level) => declared.contains(level))
+            .toList();
+      }
+    }
+    return kAllThinkingLevels;
+  }
+
+  final allowedEfforts = resolveAllowedEfforts();
 
   return ResolvedSessionControls(
     primaryAgent: primaryAgent,
@@ -438,6 +488,8 @@ SessionOverridePayload resolveSessionOverridePayload({
   required String? selectedEffort,
   required ResolvedSessionControls resolved,
   TicketSummary? openTicket,
+  bool permissionTouched = true,
+  bool effortTouched = true,
 }) {
   final effectiveChoice = resolved.permissionChoices
       .where((c) => c.option == selectedPermission && !c.locked)
@@ -450,25 +502,37 @@ SessionOverridePayload resolveSessionOverridePayload({
   var clearPermissionMode = false;
   var clearSandboxPolicy = false;
 
-  if (effectivePermission == SessionPermissionOption.profileDefault) {
-    if (openTicket?.permissionMode != null) clearPermissionMode = true;
-    if (openTicket?.sandboxPolicy != null) clearSandboxPolicy = true;
-  } else if (resolved.primaryAgent == 'codex') {
-    sandboxPolicy = _codexWireForOption(effectivePermission);
-    if (openTicket?.permissionMode != null) clearPermissionMode = true;
-  } else {
-    permissionMode = _claudeWireForOption(effectivePermission);
-    if (openTicket?.sandboxPolicy != null) clearSandboxPolicy = true;
+  if (openTicket == null || permissionTouched) {
+    if (effectivePermission == SessionPermissionOption.profileDefault) {
+      if (openTicket != null && permissionTouched) {
+        if (openTicket.permissionMode != null) clearPermissionMode = true;
+        if (openTicket.sandboxPolicy != null) clearSandboxPolicy = true;
+      }
+    } else if (resolved.primaryAgent == 'codex') {
+      sandboxPolicy = _codexWireForOption(effectivePermission);
+      if (openTicket?.permissionMode != null) clearPermissionMode = true;
+    } else {
+      permissionMode = _claudeWireForOption(effectivePermission);
+      if (openTicket?.sandboxPolicy != null) clearSandboxPolicy = true;
+    }
   }
 
-  final trimmedEffort = selectedEffort?.trim();
-  final validEffort =
-      (trimmedEffort != null &&
-          trimmedEffort.isNotEmpty &&
-          resolved.allowedEfforts.contains(trimmedEffort))
-      ? trimmedEffort
-      : null;
-  final clearEffort = validEffort == null && openTicket?.effort != null;
+  String? validEffort;
+  var clearEffort = false;
+  if (openTicket == null || effortTouched) {
+    final trimmedEffort = selectedEffort?.trim();
+    validEffort =
+        (trimmedEffort != null &&
+            trimmedEffort.isNotEmpty &&
+            resolved.allowedEfforts.contains(trimmedEffort))
+        ? trimmedEffort
+        : null;
+    clearEffort =
+        openTicket != null &&
+        effortTouched &&
+        validEffort == null &&
+        openTicket.effort != null;
+  }
 
   return SessionOverridePayload(
     permissionMode: permissionMode,
@@ -508,6 +572,7 @@ String _shortcutHint(String letter) {
 IconData _iconForPermissionOption(SessionPermissionOption option) {
   switch (option) {
     case SessionPermissionOption.profileDefault:
+    case SessionPermissionOption.defaultMode:
       return LucideIcons.shield;
     case SessionPermissionOption.plan:
       return LucideIcons.eye;

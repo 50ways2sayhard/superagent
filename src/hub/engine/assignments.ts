@@ -5,6 +5,7 @@ import {
   effectiveCodexSandboxCeiling,
   isPermissionModeWithinCeiling,
   isReadOnlyOverride,
+  isReadOnlyTicket,
   isSandboxPolicyWithinCeiling,
   isSecretDataClass,
   type ClaudePermissionMode,
@@ -428,7 +429,12 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       ? findProjectByRef(c.projects, { id: p.projectId, name: p.project })
       : undefined
   const workspace = p?.workspace ?? (project ? projectWorkspaceOf(project) : undefined)
-  const isReadOnly = a.role === 'review' || p?.mode === 'plan'
+  const isReadOnly = isReadOnlyTicket({
+    assignmentRole: a.role,
+    capability,
+    placement: p ?? undefined,
+    review: c.settings.review,
+  })
   const dataClass = p?.dataClass ?? c.settings.placement.dataClasses.levels[0]
   const redactVerbose = isSecretDataClass(dataClass)
   const workerMemories = buildWorkerMemoryContext(
@@ -469,13 +475,13 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
   if (chosenProfileInfo) {
     if (effectivePermissionMode && chosenProfileInfo.agent === 'claude_code') {
       const ceiling = effectiveClaudePermissionCeiling(chosenProfileInfo)
-      if (ceiling && !isPermissionModeWithinCeiling(effectivePermissionMode, ceiling)) {
+      if (!isPermissionModeWithinCeiling(effectivePermissionMode, ceiling)) {
         effectivePermissionMode = ceiling
       }
     }
     if (effectiveSandboxPolicy && chosenProfileInfo.agent === 'codex') {
       const ceiling = effectiveCodexSandboxCeiling(chosenProfileInfo)
-      if (ceiling && !isSandboxPolicyWithinCeiling(effectiveSandboxPolicy, ceiling)) {
+      if (!isSandboxPolicyWithinCeiling(effectiveSandboxPolicy, ceiling)) {
         effectiveSandboxPolicy = ceiling
       }
     }
@@ -490,6 +496,20 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     deleteState(c.db, `${WORKER_SLOT_WAIT_PREFIX}${a.id}`)
     if (profileOverride) {
       deleteState(c.db, `${PROFILE_OVERRIDE_PREFIX}${a.ticketId}`)
+    }
+    // Persist clamped/sanitized overrides back to TicketPlacement on work assignments so
+    // TicketView and subsequent turns reflect the actual enforced values.
+    if (
+      a.role !== 'review' &&
+      p &&
+      (effectivePermissionMode !== p.permissionMode || effectiveSandboxPolicy !== p.sandboxPolicy)
+    ) {
+      const nextPlacement = { ...p }
+      if (effectivePermissionMode) nextPlacement.permissionMode = effectivePermissionMode
+      else delete nextPlacement.permissionMode
+      if (effectiveSandboxPolicy) nextPlacement.sandboxPolicy = effectiveSandboxPolicy
+      else delete nextPlacement.sandboxPolicy
+      updateTicketPlacement(c.db, a.ticketId, nextPlacement)
     }
     setStateJson(c.db, `${WORKER_SLOT_PREFIX}${a.id}`, {
       assignmentId: a.id,

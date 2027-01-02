@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:superagent_gui/core/models/composer_reply_target.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
@@ -94,41 +95,163 @@ void main() {
   );
 
   group('resolveSessionControls & payload mapping', () {
+    test('enforces Claude profile ceiling and populates effort levels from ModelCatalog metadata', () {
+      const catalog = ModelCatalogView(
+        providers: [
+          ModelCatalogProviderView(
+            id: 'anthropic',
+            models: [
+              ModelCatalogEntryView(
+                id: 'claude-sonnet-4-6',
+                effortLevels: ['low', 'medium', 'high', 'max'],
+              ),
+            ],
+          ),
+        ],
+      );
+      final resolved = resolveSessionControls(
+        profiles: const [claudeProfile],
+        roles: const [devRole],
+        projects: const [],
+        defaultRole: 'dev',
+        draftText: '',
+        modelCatalog: catalog,
+      );
+
+      expect(resolved.primaryAgent, 'claude_code');
+      expect(resolved.allowedEfforts, const ['low', 'medium', 'high', 'max']);
+
+      final byOpt = {for (final c in resolved.permissionChoices) c.option: c};
+      expect(byOpt[SessionPermissionOption.profileDefault]!.locked, isFalse);
+      expect(byOpt[SessionPermissionOption.plan]!.locked, isFalse);
+      expect(byOpt[SessionPermissionOption.defaultMode]!.locked, isFalse);
+      expect(byOpt[SessionPermissionOption.acceptEdits]!.locked, isFalse);
+      expect(byOpt[SessionPermissionOption.auto]!.locked, isTrue);
+      expect(byOpt[SessionPermissionOption.fullAccess]!.locked, isTrue);
+      expect(
+        byOpt[SessionPermissionOption.fullAccess]!.lockedReason,
+        contains('上限'),
+      );
+
+      // Cycling skips locked options.
+      var opt = SessionPermissionOption.profileDefault;
+      opt = cycleSessionPermissionOption(opt, resolved);
+      expect(opt, SessionPermissionOption.plan);
+      opt = cycleSessionPermissionOption(opt, resolved);
+      expect(opt, SessionPermissionOption.defaultMode);
+      opt = cycleSessionPermissionOption(opt, resolved);
+      expect(opt, SessionPermissionOption.acceptEdits);
+      opt = cycleSessionPermissionOption(opt, resolved);
+      expect(opt, SessionPermissionOption.profileDefault);
+
+      // Absent catalog metadata falls back conservatively to kAllThinkingLevels.
+      final withoutCatalog = resolveSessionControls(
+        profiles: const [claudeProfile],
+        roles: const [devRole],
+        projects: const [],
+        defaultRole: 'dev',
+        draftText: '',
+      );
+      expect(withoutCatalog.allowedEfforts, kAllThinkingLevels);
+    });
+
     test(
-      'enforces Claude profile ceiling and populates Claude effort levels',
+      'unconfigured profiles fail closed and non-admins have fullAccess locked',
       () {
-        final resolved = resolveSessionControls(
-          profiles: const [claudeProfile],
-          roles: const [devRole],
+        const unconfiguredClaude = FleetProfileView(
+          id: 'claude-unset',
+          agent: 'claude_code',
+          providerKind: 'approved_saas',
+          providerName: 'anthropic',
+        );
+        final failClosed = resolveSessionControls(
+          profiles: const [unconfiguredClaude],
+          roles: const [],
           projects: const [],
-          defaultRole: 'dev',
           draftText: '',
         );
+        final fcByOpt = {
+          for (final c in failClosed.permissionChoices) c.option: c,
+        };
+        expect(fcByOpt[SessionPermissionOption.plan]!.locked, isFalse);
+        expect(fcByOpt[SessionPermissionOption.defaultMode]!.locked, isFalse);
+        expect(fcByOpt[SessionPermissionOption.acceptEdits]!.locked, isTrue);
+        expect(fcByOpt[SessionPermissionOption.auto]!.locked, isTrue);
+        expect(fcByOpt[SessionPermissionOption.fullAccess]!.locked, isTrue);
 
-        expect(resolved.primaryAgent, 'claude_code');
-        expect(resolved.allowedEfforts, kClaudeEffortLevels);
-
-        final byOpt = {for (final c in resolved.permissionChoices) c.option: c};
-        expect(byOpt[SessionPermissionOption.profileDefault]!.locked, isFalse);
-        expect(byOpt[SessionPermissionOption.plan]!.locked, isFalse);
-        expect(byOpt[SessionPermissionOption.acceptEdits]!.locked, isFalse);
-        expect(byOpt[SessionPermissionOption.auto]!.locked, isTrue);
-        expect(byOpt[SessionPermissionOption.fullAccess]!.locked, isTrue);
-        expect(
-          byOpt[SessionPermissionOption.fullAccess]!.lockedReason,
-          contains('上限'),
+        const fullClaude = FleetProfileView(
+          id: 'claude-full',
+          agent: 'claude_code',
+          providerKind: 'approved_saas',
+          providerName: 'anthropic',
+          permissionMode: 'bypassPermissions',
         );
-
-        // Cycling skips locked options.
-        var opt = SessionPermissionOption.profileDefault;
-        opt = cycleSessionPermissionOption(opt, resolved);
-        expect(opt, SessionPermissionOption.plan);
-        opt = cycleSessionPermissionOption(opt, resolved);
-        expect(opt, SessionPermissionOption.acceptEdits);
-        opt = cycleSessionPermissionOption(opt, resolved);
-        expect(opt, SessionPermissionOption.profileDefault);
+        final nonAdminResolved = resolveSessionControls(
+          profiles: const [fullClaude],
+          roles: const [],
+          projects: const [],
+          draftText: '',
+          isAdmin: false,
+        );
+        final naByOpt = {
+          for (final c in nonAdminResolved.permissionChoices) c.option: c,
+        };
+        expect(naByOpt[SessionPermissionOption.auto]!.locked, isFalse);
+        expect(naByOpt[SessionPermissionOption.fullAccess]!.locked, isTrue);
+        expect(
+          naByOpt[SessionPermissionOption.fullAccess]!.lockedReason,
+          contains('管理员'),
+        );
       },
     );
+
+    test('distinguishes explicit default permissionMode from profileDefault and preserves untouched overrides on reply', () {
+      const explicitDefaultTicket = TicketSummary(
+        id: 'T-def',
+        shortName: 'T-def',
+        phase: TicketPhase.personAnswer,
+        permissionMode: 'default',
+        effort: 'high',
+      );
+      expect(
+        permissionOptionFromTicket(explicitDefaultTicket),
+        SessionPermissionOption.defaultMode,
+      );
+
+      final resolved = resolveSessionControls(
+        profiles: const [claudeProfile],
+        roles: const [devRole],
+        projects: const [],
+        defaultRole: 'dev',
+        draftText: '',
+        openTicket: explicitDefaultTicket,
+      );
+      // Untouched controls must NOT emit clearPermissionMode or clearEffort.
+      final untouched = resolveSessionOverridePayload(
+        selectedPermission: SessionPermissionOption.profileDefault,
+        selectedEffort: null,
+        resolved: resolved,
+        openTicket: explicitDefaultTicket,
+        permissionTouched: false,
+        effortTouched: false,
+      );
+      expect(untouched.permissionMode, isNull);
+      expect(untouched.clearPermissionMode, isFalse);
+      expect(untouched.effort, isNull);
+      expect(untouched.clearEffort, isFalse);
+
+      // Touching permission only clears permission without clearing effort.
+      final clearPermOnly = resolveSessionOverridePayload(
+        selectedPermission: SessionPermissionOption.profileDefault,
+        selectedEffort: null,
+        resolved: resolved,
+        openTicket: explicitDefaultTicket,
+        permissionTouched: true,
+        effortTouched: false,
+      );
+      expect(clearPermOnly.clearPermissionMode, isTrue);
+      expect(clearPermOnly.clearEffort, isFalse);
+    });
 
     test('maps Codex options to sandboxPolicy and enforces ceiling', () {
       final resolved = resolveSessionControls(
@@ -387,6 +510,24 @@ void main() {
           _wrapTestApp(
             const TicketSessionOverrideBadges(
               ticket: TicketSummary(
+                id: 'T-def',
+                shortName: 'T-def',
+                phase: TicketPhase.working,
+                permissionMode: 'default',
+              ),
+            ),
+          ),
+        );
+        expect(
+          find.byKey(const Key('shell.rightPanel.permissionBadge')),
+          findsOneWidget,
+        );
+        expect(find.text('标准权限'), findsOneWidget);
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const TicketSessionOverrideBadges(
+              ticket: TicketSummary(
                 id: 'T-2',
                 shortName: 'T-2',
                 phase: TicketPhase.working,
@@ -402,6 +543,122 @@ void main() {
           find.byKey(const Key('shell.rightPanel.effortBadge')),
           findsNothing,
         );
+      },
+    );
+
+    testWidgets(
+      'main-session reply syncs ticket overrides and does not clear them when untouched',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final storage = ConnectionStorage(prefs);
+        final transport = FakeTransport();
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+          storage: storage,
+        );
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final sessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final controller = WorkbenchComposerController();
+        addTearDown(() async {
+          controller.dispose();
+          await sessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await connBloc.close();
+        });
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7700',
+            token: 'tok',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        const ticket = TicketSummary(
+          id: 'T-reply-1',
+          shortName: 'T-reply-1',
+          phase: TicketPhase.personAnswer,
+          role: 'dev',
+          permissionMode: 'plan',
+          effort: 'high',
+        );
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: boardCubit),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: sessionBloc),
+            ],
+            child: _wrapTestApp(
+              WorkbenchComposer(
+                controller: controller,
+                conn: connBloc.state,
+                gov: const GovernanceState(
+                  roles: [devRole],
+                  defaultRole: 'dev',
+                  profiles: [claudeProfile],
+                ),
+                board: const TicketBoardState(tickets: [ticket]),
+                detail: detailBloc.state,
+                session: sessionBloc.state,
+                onJumpToMessage: (_) {},
+                onMessageSent: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Select reply target for T-reply-1 in main session ('router' slot).
+        controller.selectReplyTarget(
+          const ComposerReplyTarget(
+            conversationId: 10,
+            author: 'dev',
+            preview: 'Ready for review',
+            ticketId: 'T-reply-1',
+            defaultFork: false,
+            isFork: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Controls sync immediately from the target ticket without marking touched.
+        expect(controller.permissionOption, SessionPermissionOption.plan);
+        expect(controller.effort, 'high');
+        expect(controller.isPermissionTouched(), isFalse);
+        expect(controller.isEffortTouched(), isFalse);
+
+        // Reply without modifying controls: must NOT send clear* flags.
+        await tester.enterText(
+          find.byKey(const Key('shell.composerField')),
+          'Looks good, continue',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(controller.lastSubmissionOverrides.clearPermissionMode, isFalse);
+        expect(controller.lastSubmissionOverrides.clearSandboxPolicy, isFalse);
+        expect(controller.lastSubmissionOverrides.clearEffort, isFalse);
+        expect(transport.calls, isNot(contains('reply-permission:clear')));
+        expect(transport.calls, isNot(contains('reply-effort:clear')));
       },
     );
   });

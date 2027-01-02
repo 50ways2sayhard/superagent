@@ -200,7 +200,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
     run: async (d, user, b) => {
       const sched = parseTaskScheduleArgs(d, user, b)
       if (!sched.ok) return fail(400, sched.error)
-      const overrides = parseSessionOverrideArgs(d, b, {
+      const overrides = parseSessionOverrideArgs(d, user, b, {
         role: sched.role,
       })
       if (!overrides.ok) return fail(overrides.status, overrides.error)
@@ -273,7 +273,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
         b.mode === 'plan' || parseSlashCommand(String(b.text ?? ''))?.command === 'plan'
           ? 'plan'
           : undefined
-      const overrides = parseSessionOverrideArgs(d, b, {
+      const overrides = parseSessionOverrideArgs(d, user, b, {
         mode: explicitMode,
         role: sched.role,
       })
