@@ -116,6 +116,7 @@ void main() {
         defaultRole: 'dev',
         draftText: '',
         modelCatalog: catalog,
+        isAdmin: true,
       );
 
       expect(resolved.primaryAgent, 'claude_code');
@@ -191,7 +192,6 @@ void main() {
           roles: const [],
           projects: const [],
           draftText: '',
-          isAdmin: false,
         );
         final naByOpt = {
           for (final c in nonAdminResolved.permissionChoices) c.option: c,
@@ -202,6 +202,18 @@ void main() {
           naByOpt[SessionPermissionOption.fullAccess]!.lockedReason,
           contains('管理员'),
         );
+
+        final adminResolved = resolveSessionControls(
+          profiles: const [fullClaude],
+          roles: const [],
+          projects: const [],
+          draftText: '',
+          isAdmin: true,
+        );
+        final adminByOpt = {
+          for (final c in adminResolved.permissionChoices) c.option: c,
+        };
+        expect(adminByOpt[SessionPermissionOption.fullAccess]!.locked, isFalse);
       },
     );
 

@@ -47,6 +47,8 @@ export interface AssignmentContext {
   debugMcp?: DebugMcpConfig
   // Role-granted external MCP servers (from integrations.yaml).
   externalMcps?: WorkerMcpServerSpec[]
+  // Optional per-project environment variables overriding global worker profile env.
+  env?: Record<string, string>
 }
 
 export function isReadOnlyContext(ctx: Pick<AssignmentContext, 'role' | 'readOnly'>): boolean {

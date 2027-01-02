@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../../core/platform/deep_link_parser.dart';
 import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -19,6 +21,7 @@ import '../../../shell/ui/center/workbench_composer.dart';
 import '../../../shell/ui/center/composer_session_controls.dart';
 import '../shared/ticket_actions.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../conversation/ui/activity_widgets.dart';
@@ -215,6 +218,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     } catch (e) {
       toast?.showError(formatHubError(e, fallbackPrefix: '启动任务失败'));
     }
+  }
+
+  Future<void> _copyDeepLink() async {
+    final uri = buildTicketDeepLink(widget.ticket.id);
+    await Clipboard.setData(ClipboardData(text: uri));
+    if (!mounted) return;
+    ActionToastScope.maybeOf(context)?.showInfo('已复制深链接：$uri');
   }
 
   Future<void> _branchTicket() async {
@@ -591,6 +601,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           ),
                           child: const Text('待办'),
                         ),
+                      AppIconButton.compact(
+                        key: const Key('shell.rightPanel.copyDeepLink'),
+                        semanticLabel: '复制深链接',
+                        tooltip: '复制深链接',
+                        onPress: _copyDeepLink,
+                        child: Icon(
+                          LucideIcons.link,
+                          size: 12,
+                          color: context.visualTokens.textSecondary,
+                        ),
+                      ),
                       SaButton.custom(
                         key: const Key('shell.rightPanel.branchTicket'),
                         variant: SaButtonVariant.ghost,

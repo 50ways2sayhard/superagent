@@ -16,6 +16,7 @@ import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import 'integration_stage_feedback.dart';
 import 'plugin_auth_dialog.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -49,11 +50,19 @@ class PluginsStage extends StatefulWidget {
   State<PluginsStage> createState() => _PluginsStageState();
 }
 
-class _PluginsStageState extends State<PluginsStage> {
+class _PluginsStageState extends State<PluginsStage>
+    with GovernanceSliceActivationMixin<PluginsStage> {
+  static const _requiredSlices = {
+    GovernanceSlice.integrations,
+    GovernanceSlice.watches,
+  };
   String _searchQuery = '';
   String? _selectedPluginId;
   bool _enableAfterSave = false;
   late final IntegrationStageFeedbackTracker _feedback;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   static bool _isPluginItem(IntegrationView item) => !item.isMcp;
 

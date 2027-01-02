@@ -270,7 +270,7 @@ ResolvedSessionControls resolveSessionControls({
   required String draftText,
   TicketSummary? openTicket,
   ModelCatalogView? modelCatalog,
-  bool isAdmin = true,
+  bool isAdmin = false,
 }) {
   final prediction = predictComposerResponder(
     isTicketMode: openTicket != null,

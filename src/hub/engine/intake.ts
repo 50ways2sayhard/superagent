@@ -435,7 +435,7 @@ function applySessionOverrides(c: Ctx, ticketId: string, trigger: Trigger): void
     placement,
     review: c.settings.review,
   })
-  const isAdminActor = !trigger.actor.login || isUserAdmin(c.db, trigger.actor.login)
+  const isAdminActor = Boolean(trigger.actor.login) && isUserAdmin(c.db, trigger.actor.login)
   const updated = { ...placement }
   if (hasPerm) {
     if (trigger.meta.permissionMode === null || trigger.meta.permissionMode === '') {

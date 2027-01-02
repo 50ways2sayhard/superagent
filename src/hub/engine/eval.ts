@@ -577,7 +577,7 @@ export function applyDecision(
         sandboxPolicyOverride = undefined
       }
     }
-    const isAdminActor = !trigger.actor.login || isUserAdmin(c.db, trigger.actor.login)
+    const isAdminActor = Boolean(trigger.actor.login) && isUserAdmin(c.db, trigger.actor.login)
     if (!isAdminActor && isHighRiskPermissionOverride({ permissionMode: permissionModeOverride })) {
       permissionModeOverride = undefined
     }

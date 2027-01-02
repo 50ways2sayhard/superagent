@@ -193,10 +193,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     final nonArchivedTickets = boardTickets
         .where((t) => !t.phase.isArchived)
         .toList();
-    final cronActiveCount =
-        gov.cronJobs.length +
-        gov.wakeups.where((w) => w.status == 'pending').length +
-        gov.watches.where((w) => w.status == 'active').length;
+    final cronActiveCount = gov.cronActiveCount;
     final healthAlertCount = conn.hubStatus?.items.length ?? 0;
     final pendingPromotionCount = context.select<InsightsBloc?, int>(
       (b) => b?.state.pendingPromotionCount ?? 0,

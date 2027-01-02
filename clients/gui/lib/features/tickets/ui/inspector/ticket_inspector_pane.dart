@@ -22,6 +22,7 @@ import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
 import '../../../governance/state/governance_bloc.dart';
+import '../../../governance/ui/shared/governance_slice_activation_mixin.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../state/ticket_board_cubit.dart';
 import '../../state/ticket_detail_bloc.dart';
@@ -62,9 +63,14 @@ class TicketInspectorPane extends StatefulWidget {
   State<TicketInspectorPane> createState() => _TicketInspectorPaneState();
 }
 
-class _TicketInspectorPaneState extends State<TicketInspectorPane> {
+class _TicketInspectorPaneState extends State<TicketInspectorPane>
+    with GovernanceSliceActivationMixin<TicketInspectorPane> {
+  static const _requiredSlices = {GovernanceSlice.watches};
   TicketDetailBloc? _detailBloc;
   bool _reportedExecutionVisible = false;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   void _syncExecutionVisibility() {
     final nextVisible =
