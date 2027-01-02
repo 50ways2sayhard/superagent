@@ -39,8 +39,8 @@ jobs:
           sh -n .githooks/pre-commit
           shellcheck .githooks/pre-commit
 
-  backend-verify:
-    name: backend-verify
+  backend-static:
+    name: backend-static
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -49,15 +49,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Set up Node.js and dependencies
+        uses: ./.github/actions/setup-node
 
       - name: Format check
         run: npm run format:ts:check
@@ -68,8 +61,49 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Test
-        run: npm test
+  backend-test:
+    name: backend-test (${{ matrix.shard }}/${{ matrix.total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+        total: [3]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js and dependencies
+        uses: ./.github/actions/setup-node
+
+      - name: Test backend (shard ${{ matrix.shard }}/${{ matrix.total }})
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ matrix.total }}
+        run: node --test --test-timeout=10000 --test-reporter=spec --test-shard="${SHARD_INDEX}/${SHARD_TOTAL}" 'test/**/*.test.ts'
+
+  backend-verify:
+    name: backend-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [backend-static, backend-test]
+    if: always()
+    steps:
+      - name: Verify backend jobs succeeded
+        env:
+          BACKEND_STATIC_RESULT: ${{ needs.backend-static.result }}
+          BACKEND_TEST_RESULT: ${{ needs.backend-test.result }}
+        run: |
+          set -euo pipefail
+          echo "backend-static: ${BACKEND_STATIC_RESULT}"
+          echo "backend-test: ${BACKEND_TEST_RESULT}"
+          if [ "${BACKEND_STATIC_RESULT}" != "success" ] || [ "${BACKEND_TEST_RESULT}" != "success" ]; then
+            echo "One or more backend verification jobs did not succeed." >&2
+            exit 1
+          fi
 
   gui-static:
     name: gui-static

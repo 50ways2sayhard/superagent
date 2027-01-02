@@ -92,6 +92,7 @@ npm install --package-lock-only               # 修改 package.json 依赖后同
 npm run verify                                # 双端全量校验（format:check + typecheck + lint + test + gui:analyze + gui:test；自动按 FLUTTER_BIN → fvm → ~/fvm/versions/3.47.9/bin/flutter → flutter 解析，干净检出时自动补跑 pub get --enforce-lockfile）
 node --test test/hub/hub.test.ts              # 运行单个测试文件
 node --test --test-name-pattern="xxx" test/hub/hub.test.ts  # 过滤单个用例
+node --test --test-timeout=10000 --test-reporter=spec --test-shard=1/3 'test/**/*.test.ts'  # 运行单个 CI 分片（1/3、2/3、3/3）
 npm run superagent -- <args>                  # 从源码直接运行 CLI
 actionlint                                    # 校验 GitHub Actions 工作流语法、表达式与内联 Shell（需本机安装 actionlint 与 shellcheck）
 sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit  # 校验 .githooks/pre-commit 的 POSIX sh 语法与 ShellCheck 规范
@@ -123,7 +124,10 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 对 `master` 的每次 `pull_request` 和 `push` 都会并行运行工作流与脚本静态检查、后端、拆分的 GUI 检查以及按路径触发的 macOS 检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
 
 - **`ci-lint`**（`ubuntu-latest`）：运行 `raven-actions/actionlint`（启用 `shellcheck`）校验 `.github/workflows/*.yml`（含本地复合 Action 引用）的语法、表达式与内联 Shell，并执行 `sh -n .githooks/pre-commit` 与 `shellcheck .githooks/pre-commit`（本地复现：`actionlint`、`sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit`）
-- **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`
+- **后端并行作业**（`ubuntu-latest`，共享复合 Action [`.github/actions/setup-node/action.yml`](.github/actions/setup-node/action.yml) 配置 Node.js `24`、启用 `npm` 缓存并执行 `npm ci`）：
+  - **`backend-static`**：`npm run format:ts:check` → `npm run typecheck` → `npm run lint`（本地复现：`npm run format:ts:check && npm run typecheck && npm run lint`）
+  - **`backend-test (1/3)` / `backend-test (2/3)` / `backend-test (3/3)`**（`fail-fast: false`，使用 Node.js 原生 `--test-shard` 将 `test/**/*.test.ts` 拆分为 3 个并行分片）：`node --test --test-timeout=10000 --test-reporter=spec --test-shard="${SHARD_INDEX}/${SHARD_TOTAL}" 'test/**/*.test.ts'`（本地复现全量：`npm test`；复现单个分片：`node --test --test-timeout=10000 --test-reporter=spec --test-shard=1/3 'test/**/*.test.ts'`）
+- **`backend-verify`**（轻量聚合门禁，`needs: [backend-static, backend-test]`，`if: always()`）：仅当 `backend-static` 与全部 `backend-test` 分片均为 `success` 时通过，否则失败，保持对外统一状态检查名称。
 - **GUI 并行作业**（`ubuntu-latest`，默认工作目录 `clients/gui`，共享复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml) 从根目录 `.fvmrc` 动态读取 Flutter 版本 / Dart `^3.13.7`、启用 `subosito/flutter-action` 内置缓存并执行 `flutter pub get --enforce-lockfile`）：
   - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test tool` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
   - **`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按 `find test -type f -name '*_test.dart' | sort` 索引取模确定性分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`（本地复现：`npm run gui:test`）
