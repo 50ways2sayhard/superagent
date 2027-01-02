@@ -79,7 +79,8 @@ export function evaluatePluginConfigPredicate(
 ): boolean {
   if (!predicate) return true
   for (const [key, condition] of Object.entries(predicate)) {
-    if (!evaluatePluginConfigCondition(condition, values[key])) {
+    const actual = Object.hasOwn(values, key) ? values[key] : undefined
+    if (!evaluatePluginConfigCondition(condition, actual)) {
       return false
     }
   }

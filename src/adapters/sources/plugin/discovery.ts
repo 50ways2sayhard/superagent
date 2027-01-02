@@ -8,6 +8,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
+import { isForbiddenObjectKey } from '../../../config/integrations.ts'
 import { expandHome } from '../../../config/path.ts'
 import type {
   InstalledPluginManifest,
@@ -220,6 +221,9 @@ function parseFieldPredicate(raw: unknown, label: string): PluginConfigFieldPred
     if (!condKey) {
       throw new Error(`${label} contains an empty field key`)
     }
+    if (isForbiddenObjectKey(condKey)) {
+      throw new Error(`${label} contains forbidden key "${condKey}"`)
+    }
     out[condKey] = parseFieldCondition(rawCond, `${label}.${condKey}`)
   }
   if (Object.keys(out).length === 0) {
@@ -239,6 +243,9 @@ function parseConfigSchema(raw: unknown, id: string): PluginConfigFieldSchema[] 
       throw new Error(`plugin "${id}": configSchema[${i}] must be an object`)
     const key = optStr(item.key)
     if (!key) throw new Error(`plugin "${id}": configSchema[${i}].key is required`)
+    if (isForbiddenObjectKey(key)) {
+      throw new Error(`plugin "${id}": configSchema[${i}].key "${key}" is forbidden`)
+    }
     if (seen.has(key)) throw new Error(`plugin "${id}": duplicate configSchema key "${key}"`)
     seen.add(key)
     const label = optStr(item.label) ?? key

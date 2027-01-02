@@ -4,17 +4,19 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parse, stringify } from 'yaml'
-import type {
-  IntegrationConfig,
-  IntegrationKind,
-  IntegrationSecretStatus,
-  McpAccessMode,
-  McpIntegrationSettings,
-  PluginDisplayMeta,
-  PluginIntegrationSettings,
-  PluginPolicySettings,
-  PluginRateLimitSettings,
-  WebhookDefaultTarget,
+import {
+  evaluatePluginConfigPredicate,
+  type IntegrationConfig,
+  type IntegrationKind,
+  type IntegrationSecretStatus,
+  type McpAccessMode,
+  type McpIntegrationSettings,
+  type PluginConfigFieldSchema,
+  type PluginDisplayMeta,
+  type PluginIntegrationSettings,
+  type PluginPolicySettings,
+  type PluginRateLimitSettings,
+  type WebhookDefaultTarget,
 } from '../domain/integration.ts'
 
 const INTEGRATION_ID_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/
@@ -371,6 +373,89 @@ export function validateIntegrationConfig(raw: unknown): IntegrationConfig {
       ? (parseMcpSettings(settingsRaw, id) as unknown as Record<string, unknown>)
       : (parsePluginSettings(settingsRaw, id) as unknown as Record<string, unknown>)
   return { id, kind, name, enabled, settings }
+}
+
+function isRequiredPluginFieldSatisfied(
+  field: PluginConfigFieldSchema,
+  values: Readonly<Record<string, unknown>>,
+  rawSecrets: Readonly<Record<string, unknown>>,
+  clearSet: ReadonlySet<string>,
+): boolean {
+  if (field.type === 'secret') {
+    if (clearSet.has(`secrets.${field.key}`)) return false
+    const secretVal = Object.hasOwn(rawSecrets, field.key) ? rawSecrets[field.key] : undefined
+    return typeof secretVal === 'string' && secretVal.trim().length > 0
+  }
+  const val = Object.hasOwn(values, field.key) ? values[field.key] : undefined
+  switch (field.type) {
+    case 'boolean':
+      return typeof val === 'boolean'
+    case 'number':
+      return typeof val === 'number' && Number.isFinite(val)
+    case 'string_list':
+      return (
+        Array.isArray(val) && val.some((item) => typeof item === 'string' && item.trim().length > 0)
+      )
+    case 'kv':
+      return (
+        val !== null &&
+        typeof val === 'object' &&
+        !Array.isArray(val) &&
+        Object.keys(val as Record<string, unknown>).some((k) => k.trim().length > 0)
+      )
+    case 'enum':
+    case 'string':
+    default:
+      return typeof val === 'string' && val.trim().length > 0
+  }
+}
+
+export function validatePluginConfigAgainstSchema(
+  cfg: IntegrationConfig,
+  schema: readonly PluginConfigFieldSchema[] | undefined,
+  opts?: { clearSecrets?: readonly string[] },
+): void {
+  if (cfg.kind !== 'plugin' || !schema || schema.length === 0) return
+  const settings = cfg.settings as Partial<PluginIntegrationSettings>
+  const rawConfig =
+    settings.config && typeof settings.config === 'object' && !Array.isArray(settings.config)
+      ? (settings.config as Record<string, unknown>)
+      : {}
+  const rawSecrets =
+    settings.secrets && typeof settings.secrets === 'object' && !Array.isArray(settings.secrets)
+      ? (settings.secrets as Record<string, unknown>)
+      : {}
+  const clearSet = new Set((opts?.clearSecrets ?? []).map((s) => s.trim()).filter(Boolean))
+
+  const values: Record<string, unknown> = Object.create(null)
+  for (const [k, v] of Object.entries(rawConfig)) {
+    if (isForbiddenObjectKey(k)) continue
+    if (v !== undefined && v !== null) {
+      values[k] = v
+    }
+  }
+  for (const field of schema) {
+    if (field.type === 'secret') continue
+    if (!Object.hasOwn(values, field.key) && field.defaultValue !== undefined) {
+      values[field.key] = field.defaultValue
+    }
+  }
+
+  for (const field of schema) {
+    if (!evaluatePluginConfigPredicate(field.visibleWhen, values)) {
+      continue
+    }
+    const effectiveRequired =
+      field.required === true ||
+      (field.requiredWhen !== undefined &&
+        evaluatePluginConfigPredicate(field.requiredWhen, values))
+    if (!effectiveRequired) continue
+    if (!isRequiredPluginFieldSatisfied(field, values, rawSecrets, clearSet)) {
+      throw new Error(
+        `integration "${cfg.id}": missing required plugin config field "${field.key}" (${field.label})`,
+      )
+    }
+  }
 }
 
 export function secretHint(value: string): string {

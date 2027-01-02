@@ -1277,16 +1277,25 @@ class PluginConfigFieldConditionView extends Equatable {
   }) : hasEquals = hasEquals ?? (equals != null),
        hasNotEquals = hasNotEquals ?? (notEquals != null);
 
+  static const Set<String> _validOperators = {
+    'equals',
+    'notEquals',
+    'not',
+    'in',
+    'notIn',
+  };
+
   static bool _isScalar(Object? raw) =>
-      raw is String || raw is num || raw is bool;
+      raw is String || (raw is num && raw.isFinite) || raw is bool;
 
   static List<Object>? _parseScalarList(Object? raw) {
-    if (raw is! List<dynamic>) return null;
+    if (raw is! List<dynamic> || raw.isEmpty) return null;
     final out = <Object>[];
     for (final item in raw) {
-      if (_isScalar(item)) out.add(item as Object);
+      if (!_isScalar(item)) return null;
+      out.add(item as Object);
     }
-    return out.isEmpty ? null : List.unmodifiable(out);
+    return List.unmodifiable(out);
   }
 
   static PluginConfigFieldConditionView? tryFromJson(Object? raw) {
@@ -1299,16 +1308,40 @@ class PluginConfigFieldConditionView extends Equatable {
           ? null
           : PluginConfigFieldConditionView(inValues: list);
     }
-    if (raw is! Map<String, dynamic>) return null;
-    final hasEq = raw.containsKey('equals') && _isScalar(raw['equals']);
-    final eqVal = hasEq ? raw['equals'] : null;
-    final rawNeq = raw.containsKey('notEquals') ? raw['notEquals'] : raw['not'];
-    final hasNeq =
-        (raw.containsKey('notEquals') || raw.containsKey('not')) &&
-        _isScalar(rawNeq);
-    final neqVal = hasNeq ? rawNeq : null;
-    final inList = _parseScalarList(raw['in']);
-    final notInList = _parseScalarList(raw['notIn']);
+    if (raw is! Map<String, dynamic> || raw.isEmpty) return null;
+    for (final op in raw.keys) {
+      if (!_validOperators.contains(op)) return null;
+    }
+    Object? eqVal;
+    var hasEq = false;
+    if (raw.containsKey('equals')) {
+      if (!_isScalar(raw['equals'])) return null;
+      hasEq = true;
+      eqVal = raw['equals'];
+    }
+    Object? neqVal;
+    var hasNeq = false;
+    if (raw.containsKey('notEquals')) {
+      if (!_isScalar(raw['notEquals'])) return null;
+      hasNeq = true;
+      neqVal = raw['notEquals'];
+    }
+    if (raw.containsKey('not')) {
+      if (!_isScalar(raw['not'])) return null;
+      if (hasNeq && neqVal != raw['not']) return null;
+      hasNeq = true;
+      neqVal = raw['not'];
+    }
+    List<Object>? inList;
+    if (raw.containsKey('in')) {
+      inList = _parseScalarList(raw['in']);
+      if (inList == null) return null;
+    }
+    List<Object>? notInList;
+    if (raw.containsKey('notIn')) {
+      notInList = _parseScalarList(raw['notIn']);
+      if (notInList == null) return null;
+    }
     if (!hasEq && !hasNeq && inList == null && notInList == null) {
       return null;
     }
@@ -1353,9 +1386,10 @@ class PluginConfigFieldPredicateView extends Equatable {
     final out = <String, PluginConfigFieldConditionView>{};
     for (final entry in raw.entries) {
       final key = entry.key.trim();
-      if (key.isEmpty) continue;
+      if (key.isEmpty) return null;
       final cond = PluginConfigFieldConditionView.tryFromJson(entry.value);
-      if (cond != null) out[key] = cond;
+      if (cond == null) return null;
+      out[key] = cond;
     }
     return out.isEmpty
         ? null

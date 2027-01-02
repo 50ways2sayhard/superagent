@@ -252,6 +252,55 @@ void main() {
         expect(field.isRequiredFor(const {}), isTrue);
       },
     );
+
+    test('rejects unknown operators, non-finite numbers, and malformed predicate entries', () {
+      // Unknown operator alone or mixed with a valid operator must be rejected (no silent drop).
+      expect(
+        PluginConfigFieldConditionView.tryFromJson({'regex': '.*'}),
+        isNull,
+      );
+      expect(
+        PluginConfigFieldConditionView.tryFromJson({
+          'equals': 'token',
+          'unknownOp': true,
+        }),
+        isNull,
+      );
+      // Conflicting not and notEquals must be rejected.
+      expect(
+        PluginConfigFieldConditionView.tryFromJson({
+          'not': 'a',
+          'notEquals': 'b',
+        }),
+        isNull,
+      );
+      // Non-finite numbers (NaN / Infinity) must be rejected as scalars and inside lists.
+      expect(PluginConfigFieldConditionView.tryFromJson(double.nan), isNull);
+      expect(
+        PluginConfigFieldConditionView.tryFromJson(double.infinity),
+        isNull,
+      );
+      expect(
+        PluginConfigFieldConditionView.tryFromJson({
+          'equals': double.negativeInfinity,
+        }),
+        isNull,
+      );
+      expect(
+        PluginConfigFieldConditionView.tryFromJson({
+          'in': [1, double.nan],
+        }),
+        isNull,
+      );
+      // Predicate must reject the whole object if any entry is invalid (no partial fail-open).
+      expect(
+        PluginConfigFieldPredicateView.tryFromJson({
+          'authMode': 'token',
+          'extra': {'unknownOp': 1},
+        }),
+        isNull,
+      );
+    });
   });
 
   group(

@@ -13,9 +13,12 @@ import {
   readPluginInstallMetadataAsync,
 } from '../../src/adapters/sources/plugin/discovery.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
+import { integrationRoutes } from '../../src/api/routes/integrations.ts'
+import { validatePluginConfigAgainstSchema } from '../../src/config/integrations.ts'
 import {
   evaluatePluginConfigPredicate,
   type InstalledPluginManifest,
+  type IntegrationConfig,
 } from '../../src/domain/integration.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -536,6 +539,9 @@ configSchema:
     ['empty-object', 'visibleWhen: {}'],
     ['unknown-operator', 'requiredWhen:\n      authMode:\n        regex: ".*"'],
     ['empty-list', 'visibleWhen:\n      authMode: []'],
+    ['proto-key', 'visibleWhen:\n      __proto__: token'],
+    ['constructor-key', 'requiredWhen:\n      constructor: token'],
+    ['prototype-key', 'visibleWhen:\n      prototype: token'],
   ] as const) {
     const badDir = join(root, `bad-${name}`)
     mkdirSync(badDir, { recursive: true })
@@ -555,6 +561,278 @@ configSchema:
     )
     assert.throws(() => loadPluginManifest(badDir, { checkBinaries: false }))
   }
+
+  // Forbidden keys in configSchema[].key are rejected too.
+  for (const forbiddenKey of ['__proto__', 'constructor', 'prototype']) {
+    const badKeyDir = join(root, `bad-key-${forbiddenKey}`)
+    mkdirSync(badKeyDir, { recursive: true })
+    writeFileSync(
+      join(badKeyDir, 'plugin.yaml'),
+      `id: bad-key
+name: Bad Key
+entry:
+  command: node
+configSchema:
+  - key: ${forbiddenKey}
+    label: Bad
+    type: string
+`,
+      'utf8',
+    )
+    assert.throws(() => loadPluginManifest(badKeyDir, { checkBinaries: false }), /forbidden/i)
+  }
+
+  // evaluatePluginConfigPredicate uses Object.hasOwn and never reads prototype chain properties.
+  const inheritedProto = { authMode: 'token', secretFlag: true }
+  const valuesWithProto = Object.create(inheritedProto) as Record<string, unknown>
+  assert.equal(
+    evaluatePluginConfigPredicate({ authMode: { equals: 'token' } }, valuesWithProto),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate({ toString: { notEquals: undefined as never } }, {}),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate({ constructor: { equals: Object as never } }, {}),
+    false,
+  )
+})
+
+test('registry.save, saveBatch, and integrations/save route enforce manifest configSchema requiredWhen rules', async (t) => {
+  const githubManifest = loadPluginManifest(resolve(process.cwd(), 'plugins/github'), {
+    checkBinaries: false,
+  })
+  const gitlabManifest = loadPluginManifest(resolve(process.cwd(), 'plugins/gitlab'), {
+    checkBinaries: false,
+  })
+
+  // Direct pure helper checks
+  assert.throws(
+    () =>
+      validatePluginConfigAgainstSchema(
+        {
+          id: 'github',
+          kind: 'plugin',
+          name: 'GitHub',
+          enabled: true,
+          settings: { command: 'node', config: { authMode: 'token' } },
+        },
+        githubManifest.configSchema,
+      ),
+    /missing required plugin config field "token"/i,
+  )
+
+  // IntegrationRegistry with built-in manifests (disabled plugins so no subprocess is spawned)
+  const persisted: IntegrationConfig[][] = []
+  const registry = new IntegrationRegistry({
+    publicUrl: 'http://127.0.0.1:0',
+    discoverPlugins: async () => [githubManifest, gitlabManifest],
+    onChanged: (next) => persisted.push(next),
+  })
+  t.after(() => registry.close())
+
+  const callSaveRoute = async (body: Record<string, unknown>) => {
+    const res = await integrationRoutes['integrations/save'].run(
+      {
+        saveIntegration: (
+          by: string,
+          cfg: IntegrationConfig,
+          opts?: { renameFrom?: string; clearSecrets?: string[]; replaceSecrets?: boolean },
+        ) => registry.save(by, cfg, opts),
+        listIntegrations: () => registry.list(),
+      } as any,
+      { login: 'admin', admin: true } as any,
+      body,
+    )
+    return res as Record<string, unknown>
+  }
+
+  // 1. Default authMode (omitted -> defaults to gh) succeeds; hidden token/oauthClientId are skipped.
+  const ghDefault = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: { command: 'node', args: [join(githubManifest.dir, 'index.mjs')] },
+    },
+  })
+  assert.equal(ghDefault.status, undefined)
+  assert.equal((ghDefault.integration as any).id, 'github')
+
+  // 2. Switching GitHub to authMode=token without token fails with HTTP 400.
+  const ghTokenMissing = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+      },
+    },
+  })
+  assert.equal(ghTokenMissing.status, 400)
+  assert.match(String(ghTokenMissing.error), /token/i)
+
+  // 3. Providing token succeeds.
+  const ghTokenOk = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+        secrets: { token: 'ghp_valid_token_123' },
+      },
+    },
+  })
+  assert.equal(ghTokenOk.status, undefined)
+
+  // 4. Re-saving with blank token preserves existing secret via mergePreservingSecrets -> succeeds.
+  const ghTokenPreserved = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token', repos: ['acme/app'] },
+        secrets: { token: '' },
+      },
+    },
+  })
+  assert.equal(ghTokenPreserved.status, undefined)
+
+  // 5. Re-saving with clearSecrets: ['secrets.token'] in token mode fails with HTTP 400.
+  const ghTokenCleared = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+      },
+    },
+    clearSecrets: ['secrets.token'],
+  })
+  assert.equal(ghTokenCleared.status, 400)
+  assert.match(String(ghTokenCleared.error), /token/i)
+
+  // 6. device_code without oauthClientId fails (400); with oauthClientId succeeds (200).
+  const ghDeviceMissing = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'device_code' },
+      },
+    },
+  })
+  assert.equal(ghDeviceMissing.status, 400)
+  assert.match(String(ghDeviceMissing.error), /oauthClientId/i)
+
+  const ghDeviceOk = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'device_code', oauthClientId: 'Iv1.abcdef123456' },
+      },
+    },
+  })
+  assert.equal(ghDeviceOk.status, undefined)
+
+  // 7. webhook_only without webhookSecret fails (400) when allowUnauthenticated defaults to false;
+  //    succeeds when allowUnauthenticated=true or when webhookSecret is provided.
+  const ghWebhookMissing = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'webhook_only' },
+      },
+    },
+  })
+  assert.equal(ghWebhookMissing.status, 400)
+  assert.match(String(ghWebhookMissing.error), /webhookSecret/i)
+
+  const ghWebhookUnauth = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'webhook_only', allowUnauthenticated: true },
+      },
+    },
+  })
+  assert.equal(ghWebhookUnauth.status, undefined)
+
+  // 8. Custom integration ID matched by plugin dir path in args is also validated (GitLab).
+  const customGlMissing = await callSaveRoute({
+    integration: {
+      id: 'gitlab-enterprise',
+      kind: 'plugin',
+      name: 'GitLab Enterprise',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(gitlabManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+      },
+    },
+  })
+  assert.equal(customGlMissing.status, 400)
+  assert.match(String(customGlMissing.error), /token/i)
+
+  // 9. saveBatch validates plugin configs atomically and does not persist on failure.
+  const persistedCountBefore = persisted.length
+  await assert.rejects(
+    () =>
+      registry.saveBatch('admin', [
+        {
+          id: 'gitlab',
+          kind: 'plugin',
+          name: 'GitLab',
+          enabled: false,
+          settings: {
+            command: 'node',
+            args: [join(gitlabManifest.dir, 'index.mjs')],
+            config: { authMode: 'token' },
+          },
+        },
+      ]),
+    /missing required plugin config field "token"/i,
+  )
+  assert.equal(persisted.length, persistedCountBefore)
+  assert.equal(registry.get('gitlab'), null)
 })
 
 test('built-in github and gitlab manifests declare conditional visibleWhen and requiredWhen rules', () => {
