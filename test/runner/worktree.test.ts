@@ -1090,3 +1090,102 @@ exec "$REAL_GIT" "$@"
   assert.equal(staleRetried.created, true)
   assert.equal(readFileSync(join(staleRetried.dir, 'README.md'), 'utf8'), 'retry-ok\n')
 })
+
+test('fetchMirror waits for withRepoLock(mirrorDir) before running git fetch while coalescing concurrent callers', async () => {
+  const root = tempDir('sa-wt-fetch-lock-')
+  const realGit = resolveRealGit()
+  const seedRepo = join(root, 'seed')
+  const bareRemote = join(root, 'remote.git')
+  const workRoot = join(root, 'work')
+  const fetchLog = join(root, 'fetch.log')
+
+  initGitRepo(seedRepo, { 'README.md': 'lock-v1\n' })
+  execFileSync(realGit, ['clone', '--bare', seedRepo, bareRemote], { stdio: 'ignore' })
+
+  const gitUrl = `file://${bareRemote}`
+  const gitWs: Extract<ProjectWorkspace, { kind: 'git' }> = {
+    kind: 'git',
+    name: 'remote-lock',
+    gitUrl,
+  }
+
+  // Warm up the bare mirror so ensureBareMirror takes the fast path.
+  await prepareGitWorkspace({ workRoot, shortName: 'warmup', workspace: gitWs })
+  const mirrorDir = bareMirrorDirFor(workRoot, gitUrl)
+
+  const shimScript = `
+REAL_GIT=${JSON.stringify(realGit)}
+FETCH_LOG=${JSON.stringify(fetchLog)}
+
+if [ "\${1:-}" = "--git-dir" ] && [ "\${3:-}" = "fetch" ] && [ "\${4:-}" = "--prune" ]; then
+  echo "fetch" >> "$FETCH_LOG"
+  sleep 0.1
+fi
+
+exec "$REAL_GIT" "$@"
+`
+
+  await withGitShim(join(root, 'bin'), shimScript, async () => {
+    let pendingPair!: Promise<
+      [
+        Awaited<ReturnType<typeof prepareGitWorkspace>>,
+        Awaited<ReturnType<typeof prepareGitWorkspace>>,
+      ]
+    >
+    await withRepoLock(mirrorDir, async () => {
+      pendingPair = Promise.all([
+        prepareGitWorkspace({ workRoot, shortName: 'locked-fetch-a', workspace: gitWs }),
+        prepareGitWorkspace({ workRoot, shortName: 'locked-fetch-b', workspace: gitWs }),
+      ])
+      await new Promise((r) => setTimeout(r, 80))
+      assert.equal(
+        existsSync(fetchLog),
+        false,
+        'git fetch --prune origin must wait for withRepoLock(mirrorDir)',
+      )
+    })
+
+    const [resA, resB] = await pendingPair
+    assert.equal(resA.created, true)
+    assert.equal(resB.created, true)
+    const fetchLines = readFileSync(fetchLog, 'utf8').trim().split('\n').filter(Boolean)
+    assert.equal(
+      fetchLines.length,
+      1,
+      `expected 1 coalesced fetch after lock release, got ${fetchLines.length}`,
+    )
+  })
+})
+
+test('cleanupTicketWorktree unlocks and prunes a manually locked worktree', async () => {
+  const root = tempDir('sa-wt-locked-cleanup-')
+  const repoDir = join(root, 'repo')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir, { 'README.md': 'locked\n' })
+
+  const ws: Extract<ProjectWorkspace, { kind: 'local' }> = {
+    kind: 'local',
+    name: 'repo',
+    path: repoDir,
+    isolation: 'worktree',
+  }
+  const prepared = await prepareLocalWorkspace({
+    workRoot,
+    shortName: 'locked-ticket',
+    workspace: ws,
+  })
+  git(repoDir, 'worktree', 'lock', prepared.dir)
+  assert.match(git(repoDir, 'worktree', 'list', '--porcelain'), /locked/)
+
+  await cleanupTicketWorktree({
+    workRoot,
+    shortName: 'locked-ticket',
+    workspace: ws,
+  })
+
+  assert.equal(existsSync(prepared.dir), false)
+  assert.doesNotMatch(
+    git(repoDir, 'worktree', 'list', '--porcelain'),
+    new RegExp(prepared.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  )
+})

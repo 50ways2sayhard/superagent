@@ -252,6 +252,7 @@ async function runGitWithInput(args: string[], input: string, cwd?: string): Pro
         else resolvePromise(stdout)
       },
     )
+    child.stdin?.on('error', () => {})
     child.stdin?.end(input)
   })
 }
@@ -377,13 +378,13 @@ async function ensureBareMirror(mirrorDir: string, gitUrl: string): Promise<void
 async function fetchMirror(mirrorDir: string): Promise<void> {
   const existing = inFlightFetches.get(mirrorDir)
   if (existing) return existing
-  const pending = runGit(['--git-dir', mirrorDir, 'fetch', '--prune', 'origin'])
-    .then(() => undefined)
-    .finally(() => {
-      if (inFlightFetches.get(mirrorDir) === pending) {
-        inFlightFetches.delete(mirrorDir)
-      }
-    })
+  const pending = withRepoLock(mirrorDir, async () => {
+    await runGit(['--git-dir', mirrorDir, 'fetch', '--prune', 'origin'])
+  }).finally(() => {
+    if (inFlightFetches.get(mirrorDir) === pending) {
+      inFlightFetches.delete(mirrorDir)
+    }
+  })
   inFlightFetches.set(mirrorDir, pending)
   return pending
 }
@@ -744,7 +745,13 @@ export async function prepareLocalWorkspace(opts: {
       }
     }
 
-    const statusPromise = runGit(['-C', repoRoot, 'status', '--porcelain']).catch(() => '')
+    const statusPromise = runGit([
+      '--no-optional-locks',
+      '-C',
+      repoRoot,
+      'status',
+      '--porcelain',
+    ]).catch(() => '')
     await checkoutWorktreeOrCleanup(['-C', repoRoot], repoRoot, worktreeRoot)
 
     const warnings: string[] = []
@@ -859,16 +866,21 @@ async function removeAndPruneWorktree(
   worktreeDir: string,
 ): Promise<void> {
   await withWorktreeLock(resolve(worktreeDir), async () => {
+    const gitdir = await worktreeGitDir(worktreeDir)
+    const isLocked = gitdir ? await pathExists(join(gitdir, 'locked')) : false
     if (await pathExists(worktreeDir)) {
       await removeTree(worktreeDir)
     }
     await withRepoLock(lockKey, async () => {
+      if (isLocked) {
+        await gitSucceeds([...gitPrefixArgs, 'worktree', 'unlock', '--', worktreeDir])
+      }
       await gitSucceeds([...gitPrefixArgs, 'worktree', 'prune'])
     })
   })
 }
 
-async function commonGitDirFromWorktree(worktreeDir: string): Promise<string | null> {
+async function worktreeGitDir(worktreeDir: string): Promise<string | null> {
   const dotGit = join(worktreeDir, '.git')
   if (!(await pathExists(dotGit))) return null
   try {
@@ -876,7 +888,16 @@ async function commonGitDirFromWorktree(worktreeDir: string): Promise<string | n
     const content = await readFile(dotGit, 'utf8')
     const match = /^gitdir:\s*(.+)$/m.exec(content)
     if (!match) return null
-    const gitdir = resolve(worktreeDir, match[1].trim())
+    return resolve(worktreeDir, match[1].trim())
+  } catch {
+    return null
+  }
+}
+
+async function commonGitDirFromWorktree(worktreeDir: string): Promise<string | null> {
+  const gitdir = await worktreeGitDir(worktreeDir)
+  if (!gitdir) return null
+  try {
     const commondirFile = join(gitdir, 'commondir')
     if (await pathExists(commondirFile)) {
       const rel = (await readFile(commondirFile, 'utf8')).trim()
