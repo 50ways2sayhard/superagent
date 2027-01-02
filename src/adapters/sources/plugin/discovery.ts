@@ -4,8 +4,8 @@
 // compatibility checking, and non-spawning prerequisite PATH probing.
 // Malformed manifests are skipped with a structured log entry so a broken plugin
 // package never breaks the Integrations page or Hub startup.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { access, readdir, readFile, stat } from 'node:fs/promises'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { expandHome } from '../../../config/path.ts'
@@ -462,24 +462,66 @@ function parseInstallMetadata(raw: unknown, entryDir: string): PluginInstallMeta
   }
 }
 
+function readContainedRegularFileSync(rootDir: string, fileName: string): string | undefined {
+  const filePath = join(rootDir, fileName)
+  let st
+  try {
+    st = lstatSync(filePath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+    throw err
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`disallowed symbolic link: ${fileName} in ${rootDir}`)
+  }
+  if (!st.isFile()) {
+    throw new Error(`expected regular file: ${fileName} in ${rootDir}`)
+  }
+  const realRoot = realpathSync(rootDir)
+  const realFile = realpathSync(filePath)
+  if (!isPathContained(realRoot, realFile)) {
+    throw new Error(`file path escapes plugin directory: ${fileName} in ${rootDir}`)
+  }
+  return readFileSync(realFile, 'utf8')
+}
+
+async function readContainedRegularFileAsync(
+  rootDir: string,
+  fileName: string,
+): Promise<string | undefined> {
+  const filePath = join(rootDir, fileName)
+  let st
+  try {
+    st = await lstat(filePath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+    throw err
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`disallowed symbolic link: ${fileName} in ${rootDir}`)
+  }
+  if (!st.isFile()) {
+    throw new Error(`expected regular file: ${fileName} in ${rootDir}`)
+  }
+  const [realRoot, realFile] = await Promise.all([realpath(rootDir), realpath(filePath)])
+  if (!isPathContained(realRoot, realFile)) {
+    throw new Error(`file path escapes plugin directory: ${fileName} in ${rootDir}`)
+  }
+  return readFile(realFile, 'utf8')
+}
+
 export function readPluginInstallMetadata(entryDir: string): PluginInstallMetadata | undefined {
-  const metaPath = join(entryDir, 'install.json')
-  if (!existsSync(metaPath)) return undefined
-  const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as unknown
+  const rawText = readContainedRegularFileSync(entryDir, 'install.json')
+  if (rawText === undefined) return undefined
+  const raw = JSON.parse(rawText) as unknown
   return parseInstallMetadata(raw, entryDir)
 }
 
 export async function readPluginInstallMetadataAsync(
   entryDir: string,
 ): Promise<PluginInstallMetadata | undefined> {
-  const metaPath = join(entryDir, 'install.json')
-  let rawText: string
-  try {
-    rawText = await readFile(metaPath, 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
-    throw err
-  }
+  const rawText = await readContainedRegularFileAsync(entryDir, 'install.json')
+  if (rawText === undefined) return undefined
   const raw = JSON.parse(rawText) as unknown
   return parseInstallMetadata(raw, entryDir)
 }
@@ -655,15 +697,13 @@ export function loadPluginManifest(
     installMeta?.mode === 'link' && installMeta.sourceDir
       ? resolve(expandHome(installMeta.sourceDir.trim()))
       : entryDir
-  const yamlPath = existsSync(join(effectiveDir, 'plugin.yaml'))
-    ? join(effectiveDir, 'plugin.yaml')
-    : existsSync(join(effectiveDir, 'plugin.yml'))
-      ? join(effectiveDir, 'plugin.yml')
-      : undefined
-  if (!yamlPath) {
+  const rawYaml =
+    readContainedRegularFileSync(effectiveDir, 'plugin.yaml') ??
+    readContainedRegularFileSync(effectiveDir, 'plugin.yml')
+  if (rawYaml === undefined) {
     throw new Error(`no plugin.yaml (or plugin.yml) found in ${effectiveDir}`)
   }
-  const doc = parse(readFileSync(yamlPath, 'utf8'))
+  const doc = parse(rawYaml)
   return parseManifest(doc, effectiveDir, entryDir, installMeta, opts)
 }
 
@@ -678,14 +718,9 @@ export async function loadPluginManifestAsync(
       ? resolve(expandHome(installMeta.sourceDir.trim()))
       : entryDir
   let rawYaml: string | undefined
-  for (const candidate of [join(effectiveDir, 'plugin.yaml'), join(effectiveDir, 'plugin.yml')]) {
-    try {
-      rawYaml = await readFile(candidate, 'utf8')
-      break
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') continue
-      throw err
-    }
+  for (const fileName of ['plugin.yaml', 'plugin.yml']) {
+    rawYaml = await readContainedRegularFileAsync(effectiveDir, fileName)
+    if (rawYaml !== undefined) break
   }
   if (rawYaml === undefined) {
     throw new Error(`no plugin.yaml (or plugin.yml) found in ${effectiveDir}`)
@@ -716,13 +751,21 @@ export function discoverInstalledPlugins(
   for (const name of entries) {
     if (name.startsWith('.')) continue
     const dir = join(pluginsDir, name)
-    let isDir = false
+    let st
     try {
-      isDir = statSync(dir).isDirectory()
+      st = lstatSync(dir)
     } catch {
       continue
     }
-    if (!isDir) continue
+    if (st.isSymbolicLink()) {
+      log?.({
+        kind: 'plugin.manifest_error',
+        dir,
+        error: `disallowed symbolic link: plugin directory ${dir}`,
+      })
+      continue
+    }
+    if (!st.isDirectory()) continue
     const hasManifestOrPointer =
       existsSync(join(dir, 'plugin.yaml')) ||
       existsSync(join(dir, 'plugin.yml')) ||
@@ -765,13 +808,21 @@ export async function discoverInstalledPluginsAsync(
     entries.map(async (name): Promise<InstalledPluginManifest | null> => {
       if (name.startsWith('.')) return null
       const dir = join(pluginsDir, name)
-      let isDir = false
+      let st
       try {
-        isDir = (await stat(dir)).isDirectory()
+        st = await lstat(dir)
       } catch {
         return null
       }
-      if (!isDir) return null
+      if (st.isSymbolicLink()) {
+        log?.({
+          kind: 'plugin.manifest_error',
+          dir,
+          error: `disallowed symbolic link: plugin directory ${dir}`,
+        })
+        return null
+      }
+      if (!st.isDirectory()) return null
       const [hasYaml, hasYml, hasInstallJson] = await Promise.all([
         pathExistsAsync(join(dir, 'plugin.yaml')),
         pathExistsAsync(join(dir, 'plugin.yml')),
