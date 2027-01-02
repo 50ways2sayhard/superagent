@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { expandHome } from '../../../src/config/path.ts'
 import { type Client, UsageError } from '../client.ts'
+import { confirmAction } from '../confirm.ts'
 import { duration, formatTimestamp, line, normalizePlanRef, print } from '../format.ts'
 import type { Opts } from '../options.ts'
 
@@ -199,8 +200,16 @@ export async function cron(api: Client, o: Opts, rest: string[] = []): Promise<n
 
   if (sub === 'delete') {
     if (!arg || extra.length > 0) {
-      throw new UsageError('superagent cron delete <job> [--json]')
+      throw new UsageError('superagent cron delete <job> [--yes] [--json]')
     }
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt: `Delete cron job "${arg}" permanently?`,
+      nonInteractiveMessage: `Refusing to delete cron job "${arg}" without confirmation; re-run with --yes to proceed.`,
+      jsonData: { job: arg },
+    })
+    if (!confirmed) return 1
     const res = await api.call<{ jobs: CliCronJobView[] }>('cron/delete', { job: arg })
     if (o.json) return print(res)
     console.log(`deleted cron job ${arg} on ${api.c.hub} (${res.jobs.length} remaining)`)

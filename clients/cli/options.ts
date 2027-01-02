@@ -1956,6 +1956,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Configuration',
         description: 'Force deleting an integration even if active watches reference it',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
       mode: {
         type: 'string',
         valueHint: '<mode>',
@@ -2015,8 +2022,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a Hub integration by ID (admin)',
         args: '<id>',
-        optionNames: ['force'],
-        examples: ['superagent integrations delete github-main'],
+        optionNames: ['force', 'yes'],
+        examples: [
+          'superagent integrations delete github-main',
+          'superagent integrations delete github-main --yes',
+        ],
       },
       test: {
         summary: 'Run a connection/health test for a saved or candidate integration (admin)',
@@ -2146,6 +2156,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Job configuration',
         description: 'Existing cron job name to rename from when saving',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Job configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
     },
     subcommands: {
       list: {
@@ -2181,8 +2198,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a cron job by name (admin)',
         args: '<job>',
-        optionNames: [],
-        examples: ['superagent cron delete nightly-check'],
+        optionNames: ['yes'],
+        examples: [
+          'superagent cron delete nightly-check',
+          'superagent cron delete nightly-check --yes',
+        ],
       },
       run: {
         summary: 'Trigger a configured cron job immediately (admin)',
@@ -2281,6 +2301,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Hook configuration',
         description: 'Existing hook ID to rename from when saving',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Hook configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
       plan: {
         type: 'string',
         valueHint: '<id>',
@@ -2345,8 +2372,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a configured hook by ID (admin)',
         args: '<id>',
-        optionNames: [],
-        examples: ['superagent hooks delete notify-done'],
+        optionNames: ['yes'],
+        examples: [
+          'superagent hooks delete notify-done',
+          'superagent hooks delete notify-done --yes',
+        ],
       },
       runs: {
         summary: 'List recent lifecycle hook execution runs',
