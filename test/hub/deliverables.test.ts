@@ -88,8 +88,8 @@ class ScriptedMainSession implements MainSession {
 class ScriptedRoleSessions implements RoleSessions {
   engine!: RoleEngine
   cards: RoleCard[] = []
-  handler: (engine: RoleEngine, card: RoleCard) => void
-  constructor(handler: (engine: RoleEngine, card: RoleCard) => void) {
+  handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>
+  constructor(handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>) {
     this.handler = handler
   }
   bind(e: RoleEngine) {
@@ -97,7 +97,7 @@ class ScriptedRoleSessions implements RoleSessions {
   }
   async send(card: RoleCard): Promise<void> {
     this.cards.push(card)
-    this.handler(this.engine, card)
+    await this.handler(this.engine, card)
   }
 }
 
@@ -207,12 +207,12 @@ test('Worker + Role double-write elimination keeps only Role deliverable and blo
   })
 
   let mode: 'curated' | 'summary_only' = 'curated'
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run task' })
     } else if (card.kind === 'worker_report') {
       if (mode === 'curated') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Curated summary',
           deliverable: {
@@ -223,7 +223,7 @@ test('Worker + Role double-write elimination keeps only Role deliverable and blo
           pr: 'https://github.com/acme/app/pull/100',
         })
       } else {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Checked internally, nothing user-facing to publish.',
         })
@@ -388,32 +388,32 @@ test('Status gate excludes progress, waiting, blocked, failed, dropped, and syst
     ]
   })
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' || card.kind === 'followup') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run' })
     } else if (card.kind === 'worker_report') {
       const rep = engine.readReport(card.reportId)
       if ('error' in rep) return
       if (rep.status === 'waiting') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'waiting',
           summary: 'Role waiting',
           deliverable: { title: 'Role Waiting Card', body: 'Waiting for user decision' },
         })
       } else if (rep.status === 'blocked') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'blocked',
           summary: 'Role blocked',
           deliverable: { title: 'Role Blocked Card', body: 'Blocked' },
         })
       } else if (rep.status === 'dropped') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'dropped',
           summary: 'Role dropped',
           deliverable: { title: 'Role Dropped Card', body: 'Dropped' },
         })
       } else if (rep.status === 'ready') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Done',
           deliverable: { title: 'Final Artifact', body: 'Verified output' },
@@ -513,7 +513,7 @@ test('Review reports and Role handback deliverables are excluded from deliverabl
     { type: 'turn_end' },
   ])
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Implement PR' })
     } else if (card.kind === 'review_request') {
@@ -522,14 +522,14 @@ test('Review reports and Role handback deliverables are excluded from deliverabl
       const rep = engine.readReport(card.reportId)
       if ('error' in rep) return
       if (card.role === 'reviewer') {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           verdict: 'approve',
           summary: 'LGTM',
           deliverable: { title: 'Reviewer Verdict Doc', body: 'Should be excluded' },
         })
       } else {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'PR ready & reviewed',
           deliverable: { title: 'PR #300 Ready', body: 'Final approved PR' },
@@ -601,13 +601,13 @@ test('Per-ticket convergence: normal tickets converge to newest deliverable and 
   })
 
   let roleTurn = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' || card.kind === 'followup') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run turn' })
     } else if (card.kind === 'worker_report') {
       roleTurn++
       if (roleTurn === 1) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'v1 ready',
           deliverable: {
@@ -619,13 +619,13 @@ test('Per-ticket convergence: normal tickets converge to newest deliverable and 
         })
       } else if (roleTurn === 2) {
         // Summary-only follow-up -> preserves v1 deliverable + PR
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Checked follow-up question, no doc change needed.',
         })
       } else if (roleTurn === 3) {
         // Rework deliverable without pr -> returns v2 inheriting Turn 1's PR
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'v2 rework ready',
           deliverable: { title: 'Deliverable v2', body: 'Reworked version' },
@@ -721,7 +721,7 @@ test('Per-ticket convergence: normal tickets converge to newest deliverable and 
   })
 
   let llRoleRun = 0
-  const llRoles = new ScriptedRoleSessions((engine, card) => {
+  const llRoles = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' || card.kind === 'followup') {
       const prompt =
         card.role === 'lead'
@@ -732,11 +732,11 @@ test('Per-ticket convergence: normal tickets converge to newest deliverable and 
       engine.spawn(card.ticketId, card.role, { prompt })
     } else if (card.kind === 'worker_report') {
       if (card.role !== 'lead') {
-        engine.report(card.ticketId, card.role, { status: 'ready', summary: 'emitted' })
+        await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'emitted' })
         return
       }
       llRoleRun++
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: `Digest #${llRoleRun}`,
         deliverable: { title: `Digest #${llRoleRun}`, body: `Findings #${llRoleRun}` },
@@ -997,13 +997,13 @@ test('Cross-ticket PR URL normalization merges shared PR/MR items globally and i
   })
 
   let roleIdx = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run' })
     } else if (card.kind === 'worker_report') {
       roleIdx++
       if (roleIdx === 1) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'MR initial',
           deliverable: {
@@ -1014,7 +1014,7 @@ test('Cross-ticket PR URL normalization merges shared PR/MR items globally and i
           pr: 'https://git.example.com/g/r/-/merge_requests/2537',
         })
       } else {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'MR rework',
           deliverable: {
@@ -1114,7 +1114,7 @@ test('Plan artifactCount equals detail.artifacts.length across lifecycle, exclud
   })
 
   let s4HoldWaiting = true
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       if (engine.ticketMode?.(card.ticketId) === 'plan') {
         engine.updatePlan!(card.ticketId, card.role, {
@@ -1133,7 +1133,7 @@ test('Plan artifactCount equals detail.artifacts.length across lifecycle, exclud
         })
         engine.submitPlan!(card.ticketId, card.role)
         // Planning ticket itself also reports a deliverable -> must NOT duplicate Plan doc in artifacts
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Plan submitted',
           deliverable: {
@@ -1152,7 +1152,7 @@ test('Plan artifactCount equals detail.artifacts.length across lifecycle, exclud
       assert.ok(!('error' in ctx))
       const inputText = ctx.inputs.find((i) => i.source === 'gui')?.text ?? ''
       if (inputText.includes('Step S1:')) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S1 done',
           deliverable: {
@@ -1163,7 +1163,7 @@ test('Plan artifactCount equals detail.artifacts.length across lifecycle, exclud
           pr: 'https://github.com/acme/app/pull/2537',
         })
       } else if (inputText.includes('Step S2:')) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S2 done',
           deliverable: {
@@ -1174,20 +1174,20 @@ test('Plan artifactCount equals detail.artifacts.length across lifecycle, exclud
           pr: 'https://github.com/acme/app/pull/2537/files?w=1',
         })
       } else if (inputText.includes('Step S3:')) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S3 done',
           deliverable: { title: 'S3 Architecture Note', body: 'Note body' },
         })
       } else if (inputText.includes('Step S4:')) {
         if (s4HoldWaiting) {
-          engine.report(card.ticketId, card.role, {
+          await engine.report(card.ticketId, card.role, {
             status: 'waiting',
             summary: 'Waiting for sign-off',
             deliverable: { title: 'S4 Waiting Card', body: 'Do not show while waiting' },
           })
         } else {
-          engine.report(card.ticketId, card.role, {
+          await engine.report(card.ticketId, card.role, {
             status: 'ready',
             summary: 'S4 done',
             deliverable: { title: 'S4 Final Signoff', body: 'Completed S4' },
@@ -1315,21 +1315,21 @@ test('Layer 2: cleanReport validates deliverable.kind, pure handoff is excluded,
   ])
 
   let reqIdx = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run' })
     } else if (card.kind === 'worker_report') {
       reqIdx++
       if (reqIdx === 1) {
         // Pure handoff (no PR) -> excluded
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Step handoff',
           deliverable: { kind: 'handoff', title: 'Internal Ledger', body: 'Internal details' },
         })
       } else {
         // Handoff + PR -> surfaces as kind: 'pr'
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'PR handoff',
           deliverable: { kind: 'handoff', title: 'PR Notes', body: 'Notes' },
@@ -1410,7 +1410,7 @@ test('Layer 2: PlanSession child reports default omitted kind to handoff while p
     { type: 'turn_end' },
   ])
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Execute step' })
     } else if (card.kind === 'worker_report') {
@@ -1419,7 +1419,7 @@ test('Layer 2: PlanSession child reports default omitted kind to handoff while p
       const stepText = ctx.inputs.find((i) => i.source === 'gui')?.text ?? ''
       if (stepText.includes('Step S1:')) {
         // Omitted kind under PlanSession -> defaults to 'handoff'
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S1 complete',
           deliverable: { title: 'S1 Handoff Ledger', body: 'S1_HANDOFF_CONTEXT_BODY' },
@@ -1433,14 +1433,14 @@ test('Layer 2: PlanSession child reports default omitted kind to handoff while p
           s2SawS1Context = true
         }
         // Explicit kind: 'report' -> auto-surfaces
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S2 audit complete',
           deliverable: { kind: 'report', title: 'S2 Explicit Audit', body: 'Audit findings' },
         })
       } else if (stepText.includes('Step S3:')) {
         // Omitted kind + PR -> defaults to 'handoff' in report, surfaces as kind: 'pr'
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S3 PR opened',
           deliverable: { title: 'S3 PR Handoff', body: 'Opened PR' },
@@ -1568,7 +1568,7 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
     { type: 'turn_end' },
   ])
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run step' })
     } else if (card.kind === 'worker_report') {
@@ -1576,7 +1576,7 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
       assert.ok(!('error' in ctx))
       const stepText = ctx.inputs.find((i) => i.source === 'gui')?.text ?? ''
       if (stepText.includes('Step S1:')) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S1 handoff ready',
           deliverable: {
@@ -1586,7 +1586,7 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
           },
         })
       } else if (stepText.includes('Step S2:')) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S2 PR ready',
           deliverable: {
@@ -1597,7 +1597,7 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
           pr: 'https://github.com/acme/app/pull/808',
         })
       } else {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Other ticket done',
           deliverable: { title: 'Other Ticket Doc', body: 'Outside plan' },
@@ -1691,7 +1691,7 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
   assert.equal(beforeCurate.artifacts.length, 4)
 
   // 1. Promote S1 handoff reportId -> surfaces as curated document
-  const promS1 = capturedEngine.publishArtifact(planId, {
+  const promS1 = await capturedEngine.publishArtifact(planId, {
     reportId: childReportIds.S1,
     kind: 'document',
     title: 'Promoted S1 Design',
@@ -1699,7 +1699,7 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
   assert.equal(promS1.ok, true)
 
   // 2. Promote S2 PR reportId with curated title & extra link -> deduplicates against raw S2 PR and unions links
-  const promS2 = capturedEngine.publishArtifact(planId, {
+  const promS2 = await capturedEngine.publishArtifact(planId, {
     reportId: childReportIds.S2,
     kind: 'pr',
     title: 'Curated PR #808',
@@ -1708,14 +1708,14 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
   assert.equal(promS2.ok, true)
 
   // 3. Upsert custom key twice -> updates in place without duplicate rows
-  const custom1 = capturedEngine.publishArtifact(planId, {
+  const custom1 = await capturedEngine.publishArtifact(planId, {
     key: 'custom-doc',
     kind: 'document',
     title: 'Custom Doc v1',
     body: 'First body',
   })
   assert.equal(custom1.ok, true)
-  const custom2 = capturedEngine.publishArtifact(planId, {
+  const custom2 = await capturedEngine.publishArtifact(planId, {
     key: 'custom-doc',
     kind: 'document',
     title: 'Custom Doc v2',
@@ -1724,7 +1724,7 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
   assert.equal(custom2.ok, true)
 
   // 4. Publish valid workspace filePath -> succeeds with kind='file' & resolved path
-  const fileRes = capturedEngine.publishArtifact(planId, {
+  const fileRes = await capturedEngine.publishArtifact(planId, {
     filePath: 'docs/diag.md',
     title: 'Diagnostic Report',
   })
@@ -1736,24 +1736,45 @@ test('Layer 2: PlanSession publish_artifact & remove_artifact curate reports, fi
 
   // 5. Reject path traversal, symlink escape, missing file, directory, invalid kind, cross-plan reportId
   assert.equal(
-    capturedEngine.publishArtifact(planId, { filePath: '../outside.txt', title: 'Bad' }).ok,
+    (await capturedEngine.publishArtifact(planId, { filePath: '../outside.txt', title: 'Bad' })).ok,
     false,
   )
   assert.equal(
-    capturedEngine.publishArtifact(planId, { filePath: 'docs/escape-link.txt', title: 'Symlink' })
-      .ok,
+    (
+      await capturedEngine.publishArtifact(planId, {
+        filePath: 'docs/escape-link.txt',
+        title: 'Symlink',
+      })
+    ).ok,
     false,
   )
   assert.equal(
-    capturedEngine.publishArtifact(planId, { filePath: 'docs/missing.md', title: 'Missing' }).ok,
+    (
+      await capturedEngine.publishArtifact(planId, {
+        filePath: 'docs/missing.md',
+        title: 'Missing',
+      })
+    ).ok,
     false,
   )
-  assert.equal(capturedEngine.publishArtifact(planId, { filePath: 'docs', title: 'Dir' }).ok, false)
   assert.equal(
-    capturedEngine.publishArtifact(planId, { kind: 'bogus' as any, title: 'Bad', body: 'x' }).ok,
+    (await capturedEngine.publishArtifact(planId, { filePath: 'docs', title: 'Dir' })).ok,
     false,
   )
-  assert.equal(capturedEngine.publishArtifact(planId, { reportId: outsideReportRow.id }).ok, false)
+  assert.equal(
+    (
+      await capturedEngine.publishArtifact(planId, {
+        kind: 'bogus' as any,
+        title: 'Bad',
+        body: 'x',
+      })
+    ).ok,
+    false,
+  )
+  assert.equal(
+    (await capturedEngine.publishArtifact(planId, { reportId: outsideReportRow.id })).ok,
+    false,
+  )
 
   // Verify Plan artifacts & global deliverables after curation:
   // - Untyped Legacy Adhoc is suppressed because curated artifacts exist!
@@ -1905,7 +1926,7 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
   ])
 
   let s2Resumed = false
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run step' })
     } else if (card.kind === 'followup') {
@@ -1916,7 +1937,7 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
       assert.ok(!('error' in ctx))
       const stepText = ctx.inputs.find((i) => i.source === 'gui')?.text ?? ''
       if (stepText.includes('Step S1:')) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S1 doc ready',
           deliverable: {
@@ -1927,12 +1948,12 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
         })
       } else if (stepText.includes('Step S2:')) {
         if (!s2Resumed) {
-          engine.report(card.ticketId, card.role, {
+          await engine.report(card.ticketId, card.role, {
             status: 'waiting',
             summary: 'Need approval on intermediate step',
           })
         } else {
-          engine.report(card.ticketId, card.role, {
+          await engine.report(card.ticketId, card.role, {
             status: 'ready',
             summary: 'S2 handoff ready',
             deliverable: {
@@ -1943,7 +1964,7 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
           })
         }
       } else if (stepText.includes('Step S3:')) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'S3 PR ready',
           deliverable: {
@@ -2068,7 +2089,7 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
   // Curating S2 handoff promotes it to artifacts and excludes its sourceReportId from stepReports
   const s2HandoffReportId = childReportIds.S2
   assert.ok(typeof s2HandoffReportId === 'number')
-  const prom = capturedEngine.publishArtifact(planId, {
+  const prom = await capturedEngine.publishArtifact(planId, {
     reportId: s2HandoffReportId,
     kind: 'document',
     key: 'promoted-s2',

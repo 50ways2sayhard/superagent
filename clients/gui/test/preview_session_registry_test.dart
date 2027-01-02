@@ -447,16 +447,24 @@ void main() {
         expect(cubit.state.logServerFilter, 'web');
         expect(cubit.state.logStreamFilters, {'stdout'});
         expect(cubit.state.logs, hasLength(2));
+        expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
 
-        // Collapse Right Dock completely: AnimatedRightDockSlot must unmount PreviewTab.
+        // Collapse Right Dock completely: AnimatedRightDockSlot must unmount PreviewTab
+        // and pause log transport without closing the registry-owned PreviewCubit.
         env.layout.toggleRightInspector(sizeClass: WindowSizeClass.expanded);
         await _settleDockAnimation(tester);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
         expect(find.byType(PreviewTab), findsNothing);
         expect(cubit.isClosed, isFalse);
+        expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
 
-        // Reopen Right Dock: PreviewTab remounts bound to the exact same PreviewCubit.
+        // Reopen Right Dock: PreviewTab remounts bound to the exact same PreviewCubit
+        // and resumes log transport.
         env.layout.openInspector(sizeClass: WindowSizeClass.expanded);
         await _settleDockAnimation(tester);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
         expect(find.byType(PreviewTab), findsOneWidget);
 
         final remountedCubit = tester
@@ -474,6 +482,10 @@ void main() {
         expect(remountedCubit.state.logServerFilter, 'web');
         expect(remountedCubit.state.logStreamFilters, {'stdout'});
         expect(remountedCubit.state.logs, hasLength(2));
+        expect(
+          remountedCubit.state.logTransportMode,
+          PreviewLogTransportMode.streaming,
+        );
 
         // Verify the remounted URL field displays the restored currentUrl.
         final urlEditable = tester.widget<EditableText>(

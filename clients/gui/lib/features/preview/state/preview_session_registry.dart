@@ -8,6 +8,7 @@ typedef PreviewCubitFactory = PreviewCubit Function({
   String? projectName,
   String? rootPath,
   String? initialUrl,
+  bool isActive,
   Duration logPollFallbackInterval,
 });
 
@@ -32,6 +33,7 @@ class PreviewSessionRegistry {
     String? projectName,
     String? rootPath,
     String? initialUrl,
+    bool isActive = true,
   }) {
     final existing = _cubits[tabId];
     if (existing != null && !existing.isClosed) {
@@ -44,6 +46,7 @@ class PreviewSessionRegistry {
             projectName: projectName,
             rootPath: rootPath,
             initialUrl: initialUrl,
+            isActive: isActive,
             logPollFallbackInterval: logPollFallbackInterval,
           )
         : PreviewCubit(
@@ -51,6 +54,7 @@ class PreviewSessionRegistry {
             projectName: projectName,
             rootPath: rootPath,
             initialUrl: initialUrl,
+            isActive: isActive,
             logPollFallbackInterval: logPollFallbackInterval,
           );
     _cubits[tabId] = cubit;

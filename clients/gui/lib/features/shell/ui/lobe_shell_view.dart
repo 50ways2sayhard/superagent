@@ -954,6 +954,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                   ),
                   child: RightDockPane(
                     sizeClass: sizeClass,
+                    isDockVisible: hasOverlay,
                     onInsertFileMention: _insertFileMention,
                     onQuoteFromFile: _quoteFromFile,
                     onSendReviewBatch: (
@@ -1078,6 +1079,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                         onAnimatingChanged: _handleRightDockAnimatingChanged,
                         child: RightDockPane(
                           sizeClass: sizeClass,
+                          isDockVisible: viewport.rightDockVisible,
                           onInsertFileMention: _insertFileMention,
                           onQuoteFromFile: _quoteFromFile,
                           onSendReviewBatch: (
@@ -1264,6 +1266,7 @@ class _LobeShellViewState extends State<LobeShellView> {
           decoration: BoxDecoration(color: tokens.canvas),
           child: RightDockPane(
             sizeClass: WindowSizeClass.compact,
+            isDockVisible: hasInspector,
             onInsertFileMention: _insertFileMention,
             onQuoteFromFile: _quoteFromFile,
             onSendReviewBatch: (message, {kind = DiffPromptKind.reviewBatch}) =>

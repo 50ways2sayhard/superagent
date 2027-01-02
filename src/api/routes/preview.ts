@@ -156,7 +156,7 @@ export const previewRoutes: Record<string, RouteDef> = {
         )
       }
       const out = await d.preview.startServer(resolved.root, server, {
-        approve: b?.confirmed === true || alreadyApproved,
+        approve: b?.confirmed === true,
       })
       return out.ok ? out : fail(out.status, out.error, { code: out.code })
     },
@@ -181,7 +181,17 @@ export const previewRoutes: Record<string, RouteDef> = {
       if (!resolved.ok) return fail(resolved.status, resolved.error)
       const server = typeof b?.server === 'string' ? b.server.trim() : ''
       if (!server) return fail(400, 'server is required')
-      const out = await d.preview.restartServer(resolved.root, server)
+      const alreadyApproved = await d.preview.isServerCommandApproved(resolved.root, server)
+      if (!alreadyApproved && b?.confirmed !== true) {
+        return fail(
+          400,
+          'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+          { code: 'CONFIRMATION_REQUIRED' },
+        )
+      }
+      const out = await d.preview.restartServer(resolved.root, server, {
+        approve: b?.confirmed === true,
+      })
       return out.ok ? out : fail(out.status, out.error, { code: out.code })
     },
   },

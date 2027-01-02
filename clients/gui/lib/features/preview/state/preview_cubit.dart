@@ -46,6 +46,10 @@ enum PreviewFailureSource {
   navigation,
 }
 
+/// Outcome of a start/restart server request so the UI can prompt for
+/// explicit confirmation when the Hub responds with `CONFIRMATION_REQUIRED`.
+enum PreviewServerActionOutcome { succeeded, confirmationRequired, failed }
+
 class PreviewFailure extends Equatable {
   final String message;
   final PreviewFailureSource source;
@@ -323,6 +327,10 @@ class PreviewCubit extends Cubit<PreviewState> {
   static const String actionVerify = 'verify';
   static String serverActionKey(String server) => 'server:$server';
 
+  static int _nextSubscriptionTokenSeq = 0;
+  static String _allocateSubscriptionToken() =>
+      'preview-sub-${++_nextSubscriptionTokenSeq}';
+
   final ConnectionSessionPort _connection;
   final Duration logPollFallbackInterval;
   late final HubSyncCoordinator _sync;
@@ -336,20 +344,25 @@ class PreviewCubit extends Cubit<PreviewState> {
   bool _wasWsConnected = false;
   bool _wsLogSubscribed = false;
   bool _wsSubscribeDesired = false;
+  String? _wsSubscriptionToken;
+  bool _tabActive;
   bool _manualLoopbackPreferred = false;
 
   // Saved parameters for retryLastFailure().
   LaunchConfigView? _lastFailedConfig;
   bool _lastFailedAutoVerify = true;
   bool _lastFailedStartConfirmed = false;
+  bool _lastFailedRestartConfirmed = false;
 
   PreviewCubit({
     required ConnectionSessionPort connection,
     String? projectName,
     String? rootPath,
     String? initialUrl,
+    bool isActive = true,
     this.logPollFallbackInterval = defaultLogPollFallbackInterval,
   }) : _connection = connection,
+       _tabActive = isActive,
        super(
          _initialState(
            projectName: projectName,
@@ -450,12 +463,16 @@ class PreviewCubit extends Cubit<PreviewState> {
     final prevWs = _wasWsConnected;
     _wasWsConnected = session.isWebSocketConnected;
     if (!session.isConnected) return;
-    if (!prevWs && session.isWebSocketConnected && state.logsOpen) {
+    if (prevWs && !session.isWebSocketConnected) {
+      _wsLogSubscribed = false;
+      _wsSubscriptionToken = null;
+    }
+    if (!_tabActive || !state.logsOpen) return;
+    if (!prevWs && session.isWebSocketConnected) {
       // WebSocket reconnected: re-subscribe and backfill missed log lines.
       unawaited(_syncLogTransport(forceResubscribe: true, backfill: true));
-    } else if (prevWs && !session.isWebSocketConnected && state.logsOpen) {
+    } else if (prevWs && !session.isWebSocketConnected) {
       // WebSocket dropped: fall back smoothly to polling.
-      _wsLogSubscribed = false;
       unawaited(_syncLogTransport(backfill: false));
     }
   }
@@ -535,7 +552,10 @@ class PreviewCubit extends Cubit<PreviewState> {
         }
       case PreviewFailureSource.restartServer:
         if (failure.targetServer != null) {
-          await restartServer(failure.targetServer!);
+          await restartServer(
+            failure.targetServer!,
+            confirmed: _lastFailedRestartConfirmed,
+          );
         }
       case PreviewFailureSource.verify:
         await verifyNow();
@@ -766,9 +786,19 @@ class PreviewCubit extends Cubit<PreviewState> {
     }
   }
 
-  Future<void> startServer(String server, {bool confirmed = false}) async {
+  bool _isConfirmationRequiredError(Object error) {
+    return error is SuperAgentApiException &&
+        error.details?['code']?.toString().trim() == 'CONFIRMATION_REQUIRED';
+  }
+
+  Future<PreviewServerActionOutcome> startServer(
+    String server, {
+    bool confirmed = false,
+  }) async {
     final repo = _repo;
-    if (repo == null || !state.hasWorkspaceContext) return;
+    if (repo == null || !state.hasWorkspaceContext) {
+      return PreviewServerActionOutcome.failed;
+    }
     final key = serverActionKey(server);
     _lastFailedStartConfirmed = confirmed;
     _setBusy(key, '启动 $server…');
@@ -779,7 +809,7 @@ class PreviewCubit extends Cubit<PreviewState> {
         server: server,
         confirmed: confirmed,
       );
-      if (isClosed) return;
+      if (isClosed) return PreviewServerActionOutcome.failed;
       final started = ws.servers.where((s) => s.name == server).firstOrNull;
       var nextUrl = state.currentUrl;
       var nextHistory = state.history;
@@ -809,13 +839,19 @@ class PreviewCubit extends Cubit<PreviewState> {
         ),
       );
       unawaited(_syncLogTransport(backfill: state.logsOpen));
+      return PreviewServerActionOutcome.succeeded;
     } catch (e) {
+      if (!confirmed && _isConfirmationRequiredError(e)) {
+        _clearBusy(key);
+        return PreviewServerActionOutcome.confirmationRequired;
+      }
       _emitActionFailure(
         key,
         e,
         source: PreviewFailureSource.startServer,
         targetServer: server,
       );
+      return PreviewServerActionOutcome.failed;
     }
   }
 
@@ -857,42 +893,53 @@ class PreviewCubit extends Cubit<PreviewState> {
     }
   }
 
-  Future<void> restartServer(String server) async {
+  Future<PreviewServerActionOutcome> restartServer(
+    String server, {
+    bool confirmed = false,
+  }) async {
     final repo = _repo;
-    if (repo == null || !state.hasWorkspaceContext) return;
+    if (repo == null || !state.hasWorkspaceContext) {
+      return PreviewServerActionOutcome.failed;
+    }
     final key = serverActionKey(server);
+    _lastFailedRestartConfirmed = confirmed;
     _setBusy(key, '重启 $server…');
     try {
       final ws = await repo.restartServer(
         project: state.projectName,
         path: state.rootPath,
         server: server,
+        confirmed: confirmed,
       );
-      if (!isClosed) {
-        final nextBusy = Map<String, String>.from(state.busyActions)
-          ..remove(key);
-        emit(
-          state.copyWith(
+      if (isClosed) return PreviewServerActionOutcome.failed;
+      final nextBusy = Map<String, String>.from(state.busyActions)..remove(key);
+      emit(
+        state.copyWith(
+          workspace: ws,
+          mountMode: _resolveMountMode(
+            url: state.currentUrl,
             workspace: ws,
-            mountMode: _resolveMountMode(
-              url: state.currentUrl,
-              workspace: ws,
-              manualPreferred: _manualLoopbackPreferred,
-            ),
-            reloadSeq: state.reloadSeq + 1,
-            busyActions: nextBusy,
-            clearFailure: true,
+            manualPreferred: _manualLoopbackPreferred,
           ),
-        );
-        unawaited(_syncLogTransport(backfill: state.logsOpen));
-      }
+          reloadSeq: state.reloadSeq + 1,
+          busyActions: nextBusy,
+          clearFailure: true,
+        ),
+      );
+      unawaited(_syncLogTransport(backfill: state.logsOpen));
+      return PreviewServerActionOutcome.succeeded;
     } catch (e) {
+      if (!confirmed && _isConfirmationRequiredError(e)) {
+        _clearBusy(key);
+        return PreviewServerActionOutcome.confirmationRequired;
+      }
       _emitActionFailure(
         key,
         e,
         source: PreviewFailureSource.restartServer,
         targetServer: server,
       );
+      return PreviewServerActionOutcome.failed;
     }
   }
 
@@ -1014,6 +1061,12 @@ class PreviewCubit extends Cubit<PreviewState> {
     final next = !state.logsOpen;
     emit(state.copyWith(logsOpen: next));
     unawaited(_syncLogTransport(backfill: next));
+  }
+
+  void setTabActive(bool active) {
+    if (isClosed || _tabActive == active) return;
+    _tabActive = active;
+    unawaited(_syncLogTransport(backfill: active && state.logsOpen));
   }
 
   void setViewport(PreviewViewportPreset preset) {
@@ -1143,6 +1196,7 @@ class PreviewCubit extends Cubit<PreviewState> {
     final session = _connection.currentSession;
     final repo = _repo;
     final shouldStream =
+        _tabActive &&
         state.logsOpen &&
         state.hasWorkspaceContext &&
         session.isConnected &&
@@ -1161,7 +1215,9 @@ class PreviewCubit extends Cubit<PreviewState> {
 
     if (session.isWebSocketConnected && logStream != null) {
       if (!_wsLogSubscribed || forceResubscribe) {
+        final subToken = _allocateSubscriptionToken();
         _wsSubscribeDesired = true;
+        _wsSubscriptionToken = subToken;
         final prevCancel = _previewLogsSub?.cancel();
         _previewLogsSub = null;
         await prevCancel;
@@ -1172,6 +1228,7 @@ class PreviewCubit extends Cubit<PreviewState> {
           subscribed = await repo.subscribeLogs(
             project: state.projectName,
             path: state.rootPath,
+            token: subToken,
           );
         } catch (_) {
           subscribed = false;
@@ -1179,7 +1236,7 @@ class PreviewCubit extends Cubit<PreviewState> {
         if (isClosed || epoch != _logTransportEpoch) {
           if (subscribed &&
               (isClosed || (!_wsLogSubscribed && !_wsSubscribeDesired))) {
-            unawaited(repo.unsubscribeLogs());
+            unawaited(repo.unsubscribeLogs(token: subToken));
           }
           return;
         }
@@ -1196,6 +1253,7 @@ class PreviewCubit extends Cubit<PreviewState> {
         }
         // Fallback when older Hub does not support WS log streaming.
         _wsSubscribeDesired = false;
+        _wsSubscriptionToken = null;
         final fallbackCancel = _previewLogsSub?.cancel();
         _previewLogsSub = null;
         await fallbackCancel;
@@ -1255,11 +1313,13 @@ class PreviewCubit extends Cubit<PreviewState> {
     _pendingStreamLogs.clear();
     _wsSubscribeDesired = false;
     final wasSubscribed = _wsLogSubscribed;
+    final activeToken = _wsSubscriptionToken;
     _wsLogSubscribed = false;
+    _wsSubscriptionToken = null;
     if (wasSubscribed && notifyServer) {
       final repo = _repo;
       if (repo != null) {
-        unawaited(repo.unsubscribeLogs());
+        unawaited(repo.unsubscribeLogs(token: activeToken));
       }
     }
     final cancelFuture = _previewLogsSub?.cancel();
