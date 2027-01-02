@@ -10,6 +10,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/search_result_status.dart';
@@ -579,46 +580,55 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
           AppDivider(color: context.visualTokens.hairline),
       itemBuilder: (context, index) {
         final entry = entries[index];
-        return InkWell(
+        final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+        return FocusableInteractiveControl(
           key: Key('shell.$_keyPrefix.entry.${entry.name}'),
+          borderRadius: radius,
+          excludeSemantics: false,
           onTap: () => _load(entry.path),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            child: Row(
-              children: [
-                Icon(
-                  entry.isGit ? LucideIcons.folderGit2 : LucideIcons.folder,
-                  size: 16,
-                  color: entry.isGit
-                      ? theme.colors.primary
-                      : theme.colors.mutedForeground,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.sm,
+          builder: (context, hovered, _) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: hovered ? context.visualTokens.hover : Colors.transparent,
+              borderRadius: radius,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                children: [
+                  Icon(
+                    entry.isGit ? LucideIcons.folderGit2 : LucideIcons.folder,
+                    size: 16,
+                    color: entry.isGit
+                        ? theme.colors.primary
+                        : theme.colors.mutedForeground,
                   ),
-                ),
-                if (entry.isGit) ...[
-                  const SizedBox(width: 6),
-                  SaBadge.custom(
-                    variant: SaBadgeVariant.neutral,
-                    child: const Text('Git'),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.sm,
+                    ),
+                  ),
+                  if (entry.isGit) ...[
+                    const SizedBox(width: 6),
+                    SaBadge.custom(
+                      variant: SaBadgeVariant.neutral,
+                      child: const Text('Git'),
+                    ),
+                  ],
+                  const SizedBox(width: 8),
+                  SaButton.custom(
+                    key: Key('shell.$_keyPrefix.select.${entry.name}'),
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPressed: () => Navigator.of(context).pop(entry.path),
+                    child: const Text('选择'),
                   ),
                 ],
-                const SizedBox(width: 8),
-                SaButton.custom(
-                  key: Key('shell.$_keyPrefix.select.${entry.name}'),
-                  variant: SaButtonVariant.outline,
-                  size: SaButtonSize.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPressed: () => Navigator.of(context).pop(entry.path),
-                  child: const Text('选择'),
-                ),
-              ],
+              ),
             ),
           ),
         );

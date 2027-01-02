@@ -657,6 +657,9 @@ void main() {
     const allowedGestureDetectorFiles = <String>{
       'lib/core/widgets/focusable_interactive_control.dart',
       'lib/core/platform/macos_window_chrome.dart',
+      // Non-focusable 24x24 pointer hit-area expansion around SaCheckbox in
+      // _ChangedFileTile so SaCheckbox stays the sole focus and semantics node.
+      'lib/features/git_diff/ui/git_diff_tab.dart',
       'lib/features/shell/ui/dock/right_dock_pane.dart',
       'lib/features/shell/ui/lobe_shell_view.dart',
     };

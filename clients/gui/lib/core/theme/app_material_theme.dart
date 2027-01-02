@@ -53,6 +53,7 @@ ThemeData buildAppMaterialTheme(AppThemeData appTheme) {
       selectionHandleColor: selectionAccent,
     ),
     colorScheme: colorScheme,
+    focusColor: tokens.borderFocus,
     splashFactory: NoSplash.splashFactory,
     scaffoldBackgroundColor: tokens.canvas,
     extensions: [tokens],

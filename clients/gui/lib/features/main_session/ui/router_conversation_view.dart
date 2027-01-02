@@ -859,72 +859,69 @@ class _RouterConversationViewState extends State<RouterConversationView> {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isExpanded = fold.isExpanded;
+    final radius = BorderRadius.circular(AppVisualTokens.radiusMd);
     return Padding(
       padding: EdgeInsets.only(bottom: isExpanded ? 12 : 14),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: Material(
-          color: isExpanded ? tokens.hoverSubtle : tokens.hover,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-            side: BorderSide(color: tokens.hairline),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Builder(
-            builder: (chipContext) => InkWell(
-              key: Key('shell.quietFold.${fold.foldId}'),
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-              onTap: () => _toggleQuietFold(chipContext, fold.foldId),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      LucideIcons.layers,
-                      size: 13,
-                      color: tokens.textTertiary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        isExpanded
-                            ? '已展开 ${fold.entries.length} 条后台动态 / 历史过程'
-                            : '已折叠 ${fold.entries.length} 条后台动态 / 历史过程',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11.5,
-                          color: tokens.textSecondary,
-                        ),
+      child: Builder(
+        builder: (chipContext) => FocusableInteractiveControl(
+          key: Key('shell.quietFold.${fold.foldId}'),
+          borderRadius: radius,
+          expanded: isExpanded,
+          onTap: () => _toggleQuietFold(chipContext, fold.foldId),
+          builder: (context, hovered, _) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: hovered
+                  ? tokens.active
+                  : (isExpanded ? tokens.hoverSubtle : tokens.hover),
+              borderRadius: radius,
+              border: Border.all(color: tokens.hairline),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              child: Row(
+                children: [
+                  Icon(
+                    LucideIcons.layers,
+                    size: 13,
+                    color: tokens.textTertiary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isExpanded
+                          ? '已展开 ${fold.entries.length} 条后台动态 / 历史过程'
+                          : '已折叠 ${fold.entries.length} 条后台动态 / 历史过程',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        color: tokens.textSecondary,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          isExpanded ? '收起' : '展开',
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: theme.colors.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 3),
-                        Icon(
-                          isExpanded
-                              ? LucideIcons.chevronUp
-                              : LucideIcons.chevronDown,
-                          size: 13,
+                  ),
+                  const SizedBox(width: 8),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        isExpanded ? '收起' : '展开',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
                           color: theme.colors.primary,
                         ),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                      const SizedBox(width: 3),
+                      Icon(
+                        isExpanded
+                            ? LucideIcons.chevronUp
+                            : LucideIcons.chevronDown,
+                        size: 13,
+                        color: theme.colors.primary,
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),

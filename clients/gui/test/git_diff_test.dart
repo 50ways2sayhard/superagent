@@ -12,6 +12,7 @@ import 'package:superagent_gui/core/platform/external_editor.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/file_browser/ui/code_syntax_highlighter.dart';
 import 'package:superagent_gui/features/git_diff/state/diff_parser.dart';
@@ -5918,6 +5919,15 @@ diff --git a/src/api/routes/workspace.ts b/src/api/routes/workspace.ts
           const Key('shell.gitDiff.fileViewed.lib/b.dart'),
         );
         expect(fileBCheckbox, findsOneWidget);
+        // Only the outer _ChangedFileTile row should be a FocusableInteractiveControl;
+        // the 24x24 hit-area wrapper around SaCheckbox must not add a duplicate Tab stop.
+        expect(
+          find.ancestor(
+            of: fileBCheckbox,
+            matching: find.byType(FocusableInteractiveControl),
+          ),
+          findsOneWidget,
+        );
         await tester.tap(fileBCheckbox);
         await tester.pumpAndSettle();
         expect(find.text('1/2 viewed'), findsOneWidget);
