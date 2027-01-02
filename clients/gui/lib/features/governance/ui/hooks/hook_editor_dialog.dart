@@ -1032,6 +1032,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (errorText != null) ...[
+                    // live-region-static
                     Container(
                       key: const Key('hooks.editor.error'),
                       width: double.infinity,

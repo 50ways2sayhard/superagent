@@ -189,6 +189,7 @@ class PrReviewDrawer extends StatelessWidget {
               ),
             ),
           if (errorText != null && errorText!.trim().isNotEmpty)
+            // live-region-static
             Container(
               key: const Key('shell.gitDiff.prReviewDrawerError'),
               margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),

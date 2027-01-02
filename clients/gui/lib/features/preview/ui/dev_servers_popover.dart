@@ -138,6 +138,7 @@ class DevServersPopover extends StatelessWidget {
                           close();
                           onEditLaunchJson!();
                         },
+                        // live-region-static
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -217,6 +218,7 @@ class DevServersPopover extends StatelessWidget {
               else if (hasConfigError)
                 Padding(
                   padding: const EdgeInsets.all(10),
+                  // live-region-static
                   child: Container(
                     key: const Key('preview.devServers.configError'),
                     padding: const EdgeInsets.all(10),

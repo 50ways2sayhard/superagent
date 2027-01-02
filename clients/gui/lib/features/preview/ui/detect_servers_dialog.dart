@@ -650,6 +650,7 @@ class _DetectServersDialogBodyState extends State<_DetectServersDialogBody> {
           ),
           if (_validationError != null) ...[
             const SizedBox(height: 10),
+            // live-region-static
             Container(
               key: const Key('preview.detectDialog.validationError'),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

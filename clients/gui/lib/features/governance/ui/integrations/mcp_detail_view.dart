@@ -400,6 +400,7 @@ class _McpDetailViewState extends State<McpDetailView> {
         // Error banner (only when enabled & error)
         if (showErrorBanner) ...[
           const SizedBox(height: 12),
+          // live-region-static
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(

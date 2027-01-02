@@ -364,6 +364,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
         ),
         if (compatError != null) ...[
           const SizedBox(height: 10),
+          // live-region-static
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
@@ -525,6 +526,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // live-region-static
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(

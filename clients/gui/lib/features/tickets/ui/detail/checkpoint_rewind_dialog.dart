@@ -12,6 +12,7 @@ import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
@@ -656,9 +657,15 @@ class _CheckpointRewindDialogBodyState
     if (isLoading) {
       return Center(
         key: const Key('shell.rewindDialog.diffLoading'),
-        child: Text(
-          '正在计算工作区差异…',
-          style: theme.typography.body.sm.copyWith(color: tokens.textSecondary),
+        child: LiveStatusRegion(
+          label: '正在计算工作区差异…',
+          kind: LiveStatusKind.status,
+          child: Text(
+            '正在计算工作区差异…',
+            style: theme.typography.body.sm.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ),
       );
     }
@@ -669,9 +676,9 @@ class _CheckpointRewindDialogBodyState
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              diffError,
-              key: const Key('shell.rewindDialog.diffError'),
+            FormErrorBanner.inline(
+              message: diffError,
+              messageKey: const Key('shell.rewindDialog.diffError'),
               textAlign: TextAlign.center,
               style: theme.typography.body.sm.copyWith(
                 color: tokens.dangerText,
@@ -701,9 +708,15 @@ class _CheckpointRewindDialogBodyState
 
     if (diff == null) {
       return Center(
-        child: Text(
-          '正在准备差异预览…',
-          style: theme.typography.body.sm.copyWith(color: tokens.textSecondary),
+        child: LiveStatusRegion(
+          label: '正在准备差异预览…',
+          kind: LiveStatusKind.status,
+          child: Text(
+            '正在准备差异预览…',
+            style: theme.typography.body.sm.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ),
       );
     }
@@ -711,9 +724,15 @@ class _CheckpointRewindDialogBodyState
     if (diff.files.isEmpty) {
       return Center(
         key: const Key('shell.rewindDialog.diffEmpty'),
-        child: Text(
-          '当前工作区与该检查点一致，无文件差异。',
-          style: theme.typography.body.sm.copyWith(color: tokens.textSecondary),
+        child: LiveStatusRegion(
+          label: '当前工作区与该检查点一致，无文件差异。',
+          kind: LiveStatusKind.status,
+          child: Text(
+            '当前工作区与该检查点一致，无文件差异。',
+            style: theme.typography.body.sm.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ),
       );
     }

@@ -638,6 +638,7 @@ class _IssueListPane extends StatelessWidget {
               ),
             ),
           if (state.error != null && state.issues.isNotEmpty)
+            // live-region-static
             Container(
               key: const Key('shell.externalIssues.listErrorBanner'),
               margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
@@ -1227,6 +1228,7 @@ class _IssueDetailPane extends StatelessWidget {
                 const AppDivider(),
                 const SizedBox(height: 14),
                 if (detailError != null) ...[
+                  // live-region-static
                   Container(
                     key: const Key('shell.externalIssues.detailErrorBanner'),
                     margin: const EdgeInsets.only(bottom: 14),

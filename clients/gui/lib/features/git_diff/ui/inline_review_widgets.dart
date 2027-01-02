@@ -897,6 +897,7 @@ class _InlinePrReviewThreadCardState extends State<InlinePrReviewThreadCard> {
                 if (widget.errorText != null &&
                     widget.errorText!.trim().isNotEmpty) ...[
                   const SizedBox(height: 8),
+                  // live-region-static
                   Container(
                     key: Key('shell.gitDiff.prThreadError.${thread.id}'),
                     padding: const EdgeInsets.symmetric(

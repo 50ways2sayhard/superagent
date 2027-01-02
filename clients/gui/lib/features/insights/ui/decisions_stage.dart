@@ -1366,6 +1366,7 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
             ),
             if (widget.insights.memorySaveError != null) ...[
               const SizedBox(height: 10),
+              // live-region-static
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(
@@ -1667,6 +1668,7 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
         ),
         const SizedBox(height: 12),
         if (effectiveError != null) ...[
+          // live-region-static
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

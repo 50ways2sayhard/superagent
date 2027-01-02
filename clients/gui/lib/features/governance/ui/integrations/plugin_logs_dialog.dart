@@ -183,6 +183,7 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
                       ),
                     )
                   : _error != null
+                  // live-region-static
                   ? Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),

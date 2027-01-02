@@ -289,6 +289,7 @@ class _ActionToastHostState extends State<ActionToastHost> {
                 alignment: Alignment.bottomCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
+                  // live-region-static
                   child: Container(
                     key: const Key('shell.actionToast'),
                     decoration: BoxDecoration(
