@@ -639,3 +639,151 @@ test('offline doctor honors SA_HUB_CONFIG for both valid and invalid custom conf
     badClient.close()
   }
 })
+
+test('offline doctor strips YAML source excerpts and redacts secrets from hub_config and workers_config errors', async () => {
+  const dir = tempDir('sa-offline-redact-yaml-')
+  const fakeHome = tempDir('sa-offline-redact-home-')
+  mkdirSync(dir, { recursive: true })
+
+  // Broken hub.yaml with secrets on adjacent lines (both plain password and sk- token).
+  writeFileSync(
+    join(dir, 'hub.yaml'),
+    [
+      'admin:',
+      '  password: super-secret-hub-password-999',
+      '  token: sk-ant-api03-hubsecret1234567890',
+      'port: [unterminated',
+    ].join('\n'),
+    'utf8',
+  )
+  // Broken workers.yaml with secrets on adjacent lines (both plain value and Bearer token).
+  writeFileSync(
+    join(dir, 'workers.yaml'),
+    [
+      'env:',
+      '  API_PASSWORD: super-secret-worker-password-888',
+      '  AUTH_HEADER: Bearer worker-secret-bearer-7777',
+      'profiles: [unterminated',
+    ].join('\n'),
+    'utf8',
+  )
+
+  const env: NodeJS.ProcessEnv = {
+    HOME: fakeHome,
+    PATH: '/usr/bin:/bin',
+    ANTHROPIC_API_KEY: '',
+    OPENAI_API_KEY: '',
+  }
+  const client = createOfflineDebugClient({ dir, env })
+  try {
+    const doc = (await client.call('debug/doctor')) as {
+      ok: boolean
+      code: number
+      checks: {
+        id: string
+        severity: string
+        summary: string
+        details?: Record<string, unknown>
+      }[]
+    }
+    assert.equal(doc.ok, false)
+    assert.equal(doc.code, 1)
+
+    const hubCfg = doc.checks.find((c) => c.id === 'hub_config')
+    assert.equal(hubCfg?.severity, 'fail')
+    assert.equal(hubCfg?.summary.includes('\n'), false, 'hub_config summary must be single-line')
+    assert.equal(
+      String(hubCfg?.details?.error ?? '').includes('\n'),
+      false,
+      'hub_config details.error must be single-line',
+    )
+
+    const workersCfg = doc.checks.find((c) => c.id === 'workers_config')
+    assert.equal(workersCfg?.severity, 'fail')
+    assert.equal(
+      workersCfg?.summary.includes('\n'),
+      false,
+      'workers_config summary must be single-line',
+    )
+    assert.equal(
+      String(workersCfg?.details?.error ?? '').includes('\n'),
+      false,
+      'workers_config details.error must be single-line',
+    )
+
+    const serialized = JSON.stringify(doc)
+    assert.doesNotMatch(serialized, /super-secret-hub-password-999/)
+    assert.doesNotMatch(serialized, /sk-ant-api03-hubsecret1234567890/)
+    assert.doesNotMatch(serialized, /super-secret-worker-password-888/)
+    assert.doesNotMatch(serialized, /worker-secret-bearer-7777/)
+  } finally {
+    client.close()
+  }
+
+  // Single-line schema error containing a secret token must also be redacted via redactString().
+  writeFileSync(join(dir, 'hub.yaml'), 'sk-ant-api03-line1secret123456: 1\n', 'utf8')
+  const client2 = createOfflineDebugClient({ dir, env })
+  try {
+    const doc2 = (await client2.call('debug/doctor')) as {
+      ok: boolean
+      checks: { id: string; severity: string; summary: string; details?: Record<string, unknown> }[]
+    }
+    assert.equal(doc2.ok, false)
+    const hubCfg2 = doc2.checks.find((c) => c.id === 'hub_config')
+    assert.equal(hubCfg2?.severity, 'fail')
+    assert.match(hubCfg2?.summary ?? '', /\[REDACTED_KEY\]/)
+    assert.doesNotMatch(JSON.stringify(doc2), /sk-ant-api03-line1secret123456/)
+  } finally {
+    client2.close()
+  }
+})
+
+test('offline doctor fails explicitly when --dir does not exist or has neither hub.db nor hub.yaml', async () => {
+  const parent = tempDir('sa-offline-missing-dir-')
+  const fakeHome = tempDir('sa-offline-missing-dir-home-')
+  const missingDir = join(parent, 'typo-does-not-exist')
+
+  // Non-existent --dir throws immediately in createOfflineDebugClient.
+  assert.throws(
+    () => createOfflineDebugClient({ dir: missingDir, env: { HOME: fakeHome } }),
+    /hub directory not found/,
+  )
+
+  // CLI doctor --offline --dir <non-existent> --json fails with exit code 1 and structured error.
+  const cliRes = await runCli(['doctor', '--offline', '--dir', missingDir, '--json'], {
+    HOME: fakeHome,
+    PATH: '/usr/bin:/bin',
+  })
+  assert.equal(cliRes.code, 1)
+  const errPayload = JSON.parse(cliRes.stdout) as {
+    ok?: boolean
+    error?: { message?: string } | string
+  }
+  assert.notEqual(errPayload.ok, true)
+  const errMessage =
+    typeof errPayload.error === 'string' ? errPayload.error : (errPayload.error?.message ?? '')
+  assert.match(errMessage, /hub directory not found/)
+
+  // Existing empty --dir (neither hub.db nor hub.yaml) fails doctor rather than passing as ok: true.
+  const emptyDir = join(parent, 'empty-dir')
+  mkdirSync(emptyDir, { recursive: true })
+  const client = createOfflineDebugClient({
+    dir: emptyDir,
+    env: { HOME: fakeHome, PATH: '/usr/bin:/bin' },
+  })
+  try {
+    const doc = (await client.call('debug/doctor')) as {
+      ok: boolean
+      code: number
+      checks: { id: string; severity: string; summary: string }[]
+    }
+    assert.equal(doc.ok, false)
+    assert.equal(doc.code, 1)
+    const hubCfg = doc.checks.find((c) => c.id === 'hub_config')
+    assert.equal(hubCfg?.severity, 'fail')
+    assert.match(hubCfg?.summary ?? '', /hub\.yaml not found/)
+    assert.equal(existsSync(join(emptyDir, 'hub.db')), false)
+  } finally {
+    client.close()
+  }
+})

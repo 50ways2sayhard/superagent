@@ -1,7 +1,7 @@
 // Offline read-only diagnostic client for `superagent doctor --offline`, `superagent debug --offline`,
 // and `superagent mcp --offline`. Opens SQLite strictly in read-only mode (`PRAGMA query_only = ON`)
 // and never runs schema migrations or writes to disk.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expandHome } from '../config/path.ts'
@@ -12,6 +12,7 @@ import { discoverEnvProviders } from '../adapters/sessions/shared/models.ts'
 import { openInspector } from '../hub/inspect/index.ts'
 import {
   appendDoctorRuntimeChecks,
+  sanitizeConfigError,
   type DoctorCheck,
   type DoctorView,
 } from '../hub/inspect/doctor.ts'
@@ -134,6 +135,21 @@ function hasPiModelsConfigured(env: NodeJS.ProcessEnv): boolean {
 
 export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): OfflineDebugClient {
   const env = opts.env ?? process.env
+  const home = resolveHome(env)
+  const explicitDir = opts.dir?.trim() ? expandHome(opts.dir.trim(), home) : undefined
+  if (explicitDir) {
+    let isDir = false
+    try {
+      isDir = statSync(explicitDir).isDirectory()
+    } catch {
+      isDir = false
+    }
+    if (!isDir) {
+      throw new Error(
+        `hub directory not found: ${explicitDir} (pass an existing --dir <hub-dir> or run \`superagent init\`)`,
+      )
+    }
+  }
   const dbPath = resolveOfflineDbPath(opts)
   const missingDbError = () =>
     new Error(`database file not found: ${dbPath} (pass --dir <hub-dir> or --db <path>)`)
@@ -189,7 +205,7 @@ export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): Offlin
               })
             } catch (err) {
               hubCfg = undefined
-              hubConfigError = err instanceof Error ? err.message : String(err)
+              hubConfigError = sanitizeConfigError(err)
               extraChecks.push({
                 id: 'hub_config',
                 severity: 'fail',
@@ -198,6 +214,14 @@ export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): Offlin
                 details: { path: hubCfgPath, error: hubConfigError },
               })
             }
+          } else if (explicitDir && !dbExists) {
+            extraChecks.push({
+              id: 'hub_config',
+              severity: 'fail',
+              summary: `hub.yaml not found in ${explicitDir} (and hub.db is missing)`,
+              hint: `Pass an initialized --dir <hub-dir> or run \`superagent init\` in "${explicitDir}".`,
+              details: { path: hubCfgPath },
+            })
           }
           const withHubConfig = appendDoctorChecks(base, extraChecks)
           const workersPath = hubCfg?.runnerConfig ?? join(configDir, 'workers.yaml')
@@ -215,7 +239,7 @@ export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): Offlin
                 else if (p.agent === 'pi' && !bins.pi) bins.pi = p.bin.trim()
               }
             } catch (err) {
-              workersConfigError = err instanceof Error ? err.message : String(err)
+              workersConfigError = sanitizeConfigError(err)
             }
           } else {
             profiles = []

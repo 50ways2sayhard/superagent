@@ -19,6 +19,15 @@ import {
 } from '../repos/debug.ts'
 import { paused } from '../services/pause.ts'
 import type { InspectCtx } from './index.ts'
+import { redactString } from './redact.ts'
+
+export function sanitizeConfigError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  // Strip multi-line YAML source excerpts (YAMLParseError embeds surrounding raw lines
+  // after the first newline, which may contain unredacted secrets/tokens).
+  const firstLine = raw.split(/\r?\n/, 1)[0].trim().replace(/:$/, '')
+  return redactString(firstLine || 'configuration parse error', 300)
+}
 
 export type DoctorSeverity = 'ok' | 'warn' | 'fail'
 
@@ -208,7 +217,8 @@ export function debugDoctor(c: InspectCtx): DoctorView {
       const hints: string[] = []
       if ((st.mode & 0o077) !== 0) {
         warnings.push(`database permissions are ${modeOctal} (recommended 600)`)
-        hints.push(`run \`chmod 600 ${dbResolved}\` to restrict database permissions`)
+        const quotedPath = dbResolved.replace(/(["\\$`])/g, '\\$1')
+        hints.push(`run \`chmod 600 "${quotedPath}"\` to restrict database permissions`)
       }
       if (walBytes > 64 * 1024 * 1024) {
         warnings.push(`WAL file is large (${Math.round(walBytes / (1024 * 1024))} MiB)`)
@@ -286,12 +296,13 @@ export function appendDoctorRuntimeChecks(base: DoctorView, ctx: DoctorRuntimeCo
 
   // 1. workers.yaml / worker profiles check
   if (ctx.workersConfigError) {
+    const sanitizedError = sanitizeConfigError(ctx.workersConfigError)
     extra.push({
       id: 'workers_config',
       severity: 'fail',
-      summary: `workers.yaml failed to load: ${ctx.workersConfigError}`,
+      summary: `workers.yaml failed to load: ${sanitizedError}`,
       hint: 'Fix workers.yaml or regenerate it with `superagent init --force`.',
-      details: { error: ctx.workersConfigError },
+      details: { error: sanitizedError },
     })
   } else if (ctx.profiles !== undefined) {
     if (ctx.profiles.length === 0) {

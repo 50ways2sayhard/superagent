@@ -717,7 +717,7 @@ test('debugDoctor populates actionable hints on all 9 core checks when warn or f
     assert.match(byId.get('questions_pending')?.hint ?? '', /superagent question list/)
 
     assert.equal(byId.get('db_hygiene')?.severity, 'warn')
-    assert.match(byId.get('db_hygiene')?.hint ?? '', /chmod 600/)
+    assert.match(byId.get('db_hygiene')?.hint ?? '', /chmod 600 "[^"]+"/)
 
     for (const ch of doc.checks) {
       if (ch.severity === 'warn' || ch.severity === 'fail') {
