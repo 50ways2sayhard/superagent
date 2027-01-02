@@ -776,5 +776,76 @@ void main() {
         expect(savedDraft!.everyMs, thirtyDaysMs);
       },
     );
+
+    testWidgets(
+      'clamps timezone popover within 320px viewport without overflow and supports selecting Europe/London',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final scroll = ScrollController();
+        addTearDown(scroll.dispose);
+
+        await tester.pumpWidget(
+          _wrapForui(
+            CronJobDetailView(
+              job: const CronJobView(
+                job: 'narrow-reflow-audit',
+                enabled: true,
+                at: ['08:30'],
+                weekdays: [1],
+              ),
+              isCreating: false,
+              isAdmin: true,
+              isBusy: false,
+              saveError: null,
+              saveSuccessNonce: 0,
+              roles: const [],
+              projects: const [],
+              scrollController: scroll,
+              onBack: () {},
+              onSave: (_, {renameFrom}) {},
+              onRunNow: (_) {},
+              onDelete: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.cron.tzDropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.cron.tzDropdown')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final popoverFinder = find.byKey(const Key('shell.cron.tzPopover'));
+        expect(popoverFinder, findsOneWidget);
+
+        final popoverRect = tester.getRect(popoverFinder);
+        expect(popoverRect.left, greaterThanOrEqualTo(0.0));
+        expect(popoverRect.right, lessThanOrEqualTo(320.0));
+        expect(popoverRect.width, lessThanOrEqualTo(296.0));
+
+        await tester.enterText(
+          find.byKey(const Key('shell.cron.tzSearchField')),
+          'London',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.cron.tzOption.Europe/London')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('未来 5 次触发预览 · Europe/London'), findsOneWidget);
+      },
+    );
   });
 }
