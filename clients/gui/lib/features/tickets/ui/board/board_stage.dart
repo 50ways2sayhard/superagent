@@ -2421,36 +2421,36 @@ class _SnoozedAttentionSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        FocusableInteractiveControl(
-          key: const Key('shell.snoozedTicketsToggle'),
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          semanticLabel: '已暂缓 ($total)',
-          expanded: expanded,
-          onTap: onToggle,
-          builder: (context, hovered, focused) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: BoxDecoration(
-              color: hovered ? tokens.hover : tokens.panel,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              border: Border.all(color: tokens.hairline),
-            ),
-            child: Row(
-              children: [
-                AnimatedDisclosureChevron(
-                  expanded: expanded,
-                  size: 13,
-                  color: tokens.textTertiary,
-                ),
-                const SizedBox(width: 6),
-                Icon(
-                  LucideIcons.bellOff,
-                  size: 12.5,
-                  color: tokens.textTertiary,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: SemanticHeading(
-                    level: 2,
+        SemanticHeading(
+          level: 2,
+          child: FocusableInteractiveControl(
+            key: const Key('shell.snoozedTicketsToggle'),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+            semanticLabel: '已暂缓 ($total)',
+            expanded: expanded,
+            onTap: onToggle,
+            builder: (context, hovered, focused) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: hovered ? tokens.hover : tokens.panel,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                border: Border.all(color: tokens.hairline),
+              ),
+              child: Row(
+                children: [
+                  AnimatedDisclosureChevron(
+                    expanded: expanded,
+                    size: 13,
+                    color: tokens.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    LucideIcons.bellOff,
+                    size: 12.5,
+                    color: tokens.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
                     child: Text(
                       '已暂缓',
                       style: theme.typography.body.xs.copyWith(
@@ -2460,16 +2460,16 @@ class _SnoozedAttentionSection extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-                Text(
-                  '$total',
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 11.5,
-                    color: tokens.textTertiary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  Text(
+                    '$total',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11.5,
+                      color: tokens.textTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -2493,67 +2493,67 @@ class _SnoozedAttentionSection extends StatelessWidget {
                 for (final t in snoozedTickets)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: FocusableInteractiveControl(
-                      key: Key('shell.board.card.${t.id}'),
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusSm,
-                      ),
-                      semanticLabel: '已暂缓工单：${t.displayTitle}',
-                      onTap: () => onOpenTicket(t),
-                      builder: (context, hovered, focused) => Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: hovered ? tokens.hover : tokens.card,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusSm,
-                          ),
-                          border: Border.all(color: tokens.borderSubtle),
-                        ),
-                        child: Row(
-                          children: [
-                            const StatusIcon(
-                              tone: StatusTone.attention,
-                              size: 13,
-                              slotSize: 13,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                t.displayTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 12.5,
-                                  color: tokens.textSecondary,
-                                ),
+                    child: _BoardHoverCardSurface(
+                      normalColor: tokens.card,
+                      hoverColor: tokens.hover,
+                      borderColor: tokens.borderSubtle,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: FocusableInteractiveControl(
+                              key: Key('shell.board.card.${t.id}'),
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusSm,
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            if (t.snoozedUntil != null) ...[
-                              Text(
-                                formatRemainingSnoozeShort(t.snoozedUntil),
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  color: tokens.textTertiary,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
+                              semanticLabel: '已暂缓工单：${t.displayTitle}',
+                              onTap: () => onOpenTicket(t),
+                              child: Row(
+                                children: [
+                                  const StatusIcon(
+                                    tone: StatusTone.attention,
+                                    size: 13,
+                                    slotSize: 13,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      t.displayTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontSize: 12.5,
+                                        color: tokens.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                  if (t.snoozedUntil != null) ...[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      formatRemainingSnoozeShort(
+                                        t.snoozedUntil,
+                                      ),
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontSize: 11,
+                                        color: tokens.textTertiary,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
-                              const SizedBox(width: 6),
-                            ],
-                            EditorialGhostAction(
-                              key: Key('shell.ticketTile.unsnooze.${t.id}'),
-                              label: '恢复提醒',
-                              compact: true,
-                              foregroundColor: tokens.textPrimary,
-                              onTap: () => onUnsnoozeTicket(t.id),
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: 6),
+                          EditorialGhostAction(
+                            key: Key('shell.ticketTile.unsnooze.${t.id}'),
+                            label: '恢复提醒',
+                            compact: true,
+                            foregroundColor: tokens.textPrimary,
+                            onTap: () => onUnsnoozeTicket(t.id),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -2748,93 +2748,258 @@ class _BoardListViewState extends State<_BoardListView> {
         final dotKind = _BoardListView._statusDotKind(t);
         final badgeVariant = _BoardListView._phaseBadgeVariant(t);
 
-        return FocusableInteractiveControl(
-          key: Key('shell.board.list.row.${t.id}'),
-          onTap: () => widget.onOpenTicket(t),
-          borderRadius: BorderRadius.zero,
-          semanticLabel: '${t.title}，${t.phase.label}',
-          builder: (rowCtx, hovered, _) => SaAnimatedSurface(
-            baseColor: sa.surface,
-            color: t.id == widget.selectedTicketId
-                ? sa.surfaceContainer
-                : (hovered ? hoverFill : sa.surface),
-            borderWidth: 0,
-            padding: EdgeInsets.symmetric(
-              horizontal: isCompact ? 4 : 8,
-              vertical: 12,
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Col 1: Status dot (top-aligned to title line) + title + mono meta
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: SaStatusDot(
-                              kind: dotKind,
-                              size: 7,
-                              reducedMotionOverride: reducedMotion,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  t.displayTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textHeightBehavior:
-                                      SaTypography.textHeightBehavior,
-                                  style: SaTypography.labelLg.copyWith(
-                                    fontSize: 13.5,
-                                    fontWeight: SaTypography.weightMedium,
-                                    color: sa.onSurface,
+        final isSelectedRow = t.id == widget.selectedTicketId;
+        return _BoardListRowHoverSurface(
+          baseColor: sa.surface,
+          normalColor: isSelectedRow ? sa.surfaceContainer : sa.surface,
+          hoverColor: isSelectedRow ? sa.surfaceContainer : hoverFill,
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 4 : 8,
+            vertical: 12,
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: FocusableInteractiveControl(
+                          key: Key('shell.board.list.row.${t.id}'),
+                          onTap: () => widget.onOpenTicket(t),
+                          borderRadius: BorderRadius.zero,
+                          semanticLabel: '${t.title}，${t.phase.label}',
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              // Col 1: Status dot (top-aligned to title line) + title + mono meta
+                              Expanded(
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 5),
+                                      child: SaStatusDot(
+                                        kind: dotKind,
+                                        size: 7,
+                                        reducedMotionOverride: reducedMotion,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            t.displayTitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            textHeightBehavior:
+                                                SaTypography.textHeightBehavior,
+                                            style: SaTypography.labelLg
+                                                .copyWith(
+                                                  fontSize: 13.5,
+                                                  fontWeight:
+                                                      SaTypography.weightMedium,
+                                                  color: sa.onSurface,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 2,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: [
+                                              Text(
+                                                slug,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: monoMuted,
+                                              ),
+                                              if (scope != null)
+                                                Text(
+                                                  '· @$scope',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: monoMuted,
+                                                ),
+                                              if (planTag != null)
+                                                Text(
+                                                  '· $planTag',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: monoMuted,
+                                                ),
+                                              if (!showRole && t.worker != null)
+                                                TicketWorkerChip(
+                                                  key: Key(
+                                                    'shell.board.list.worker.${t.id}',
+                                                  ),
+                                                  worker: t.worker!,
+                                                ),
+                                              if (!showMeta &&
+                                                  widget.showTokens &&
+                                                  t.usageSummary != null)
+                                                Text(
+                                                  formatTicketUsagePill(
+                                                    t.usageSummary!,
+                                                  ),
+                                                  key: Key(
+                                                    'shell.board.tokens.${t.id}',
+                                                  ),
+                                                  style: monoMuted,
+                                                ),
+                                              if (isCompact && elapsed != null)
+                                                Text(
+                                                  elapsed,
+                                                  key: Key(
+                                                    'shell.board.list.elapsed.${t.id}',
+                                                  ),
+                                                  style: monoMuted.copyWith(
+                                                    fontFeatures: const [
+                                                      FontFeature.tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              // Col 2: Phase badge (demo: 128px, mono 11px, radius-xs 4px)
+                              SizedBox(width: isCompact ? 8 : 12),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: isCompact ? 0 : 128,
+                                  maxWidth: isCompact ? 96 : 128,
+                                ),
+                                child: Align(
+                                  alignment: isCompact
+                                      ? AlignmentDirectional.centerEnd
+                                      : AlignmentDirectional.centerStart,
+                                  child: SaBadge(
+                                    label: status.label,
+                                    variant: badgeVariant,
+                                    mono: true,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
-                                Wrap(
+                              ),
+                              // Col 3: Source mono badge (demo: 92px)
+                              if (showSource) ...[
+                                const SizedBox(width: 12),
+                                SizedBox(
+                                  width: 92,
+                                  child:
+                                      sourceText != null &&
+                                          sourceText.isNotEmpty
+                                      ? Align(
+                                          alignment:
+                                              AlignmentDirectional.centerStart,
+                                          child: SaBadge(
+                                            label: sourceText,
+                                            variant: SaBadgeVariant.neutral,
+                                            mono: true,
+                                          ),
+                                        )
+                                      : Text('—', style: monoMuted),
+                                ),
+                              ],
+                              // Col 4: Role / Executor (demo: 148px)
+                              if (showRole) ...[
+                                const SizedBox(width: 12),
+                                SizedBox(
+                                  width: 148,
+                                  child: hasRole || t.worker != null
+                                      ? Row(
+                                          children: [
+                                            if (hasRole)
+                                              Flexible(
+                                                child: Text(
+                                                  t.role!,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: SaTypography
+                                                        .weightMedium,
+                                                    color: sa.onSurface,
+                                                    height: 1.25,
+                                                  ),
+                                                ),
+                                              ),
+                                            if (hasRole &&
+                                                executorLabel != null &&
+                                                executorLabel.isNotEmpty)
+                                              const SizedBox(width: 6),
+                                            if (executorLabel != null &&
+                                                executorLabel.isNotEmpty)
+                                              Flexible(
+                                                child: Text(
+                                                  executorLabel,
+                                                  key: Key(
+                                                    'shell.board.list.worker.${t.id}',
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: buildMonoTextStyle(
+                                                    fontSize: 11,
+                                                    color: sa.onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        )
+                                      : Text('—', style: monoMuted),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Col 5: Relations / PR / Tokens / Backlog action (demo: 84–104px)
+                      if (showMeta) ...[
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 104,
+                          child: t.isBacklog
+                              ? Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: CompactActionCluster(
+                                    collapseBelowWidth: 320,
+                                    availableWidth: constraints.maxWidth,
+                                    overflowButtonKey: Key(
+                                      'shell.board.list.more.${t.id}',
+                                    ),
+                                    secondaryActions: [
+                                      CompactActionItem(
+                                        key: Key('shell.board.start.${t.id}'),
+                                        label: '立即开始',
+                                        icon: LucideIcons.play,
+                                        variant: SaButtonVariant.outline,
+                                        onPress: () => widget.onStartBacklog(t),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Wrap(
                                   spacing: 6,
                                   runSpacing: 2,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    Text(
-                                      slug,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: monoMuted,
-                                    ),
-                                    if (scope != null)
-                                      Text(
-                                        '· @$scope',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: monoMuted,
-                                      ),
-                                    if (planTag != null)
-                                      Text(
-                                        '· $planTag',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: monoMuted,
-                                      ),
-                                    if (!showRole && t.worker != null)
-                                      TicketWorkerChip(
-                                        key: Key(
-                                          'shell.board.list.worker.${t.id}',
-                                        ),
-                                        worker: t.worker!,
-                                      ),
-                                    if (!showMeta &&
-                                        prRef != null &&
-                                        prLink != null)
+                                    if (prRef != null && prLink != null)
                                       _BoardPrRefActions(
                                         keyPrefix:
                                             'shell.board.list.pr.${t.id}',
@@ -2842,231 +3007,100 @@ class _BoardListViewState extends State<_BoardListView> {
                                         url: prLink.url,
                                         projectScope: t.project ?? scope,
                                         compact: true,
+                                        showStateLabel: false,
                                         monoMeta: monoMuted,
                                         monoMuted: monoMuted,
-                                      ),
-                                    if (!showMeta &&
-                                        widget.showTokens &&
+                                      )
+                                    else if (widget.showTokens &&
                                         t.usageSummary != null)
                                       Text(
                                         formatTicketUsagePill(t.usageSummary!),
                                         key: Key('shell.board.tokens.${t.id}'),
-                                        style: monoMuted,
-                                      ),
-                                    if (isCompact && elapsed != null)
+                                        style: monoMuted.copyWith(fontSize: 12),
+                                      )
+                                    else if (t.dependsOn.isNotEmpty)
                                       Text(
-                                        elapsed,
-                                        key: Key(
-                                          'shell.board.list.elapsed.${t.id}',
-                                        ),
-                                        style: monoMuted.copyWith(
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
+                                        '依赖 ${t.dependsOn.length}',
+                                        style: monoMuted.copyWith(fontSize: 12),
+                                      )
+                                    else if (t.blocks.isNotEmpty)
+                                      Text(
+                                        '阻塞 ${t.blocks.length}',
+                                        style: monoMuted.copyWith(fontSize: 12),
+                                      )
+                                    else
+                                      Text(
+                                        '—',
+                                        style: monoMuted.copyWith(fontSize: 12),
                                       ),
                                   ],
                                 ),
-                              ],
+                        ),
+                      ] else if (t.isBacklog) ...[
+                        const SizedBox(width: 8),
+                        CompactActionCluster(
+                          collapseBelowWidth: 320,
+                          availableWidth: constraints.maxWidth,
+                          overflowButtonKey: Key(
+                            'shell.board.list.more.${t.id}',
+                          ),
+                          secondaryActions: [
+                            CompactActionItem(
+                              key: Key('shell.board.start.${t.id}'),
+                              label: '立即开始',
+                              icon: LucideIcons.play,
+                              variant: SaButtonVariant.outline,
+                              onPress: () => widget.onStartBacklog(t),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // Col 2: Phase badge (demo: 128px, mono 11px, radius-xs 4px)
-                    SizedBox(width: isCompact ? 8 : 12),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minWidth: isCompact ? 0 : 128,
-                        maxWidth: isCompact ? 96 : 128,
-                      ),
-                      child: Align(
-                        alignment: isCompact
-                            ? AlignmentDirectional.centerEnd
-                            : AlignmentDirectional.centerStart,
-                        child: SaBadge(
-                          label: status.label,
-                          variant: badgeVariant,
-                          mono: true,
+                          ],
                         ),
-                      ),
-                    ),
-                    // Col 3: Source mono badge (demo: 92px)
-                    if (showSource) ...[
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: 92,
-                        child: sourceText != null && sourceText.isNotEmpty
-                            ? Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: SaBadge(
-                                  label: sourceText,
-                                  variant: SaBadgeVariant.neutral,
-                                  mono: true,
-                                ),
-                              )
-                            : Text('—', style: monoMuted),
-                      ),
-                    ],
-                    // Col 4: Role / Executor (demo: 148px)
-                    if (showRole) ...[
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: 148,
-                        child: hasRole || t.worker != null
-                            ? Row(
-                                children: [
-                                  if (hasRole)
-                                    Flexible(
-                                      child: Text(
-                                        t.role!,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: SaTypography.weightMedium,
-                                          color: sa.onSurface,
-                                          height: 1.25,
-                                        ),
-                                      ),
-                                    ),
-                                  if (hasRole &&
-                                      executorLabel != null &&
-                                      executorLabel.isNotEmpty)
-                                    const SizedBox(width: 6),
-                                  if (executorLabel != null &&
-                                      executorLabel.isNotEmpty)
-                                    Flexible(
-                                      child: Text(
-                                        executorLabel,
-                                        key: Key(
-                                          'shell.board.list.worker.${t.id}',
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: buildMonoTextStyle(
-                                          fontSize: 11,
-                                          color: sa.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              )
-                            : Text('—', style: monoMuted),
-                      ),
-                    ],
-                    // Col 5: Relations / PR / Tokens / Backlog action (demo: 84–104px)
-                    if (showMeta) ...[
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: 104,
-                        child: t.isBacklog
-                            ? Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: CompactActionCluster(
-                                  collapseBelowWidth: 320,
-                                  availableWidth: constraints.maxWidth,
-                                  overflowButtonKey: Key(
-                                    'shell.board.list.more.${t.id}',
-                                  ),
-                                  secondaryActions: [
-                                    CompactActionItem(
-                                      key: Key('shell.board.start.${t.id}'),
-                                      label: '立即开始',
-                                      icon: LucideIcons.play,
-                                      variant: SaButtonVariant.outline,
-                                      onPress: () => widget.onStartBacklog(t),
-                                    ),
+                      ],
+                      // Col 6: Updated (demo: 74px, right-aligned mono 12px)
+                      if (showMeta) ...[
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 74,
+                          child: Text(
+                            elapsed ?? '—',
+                            key: elapsed != null
+                                ? Key('shell.board.list.elapsed.${t.id}')
+                                : null,
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            softWrap: false,
+                            style:
+                                buildMonoTextStyle(
+                                  fontSize: 12,
+                                  color: sa.onSurfaceVariant,
+                                ).copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
                                   ],
                                 ),
-                              )
-                            : Wrap(
-                                spacing: 6,
-                                runSpacing: 2,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  if (prRef != null && prLink != null)
-                                    _BoardPrRefActions(
-                                      keyPrefix: 'shell.board.list.pr.${t.id}',
-                                      prRef: prRef,
-                                      url: prLink.url,
-                                      projectScope: t.project ?? scope,
-                                      compact: true,
-                                      showStateLabel: false,
-                                      monoMeta: monoMuted,
-                                      monoMuted: monoMuted,
-                                    )
-                                  else if (widget.showTokens &&
-                                      t.usageSummary != null)
-                                    Text(
-                                      formatTicketUsagePill(t.usageSummary!),
-                                      key: Key('shell.board.tokens.${t.id}'),
-                                      style: monoMuted.copyWith(fontSize: 12),
-                                    )
-                                  else if (t.dependsOn.isNotEmpty)
-                                    Text(
-                                      '依赖 ${t.dependsOn.length}',
-                                      style: monoMuted.copyWith(fontSize: 12),
-                                    )
-                                  else if (t.blocks.isNotEmpty)
-                                    Text(
-                                      '阻塞 ${t.blocks.length}',
-                                      style: monoMuted.copyWith(fontSize: 12),
-                                    )
-                                  else
-                                    Text(
-                                      '—',
-                                      style: monoMuted.copyWith(fontSize: 12),
-                                    ),
-                                ],
-                              ),
-                      ),
-                    ] else if (t.isBacklog) ...[
-                      const SizedBox(width: 8),
-                      CompactActionCluster(
-                        collapseBelowWidth: 320,
-                        availableWidth: constraints.maxWidth,
-                        overflowButtonKey: Key('shell.board.list.more.${t.id}'),
-                        secondaryActions: [
-                          CompactActionItem(
-                            key: Key('shell.board.start.${t.id}'),
-                            label: '立即开始',
-                            icon: LucideIcons.play,
-                            variant: SaButtonVariant.outline,
-                            onPress: () => widget.onStartBacklog(t),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ],
-                    // Col 6: Updated (demo: 74px, right-aligned mono 12px)
-                    if (showMeta) ...[
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: 74,
-                        child: Text(
-                          elapsed ?? '—',
-                          key: elapsed != null
-                              ? Key('shell.board.list.elapsed.${t.id}')
-                              : null,
-                          textAlign: TextAlign.right,
-                          maxLines: 1,
-                          softWrap: false,
-                          style:
-                              buildMonoTextStyle(
-                                fontSize: 12,
-                                color: sa.onSurfaceVariant,
-                              ).copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                  ),
+                  if (!showMeta && prRef != null && prLink != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 17, top: 2),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _BoardPrRefActions(
+                          keyPrefix: 'shell.board.list.pr.${t.id}',
+                          prRef: prRef,
+                          url: prLink.url,
+                          projectScope: t.project ?? scope,
+                          compact: true,
+                          monoMeta: monoMuted,
+                          monoMuted: monoMuted,
                         ),
                       ),
-                    ],
-                  ],
-                );
-              },
-            ),
+                    ),
+                ],
+              );
+            },
           ),
         );
       },
@@ -3084,11 +3118,14 @@ class _BoardListViewState extends State<_BoardListView> {
         children: [
           Icon(LucideIcons.archive, size: 12.5, color: sa.onSurfaceVariant),
           const SizedBox(width: 6),
-          Text(
-            '已归档',
-            style: SaTypography.labelSm.copyWith(
-              fontWeight: SaTypography.weightMedium,
-              color: sa.onSurfaceVariant,
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              '已归档',
+              style: SaTypography.labelSm.copyWith(
+                fontWeight: SaTypography.weightMedium,
+                color: sa.onSurfaceVariant,
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -3284,6 +3321,93 @@ class _BoardListViewState extends State<_BoardListView> {
 
 /// Compact rotating arc icon for actively running cards; stays static in test
 /// bindings and when reduced motion is enabled so `pumpAndSettle` completes.
+class _BoardHoverCardSurface extends StatefulWidget {
+  final Color normalColor;
+  final Color hoverColor;
+  final Color borderColor;
+  final Widget child;
+
+  const _BoardHoverCardSurface({
+    required this.normalColor,
+    required this.hoverColor,
+    required this.borderColor,
+    required this.child,
+  });
+
+  @override
+  State<_BoardHoverCardSurface> createState() => _BoardHoverCardSurfaceState();
+}
+
+class _BoardHoverCardSurfaceState extends State<_BoardHoverCardSurface> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      opaque: false,
+      onEnter: (_) {
+        if (!_hovered && mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered && mounted) setState(() => _hovered = false);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: _hovered ? widget.hoverColor : widget.normalColor,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          border: Border.all(color: widget.borderColor),
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _BoardListRowHoverSurface extends StatefulWidget {
+  final Color baseColor;
+  final Color normalColor;
+  final Color hoverColor;
+  final EdgeInsetsGeometry padding;
+  final Widget child;
+
+  const _BoardListRowHoverSurface({
+    required this.baseColor,
+    required this.normalColor,
+    required this.hoverColor,
+    required this.padding,
+    required this.child,
+  });
+
+  @override
+  State<_BoardListRowHoverSurface> createState() =>
+      _BoardListRowHoverSurfaceState();
+}
+
+class _BoardListRowHoverSurfaceState extends State<_BoardListRowHoverSurface> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      opaque: false,
+      onEnter: (_) {
+        if (!_hovered && mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered && mounted) setState(() => _hovered = false);
+      },
+      child: SaAnimatedSurface(
+        baseColor: widget.baseColor,
+        color: _hovered ? widget.hoverColor : widget.normalColor,
+        borderWidth: 0,
+        padding: widget.padding,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _CompactWorkingSpinner extends StatefulWidget {
   final Color color;
 

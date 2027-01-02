@@ -260,35 +260,29 @@ class PrReviewDrawer extends StatelessWidget {
                       );
                       final itemError = threadErrors[thread.id];
 
-                      return FocusableInteractiveControl(
-                        key: Key(
-                          'shell.gitDiff.prReviewDrawerItem.${thread.id}',
-                        ),
-                        semanticLabel: '跳转到 $locationLabel',
-                        onTap: () => onJumpToThread(thread),
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusSm,
-                        ),
-                        builder: (context, hovered, _) => Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: hovered ? sa.surfaceContainer : sa.surface,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusSm,
-                            ),
-                            border: Border.all(
-                              color: isSelected
-                                  ? tokens.borderFocus
-                                  : sa.outlineVariant,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
+                      return _PrReviewDrawerCardSurface(
+                        isSelected: isSelected,
+                        borderColor: isSelected
+                            ? tokens.borderFocus
+                            : sa.outlineVariant,
+                        normalColor: sa.surface,
+                        hoverColor: sa.surfaceContainer,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: FocusableInteractiveControl(
+                                    key: Key(
+                                      'shell.gitDiff.prReviewDrawerItem.${thread.id}',
+                                    ),
+                                    semanticLabel: '跳转到 $locationLabel',
+                                    onTap: () => onJumpToThread(thread),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusSm,
+                                    ),
                                     child: Text(
                                       locationLabel,
                                       maxLines: 1,
@@ -300,127 +294,128 @@ class PrReviewDrawer extends StatelessWidget {
                                       ).copyWith(fontWeight: FontWeight.w600),
                                     ),
                                   ),
-                                  if (onSendToAgent != null)
-                                    AppTooltip(
-                                      message: '发给 Agent',
-                                      child: AppIconButton(
-                                        key: Key(
-                                          'shell.gitDiff.prReviewDrawerSend.${thread.id}',
-                                        ),
-                                        semanticLabel: '发给 Agent',
-                                        variant: SaButtonVariant.ghost,
-                                        size: SaButtonSize.xs,
-                                        onPress: () => onSendToAgent!(thread),
-                                        child: Icon(
-                                          LucideIcons.wandSparkles,
-                                          size: 13,
-                                          color: sa.onSurfaceVariant,
-                                        ),
+                                ),
+                                if (onSendToAgent != null)
+                                  AppTooltip(
+                                    message: '发给 Agent',
+                                    excludeFromSemantics: true,
+                                    child: AppIconButton(
+                                      key: Key(
+                                        'shell.gitDiff.prReviewDrawerSend.${thread.id}',
                                       ),
-                                    ),
-                                  if (canMutate && onToggleResolved != null)
-                                    AppTooltip(
-                                      message: thread.isResolved
-                                          ? '重新打开'
-                                          : '标记已解决',
-                                      child: AppIconButton(
-                                        key: Key(
-                                          'shell.gitDiff.prReviewDrawerResolve.${thread.id}',
-                                        ),
-                                        semanticLabel: thread.isResolved
-                                            ? '重新打开评审'
-                                            : '解决评审',
-                                        variant: SaButtonVariant.ghost,
-                                        size: SaButtonSize.xs,
-                                        onPress: isBusy
-                                            ? null
-                                            : () => onToggleResolved!(
-                                                thread,
-                                                !thread.isResolved,
-                                              ),
-                                        child: Icon(
-                                          thread.isResolved
-                                              ? LucideIcons.rotateCcw
-                                              : LucideIcons.checkCircle2,
-                                          size: 13,
-                                          color: thread.isResolved
-                                              ? sa.onSurfaceVariant
-                                              : tokens.statusSuccess,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      thread.comments.length > 1
-                                          ? '@$author · ${thread.comments.length} 条回复'
-                                          : '@$author',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.typography.body.xs.copyWith(
-                                        fontSize: 11,
-                                        color: tokens.textSecondary,
+                                      semanticLabel: '发给 Agent',
+                                      variant: SaButtonVariant.ghost,
+                                      size: SaButtonSize.xs,
+                                      onPress: () => onSendToAgent!(thread),
+                                      child: Icon(
+                                        LucideIcons.wandSparkles,
+                                        size: 13,
+                                        color: sa.onSurfaceVariant,
                                       ),
                                     ),
                                   ),
-                                  if (isQueued)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 1,
+                                if (canMutate && onToggleResolved != null)
+                                  AppTooltip(
+                                    message: thread.isResolved
+                                        ? '重新打开'
+                                        : '标记已解决',
+                                    excludeFromSemantics: true,
+                                    child: AppIconButton(
+                                      key: Key(
+                                        'shell.gitDiff.prReviewDrawerResolve.${thread.id}',
                                       ),
-                                      decoration: BoxDecoration(
-                                        color: tokens.statusInfoSurface,
-                                        borderRadius: BorderRadius.circular(
-                                          AppVisualTokens.radius2xs,
-                                        ),
-                                        border: Border.all(
-                                          color: tokens.statusInfoBorder,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        '已排队',
-                                        style: theme.typography.body.xs
-                                            .copyWith(
-                                              fontSize: 9.5,
-                                              color: tokens.statusInfo,
+                                      semanticLabel: thread.isResolved
+                                          ? '重新打开评审'
+                                          : '解决评审',
+                                      variant: SaButtonVariant.ghost,
+                                      size: SaButtonSize.xs,
+                                      onPress: isBusy
+                                          ? null
+                                          : () => onToggleResolved!(
+                                              thread,
+                                              !thread.isResolved,
                                             ),
+                                      child: Icon(
+                                        thread.isResolved
+                                            ? LucideIcons.rotateCcw
+                                            : LucideIcons.checkCircle2,
+                                        size: 13,
+                                        color: thread.isResolved
+                                            ? sa.onSurfaceVariant
+                                            : tokens.statusSuccess,
                                       ),
                                     ),
-                                ],
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    thread.comments.length > 1
+                                        ? '@$author · ${thread.comments.length} 条回复'
+                                        : '@$author',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 11,
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                if (isQueued)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tokens.statusInfoSurface,
+                                      borderRadius: BorderRadius.circular(
+                                        AppVisualTokens.radius2xs,
+                                      ),
+                                      border: Border.all(
+                                        color: tokens.statusInfoBorder,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '已排队',
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontSize: 9.5,
+                                        color: tokens.statusInfo,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (preview.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                preview,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11.5,
+                                  color: tokens.textPrimary,
+                                  height: 1.35,
+                                ),
                               ),
-                              if (preview.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  preview,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontSize: 11.5,
-                                    color: tokens.textPrimary,
-                                    height: 1.35,
-                                  ),
-                                ),
-                              ],
-                              if (itemError != null &&
-                                  itemError.trim().isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  itemError,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontSize: 10.5,
-                                    color: tokens.dangerText,
-                                  ),
-                                ),
-                              ],
                             ],
-                          ),
+                            if (itemError != null &&
+                                itemError.trim().isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                itemError,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.dangerText,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       );
                     },
@@ -503,6 +498,53 @@ class _FilterTab extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _PrReviewDrawerCardSurface extends StatefulWidget {
+  final bool isSelected;
+  final Color borderColor;
+  final Color normalColor;
+  final Color hoverColor;
+  final Widget child;
+
+  const _PrReviewDrawerCardSurface({
+    required this.isSelected,
+    required this.borderColor,
+    required this.normalColor,
+    required this.hoverColor,
+    required this.child,
+  });
+
+  @override
+  State<_PrReviewDrawerCardSurface> createState() =>
+      _PrReviewDrawerCardSurfaceState();
+}
+
+class _PrReviewDrawerCardSurfaceState
+    extends State<_PrReviewDrawerCardSurface> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      opaque: false,
+      onEnter: (_) {
+        if (!_hovered && mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered && mounted) setState(() => _hovered = false);
+      },
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: _hovered ? widget.hoverColor : widget.normalColor,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          border: Border.all(color: widget.borderColor),
+        ),
+        child: widget.child,
       ),
     );
   }

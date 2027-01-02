@@ -490,53 +490,413 @@ void main() {
     );
   });
 
-  test('AppTooltip never wraps a raw InkWell in lib/ (use AppIconButton or FocusableInteractiveControl)', () {
-    final tooltipRe = RegExp(r'\bAppTooltip\s*\(');
-    final inkWellRe = RegExp(r'\bInkWell\s*\(');
-    final violations = <String>[];
-
-    String stripLineComments(String source) {
-      return source
-          .split('\n')
-          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
-          .join('\n');
-    }
-
-    int findMatchingParen(String s, int openIndex) {
+  group('AppTooltip + InkWell and FocusableInteractiveControl semantic guardrails', () {
+    int findMatchingParenAware(String s, int openIndex) {
       var depth = 0;
-      for (var i = openIndex; i < s.length; i++) {
+      var i = openIndex;
+      final n = s.length;
+      while (i < n) {
         final ch = s[i];
+        final next = i + 1 < n ? s[i + 1] : '';
+        if (ch == '/' && next == '/') {
+          final nl = s.indexOf('\n', i);
+          i = nl == -1 ? n : nl + 1;
+          continue;
+        }
+        if (ch == '/' && next == '*') {
+          final end = s.indexOf('*/', i + 2);
+          i = end == -1 ? n : end + 2;
+          continue;
+        }
+        if (ch == "'" || ch == '"') {
+          final q = ch;
+          final isRaw =
+              i > 0 &&
+              s[i - 1] == 'r' &&
+              (i < 2 || !RegExp(r'[A-Za-z0-9_]').hasMatch(s[i - 2]));
+          final triple = '$q$q$q';
+          if (i + 3 <= n && s.substring(i, i + 3) == triple) {
+            i += 3;
+            while (i < n) {
+              if (!isRaw && s[i] == r'\') {
+                i += 2;
+                continue;
+              }
+              if (i + 3 <= n && s.substring(i, i + 3) == triple) {
+                i += 3;
+                break;
+              }
+              i++;
+            }
+          } else {
+            i++;
+            while (i < n) {
+              if (!isRaw && s[i] == r'\') {
+                i += 2;
+                continue;
+              }
+              if (s[i] == q) {
+                i++;
+                break;
+              }
+              i++;
+            }
+          }
+          continue;
+        }
         if (ch == '(') {
           depth++;
         } else if (ch == ')') {
           depth--;
           if (depth == 0) return i;
         }
+        i++;
       }
-      return s.length - 1;
+      return n - 1;
+    }
+
+    String stripCommentsAndStrings(String s) {
+      final out = StringBuffer();
+      var i = 0;
+      final n = s.length;
+      while (i < n) {
+        final ch = s[i];
+        final next = i + 1 < n ? s[i + 1] : '';
+        if (ch == '/' && next == '/') {
+          final nl = s.indexOf('\n', i);
+          if (nl == -1) break;
+          out.write('\n');
+          i = nl + 1;
+          continue;
+        }
+        if (ch == '/' && next == '*') {
+          final end = s.indexOf('*/', i + 2);
+          if (end == -1) break;
+          final newlines = '\n'.allMatches(s.substring(i, end + 2)).length;
+          for (var k = 0; k < newlines; k++) {
+            out.write('\n');
+          }
+          i = end + 2;
+          continue;
+        }
+        if (ch == "'" || ch == '"') {
+          final q = ch;
+          final isRaw =
+              i > 0 &&
+              s[i - 1] == 'r' &&
+              (i < 2 || !RegExp(r'[A-Za-z0-9_]').hasMatch(s[i - 2]));
+          final triple = '$q$q$q';
+          final start = i;
+          if (i + 3 <= n && s.substring(i, i + 3) == triple) {
+            i += 3;
+            while (i < n) {
+              if (!isRaw && s[i] == r'\') {
+                i += 2;
+                continue;
+              }
+              if (i + 3 <= n && s.substring(i, i + 3) == triple) {
+                i += 3;
+                break;
+              }
+              i++;
+            }
+          } else {
+            i++;
+            while (i < n) {
+              if (!isRaw && s[i] == r'\') {
+                i += 2;
+                continue;
+              }
+              if (s[i] == q) {
+                i++;
+                break;
+              }
+              i++;
+            }
+          }
+          final newlines = '\n'.allMatches(s.substring(start, i)).length;
+          out.write('""');
+          for (var k = 0; k < newlines; k++) {
+            out.write('\n');
+          }
+          continue;
+        }
+        out.write(ch);
+        i++;
+      }
+      return out.toString();
+    }
+
+    String extractTopLevelArgs(String body) {
+      final cleaned = stripCommentsAndStrings(body);
+      final out = StringBuffer();
+      var depth = 0;
+      for (var i = 0; i < cleaned.length; i++) {
+        final ch = cleaned[i];
+        if (ch == '(' || ch == '[' || ch == '{') {
+          depth++;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          if (depth > 0) depth--;
+        } else if (depth == 0) {
+          out.write(ch);
+        }
+      }
+      return out.toString();
     }
 
     int lineOfOffset(String s, int offset) =>
         '\n'.allMatches(s.substring(0, offset)).length + 1;
 
-    for (final file in _dartFiles(_libDir)) {
-      final rel = _relToLib(file.path);
-      final cleaned = stripLineComments(file.readAsStringSync());
-      for (final m in tooltipRe.allMatches(cleaned)) {
-        final openParen = m.end - 1;
-        final closeParen = findMatchingParen(cleaned, openParen);
-        final body = cleaned.substring(openParen + 1, closeParen);
-        if (inkWellRe.hasMatch(body)) {
-          violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+    List<String> findAppTooltipInkWellViolations(Map<String, String> sources) {
+      final tooltipRe = RegExp(r'\bAppTooltip\s*\(');
+      final inkWellRe = RegExp(r'\bInkWell\s*\(');
+      final childVarRe = RegExp(r'\bchild\s*:\s*([A-Za-z_]\w*)\b');
+      final violations = <String>[];
+
+      for (final entry in sources.entries) {
+        final rel = entry.key;
+        final src = entry.value;
+        final cleaned = stripCommentsAndStrings(src);
+        for (final m in tooltipRe.allMatches(cleaned)) {
+          final openParen = m.end - 1;
+          final closeParen = findMatchingParenAware(cleaned, openParen);
+          final body = cleaned.substring(openParen + 1, closeParen);
+          if (inkWellRe.hasMatch(body)) {
+            violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+            continue;
+          }
+          final topArgs = extractTopLevelArgs(body);
+          final childVarMatch = childVarRe.firstMatch(topArgs);
+          if (childVarMatch != null) {
+            final varName = childVarMatch.group(1)!;
+            final windowStart = m.start > 4000 ? m.start - 4000 : 0;
+            final prefix = cleaned.substring(windowStart, m.start);
+            final assignRe = RegExp(
+              '(?:(?:final|var|Widget)\\s+)?${RegExp.escape(varName)}\\s*=(?!=)([\\s\\S]*?);',
+            );
+            var holdsInkWell = false;
+            for (final am in assignRe.allMatches(prefix)) {
+              final rhs = am.group(1) ?? '';
+              if (inkWellRe.hasMatch(rhs)) {
+                holdsInkWell = true;
+              } else if (!RegExp('\\b${RegExp.escape(varName)}\\b')
+                  .hasMatch(rhs)) {
+                holdsInkWell = false;
+              }
+            }
+            if (holdsInkWell) {
+              violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+            }
+          }
         }
       }
+      violations.sort();
+      return violations;
     }
 
-    expect(
-      violations,
-      isEmpty,
-      reason: 'Use AppIconButton.compact or FocusableInteractiveControl with AppTooltip(excludeFromSemantics: true) instead of wrapping raw InkWell in AppTooltip.',
-    );
+    List<String> findFocusableControlSemanticViolations(
+      Map<String, String> sources,
+    ) {
+      final ficRe = RegExp(r'\bFocusableInteractiveControl\s*\(');
+      final guardedChildRe = RegExp(
+        r'\b(AppIconButton(?:\.compact)?|FButton(?:\.\w+)?|CompactActionCluster|EditorialGhostAction|FocusableInteractiveControl|_BoardPrRefActions|_TabRenameButton|_TabCloseButton|SemanticHeading)\s*\(',
+      );
+      final nestedTabButtonRe = RegExp(
+        r'\b(_TabRenameButton|_TabCloseButton)\s*\(',
+      );
+      final semanticLabelRe = RegExp(r'\bsemanticLabel\s*:');
+      final excludeFalseRe = RegExp(r'\bexcludeSemantics\s*:\s*false\b');
+      final buttonFalseRe = RegExp(r'\bbutton\s*:\s*false\b');
+      final violations = <String>[];
+
+      for (final entry in sources.entries) {
+        final rel = entry.key;
+        final cleaned = stripCommentsAndStrings(entry.value);
+        for (final m in ficRe.allMatches(cleaned)) {
+          final openParen = m.end - 1;
+          final closeParen = findMatchingParenAware(cleaned, openParen);
+          final body = cleaned.substring(openParen + 1, closeParen);
+          final topArgs = extractTopLevelArgs(body);
+          final hasLabel = semanticLabelRe.hasMatch(topArgs);
+          final hasExcludeFalse = excludeFalseRe.hasMatch(topArgs);
+          final hasButtonFalse = buttonFalseRe.hasMatch(topArgs);
+
+          if (hasLabel && !hasExcludeFalse) {
+            final childMatch = guardedChildRe.firstMatch(body);
+            if (childMatch != null) {
+              violations.add(
+                '$rel:${lineOfOffset(cleaned, m.start)} (${childMatch.group(1)})',
+              );
+              continue;
+            }
+          }
+          if (!hasButtonFalse) {
+            final tabBtnMatch = nestedTabButtonRe.firstMatch(body);
+            if (tabBtnMatch != null) {
+              violations.add(
+                '$rel:${lineOfOffset(cleaned, m.start)} (${tabBtnMatch.group(1)})',
+              );
+            }
+          }
+        }
+      }
+      violations.sort();
+      return violations;
+    }
+
+    test('AppTooltip never wraps a raw InkWell in lib/ (direct or via local variable)', () {
+      final libSources = <String, String>{
+        for (final file in _dartFiles(_libDir))
+          _relToLib(file.path): file.readAsStringSync(),
+      };
+      final violations = findAppTooltipInkWellViolations(libSources);
+
+      expect(
+        violations,
+        isEmpty,
+        reason: 'Use AppIconButton.compact or FocusableInteractiveControl with AppTooltip(excludeFromSemantics: true) instead of wrapping raw InkWell in AppTooltip.',
+      );
+
+      // Negative self-checks: direct wrapping and local-variable indirection.
+      expect(
+        findAppTooltipInkWellViolations({
+          'demo/direct.dart': '''
+Widget build() => AppTooltip(
+  message: 'tip',
+  child: InkWell(onTap: () {}, child: const Text('x')),
+);
+''',
+        }),
+        ['demo/direct.dart:1'],
+      );
+      expect(
+        findAppTooltipInkWellViolations({
+          'demo/indirect.dart': '''
+Widget build() {
+  Widget content = Material(
+    child: InkWell(onTap: () {}, child: const Text('x')),
+  );
+  content = AppTooltip(message: 'tip', child: content);
+  return content;
+}
+''',
+        }),
+        ['demo/indirect.dart:5'],
+      );
+
+      // Positive self-check: FocusableInteractiveControl wrapped in AppTooltip.
+      expect(
+        findAppTooltipInkWellViolations({
+          'demo/valid.dart': '''
+Widget build() {
+  Widget content = FocusableInteractiveControl(
+    semanticLabel: 'tip',
+    onTap: () {},
+    child: const Text('x'),
+  );
+  content = AppTooltip(
+    message: 'tip',
+    excludeFromSemantics: true,
+    child: content,
+  );
+  return content;
+}
+''',
+        }),
+        isEmpty,
+      );
+    });
+
+    test('FocusableInteractiveControl with semanticLabel never erases interactive children or SemanticHeading in lib/', () {
+      final libSources = <String, String>{
+        for (final file in _dartFiles(_libDir))
+          _relToLib(file.path): file.readAsStringSync(),
+      };
+      final violations = findFocusableControlSemanticViolations(libSources);
+
+      expect(
+        violations,
+        isEmpty,
+        reason: 'Do not wrap interactive child controls or SemanticHeading inside FocusableInteractiveControl with semanticLabel (default excludeSemantics: true) or nest tab action buttons inside a button control. Decouple sibling buttons or place SemanticHeading outside the toggle.',
+      );
+
+      // Negative self-checks: semantic erasure of child button or heading, and nested tab buttons.
+      expect(
+        findFocusableControlSemanticViolations({
+          'demo/erased_button.dart': '''
+Widget build() => FocusableInteractiveControl(
+  semanticLabel: 'group (2)',
+  onTap: () {},
+  child: Row(
+    children: [
+      AppIconButton(semanticLabel: 'remove', onPress: () {}, child: const SizedBox()),
+    ],
+  ),
+);
+''',
+        }),
+        ['demo/erased_button.dart:1 (AppIconButton)'],
+      );
+      expect(
+        findFocusableControlSemanticViolations({
+          'demo/erased_heading.dart': '''
+Widget build() => FocusableInteractiveControl(
+  semanticLabel: 'archived (3)',
+  expanded: true,
+  onTap: () {},
+  child: const SemanticHeading(level: 2, child: Text('Archived')),
+);
+''',
+        }),
+        ['demo/erased_heading.dart:1 (SemanticHeading)'],
+      );
+      expect(
+        findFocusableControlSemanticViolations({
+          'demo/nested_tab_btn.dart': '''
+Widget build() => FocusableInteractiveControl(
+  button: true,
+  excludeSemantics: false,
+  onTap: () {},
+  child: Row(children: [_TabRenameButton(), _TabCloseButton()]),
+);
+''',
+        }),
+        ['demo/nested_tab_btn.dart:1 (_TabRenameButton)'],
+      );
+
+      // Positive self-checks: sibling buttons and heading outside disclosure toggle.
+      expect(
+        findFocusableControlSemanticViolations({
+          'demo/valid_siblings.dart': '''
+Widget build() => Row(
+  children: [
+    Expanded(
+      child: FocusableInteractiveControl(
+        semanticLabel: 'group (2)',
+        expanded: true,
+        onTap: () {},
+        child: const Text('group'),
+      ),
+    ),
+    AppIconButton(semanticLabel: 'remove', onPress: () {}, child: const SizedBox()),
+  ],
+);
+''',
+          'demo/valid_heading.dart': '''
+Widget build() => SemanticHeading(
+  level: 2,
+  child: FocusableInteractiveControl(
+    semanticLabel: 'archived (3)',
+    expanded: true,
+    onTap: () {},
+    child: const Text('Archived'),
+  ),
+);
+''',
+        }),
+        isEmpty,
+      );
+    });
   });
 
   test('every FTextField, SaTextField, FSelect, SaSelect, FSwitch, SaSwitch, FCheckbox, and SaCheckbox in lib/ has a programmatic label', () {

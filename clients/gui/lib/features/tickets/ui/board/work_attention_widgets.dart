@@ -81,64 +81,68 @@ class WorkAttentionPlanCard extends StatelessWidget {
     if (compact) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 4),
-        child: FocusableInteractiveControl(
-          key: Key('shell.planAttentionTile.${plan.id}'),
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          semanticLabel: '$statusLabel：$title',
-          onTap: onTap,
-          builder: (context, hovered, focused) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: hovered ? tokens.hover : tokens.card,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const StatusIcon(
-                  tone: StatusTone.attention,
-                  size: 13,
-                  slotSize: 13,
-                  iconOverride: LucideIcons.listChecks,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textSecondary,
-                      height: 1.25,
-                    ),
-                  ),
-                ),
-                if (onUnsnooze != null) ...[
-                  const SizedBox(width: 6),
-                  if (plan.snoozedUntil != null) ...[
-                    Text(
-                      formatRemainingSnoozeShort(plan.snoozedUntil),
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11,
-                        color: tokens.textTertiary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+        child: _CompactPlanCardSurface(
+          normalColor: tokens.card,
+          hoverColor: tokens.hover,
+          borderColor: tokens.borderSubtle,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: FocusableInteractiveControl(
+                  key: Key('shell.planAttentionTile.${plan.id}'),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                  semanticLabel: '$statusLabel：$title',
+                  onTap: onTap,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const StatusIcon(
+                        tone: StatusTone.attention,
+                        size: 13,
+                        slotSize: 13,
+                        iconOverride: LucideIcons.listChecks,
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  EditorialGhostAction(
-                    key: Key('shell.planAttentionTile.unsnooze.${plan.id}'),
-                    label: '恢复提醒',
-                    compact: true,
-                    foregroundColor: tokens.textPrimary,
-                    onTap: onUnsnooze,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.textSecondary,
+                            height: 1.25,
+                          ),
+                        ),
+                      ),
+                      if (onUnsnooze != null && plan.snoozedUntil != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          formatRemainingSnoozeShort(plan.snoozedUntil),
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textTertiary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
+                ),
+              ),
+              if (onUnsnooze != null) ...[
+                const SizedBox(width: 6),
+                EditorialGhostAction(
+                  key: Key('shell.planAttentionTile.unsnooze.${plan.id}'),
+                  label: '恢复提醒',
+                  compact: true,
+                  foregroundColor: tokens.textPrimary,
+                  onTap: onUnsnooze,
+                ),
               ],
-            ),
+            ],
           ),
         ),
       );
@@ -520,6 +524,50 @@ class WorkAttentionOverflowBanners extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _CompactPlanCardSurface extends StatefulWidget {
+  final Color normalColor;
+  final Color hoverColor;
+  final Color borderColor;
+  final Widget child;
+
+  const _CompactPlanCardSurface({
+    required this.normalColor,
+    required this.hoverColor,
+    required this.borderColor,
+    required this.child,
+  });
+
+  @override
+  State<_CompactPlanCardSurface> createState() =>
+      _CompactPlanCardSurfaceState();
+}
+
+class _CompactPlanCardSurfaceState extends State<_CompactPlanCardSurface> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      opaque: false,
+      onEnter: (_) {
+        if (!_hovered && mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered && mounted) setState(() => _hovered = false);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: _hovered ? widget.hoverColor : widget.normalColor,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          border: Border.all(color: widget.borderColor),
+        ),
+        child: widget.child,
       ),
     );
   }

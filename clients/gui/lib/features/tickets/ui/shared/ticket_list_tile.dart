@@ -789,6 +789,7 @@ class TicketListTile extends StatelessWidget {
                                 key: Key('shell.ticketTile.quote.${ticket.id}'),
                                 icon: LucideIcons.quote,
                                 label: condensed ? '' : '引用',
+                                semanticLabel: '引用到主会话输入框',
                                 tooltip: '引用到主会话输入框',
                                 compact: true,
                                 onTap: onQuote,

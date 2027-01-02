@@ -197,6 +197,7 @@ class EditorialMetaHeader extends StatelessWidget {
 class EditorialGhostAction extends StatelessWidget {
   final IconData? icon;
   final String label;
+  final String? semanticLabel;
   final IconData? trailingIcon;
   final VoidCallback? onTap;
   final String? tooltip;
@@ -209,6 +210,7 @@ class EditorialGhostAction extends StatelessWidget {
     super.key,
     this.icon,
     required this.label,
+    this.semanticLabel,
     this.trailingIcon,
     this.onTap,
     this.tooltip,
@@ -216,7 +218,12 @@ class EditorialGhostAction extends StatelessWidget {
     this.compact = false,
     this.focusNode,
     this.expanded,
-  });
+  }) : assert(
+         (semanticLabel != null && semanticLabel != '') ||
+             label != '' ||
+             (tooltip != null && tooltip != ''),
+         'EditorialGhostAction requires a non-empty semanticLabel, label, or tooltip.',
+       );
 
   @override
   Widget build(BuildContext context) {
@@ -224,15 +231,23 @@ class EditorialGhostAction extends StatelessWidget {
     final enabled = onTap != null;
     final hasLabel = label.isNotEmpty;
     final hasTooltip = tooltip != null && tooltip!.isNotEmpty;
+    final explicitSemantic = semanticLabel?.trim();
+    final trimmedLabel = label.trim();
+    final trimmedTooltip = tooltip?.trim();
+    final effectiveSemanticLabel =
+        (explicitSemantic != null && explicitSemantic.isNotEmpty)
+        ? explicitSemantic
+        : (trimmedLabel.isNotEmpty ? trimmedLabel : trimmedTooltip);
     final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
 
     return FocusableInteractiveControl(
       focusNode: focusNode,
       expanded: expanded,
       onTap: onTap,
+      enabled: enabled,
       disabledMouseCursor: MouseCursor.defer,
       borderRadius: radius,
-      semanticLabel: !hasLabel && hasTooltip ? tooltip : null,
+      semanticLabel: effectiveSemanticLabel,
       builder: (context, hovered, _) {
         final fg =
             foregroundColor ??
@@ -276,7 +291,7 @@ class EditorialGhostAction extends StatelessWidget {
         if (hasTooltip) {
           inner = AppTooltip(
             message: tooltip!,
-            excludeFromSemantics: !hasLabel,
+            excludeFromSemantics: true,
             child: inner,
           );
         }

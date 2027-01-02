@@ -504,7 +504,7 @@ class _ConnectViewState extends State<ConnectView> {
                   const SizedBox(width: 4),
                   AppIconButton(
                     key: Key('connect.profile.delete.${profile.id}'),
-                    semanticLabel: '删除已保存连接',
+                    semanticLabel: '删除已保存连接 ${profile.name}',
                     variant: SaButtonVariant.ghost,
                     size: SaButtonSize.xs,
                     onPress: connecting
