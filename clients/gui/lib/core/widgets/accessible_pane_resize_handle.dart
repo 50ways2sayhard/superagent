@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'accessible_popover.dart';
 import 'focusable_interactive_control.dart';
 
 class _ResizePaneIntent extends Intent {
@@ -249,112 +250,115 @@ class _AccessiblePaneResizeHandleState
         widget.childBuilder?.call(context, _hovered, _focused, _dragging) ??
         _buildDefaultChild(context, tokens, active);
 
-    return Semantics(
-      key: widget.handleKey,
-      container: true,
-      slider: true,
-      label: widget.semanticLabel,
-      value: '${widget.currentSize.round()}px',
-      increasedValue: canIncrease ? '${increasedSize.round()}px' : null,
-      decreasedValue: canDecrease ? '${decreasedSize.round()}px' : null,
-      onIncrease: canIncrease ? () => widget.onStepSize(step) : null,
-      onDecrease: canDecrease ? () => widget.onStepSize(-step) : null,
-      child: SaMenu(
-        controller: _menuController,
-        alignEnd: _resolvedAlignEnd(context),
-        popupGap: 6,
-        entriesBuilder: (_) => <SaMenuEntry>[
-          SaMenuItem(
-            key: decreaseKey,
-            enabled: canDecrease,
-            icon: const Icon(LucideIcons.minus, size: 14),
-            label: decreaseLabel,
-            onSelected: () => widget.onStepSize(-step),
-          ),
-          SaMenuItem(
-            key: increaseKey,
-            enabled: canIncrease,
-            icon: const Icon(LucideIcons.plus, size: 14),
-            label: increaseLabel,
-            onSelected: () => widget.onStepSize(step),
-          ),
-          SaMenuItem(
-            key: Key('${widget.menuKeyPrefix}.reset'),
-            enabled: canReset,
-            icon: const Icon(LucideIcons.rotateCcw, size: 14),
-            label: '恢复默认 (${widget.defaultSize.round()}px)',
-            onSelected: widget.onResetSize,
-          ),
-        ],
-        triggerBuilder: (context, _, toggle) => FocusableActionDetector(
-          focusNode: _focusNode,
-          mouseCursor: isHorizontal
-              ? SystemMouseCursors.resizeColumn
-              : SystemMouseCursors.resizeRow,
-          onShowHoverHighlight: (v) {
-            if (_hovered != v && mounted) setState(() => _hovered = v);
-          },
-          onShowFocusHighlight: (v) {
-            if (_focused != v && mounted) setState(() => _focused = v);
-          },
-          shortcuts: shortcuts,
-          actions: <Type, Action<Intent>>{
-            _ResizePaneIntent: CallbackAction<_ResizePaneIntent>(
-              onInvoke: (intent) {
-                widget.onKeyboardDelta(intent.delta);
-                return null;
-              },
-            ),
-            ActivateIntent: CallbackAction<ActivateIntent>(
-              onInvoke: (_) {
-                toggle();
-                return null;
-              },
-            ),
-            ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
-              onInvoke: (_) {
-                toggle();
-                return null;
-              },
-            ),
-          },
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: toggle,
-            onHorizontalDragStart: isHorizontal
-                ? (_) {
-                    _menuController.hide();
-                    _dragUpdated = false;
-                    setState(() => _dragging = true);
-                  }
-                : null,
-            onHorizontalDragUpdate: isHorizontal
-                ? (d) {
-                    _dragUpdated = true;
-                    widget.onDragDelta(d.delta.dx);
-                  }
-                : null,
-            onHorizontalDragEnd: isHorizontal ? (_) => _finishDrag() : null,
-            onHorizontalDragCancel: isHorizontal ? _finishDrag : null,
-            onVerticalDragStart: !isHorizontal
-                ? (_) {
-                    _menuController.hide();
-                    _dragUpdated = false;
-                    setState(() => _dragging = true);
-                  }
-                : null,
-            onVerticalDragUpdate: !isHorizontal
-                ? (d) {
-                    _dragUpdated = true;
-                    widget.onDragDelta(d.delta.dy);
-                  }
-                : null,
-            onVerticalDragEnd: !isHorizontal ? (_) => _finishDrag() : null,
-            onVerticalDragCancel: !isHorizontal ? _finishDrag : null,
-            child: childWidget,
-          ),
+    return AccessiblePopoverMenu(
+      controller: _menuController,
+      childFocusNode: _focusNode,
+      alignEnd: _resolvedAlignEnd(context),
+      popupGap: 6,
+      entriesBuilder: (_) => <SaMenuEntry>[
+        SaMenuItem(
+          key: decreaseKey,
+          enabled: canDecrease,
+          icon: const Icon(LucideIcons.minus, size: 14),
+          label: decreaseLabel,
+          onSelected: () => widget.onStepSize(-step),
         ),
-      ),
+        SaMenuItem(
+          key: increaseKey,
+          enabled: canIncrease,
+          icon: const Icon(LucideIcons.plus, size: 14),
+          label: increaseLabel,
+          onSelected: () => widget.onStepSize(step),
+        ),
+        SaMenuItem(
+          key: Key('${widget.menuKeyPrefix}.reset'),
+          enabled: canReset,
+          icon: const Icon(LucideIcons.rotateCcw, size: 14),
+          label: '恢复默认 (${widget.defaultSize.round()}px)',
+          onSelected: widget.onResetSize,
+        ),
+      ],
+      triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+          Semantics(
+            key: widget.handleKey,
+            container: true,
+            slider: true,
+            expanded: expanded,
+            label: widget.semanticLabel,
+            value: '${widget.currentSize.round()}px',
+            increasedValue: canIncrease ? '${increasedSize.round()}px' : null,
+            decreasedValue: canDecrease ? '${decreasedSize.round()}px' : null,
+            onIncrease: canIncrease ? () => widget.onStepSize(step) : null,
+            onDecrease: canDecrease ? () => widget.onStepSize(-step) : null,
+            child: FocusableActionDetector(
+              focusNode: triggerFocusNode,
+              mouseCursor: isHorizontal
+                  ? SystemMouseCursors.resizeColumn
+                  : SystemMouseCursors.resizeRow,
+              onShowHoverHighlight: (v) {
+                if (_hovered != v && mounted) setState(() => _hovered = v);
+              },
+              onShowFocusHighlight: (v) {
+                if (_focused != v && mounted) setState(() => _focused = v);
+              },
+              shortcuts: shortcuts,
+              actions: <Type, Action<Intent>>{
+                _ResizePaneIntent: CallbackAction<_ResizePaneIntent>(
+                  onInvoke: (intent) {
+                    widget.onKeyboardDelta(intent.delta);
+                    return null;
+                  },
+                ),
+                ActivateIntent: CallbackAction<ActivateIntent>(
+                  onInvoke: (_) {
+                    toggle();
+                    return null;
+                  },
+                ),
+                ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+                  onInvoke: (_) {
+                    toggle();
+                    return null;
+                  },
+                ),
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: toggle,
+                onHorizontalDragStart: isHorizontal
+                    ? (_) {
+                        _menuController.hide();
+                        _dragUpdated = false;
+                        setState(() => _dragging = true);
+                      }
+                    : null,
+                onHorizontalDragUpdate: isHorizontal
+                    ? (d) {
+                        _dragUpdated = true;
+                        widget.onDragDelta(d.delta.dx);
+                      }
+                    : null,
+                onHorizontalDragEnd: isHorizontal ? (_) => _finishDrag() : null,
+                onHorizontalDragCancel: isHorizontal ? _finishDrag : null,
+                onVerticalDragStart: !isHorizontal
+                    ? (_) {
+                        _menuController.hide();
+                        _dragUpdated = false;
+                        setState(() => _dragging = true);
+                      }
+                    : null,
+                onVerticalDragUpdate: !isHorizontal
+                    ? (d) {
+                        _dragUpdated = true;
+                        widget.onDragDelta(d.delta.dy);
+                      }
+                    : null,
+                onVerticalDragEnd: !isHorizontal ? (_) => _finishDrag() : null,
+                onVerticalDragCancel: !isHorizontal ? _finishDrag : null,
+                child: childWidget,
+              ),
+            ),
+          ),
     );
   }
 }

@@ -2062,4 +2062,97 @@ FocusableInteractiveControl(
       );
     });
   });
+
+  test('raw SaPopover/SaMenu/FPopover/FPopoverMenu calls are banned outside core/widgets/accessible_popover.dart', () {
+    // Temporary allowlist: Preview tab accessibility work is tracked
+    // separately (see non-goals).
+    const allowedFiles = <String>{
+      'core/widgets/accessible_popover.dart',
+      'features/preview/ui/dev_servers_popover.dart',
+    };
+    final rawPopoverRe = RegExp(
+      r'\b(?:SaPopover|SaMenu|FPopover|FPopoverMenu)\s*\(',
+    );
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    List<String> findViolations(String source, String rel) {
+      if (allowedFiles.contains(rel)) return const [];
+      final cleanedLines = stripLineComments(source).split('\n');
+      final found = <String>[];
+      for (var i = 0; i < cleanedLines.length; i++) {
+        final line = cleanedLines[i];
+        if (line.isEmpty) continue;
+        final match = rawPopoverRe.firstMatch(line);
+        if (match != null) {
+          final symbol = match.group(0)!.replaceAll(RegExp(r'\s*\($'), '');
+          found.add('$rel:${i + 1} ($symbol)');
+        }
+      }
+      return found;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason:
+          'Use AccessiblePopover or AccessiblePopoverMenu from '
+          'core/widgets/accessible_popover.dart instead of raw SaPopover, '
+          'SaMenu, FPopover, or FPopoverMenu so every trigger exposes '
+          'programmatic expanded semantics (WCAG 2.2 SC 4.1.2) and restores '
+          'keyboard focus on Escape (WCAG 2.2 SC 2.4.3).',
+    );
+
+    // Self-checks: verify raw calls are caught, shared wrappers and
+    // allowlisted files pass, and comments are ignored.
+    expect(
+      findViolations(
+        'SaPopover(triggerBuilder: (_, _, _) => const SizedBox(), contentBuilder: (_, _) => const SizedBox())\n'
+            'SaMenu(triggerBuilder: (_, _, _) => const SizedBox())\n'
+            'FPopover(child: const SizedBox())\n'
+            'FPopoverMenu(child: const SizedBox())',
+        'features/example/ui/raw_popover.dart',
+      ),
+      [
+        'features/example/ui/raw_popover.dart:1 (SaPopover)',
+        'features/example/ui/raw_popover.dart:2 (SaMenu)',
+        'features/example/ui/raw_popover.dart:3 (FPopover)',
+        'features/example/ui/raw_popover.dart:4 (FPopoverMenu)',
+      ],
+    );
+    expect(
+      findViolations(
+        '// SaPopover( and SaMenu( in comments do not count.\n'
+            'AccessiblePopover(triggerBuilder: (_, _, _, _) => const SizedBox(), contentBuilder: (_, _) => const SizedBox())\n'
+            'AccessiblePopoverMenu(triggerBuilder: (_, _, _, _) => const SizedBox())',
+        'features/example/ui/accessible_popover_usage.dart',
+      ),
+      isEmpty,
+    );
+    expect(
+      findViolations(
+        'SaPopover(triggerBuilder: (_, _, _) => const SizedBox(), contentBuilder: (_, _) => const SizedBox())',
+        'core/widgets/accessible_popover.dart',
+      ),
+      isEmpty,
+    );
+    expect(
+      findViolations(
+        'SaPopover(triggerBuilder: (_, _, _) => const SizedBox(), contentBuilder: (_, _) => const SizedBox())',
+        'features/preview/ui/dev_servers_popover.dart',
+      ),
+      isEmpty,
+    );
+  });
 }

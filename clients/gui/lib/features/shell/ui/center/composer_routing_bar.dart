@@ -5,6 +5,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import 'project_mention.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
@@ -199,7 +200,7 @@ class ComposerRoutingBar extends StatelessWidget {
 
     return KeyedSubtree(
       key: const Key('shell.composer.routingBar'),
-      child: SaMenu(
+      child: AccessiblePopoverMenu(
         alignEnd: false,
         popupGap: 8,
         entriesBuilder: (_) => <SaMenuEntry>[
@@ -227,12 +228,15 @@ class ComposerRoutingBar extends StatelessWidget {
               ),
             ),
         ],
-        triggerBuilder: (context, _, toggle) => _RouteTriggerPill(
-          key: const Key('shell.composer.routeTrigger'),
-          explicitRole: selectedExplicit,
-          roles: roles,
-          onTap: toggle,
-        ),
+        triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+            _RouteTriggerPill(
+              key: const Key('shell.composer.routeTrigger'),
+              focusNode: triggerFocusNode,
+              expanded: expanded,
+              explicitRole: selectedExplicit,
+              roles: roles,
+              onTap: toggle,
+            ),
       ),
     );
   }
@@ -243,12 +247,16 @@ class _RouteTriggerPill extends StatelessWidget {
   final String? explicitRole;
   final List<RoleView> roles;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
+  final bool? expanded;
 
   const _RouteTriggerPill({
     super.key,
     required this.explicitRole,
     required this.roles,
     required this.onTap,
+    this.focusNode,
+    this.expanded,
   });
 
   @override
@@ -263,6 +271,8 @@ class _RouteTriggerPill extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 160),
       child: FocusableInteractiveControl(
+        focusNode: focusNode,
+        expanded: expanded,
         onTap: onTap,
         semanticLabel: label,
         borderRadius: radius,

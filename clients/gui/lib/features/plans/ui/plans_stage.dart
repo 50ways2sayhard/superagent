@@ -16,6 +16,7 @@ import '../../governance/state/governance_bloc.dart';
 import '../state/plan_search_query.dart';
 import '../state/plans_bloc.dart';
 import '../../tickets/state/ticket_board_cubit.dart';
+import '../../../core/widgets/accessible_popover.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
@@ -183,7 +184,7 @@ class _PlansStageState extends State<PlansStage> {
 
     Widget buildCreateMenu() {
       final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
-      return SaMenu(
+      return AccessiblePopoverMenu(
         alignEnd: true,
         popupGap: 6,
         entriesBuilder: (menuContext) => <SaMenuEntry>[
@@ -201,37 +202,47 @@ class _PlansStageState extends State<PlansStage> {
             onSelected: widget.onDraftPlanInMainSession,
           ),
         ],
-        triggerBuilder: (context, _, toggle) => FocusableInteractiveControl(
-          key: const Key('plans.moreMenu'),
-          semanticLabel: '新建计划',
-          borderRadius: radius,
-          onTap: toggle,
-          builder: (context, hovered, focused) => SaAnimatedSurface(
-            baseColor: tokens.actionBg,
-            color: hovered ? tokens.actionBgHover : tokens.actionBg,
-            borderWidth: 0,
-            borderRadius: radius,
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(LucideIcons.plus, size: 13.5, color: tokens.actionFg),
-                const SizedBox(width: 5),
-                Text(
-                  '新建',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.actionFg,
-                    height: 1.2,
-                  ),
+        triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+            FocusableInteractiveControl(
+              key: const Key('plans.moreMenu'),
+              focusNode: triggerFocusNode,
+              expanded: expanded,
+              semanticLabel: '新建计划',
+              borderRadius: radius,
+              onTap: toggle,
+              builder: (context, hovered, focused) => SaAnimatedSurface(
+                baseColor: tokens.actionBg,
+                color: hovered ? tokens.actionBgHover : tokens.actionBg,
+                borderWidth: 0,
+                borderRadius: radius,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 6,
                 ),
-                const SizedBox(width: 3),
-                Icon(LucideIcons.chevronDown, size: 12, color: tokens.actionFg),
-              ],
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.plus, size: 13.5, color: tokens.actionFg),
+                    const SizedBox(width: 5),
+                    Text(
+                      '新建',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.actionFg,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      LucideIcons.chevronDown,
+                      size: 12,
+                      color: tokens.actionFg,
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
       );
     }
 

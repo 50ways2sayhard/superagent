@@ -1036,18 +1036,18 @@ void main() {
         expect(isRowSelected(rowKeys[0]), isTrue);
 
         // Downward navigation past viewport bottom scrolls selected row into view.
-        for (var i = 0; i < 10; i++) {
+        for (var i = 0; i < 14; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
           await tester.pumpAndSettle();
         }
-        expect(isRowSelected(rowKeys[10]), isTrue);
+        expect(isRowSelected(rowKeys[14]), isTrue);
         expect(scrollPos().pixels, greaterThan(0));
-        final row10Rect = tester.getRect(find.byKey(rowKeys[10]));
-        expect(row10Rect.top, greaterThanOrEqualTo(scrollRect().top - 0.5));
-        expect(row10Rect.bottom, lessThanOrEqualTo(scrollRect().bottom + 0.5));
+        final row14Rect = tester.getRect(find.byKey(rowKeys[14]));
+        expect(row14Rect.top, greaterThanOrEqualTo(scrollRect().top - 0.5));
+        expect(row14Rect.bottom, lessThanOrEqualTo(scrollRect().bottom + 0.5));
 
         // Upward navigation step-by-step keeps every newly selected row inside viewport.
-        for (var i = 9; i >= 0; i--) {
+        for (var i = 13; i >= 0; i--) {
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
           await tester.pumpAndSettle();
           expect(isRowSelected(rowKeys[i]), isTrue);
@@ -1101,13 +1101,11 @@ void main() {
         expect(scrollPos().pixels, 0);
         expect(isRowSelected(rowKeys.first), isTrue);
 
-        // Tapping non-interactive interior text keeps input focused for keyboard nav.
-        await tester.tap(
-          find.descendant(
-            of: find.byKey(const Key('shell.quickSearch.overlay')),
-            matching: find.text('工单'),
-          ),
+        // Tapping non-interactive interior padding keeps input focused for keyboard nav.
+        final overlayRect = tester.getRect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
         );
+        await tester.tapAt(overlayRect.topLeft + const Offset(8, 8));
         await tester.pumpAndSettle();
         final searchEditable = tester.widget<EditableText>(
           find.descendant(
@@ -1130,7 +1128,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(isRowSelected(rowKeys[2]), isTrue);
 
-        for (var i = 3; i <= 10; i++) {
+        for (var i = 3; i <= 14; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
           await tester.pumpAndSettle();
           expect(

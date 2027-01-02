@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'accessible_popover.dart';
 import 'app_icon_button.dart';
 import 'async_state_widgets.dart';
 import 'focusable_interactive_control.dart';
@@ -505,7 +506,7 @@ class CompactActionCluster extends StatelessWidget {
 
     final hasBothGroups = normalItems.isNotEmpty && destructiveItems.isNotEmpty;
 
-    return SaMenu(
+    return AccessiblePopoverMenu(
       alignEnd:
           menuAnchor == Alignment.topRight ||
           menuAnchor == Alignment.bottomRight,
@@ -515,14 +516,17 @@ class CompactActionCluster extends StatelessWidget {
         if (hasBothGroups) const SaMenuDivider(),
         for (final item in destructiveItems) buildMenuItem(item),
       ],
-      triggerBuilder: (ctx, _, toggle) => AppIconButton(
-        key: overflowButtonKey,
-        semanticLabel: overflowSemanticLabel,
-        variant: SaButtonVariant.ghost,
-        size: SaButtonSize.xs,
-        onPress: toggle,
-        child: const Icon(LucideIcons.ellipsis, size: 16),
-      ),
+      triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+          AppIconButton(
+            key: overflowButtonKey,
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            semanticLabel: overflowSemanticLabel,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.xs,
+            onPress: toggle,
+            child: const Icon(LucideIcons.ellipsis, size: 16),
+          ),
     );
   }
 

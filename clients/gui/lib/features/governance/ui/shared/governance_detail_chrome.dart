@@ -5,6 +5,7 @@ import '../../../../core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
@@ -67,7 +68,7 @@ class GovernanceDetailTopBar extends StatelessWidget {
         ),
         const Spacer(),
         if (showMoreMenu && menuActions.isNotEmpty)
-          SaMenu(
+          AccessiblePopoverMenu(
             alignEnd: true,
             popupGap: 4,
             entriesBuilder: (_) => <SaMenuEntry>[
@@ -82,14 +83,17 @@ class GovernanceDetailTopBar extends StatelessWidget {
                   onSelected: () => action.onPress?.call(),
                 ),
             ],
-            triggerBuilder: (_, _, toggle) => AppIconButton(
-              key: moreMenuKey,
-              semanticLabel: '更多操作',
-              variant: SaButtonVariant.ghost,
-              size: SaButtonSize.xs,
-              onPress: toggle,
-              child: const Icon(LucideIcons.ellipsis, size: 16),
-            ),
+            triggerBuilder: (_, expanded, triggerFocusNode, toggle) =>
+                AppIconButton(
+                  key: moreMenuKey,
+                  focusNode: triggerFocusNode,
+                  expanded: expanded,
+                  semanticLabel: '更多操作',
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
+                  onPress: toggle,
+                  child: const Icon(LucideIcons.ellipsis, size: 16),
+                ),
           ),
       ],
     );
