@@ -631,6 +631,7 @@ void main() {
 
       expect(copied, 'bravo charlie delta echo\nfoxtrot ');
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(
@@ -760,6 +761,7 @@ void main() {
             'row-53 payload text',
       ]);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(
@@ -843,6 +845,7 @@ void main() {
 
       expect(copied, 'editable');
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   group('normalizeQuotedSelection', () {

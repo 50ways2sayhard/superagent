@@ -11,10 +11,12 @@ import {
   launchConfigPathFor,
   parseLaunchConfigText,
   resolveConfinedCwd,
+  validateReadyPath,
   writeLaunchConfig,
 } from '../../config/launch.ts'
 import {
   isAllowedConfiguredPreviewUrl,
+  previewCommandSignature,
   type DetectedLaunchServer,
   type LaunchConfigFile,
   type LaunchServerConfig,
@@ -89,10 +91,6 @@ export interface DevServerSupervisorOptions {
   stopGraceMs?: number
 }
 
-function commandSignature(server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'command'>): string {
-  return `${server.name}\0${server.cwd}\0${server.command}`
-}
-
 async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): Promise<boolean> {
   return new Promise((resolveOk) => {
     const sock = createConnection({ port, host })
@@ -110,11 +108,17 @@ async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): 
   })
 }
 
-async function probeHttpReady(url: string, readyPath: string, port: number): Promise<boolean> {
+export async function probeHttpReady(
+  url: string,
+  readyPath: string,
+  port: number,
+): Promise<boolean> {
+  const checked = validateReadyPath(readyPath, url)
+  if (!checked.ok) return false
+  const target = checked.resolvedUrl
   const tcpUp = (await probeTcpPort(port, '127.0.0.1')) || (await probeTcpPort(port, '::1'))
   if (!tcpUp) return false
   try {
-    const target = new URL(readyPath, url).toString()
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 1500)
     try {
@@ -469,6 +473,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       cwd: cfg.cwd,
       port: cfg.port,
       url: cfg.url,
+      ...(cfg.env && Object.keys(cfg.env).length > 0 ? { env: { ...cfg.env } } : {}),
       readyPath: cfg.readyPath ?? '/',
       readyTimeoutMs: cfg.readyTimeoutMs ?? 30_000,
       status: rt?.status ?? 'stopped',
@@ -478,7 +483,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       ...(rt?.exitCode !== undefined ? { exitCode: rt.exitCode } : {}),
       ...(rt?.signal !== undefined ? { signal: rt.signal } : {}),
       ...(rt?.lastError ? { lastError: rt.lastError } : {}),
-      approved: ws.approvedCommands.has(commandSignature(cfg)),
+      approved: ws.approvedCommands.has(previewCommandSignature(cfg)),
     }
   }
 
@@ -521,7 +526,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
     this.#invalidateWorkspaceCache(ws)
     if (opts?.approveCommands) {
       for (const s of written.config.servers) {
-        ws.approvedCommands.add(commandSignature(s))
+        ws.approvedCommands.add(previewCommandSignature(s))
       }
     }
     this.#appendLog(
@@ -555,13 +560,13 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const read = await this.#readConfigOrDefault(root)
     const cfg = read.config?.servers.find((s) => s.name === serverName)
     if (!cfg) return false
-    return ws.approvedCommands.has(commandSignature(cfg))
+    return ws.approvedCommands.has(previewCommandSignature(cfg))
   }
 
   async startServer(
     workspaceRoot: string,
     serverName: string,
-    opts?: { approve?: boolean },
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
@@ -595,8 +600,26 @@ export class DevServerSupervisor implements PreviewManagerPort {
       }
     }
 
+    const sig = previewCommandSignature(cfg)
+    if (opts?.expectedSignature !== undefined && sig !== opts.expectedSignature) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'CONFIG_CHANGED',
+        error:
+          'Server configuration changed after approval proposal was created; please re-review and confirm the updated configuration',
+      }
+    }
     if (opts?.approve) {
-      ws.approvedCommands.add(commandSignature(cfg))
+      ws.approvedCommands.add(sig)
+    } else if (!ws.approvedCommands.has(sig)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CONFIRMATION_REQUIRED',
+        error:
+          'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+      }
     }
 
     const existing = ws.servers.get(cfg.name)
@@ -760,12 +783,60 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async restartServer(
     workspaceRoot: string,
     serverName: string,
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
   > {
+    if (this.#closed) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'CLOSED',
+        error: 'Preview supervisor is shutting down',
+      }
+    }
+    const root = resolve(workspaceRoot)
+    const ws = this.#getWorkspace(root)
+    const read = await this.#readConfigOrDefault(root)
+    if (!read.config) {
+      return {
+        ok: false,
+        status: read.hasLaunchConfig ? 400 : 404,
+        code: read.hasLaunchConfig ? 'INVALID_LAUNCH_CONFIG' : 'NO_LAUNCH_CONFIG',
+        error: read.error ?? 'No .superagent/launch.json found in workspace',
+      }
+    }
+    const cfg = read.config.servers.find((s) => s.name === serverName)
+    if (!cfg) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: `Unknown server "${serverName}" in .superagent/launch.json`,
+      }
+    }
+    const sig = previewCommandSignature(cfg)
+    if (opts?.expectedSignature !== undefined && sig !== opts.expectedSignature) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'CONFIG_CHANGED',
+        error:
+          'Server configuration changed after approval proposal was created; please re-review and confirm the updated configuration',
+      }
+    }
+    if (!opts?.approve && !ws.approvedCommands.has(sig)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CONFIRMATION_REQUIRED',
+        error:
+          'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+      }
+    }
     await this.stopServer(workspaceRoot, serverName)
-    return this.startServer(workspaceRoot, serverName, { approve: true })
+    return this.startServer(workspaceRoot, serverName, opts)
   }
 
   getLogs(

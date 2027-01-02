@@ -387,6 +387,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Future<QuestionCardMeta> dismissQuestion(String questionId);
   Future<List<QuestionCardMeta>> questions({String status = 'pending'});
   Future<({List<CronJobView> jobs, bool configurable})> cronJobs();
+  Future<GovernanceSummaryView> governanceSummary();
   Future<List<CronJobView>> saveCronJob(CronJobView job, {String? renameFrom});
   Future<List<CronJobView>> deleteCronJob(String job);
   Future<({String triggerId, String job})> runCronJobNow(String job);
@@ -713,6 +714,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   });
   Future<PreviewLogsResultView> previewLogs({
     String? project,
@@ -2378,6 +2380,12 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<GovernanceSummaryView> governanceSummary() async {
+    final data = await call('governance/summary');
+    return GovernanceSummaryView.fromJson(data);
+  }
+
+  @override
   Future<List<CronJobView>> saveCronJob(
     CronJobView job, {
     String? renameFrom,
@@ -3560,10 +3568,12 @@ class SuperAgentClient implements SuperAgentTransport {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) async {
     final data = await call('preview/restart', {
       ..._previewWorkspaceArgs(project: project, path: path),
       'server': server,
+      'confirmed': confirmed,
     });
     return WorkspacePreviewStateView.fromJson(data);
   }

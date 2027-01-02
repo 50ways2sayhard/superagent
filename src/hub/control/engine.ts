@@ -12,6 +12,7 @@ import { validateHooks } from '../../config/hooks.ts'
 import { validateLaunchConfig } from '../../config/launch.ts'
 import {
   isLoopbackUrl,
+  previewCommandSignature,
   type LaunchConfigFile,
   type PreviewInteractAction,
 } from '../../protocol/preview.ts'
@@ -1437,8 +1438,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         }
         if (prop.action === 'start') {
           const serverName = String(p.server ?? '')
+          const expectedSignature =
+            typeof p.expectedSignature === 'string' && p.expectedSignature
+              ? p.expectedSignature
+              : undefined
           const started = await deps.preview.startServer(workspaceRoot, serverName, {
             approve: true,
+            ...(expectedSignature ? { expectedSignature } : {}),
           })
           if (!started.ok) {
             return {
@@ -1470,6 +1476,49 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           return {
             ok: true,
             result: { server: started.server, snapshot: started.snapshot },
+            receipt,
+          }
+        }
+        if (prop.action === 'restart') {
+          const serverName = String(p.server ?? '')
+          const expectedSignature =
+            typeof p.expectedSignature === 'string' && p.expectedSignature
+              ? p.expectedSignature
+              : undefined
+          const restarted = await deps.preview.restartServer(workspaceRoot, serverName, {
+            approve: true,
+            ...(expectedSignature ? { expectedSignature } : {}),
+          })
+          if (!restarted.ok) {
+            return {
+              ok: false,
+              status: restarted.status,
+              code: restarted.code,
+              error: restarted.error,
+            }
+          }
+          deps.uiActions?.dispatch({
+            login: prop.actor,
+            ...(prop.clientSessionId ? { clientSessionId: prop.clientSessionId } : {}),
+            kind: 'open_preview',
+            label: `打开预览 ${restarted.server.name}`,
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              url: restarted.server.url,
+              server: restarted.server.name,
+            },
+          })
+          const receipt: ControlActionReceipt = {
+            domain: 'preview',
+            action: 'restart',
+            target: `${project ?? basename(workspaceRoot)} · ${restarted.server.name}`,
+            summary: `已重启开发服务 ${restarted.server.name} (${restarted.server.url})`,
+            proposalId: prop.id,
+          }
+          return {
+            ok: true,
+            result: { server: restarted.server, snapshot: restarted.snapshot },
             receipt,
           }
         }
@@ -6096,6 +6145,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               error: `Unknown server "${serverName}" in .superagent/launch.json`,
             }
           }
+          const envEntries = Object.entries(targetServer.env ?? {}).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          )
+          const envSummary =
+            envEntries.length > 0 ? envEntries.map(([k, v]) => `${k}=${v}`).join(', ') : '(none)'
           return createProposalResponse(adminAuth.caller, triggerId, {
             domain: 'preview',
             action: 'start',
@@ -6105,7 +6159,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               items: [
                 { field: 'server', after: targetServer.name },
                 { field: 'command', after: targetServer.command },
+                { field: 'cwd', after: targetServer.cwd },
+                { field: 'port', after: String(targetServer.port) },
                 { field: 'url', after: targetServer.url },
+                { field: 'env', after: envSummary },
               ],
               warnings: ['确认后 Hub 将拉起该本地开发服务进程并打开嵌入式预览'],
               before: null,
@@ -6113,17 +6170,21 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
                 workspaceRoot,
                 server: targetServer.name,
                 command: targetServer.command,
+                cwd: targetServer.cwd,
+                port: targetServer.port,
                 url: targetServer.url,
+                env: Object.fromEntries(envEntries),
               },
             },
             payload: {
               workspaceRoot,
               ...(project ? { project } : {}),
               server: targetServer.name,
+              expectedSignature: previewCommandSignature(targetServer),
             },
           })
         }
-        const started = await deps.preview.startServer(workspaceRoot, serverName, { approve: true })
+        const started = await deps.preview.startServer(workspaceRoot, serverName)
         if (!started.ok) return { ...started }
         deps.uiActions?.recordLink(triggerId, {
           kind: 'open_preview',
@@ -6154,10 +6215,70 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (!adminAuth.ok) return { ...adminAuth }
         const serverName = args.server?.trim()
         if (!serverName) return { ok: false, error: 'server is required' }
+        const approved = await deps.preview.isServerCommandApproved(workspaceRoot, serverName)
+        if (!approved) {
+          const snap = await deps.preview.getSnapshot(workspaceRoot)
+          const targetServer = snap.servers.find((s) => s.name === serverName)
+          if (!targetServer) {
+            return {
+              ok: false,
+              status: 404,
+              code: 'NOT_FOUND',
+              error: `Unknown server "${serverName}" in .superagent/launch.json`,
+            }
+          }
+          const envEntries = Object.entries(targetServer.env ?? {}).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          )
+          const envSummary =
+            envEntries.length > 0 ? envEntries.map(([k, v]) => `${k}=${v}`).join(', ') : '(none)'
+          return createProposalResponse(adminAuth.caller, triggerId, {
+            domain: 'preview',
+            action: 'restart',
+            riskLevel: 'L2',
+            summary: `首次重启开发服务 ${targetServer.name}：${targetServer.command}`,
+            diff: {
+              items: [
+                { field: 'server', after: targetServer.name },
+                { field: 'command', after: targetServer.command },
+                { field: 'cwd', after: targetServer.cwd },
+                { field: 'port', after: String(targetServer.port) },
+                { field: 'url', after: targetServer.url },
+                { field: 'env', after: envSummary },
+              ],
+              warnings: ['确认后 Hub 将重启该本地开发服务进程并打开嵌入式预览'],
+              before: null,
+              after: {
+                workspaceRoot,
+                server: targetServer.name,
+                command: targetServer.command,
+                cwd: targetServer.cwd,
+                port: targetServer.port,
+                url: targetServer.url,
+                env: Object.fromEntries(envEntries),
+              },
+            },
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              server: targetServer.name,
+              expectedSignature: previewCommandSignature(targetServer),
+            },
+          })
+        }
         const restarted = await deps.preview.restartServer(workspaceRoot, serverName)
-        return restarted.ok
-          ? { ok: true, server: restarted.server, snapshot: restarted.snapshot }
-          : { ...restarted }
+        if (!restarted.ok) return { ...restarted }
+        deps.uiActions?.recordLink(triggerId, {
+          kind: 'open_preview',
+          label: `Open Preview · ${restarted.server.name}`,
+          payload: {
+            workspaceRoot,
+            ...(project ? { project } : {}),
+            url: restarted.server.url,
+            server: restarted.server.name,
+          },
+        })
+        return { ok: true, server: restarted.server, snapshot: restarted.snapshot }
       }
 
       if (args.action === 'set_auto_verify') {

@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { createExternalIssuesService } from '../../src/adapters/issues/service.ts'
+import {
+  createExternalIssuesService,
+  resolveProjectGithubRepo,
+} from '../../src/adapters/issues/service.ts'
 import { loadProjects, saveProjects } from '../../src/config/hub-files.ts'
 import {
   isValidExternalIssueUrl,
@@ -844,4 +847,134 @@ test('GitHub non-fatal timeout and parse errors preserve partial results and det
   assert.equal(res.providers[0].available, true)
   assert.equal(res.providers[0].authenticated, true)
   assert.equal(res.providers[0].notice, 'Failed to parse GitHub issues response for acme/charlie.')
+})
+
+test('/api/v1/projects exposes optional resolvedGithubRepo from gitUrl without persisting it', async (t) => {
+  const localDir = tempDir('ext-issues-proj-api-')
+  const projectsPath = join(localDir, 'projects.yaml')
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [
+        {
+          id: 'prj_git000000001',
+          name: 'git-inferred',
+          kind: 'git',
+          gitUrl: 'https://github.com/acme/inferred-repo.git',
+        },
+        {
+          id: 'prj_exp000000002',
+          name: 'explicit-gh',
+          kind: 'local',
+          path: localDir,
+          githubRepo: 'https://github.com/acme/explicit-repo.git',
+        },
+        {
+          id: 'prj_loc000000003',
+          name: 'local-only',
+          kind: 'local',
+          path: localDir,
+        },
+      ],
+    },
+  })
+
+  const res = await h.call('/api/v1/projects', {})
+  assert.equal(res.status, 200)
+  const byName = new Map<string, Record<string, unknown>>(
+    (res.body.projects as Record<string, unknown>[]).map((p) => [String(p.name), p]),
+  )
+
+  const inferred = byName.get('git-inferred')
+  assert.ok(inferred)
+  assert.equal(inferred.githubRepo, undefined)
+  assert.equal(inferred.resolvedGithubRepo, 'acme/inferred-repo')
+
+  const explicit = byName.get('explicit-gh')
+  assert.ok(explicit)
+  assert.equal(explicit.githubRepo, 'acme/explicit-repo')
+  assert.equal(explicit.resolvedGithubRepo, 'acme/explicit-repo')
+
+  const localOnly = byName.get('local-only')
+  assert.ok(localOnly)
+  assert.equal(localOnly.resolvedGithubRepo, undefined)
+
+  // Saving projects must never persist inferred resolvedGithubRepo into projects.yaml.
+  saveProjects(projectsPath, [
+    {
+      id: 'prj_git000000001',
+      name: 'git-inferred',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/inferred-repo.git',
+    },
+  ])
+  const reloaded = loadProjects(projectsPath)
+  assert.equal(reloaded.length, 1)
+  assert.equal(reloaded[0].githubRepo, undefined)
+  assert.equal('resolvedGithubRepo' in reloaded[0], false)
+})
+
+test('resolveProjectGithubRepo strictly checks github.com hostname for git URLs', () => {
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p1',
+      name: 'https-gh',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/inferred-repo.git',
+    }),
+    'acme/inferred-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p2',
+      name: 'ssh-scp-gh',
+      kind: 'git',
+      gitUrl: 'git@github.com:acme/ssh-repo.git',
+    }),
+    'acme/ssh-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p3',
+      name: 'ssh-url-gh',
+      kind: 'git',
+      gitUrl: 'ssh://git@github.com:22/acme/ssh-url-repo.git',
+    }),
+    'acme/ssh-url-repo',
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p4',
+      name: 'notgithub',
+      kind: 'git',
+      gitUrl: 'https://notgithub.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p5',
+      name: 'ssh-notgithub',
+      kind: 'git',
+      gitUrl: 'git@notgithub.com:acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p6',
+      name: 'suffix-spoof',
+      kind: 'git',
+      gitUrl: 'https://github.com.evil.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
+  assert.equal(
+    resolveProjectGithubRepo({
+      id: 'p7',
+      name: 'path-spoof',
+      kind: 'git',
+      gitUrl: 'https://evil.com/github.com/acme/fake-repo.git',
+    }),
+    undefined,
+  )
 })

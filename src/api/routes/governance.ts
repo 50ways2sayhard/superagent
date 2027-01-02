@@ -19,6 +19,7 @@ import {
 } from '../../protocol/assignment.ts'
 import type { MainSessionModel } from '../../hub/session/main-session.ts'
 import type { ControlConfirmMode } from '../../hub/control/proposals.ts'
+import { resolveProjectGithubRepo } from '../../adapters/issues/service.ts'
 import { fail, requireNonEmpty, type ClientApiDeps, type RouteDef } from './types.ts'
 
 function parseMainSessionModelInput(raw: any): MainSessionModel {
@@ -262,6 +263,7 @@ function serializeProjects(projects: ProjectConfig[]) {
   return {
     projects: projects.map((p) => {
       const maskedEnv = maskProfileEnv(p.env)
+      const resolvedGithubRepo = resolveProjectGithubRepo(p)
       return {
         ...(p.id ? { id: p.id } : {}),
         name: p.name,
@@ -274,6 +276,7 @@ function serializeProjects(projects: ProjectConfig[]) {
         ...(p.ownerRole ? { ownerRole: p.ownerRole } : {}),
         ...(p.description ? { description: p.description } : {}),
         ...(p.githubRepo ? { githubRepo: p.githubRepo } : {}),
+        ...(resolvedGithubRepo ? { resolvedGithubRepo } : {}),
         ...(p.linearTeamKey ? { linearTeamKey: p.linearTeamKey } : {}),
         ...(maskedEnv ? { env: maskedEnv } : {}),
       }
@@ -770,6 +773,14 @@ export const governanceRoutes: Record<string, RouteDef> = {
       skills: d.listSkills?.() ?? [],
       reloadable: Boolean(d.reloadSkills),
     }),
+  },
+  'governance/summary': {
+    run: async (d, user) => {
+      if (!d.governanceSummary) {
+        return fail(501, 'governance summary is not enabled on this hub')
+      }
+      return d.governanceSummary(user)
+    },
   },
   'skills/file': {
     run: async (d, _u, b) => {
