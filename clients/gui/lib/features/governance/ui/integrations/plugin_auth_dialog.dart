@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/utils/external_url.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -242,8 +243,8 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
   }
 
   Future<void> _openUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
+    final uri = parseAllowedExternalUri(rawUrl);
+    if (uri == null) return;
     final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!launched && mounted) {
       ActionToastScope.maybeOf(context)?.showInfo('无法自动打开浏览器，请手动复制链接');
