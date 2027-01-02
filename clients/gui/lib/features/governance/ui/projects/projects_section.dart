@@ -95,7 +95,7 @@ class _ProjectsSectionState extends State<ProjectsSection>
   }
 
   @override
-  Widget buildWithGovernanceSlices(BuildContext context) {
+  Widget build(BuildContext context) {
     final theme = context.theme;
     final conn = widget.conn;
     final gov = widget.gov;

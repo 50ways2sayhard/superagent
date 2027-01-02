@@ -68,6 +68,7 @@ interface ManagedServerRuntime {
   signal?: string | null
   lastError?: string
   stopping: boolean
+  stopPromise?: Promise<void>
 }
 
 interface WorkspaceRuntime {
@@ -91,6 +92,27 @@ export interface DevServerSupervisorOptions {
   stopGraceMs?: number
 }
 
+function envRecordsEqual(a?: Record<string, string>, b?: Record<string, string>): boolean {
+  const keysA = a ? Object.keys(a) : []
+  const keysB = b ? Object.keys(b) : []
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (!b || !Object.prototype.hasOwnProperty.call(b, k) || a![k] !== b[k]) {
+      return false
+    }
+  }
+  return true
+}
+
+function serverRuntimeConfigChanged(prev: LaunchServerConfig, next: LaunchServerConfig): boolean {
+  return (
+    prev.command !== next.command ||
+    prev.cwd !== next.cwd ||
+    prev.port !== next.port ||
+    prev.url !== next.url ||
+    !envRecordsEqual(prev.env, next.env)
+  )
+}
 async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): Promise<boolean> {
   return new Promise((resolveOk) => {
     const sock = createConnection({ port, host })
@@ -147,8 +169,7 @@ async function terminateProcessGroup(child: ChildProcess, graceMs: number): Prom
   if (!pid) return
   const posix = process.platform !== 'win32'
   if (
-    child.exitCode !== null &&
-    child.signalCode !== null &&
+    (child.exitCode !== null || child.signalCode !== null) &&
     (!posix || !isProcessGroupAlive(pid))
   ) {
     return
@@ -195,6 +216,7 @@ async function terminateProcessGroup(child: ChildProcess, graceMs: number): Prom
 export class DevServerSupervisor implements PreviewManagerPort {
   readonly #workspaces = new Map<string, WorkspaceRuntime>()
   readonly #logSubscribers = new Map<string, Set<(entry: PreviewLogEntry) => void>>()
+  readonly #pendingStops = new Set<Promise<void>>()
   readonly #verifier: PreviewVerifierPort
   readonly #onChange?: (workspaceRoot: string) => void
   readonly #now: () => number
@@ -298,6 +320,42 @@ export class DevServerSupervisor implements PreviewManagerPort {
     ws.detectCache = undefined
     ws.detectInFlight = undefined
     ws.detectGeneration++
+  }
+
+  #stopRuntime(
+    ws: WorkspaceRuntime,
+    name: string,
+    rt: ManagedServerRuntime,
+    logMessage?: string,
+  ): Promise<void> | null {
+    if (rt.stopPromise) {
+      return rt.stopPromise
+    }
+    if (!rt.child) {
+      rt.status = 'stopped'
+      rt.pid = undefined
+      return null
+    }
+    const child = rt.child
+    rt.stopping = true
+    if (logMessage) {
+      this.#appendLog(ws, name, 'system', logMessage)
+    }
+    const stopPromise: Promise<void> = terminateProcessGroup(child, this.#stopGraceMs).finally(
+      () => {
+        rt.child = null
+        rt.pid = undefined
+        rt.status = 'stopped'
+        rt.stopping = false
+        if (rt.stopPromise === stopPromise) {
+          rt.stopPromise = undefined
+        }
+        this.#pendingStops.delete(stopPromise)
+      },
+    )
+    rt.stopPromise = stopPromise
+    this.#pendingStops.add(stopPromise)
+    return stopPromise
   }
 
   async #readConfigOrDefault(root: string): Promise<ReadConfigResult> {
@@ -524,6 +582,49 @@ export class DevServerSupervisor implements PreviewManagerPort {
       throw new Error(written.error)
     }
     this.#invalidateWorkspaceCache(ws)
+    const nextByName = new Map(written.config.servers.map((s) => [s.name, s]))
+    const stops: Promise<void>[] = []
+    for (const [name, rt] of [...ws.servers.entries()]) {
+      const nextCfg = nextByName.get(name)
+      if (!nextCfg) {
+        const stopPromise = this.#stopRuntime(
+          ws,
+          name,
+          rt,
+          `Stopping "${name}" (removed from launch.json)`,
+        )
+        if (stopPromise) {
+          stops.push(
+            stopPromise.then(() => {
+              if (ws.servers.get(name) === rt && !rt.child && !rt.stopPromise) {
+                ws.servers.delete(name)
+              }
+            }),
+          )
+        } else if (ws.servers.get(name) === rt) {
+          ws.servers.delete(name)
+        }
+      } else if (serverRuntimeConfigChanged(rt.server, nextCfg)) {
+        const stopPromise = this.#stopRuntime(
+          ws,
+          name,
+          rt,
+          `Stopping "${name}" (config changed in launch.json)`,
+        )
+        if (stopPromise) {
+          stops.push(stopPromise)
+        }
+        rt.server = nextCfg
+      } else {
+        rt.server = nextCfg
+        if (rt.stopPromise) {
+          stops.push(rt.stopPromise)
+        }
+      }
+    }
+    if (stops.length > 0) {
+      await Promise.all(stops)
+    }
     if (opts?.approveCommands) {
       for (const s of written.config.servers) {
         ws.approvedCommands.add(previewCommandSignature(s))
@@ -622,8 +723,13 @@ export class DevServerSupervisor implements PreviewManagerPort {
       }
     }
 
-    const existing = ws.servers.get(cfg.name)
-    if (existing?.child && (existing.status === 'running' || existing.status === 'starting')) {
+    const existingFast = ws.servers.get(cfg.name)
+    if (
+      existingFast?.child &&
+      !existingFast.stopping &&
+      !existingFast.stopPromise &&
+      (existingFast.status === 'running' || existingFast.status === 'starting')
+    ) {
       return {
         ok: true,
         server: this.#toServerState(ws, cfg),
@@ -640,6 +746,35 @@ export class DevServerSupervisor implements PreviewManagerPort {
         error: `Server "${cfg.name}" cwd ${confinedCwd.error}`,
       }
     }
+
+    while (true) {
+      if (this.#closed) {
+        return {
+          ok: false,
+          status: 503,
+          code: 'CLOSED',
+          error: 'Preview supervisor is shutting down',
+        }
+      }
+      const existing = ws.servers.get(cfg.name)
+      if (existing?.stopPromise) {
+        await existing.stopPromise
+        continue
+      }
+      if (
+        existing?.child &&
+        !existing.stopping &&
+        (existing.status === 'running' || existing.status === 'starting')
+      ) {
+        return {
+          ok: true,
+          server: this.#toServerState(ws, cfg),
+          snapshot: await this.getSnapshot(root),
+        }
+      }
+      break
+    }
+
     const cwd = confinedCwd.realCwd
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -709,9 +844,11 @@ export class DevServerSupervisor implements PreviewManagerPort {
     // Wait for loopback readiness check up to readyTimeoutMs (capped at 15s for interactive API responsiveness)
     const timeoutMs = Math.min(cfg.readyTimeoutMs ?? 30_000, 15_000)
     const deadline = Date.now() + timeoutMs
+    const isStartAborted = () => rt.child === null || rt.status === 'error' || rt.stopping
     while (Date.now() < deadline) {
-      if (rt.child === null || rt.status === 'error' || rt.stopping) break
+      if (isStartAborted()) break
       const ready = await probeHttpReady(cfg.url, cfg.readyPath ?? '/', cfg.port)
+      if (isStartAborted()) break
       if (ready) {
         rt.status = 'running'
         rt.readyAt = this.#now()
@@ -726,7 +863,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       // Process is still alive; mark running if TCP is open, otherwise leave starting with note.
       const tcpUp =
         (await probeTcpPort(cfg.port, '127.0.0.1')) || (await probeTcpPort(cfg.port, '::1'))
-      if (tcpUp) {
+      if (tcpUp && rt.status === 'starting' && rt.child !== null && !rt.stopping) {
         rt.status = 'running'
         rt.readyAt = this.#now()
         this.#emitChange(root)
@@ -760,18 +897,12 @@ export class DevServerSupervisor implements PreviewManagerPort {
         error: `Unknown server "${serverName}"`,
       }
     }
-    if (rt?.child) {
-      rt.stopping = true
-      this.#appendLog(ws, serverName, 'system', `Stopping "${serverName}"`)
-      await terminateProcessGroup(rt.child, this.#stopGraceMs)
-      rt.child = null
-      rt.pid = undefined
-      rt.status = 'stopped'
-      rt.stopping = false
-      this.#emitChange(root)
-    } else if (rt) {
-      rt.status = 'stopped'
-      rt.pid = undefined
+    if (rt) {
+      const stopPromise = this.#stopRuntime(ws, serverName, rt, `Stopping "${serverName}"`)
+      if (stopPromise) {
+        await stopPromise
+        this.#emitChange(root)
+      }
     }
     const snapshot = await this.getSnapshot(root)
     const serverState =
@@ -853,7 +984,8 @@ export class DevServerSupervisor implements PreviewManagerPort {
       filtered = filtered.filter((e) => e.server === target)
     }
     const entries = filtered.slice(-limit)
-    return { entries, nextSeq: ws.nextSeq }
+    const nextSeq = entries.length > 0 ? entries[entries.length - 1]!.seq : afterSeq
+    return { entries, nextSeq }
   }
 
   async #resolveAllowedTargetUrl(
@@ -1019,24 +1151,14 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async close(): Promise<void> {
     this.#closed = true
     this.#logSubscribers.clear()
-    const stops: Promise<void>[] = []
     for (const ws of this.#workspaces.values()) {
       this.#invalidateWorkspaceCache(ws)
-      for (const rt of ws.servers.values()) {
-        if (rt.child) {
-          rt.stopping = true
-          const child = rt.child
-          stops.push(
-            terminateProcessGroup(child, this.#stopGraceMs).then(() => {
-              rt.child = null
-              rt.pid = undefined
-              rt.status = 'stopped'
-              rt.stopping = false
-            }),
-          )
-        }
+      for (const [name, rt] of ws.servers.entries()) {
+        this.#stopRuntime(ws, name, rt)
       }
     }
-    await Promise.all(stops)
+    while (this.#pendingStops.size > 0) {
+      await Promise.all([...this.#pendingStops])
+    }
   }
 }
