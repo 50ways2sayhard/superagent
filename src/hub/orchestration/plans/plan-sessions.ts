@@ -379,7 +379,7 @@ export interface PlanEngine {
   publishArtifact(
     planId: number,
     args: PublishPlanArtifactInput,
-  ): { ok: true; artifact: PlanArtifactRecord } | { ok: false; error: string }
+  ): Promise<{ ok: true; artifact: PlanArtifactRecord } | { ok: false; error: string }>
   removeArtifact(
     planId: number,
     args: { key: string },
@@ -1265,12 +1265,12 @@ export function planEngine(c: Ctx, onStateChanged?: () => void): PlanEngine {
       }
     },
 
-    publishArtifact(planId: number, args: PublishPlanArtifactInput) {
+    async publishArtifact(planId: number, args: PublishPlanArtifactInput) {
       const row = getPlanById(c.db, planId)
       const byRole = row
         ? (resolveEffectiveOrchestratorRole(c, row)?.name ?? row.orchestratorRole ?? undefined)
         : undefined
-      const res = publishPlanArtifact(c, planId, { ...args, byRole })
+      const res = await publishPlanArtifact(c, planId, { ...args, byRole })
       if (res.ok) {
         markPlanTurnActed(c, planId)
         kickAsync?.()

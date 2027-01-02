@@ -500,6 +500,10 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   Future<void> _saveEdit({bool force = false}) async {
     final ok = await _cubit.saveDraft(force: force);
     if (ok && mounted) {
+      final nextDraft = _cubit.state.draftContent;
+      if (nextDraft != null && _editorController.text != nextDraft) {
+        _editorController.text = nextDraft;
+      }
       ActionToastScope.maybeOf(context)?.showInfo('已保存');
     }
   }

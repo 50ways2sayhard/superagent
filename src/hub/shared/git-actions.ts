@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { lstat, unlink } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
+import { SAFE_GIT_CONFIG_ARGS, SAFE_GIT_HOOK_PRESERVING_ARGS } from '../../protocol/git-diff.ts'
 import {
   realpathLoose,
   selectGuardBase,
@@ -173,16 +174,27 @@ const CMD_MAX_BUFFER = 2 * 1024 * 1024
 
 const VALID_MERGE_METHODS = new Set(['merge', 'squash', 'rebase'])
 
+const HOOK_AWARE_GIT_SUBCOMMANDS = new Set(['commit', 'push'])
+
 export function defaultExecCommand(
   binary: 'git' | 'gh',
   cwd: string,
   args: string[],
   timeoutMs = LOCAL_GIT_TIMEOUT_MS,
 ): Promise<ExecCommandResult> {
+  const effectiveArgs =
+    binary === 'git'
+      ? [
+          ...(HOOK_AWARE_GIT_SUBCOMMANDS.has(args[0] ?? '')
+            ? SAFE_GIT_HOOK_PRESERVING_ARGS
+            : SAFE_GIT_CONFIG_ARGS),
+          ...args,
+        ]
+      : args
   return new Promise((resolvePromise) => {
     execFile(
       binary,
-      args,
+      effectiveArgs,
       {
         cwd,
         timeout: timeoutMs,

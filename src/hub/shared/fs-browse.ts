@@ -15,7 +15,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
-import { isPathInside, isSensitiveFilePath } from './path-guard.ts'
+import { isPathInside, isProtectedMetadataPath, isSensitiveFilePath } from './path-guard.ts'
 
 export type FsBrowseErrorCode =
   | 'SENSITIVE_FILE_BLOCKED'
@@ -613,9 +613,14 @@ export async function writeFileContent(input: {
     }
   }
 
-  // Sensitive files remain non-writable even for admin users.
+  // Sensitive files and repository/launch metadata remain non-writable even for admin users.
   const targetBase = owning ? selectGuardBase(target, owning.dir, owning.rawDir) : undefined
-  if (isSensitiveFilePath(target, targetBase) || isSensitiveFilePath(realProbe, owning?.dir)) {
+  if (
+    isSensitiveFilePath(target, targetBase) ||
+    isSensitiveFilePath(realProbe, owning?.dir) ||
+    isProtectedMetadataPath(target, targetBase) ||
+    isProtectedMetadataPath(realProbe, owning?.dir)
+  ) {
     return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
   }
 
@@ -639,7 +644,10 @@ export async function writeFileContent(input: {
   }
 
   const realOwning = findOwningProject(realTarget, roots) ?? owning
-  if (isSensitiveFilePath(realTarget, realOwning?.dir)) {
+  if (
+    isSensitiveFilePath(realTarget, realOwning?.dir) ||
+    isProtectedMetadataPath(realTarget, realOwning?.dir)
+  ) {
     return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
   }
 
