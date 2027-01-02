@@ -15,16 +15,21 @@ import 'sa_icon.dart';
 /// labeled) for `1500ms` before restoring default state.
 class SaCopyButton extends StatefulWidget {
   const SaCopyButton({
-    required this.text,
+    this.text,
+    this.textBuilder,
     this.label,
     this.copiedLabel = '已复制',
     this.semanticLabel = '复制内容',
     this.bordered = false,
     this.onCopied,
     super.key,
-  });
+  }) : assert(
+         text != null || textBuilder != null,
+         'Either text or textBuilder must be provided.',
+       );
 
-  final String text;
+  final String? text;
+  final ValueGetter<String>? textBuilder;
   final String? label;
   final String copiedLabel;
   final String semanticLabel;
@@ -53,7 +58,8 @@ class _SaCopyButtonState extends State<SaCopyButton> {
   }
 
   void _handleCopy() {
-    Clipboard.setData(ClipboardData(text: widget.text));
+    final value = widget.textBuilder?.call() ?? widget.text ?? '';
+    Clipboard.setData(ClipboardData(text: value));
     widget.onCopied?.call();
     _timer?.cancel();
     setState(() => _copied = true);
