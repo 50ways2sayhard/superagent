@@ -64,6 +64,7 @@ const SKIP_CHECKSUM_NAMES = new Set(['install.json', 'install.log', '.git', 'nod
 const COPY_SKIP_NAMES = new Set(['.git', 'install.json', 'install.log'])
 const DEFAULT_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
 const MAX_TAR_METADATA_BYTES = 1 * 1024 * 1024
+const DISALLOWED_GLOBAL_PAX_KEYS = new Set(['size', 'path', 'linkpath'])
 
 class ArchiveValidationError extends Error {}
 
@@ -359,7 +360,6 @@ export async function validateTarballArchive(
   let metadataPadRemaining = 0
   let skipRemaining = 0
   let consecutiveZeroBlocks = 0
-  let globalPax = new Map<string, string>()
   let nextPax: Map<string, string> | undefined
   let nextGnuLongName: string | undefined
 
@@ -369,7 +369,13 @@ export async function validateTarballArchive(
       nextPax = nextPax ? new Map([...nextPax, ...parsed]) : parsed
     } else if (metadataType === 'g') {
       const parsed = parsePaxRecords(archivePath, payload)
-      globalPax = new Map([...globalPax, ...parsed])
+      for (const key of DISALLOWED_GLOBAL_PAX_KEYS) {
+        if (parsed.has(key)) {
+          throw new ArchiveValidationError(
+            `archive "${archivePath}" contains disallowed global PAX header attribute "${key}"`,
+          )
+        }
+      }
     } else {
       nextGnuLongName = payload.toString('utf8').replace(/\0+$/, '')
     }
@@ -402,11 +408,15 @@ export async function validateTarballArchive(
     const typeFlag = typeByte === 0 ? '0' : String.fromCharCode(typeByte)
     const isMetadataHeader = typeFlag === 'x' || typeFlag === 'g' || typeFlag === 'L'
 
+    if (!Number.isSafeInteger(headerSize) || headerSize < 0) {
+      throw new ArchiveValidationError(`archive "${archivePath}" contains entry with invalid size`)
+    }
+
     let entrySize: number
     if (isMetadataHeader) {
       entrySize = headerSize
     } else {
-      const paxSizeRaw = nextPax?.get('size') ?? globalPax.get('size')
+      const paxSizeRaw = nextPax?.get('size')
       if (paxSizeRaw !== undefined) {
         if (!/^\d+$/.test(paxSizeRaw)) {
           throw new ArchiveValidationError(
@@ -444,10 +454,7 @@ export async function validateTarballArchive(
     }
 
     const entryPath =
-      nextPax?.get('path') ??
-      nextGnuLongName ??
-      globalPax.get('path') ??
-      (prefix ? `${prefix}/${name}` : name)
+      nextPax?.get('path') ?? nextGnuLongName ?? (prefix ? `${prefix}/${name}` : name)
     nextPax = undefined
     nextGnuLongName = undefined
 
@@ -478,6 +485,14 @@ export async function validateTarballArchive(
     }
 
     assertSafeArchiveEntryPath(archivePath, entryPath)
+
+    const isDirectoryEntry = typeFlag === '5' || (typeFlag === '0' && entryPath.endsWith('/'))
+    if (isDirectoryEntry && (headerSize !== 0 || entrySize !== 0)) {
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains directory entry with non-zero size: ${entryPath}`,
+      )
+    }
+
     if (paddedSize > 0) {
       skipRemaining = paddedSize
       parserState.mode = 'skip'

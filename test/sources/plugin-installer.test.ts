@@ -1506,7 +1506,7 @@ test('validateTarballArchive enforces uncompressed size cap, rejects lone-zero-b
   )
   await assert.rejects(() => validateTarballArchive(malformedPaxTar), /PAX/i)
 
-  // 5) globalPax size must NOT be applied to subsequent metadata headers (x/g/L)
+  // 5) Directory entries (typeFlag '5', legacy typeFlag '0' ending with '/', or PAX size on dir) with non-zero size are rejected
   const formatPax = (key: string, value: string): string => {
     const body = ` ${key}=${value}\n`
     let len = Buffer.byteLength(body, 'utf8') + 1
@@ -1515,28 +1515,148 @@ test('validateTarballArchive enforces uncompressed size cap, rejects lone-zero-b
     }
     return `${len}${body}`
   }
-  const globalPaxBuf = Buffer.from(formatPax('size', '4'), 'utf8')
-  const nextPaxBuf = Buffer.from(formatPax('path', 'safe/from-pax.txt'), 'utf8')
-  assert.ok(nextPaxBuf.length > 4)
-  const fileData = Buffer.from('1234', 'utf8')
-  const globalPaxTar = join(root, 'global-pax-metadata-size.tgz')
+
+  const dirNonZeroSizeTar = join(root, 'dir-nonzero-size-smuggle.tgz')
   writeFileSync(
-    globalPaxTar,
+    dirNonZeroSizeTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({ name: 'mydir/', size: 512, typeFlag: '5' }),
+        buildTarHeaderBlock({ name: '../EVIL2.txt', size: 0, typeFlag: '0' }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => validateTarballArchive(dirNonZeroSizeTar),
+    /directory entry with non-zero size/i,
+  )
+
+  const legacyDirNonZeroSizeTar = join(root, 'legacy-dir-nonzero-size-smuggle.tgz')
+  writeFileSync(
+    legacyDirNonZeroSizeTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({ name: 'olddir/', size: 512, typeFlag: '0' }),
+        buildTarHeaderBlock({ name: '../EVIL_OLD_DIR.txt', size: 0, typeFlag: '0' }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => validateTarballArchive(legacyDirNonZeroSizeTar),
+    /directory entry with non-zero size/i,
+  )
+
+  const paxDirSizeBuf = Buffer.from(formatPax('size', '512'), 'utf8')
+  const paxDirNonZeroSizeTar = join(root, 'pax-dir-nonzero-size-smuggle.tgz')
+  writeFileSync(
+    paxDirNonZeroSizeTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({ name: 'PaxHeaders/dir', size: paxDirSizeBuf.length, typeFlag: 'x' }),
+        buildPaddedDataBlock(paxDirSizeBuf),
+        buildTarHeaderBlock({ name: 'mydir/', size: 0, typeFlag: '5' }),
+        buildTarHeaderBlock({ name: '../EVIL_PAX_DIR.txt', size: 0, typeFlag: '0' }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => validateTarballArchive(paxDirNonZeroSizeTar),
+    /directory entry with non-zero size/i,
+  )
+
+  // 6) Global PAX ('g') carrying size, path, or linkpath is rejected (prevents bsdtar differential bypasses)
+  const globalPaxSizeBuf = Buffer.from(formatPax('size', '512'), 'utf8')
+  const globalPaxSizeTar = join(root, 'global-pax-size-smuggle.tgz')
+  writeFileSync(
+    globalPaxSizeTar,
     gzipSync(
       Buffer.concat([
         buildTarHeaderBlock({
           name: 'pax_global_header',
-          size: globalPaxBuf.length,
+          size: globalPaxSizeBuf.length,
           typeFlag: 'g',
         }),
-        buildPaddedDataBlock(globalPaxBuf),
-        buildTarHeaderBlock({ name: 'PaxHeaders/entry', size: nextPaxBuf.length, typeFlag: 'x' }),
-        buildPaddedDataBlock(nextPaxBuf),
-        buildTarHeaderBlock({ name: 'placeholder', size: 0, typeFlag: '0' }),
+        buildPaddedDataBlock(globalPaxSizeBuf),
+        buildTarHeaderBlock({ name: 'file.txt', size: 0, typeFlag: '0' }),
+        buildTarHeaderBlock({ name: '../EVIL_GPAX_FILE.txt', size: 0, typeFlag: '0' }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => validateTarballArchive(globalPaxSizeTar),
+    /disallowed global PAX header attribute "size"/i,
+  )
+
+  const globalPaxPathBuf = Buffer.from(formatPax('path', 'safe.txt'), 'utf8')
+  const globalPaxPathTar = join(root, 'global-pax-path-smuggle.tgz')
+  writeFileSync(
+    globalPaxPathTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({
+          name: 'pax_global_header',
+          size: globalPaxPathBuf.length,
+          typeFlag: 'g',
+        }),
+        buildPaddedDataBlock(globalPaxPathBuf),
+        buildTarHeaderBlock({ name: '../EVIL_GPAX_PATH.txt', size: 0, typeFlag: '0' }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => validateTarballArchive(globalPaxPathTar),
+    /disallowed global PAX header attribute "path"/i,
+  )
+
+  const globalPaxLinkpathBuf = Buffer.from(formatPax('linkpath', '/etc/passwd'), 'utf8')
+  const globalPaxLinkpathTar = join(root, 'global-pax-linkpath.tgz')
+  writeFileSync(
+    globalPaxLinkpathTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({
+          name: 'pax_global_header',
+          size: globalPaxLinkpathBuf.length,
+          typeFlag: 'g',
+        }),
+        buildPaddedDataBlock(globalPaxLinkpathBuf),
+        buildTarHeaderBlock({ name: 'file.txt', size: 0, typeFlag: '0' }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => validateTarballArchive(globalPaxLinkpathTar),
+    /disallowed global PAX header attribute "linkpath"/i,
+  )
+
+  // 7) Legitimate global PAX ('g') with benign metadata (e.g. git archive comment) is still accepted
+  const globalPaxCommentBuf = Buffer.from(
+    formatPax('comment', '0123456789abcdef0123456789abcdef01234567'),
+    'utf8',
+  )
+  const fileData = Buffer.from('id: ok\n', 'utf8')
+  const validGlobalPaxTar = join(root, 'global-pax-comment-valid.tgz')
+  writeFileSync(
+    validGlobalPaxTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({
+          name: 'pax_global_header',
+          size: globalPaxCommentBuf.length,
+          typeFlag: 'g',
+        }),
+        buildPaddedDataBlock(globalPaxCommentBuf),
+        buildTarHeaderBlock({ name: 'plugin.yaml', size: fileData.length, typeFlag: '0' }),
         buildPaddedDataBlock(fileData),
         Buffer.alloc(1024, 0),
       ]),
     ),
   )
-  await validateTarballArchive(globalPaxTar)
+  await validateTarballArchive(validGlobalPaxTar)
 })
