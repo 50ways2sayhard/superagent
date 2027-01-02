@@ -23,6 +23,7 @@ import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/list_page_scaffold.dart';
 import '../../../core/widgets/motion_preferences.dart';
+import '../../../core/widgets/save_mutation_tracker.dart';
 import '../../../core/widgets/search_result_status.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/stage_scaffold.dart';
@@ -1124,37 +1125,21 @@ class _PromoteMemoryDialogShell extends StatefulWidget {
 }
 
 class _PromoteMemoryDialogShellState extends State<_PromoteMemoryDialogShell> {
-  bool _awaitingSave = false;
-  int? _saveStartNonce;
-  int? _saveErrorStartNonce;
-  String? _expectedAction;
-  String? _expectedTargetId;
-  String? _scopedMemorySaveError;
+  final SaveMutationTracker _saveTracker = SaveMutationTracker();
 
   bool _markAwaitingSave({required String action, String? targetId}) {
     final insightsState = context.read<InsightsBloc>().state;
-    if (_awaitingSave || insightsState.isSaving) {
+    if (!_saveTracker.beginSave(
+      saveSuccessNonce: insightsState.saveSuccessNonce,
+      saveErrorNonce: insightsState.saveErrorNonce,
+      isBusy: insightsState.isSaving,
+      expectedAction: action,
+      expectedTargetId: targetId,
+      startedLoaded: insightsState.hasLoaded,
+    )) {
       return false;
     }
-    setState(() {
-      _awaitingSave = true;
-      _saveStartNonce = insightsState.saveSuccessNonce;
-      _saveErrorStartNonce = insightsState.saveErrorNonce;
-      _expectedAction = action;
-      _expectedTargetId = targetId;
-      _scopedMemorySaveError = null;
-    });
-    return true;
-  }
-
-  bool _matchesExpectedMutation(InsightsState insights) {
-    if (_expectedAction != null && insights.lastSaveAction != _expectedAction) {
-      return false;
-    }
-    if (_expectedTargetId != null &&
-        insights.lastSaveTargetId != _expectedTargetId) {
-      return false;
-    }
+    setState(() {});
     return true;
   }
 
@@ -1164,55 +1149,37 @@ class _PromoteMemoryDialogShellState extends State<_PromoteMemoryDialogShell> {
 
     return BlocListener<InsightsBloc, InsightsState>(
       listener: (ctx, insights) {
-        if (_scopedMemorySaveError != null &&
-            insights.memorySaveError == null) {
-          setState(() => _scopedMemorySaveError = null);
-        }
-        if (!_awaitingSave) {
-          return;
-        }
-        final successAdvanced =
-            _saveStartNonce != null &&
-            insights.saveSuccessNonce != _saveStartNonce;
-        if (successAdvanced) {
-          if (_matchesExpectedMutation(insights)) {
-            _awaitingSave = false;
-            _saveStartNonce = null;
-            _saveErrorStartNonce = null;
-            _expectedAction = null;
-            _expectedTargetId = null;
-            _scopedMemorySaveError = null;
+        final errorCleared = _saveTracker.clearScopedErrorIfCleared(
+          insights.memorySaveError,
+        );
+        final outcome = _saveTracker.evaluate(
+          saveSuccessNonce: insights.saveSuccessNonce,
+          saveErrorNonce: insights.saveErrorNonce,
+          lastSaveAction: insights.lastSaveAction,
+          lastSaveTargetId: insights.lastSaveTargetId,
+          saveError: insights.memorySaveError,
+          isReset: insights == const InsightsState(),
+          hasLoaded: insights.hasLoaded,
+        );
+        switch (outcome) {
+          case SaveMutationOutcome.succeeded:
             Navigator.of(ctx).pop();
-            return;
-          }
-          _saveStartNonce = insights.saveSuccessNonce;
-        }
-        final errorAdvanced =
-            _saveErrorStartNonce != null &&
-            insights.saveErrorNonce != _saveErrorStartNonce;
-        if (errorAdvanced) {
-          if (_matchesExpectedMutation(insights) &&
-              insights.memorySaveError != null) {
-            setState(() {
-              _awaitingSave = false;
-              _saveStartNonce = null;
-              _saveErrorStartNonce = null;
-              _expectedAction = null;
-              _expectedTargetId = null;
-              _scopedMemorySaveError = insights.memorySaveError;
-            });
-          } else {
-            _saveErrorStartNonce = insights.saveErrorNonce;
-          }
+          case SaveMutationOutcome.failed:
+          case SaveMutationOutcome.reset:
+            setState(() {});
+          case SaveMutationOutcome.none:
+            if (errorCleared) {
+              setState(() {});
+            }
         }
       },
       child: BlocBuilder<InsightsBloc, InsightsState>(
         builder: (ctx, insights) {
-          final isBusy = insights.isSaving || _awaitingSave;
+          final isBusy = insights.isSaving || _saveTracker.isAwaiting;
           final effectiveInsights = insights.copyWith(
             isSaving: isBusy,
-            memorySaveError: _scopedMemorySaveError,
-            clearMemorySaveError: _scopedMemorySaveError == null,
+            memorySaveError: _saveTracker.scopedError,
+            clearMemorySaveError: _saveTracker.scopedError == null,
           );
           return PopScope(
             canPop: !isBusy,
@@ -1476,37 +1443,21 @@ class _LegacyDecisionEditorDialogShell extends StatefulWidget {
 
 class _LegacyDecisionEditorDialogShellState
     extends State<_LegacyDecisionEditorDialogShell> {
-  bool _awaitingSave = false;
-  int? _saveStartNonce;
-  int? _saveErrorStartNonce;
-  String? _expectedAction;
-  String? _expectedTargetId;
-  String? _scopedSaveError;
+  final SaveMutationTracker _saveTracker = SaveMutationTracker();
 
   bool _markAwaitingSave({required String action, String? targetId}) {
     final insightsState = context.read<InsightsBloc>().state;
-    if (_awaitingSave || insightsState.isSaving) {
+    if (!_saveTracker.beginSave(
+      saveSuccessNonce: insightsState.saveSuccessNonce,
+      saveErrorNonce: insightsState.saveErrorNonce,
+      isBusy: insightsState.isSaving,
+      expectedAction: action,
+      expectedTargetId: targetId,
+      startedLoaded: insightsState.hasLoaded,
+    )) {
       return false;
     }
-    setState(() {
-      _awaitingSave = true;
-      _saveStartNonce = insightsState.saveSuccessNonce;
-      _saveErrorStartNonce = insightsState.saveErrorNonce;
-      _expectedAction = action;
-      _expectedTargetId = targetId;
-      _scopedSaveError = null;
-    });
-    return true;
-  }
-
-  bool _matchesExpectedMutation(InsightsState insights) {
-    if (_expectedAction != null && insights.lastSaveAction != _expectedAction) {
-      return false;
-    }
-    if (_expectedTargetId != null &&
-        insights.lastSaveTargetId != _expectedTargetId) {
-      return false;
-    }
+    setState(() {});
     return true;
   }
 
@@ -1520,54 +1471,37 @@ class _LegacyDecisionEditorDialogShellState
 
     return BlocListener<InsightsBloc, InsightsState>(
       listener: (ctx, insights) {
-        if (_scopedSaveError != null && insights.saveError == null) {
-          setState(() => _scopedSaveError = null);
-        }
-        if (!_awaitingSave) {
-          return;
-        }
-        final successAdvanced =
-            _saveStartNonce != null &&
-            insights.saveSuccessNonce != _saveStartNonce;
-        if (successAdvanced) {
-          if (_matchesExpectedMutation(insights)) {
-            _awaitingSave = false;
-            _saveStartNonce = null;
-            _saveErrorStartNonce = null;
-            _expectedAction = null;
-            _expectedTargetId = null;
-            _scopedSaveError = null;
+        final errorCleared = _saveTracker.clearScopedErrorIfCleared(
+          insights.saveError,
+        );
+        final outcome = _saveTracker.evaluate(
+          saveSuccessNonce: insights.saveSuccessNonce,
+          saveErrorNonce: insights.saveErrorNonce,
+          lastSaveAction: insights.lastSaveAction,
+          lastSaveTargetId: insights.lastSaveTargetId,
+          saveError: insights.saveError,
+          isReset: insights == const InsightsState(),
+          hasLoaded: insights.hasLoaded,
+        );
+        switch (outcome) {
+          case SaveMutationOutcome.succeeded:
             Navigator.of(ctx).pop();
-            return;
-          }
-          _saveStartNonce = insights.saveSuccessNonce;
-        }
-        final errorAdvanced =
-            _saveErrorStartNonce != null &&
-            insights.saveErrorNonce != _saveErrorStartNonce;
-        if (errorAdvanced) {
-          if (_matchesExpectedMutation(insights) &&
-              insights.saveError != null) {
-            setState(() {
-              _awaitingSave = false;
-              _saveStartNonce = null;
-              _saveErrorStartNonce = null;
-              _expectedAction = null;
-              _expectedTargetId = null;
-              _scopedSaveError = insights.saveError;
-            });
-          } else {
-            _saveErrorStartNonce = insights.saveErrorNonce;
-          }
+          case SaveMutationOutcome.failed:
+          case SaveMutationOutcome.reset:
+            setState(() {});
+          case SaveMutationOutcome.none:
+            if (errorCleared) {
+              setState(() {});
+            }
         }
       },
       child: BlocBuilder<InsightsBloc, InsightsState>(
         builder: (ctx, insights) {
-          final isBusy = insights.isSaving || _awaitingSave;
+          final isBusy = insights.isSaving || _saveTracker.isAwaiting;
           final effectiveInsights = insights.copyWith(
             isSaving: isBusy,
-            saveError: _scopedSaveError,
-            clearSaveError: _scopedSaveError == null,
+            saveError: _saveTracker.scopedError,
+            clearSaveError: _saveTracker.scopedError == null,
           );
           return PopScope(
             canPop: !isBusy,

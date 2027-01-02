@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/save_mutation_tracker.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
@@ -112,50 +113,22 @@ class _GovernanceEditorDialogShellState
     extends State<_GovernanceEditorDialogShell> {
   final GovernanceEditorDirtyRegistry _dirtyRegistry =
       GovernanceEditorDirtyRegistry();
-  bool _awaitingSave = false;
-  bool _saveStartedLoaded = false;
+  final SaveMutationTracker _saveTracker = SaveMutationTracker();
   bool _confirmingDiscard = false;
-  int? _saveStartNonce;
-  int? _saveErrorStartNonce;
-  String? _expectedAction;
-  String? _expectedTargetId;
-  String? _scopedSaveError;
 
   bool _markAwaitingSave({required String action, String? targetId}) {
     final govState = context.read<GovernanceBloc>().state;
-    if (_awaitingSave || govState.isSaving) {
+    if (!_saveTracker.beginSave(
+      saveSuccessNonce: govState.saveSuccessNonce,
+      saveErrorNonce: govState.saveErrorNonce,
+      isBusy: govState.isSaving,
+      expectedAction: action,
+      expectedTargetId: targetId,
+      startedLoaded: govState.hasLoaded,
+    )) {
       return false;
     }
-    setState(() {
-      _awaitingSave = true;
-      _saveStartedLoaded = govState.hasLoaded;
-      _saveStartNonce = govState.saveSuccessNonce;
-      _saveErrorStartNonce = govState.saveErrorNonce;
-      _expectedAction = action;
-      _expectedTargetId = targetId;
-      _scopedSaveError = null;
-    });
-    return true;
-  }
-
-  void _clearAwaitingSaveState({String? scopedSaveError}) {
-    _awaitingSave = false;
-    _saveStartedLoaded = false;
-    _saveStartNonce = null;
-    _saveErrorStartNonce = null;
-    _expectedAction = null;
-    _expectedTargetId = null;
-    _scopedSaveError = scopedSaveError;
-  }
-
-  bool _matchesExpectedMutation(GovernanceState gov) {
-    if (_expectedAction != null && gov.lastSaveAction != _expectedAction) {
-      return false;
-    }
-    if (_expectedTargetId != null &&
-        gov.lastSaveTargetId != _expectedTargetId) {
-      return false;
-    }
+    setState(() {});
     return true;
   }
 
@@ -166,7 +139,7 @@ class _GovernanceEditorDialogShellState
   Future<void> _requestClose() async {
     if (!mounted ||
         _confirmingDiscard ||
-        _awaitingSave ||
+        _saveTracker.isAwaiting ||
         context.read<GovernanceBloc>().state.isSaving) {
       return;
     }
@@ -185,7 +158,7 @@ class _GovernanceEditorDialogShellState
       }
       if (!discard ||
           !mounted ||
-          _awaitingSave ||
+          _saveTracker.isAwaiting ||
           context.read<GovernanceBloc>().state.isSaving) {
         return;
       }
@@ -203,56 +176,38 @@ class _GovernanceEditorDialogShellState
 
     return BlocListener<GovernanceBloc, GovernanceState>(
       listener: (ctx, gov) {
-        if (_scopedSaveError != null && gov.saveError == null) {
-          setState(() => _scopedSaveError = null);
-        }
-        if (!_awaitingSave) {
-          return;
-        }
-        final successAdvanced =
-            _saveStartNonce != null && gov.saveSuccessNonce > _saveStartNonce!;
-        final errorAdvanced =
-            _saveErrorStartNonce != null &&
-            gov.saveErrorNonce > _saveErrorStartNonce!;
-        final wasReset =
-            gov == const GovernanceState() ||
-            (_saveStartNonce != null &&
-                gov.saveSuccessNonce < _saveStartNonce!) ||
-            (_saveErrorStartNonce != null &&
-                gov.saveErrorNonce < _saveErrorStartNonce!) ||
-            (_saveStartedLoaded && !gov.hasLoaded);
-        if (wasReset) {
-          setState(() {
-            _clearAwaitingSaveState();
-          });
-          return;
-        }
-        if (successAdvanced) {
-          if (_matchesExpectedMutation(gov)) {
-            _clearAwaitingSaveState();
+        final errorCleared = _saveTracker.clearScopedErrorIfCleared(
+          gov.saveError,
+        );
+        final outcome = _saveTracker.evaluate(
+          saveSuccessNonce: gov.saveSuccessNonce,
+          saveErrorNonce: gov.saveErrorNonce,
+          lastSaveAction: gov.lastSaveAction,
+          lastSaveTargetId: gov.lastSaveTargetId,
+          saveError: gov.saveError,
+          isReset: gov == const GovernanceState(),
+          hasLoaded: gov.hasLoaded,
+        );
+        switch (outcome) {
+          case SaveMutationOutcome.succeeded:
             Navigator.of(ctx).pop();
-            return;
-          }
-          _saveStartNonce = gov.saveSuccessNonce;
-        }
-        if (errorAdvanced) {
-          if (_matchesExpectedMutation(gov) && gov.saveError != null) {
-            setState(() {
-              _clearAwaitingSaveState(scopedSaveError: gov.saveError);
-            });
-          } else {
-            _saveErrorStartNonce = gov.saveErrorNonce;
-          }
+          case SaveMutationOutcome.failed:
+          case SaveMutationOutcome.reset:
+            setState(() {});
+          case SaveMutationOutcome.none:
+            if (errorCleared) {
+              setState(() {});
+            }
         }
       },
       child: BlocBuilder<ConnectionBloc, HubConnectionState>(
         builder: (ctx, conn) => BlocBuilder<GovernanceBloc, GovernanceState>(
           builder: (ctx, gov) {
-            final isBusy = gov.isSaving || _awaitingSave;
+            final isBusy = gov.isSaving || _saveTracker.isAwaiting;
             final effectiveGov = gov.copyWith(
               isSaving: isBusy,
-              saveError: _scopedSaveError,
-              clearSaveError: _scopedSaveError == null,
+              saveError: _saveTracker.scopedError,
+              clearSaveError: _saveTracker.scopedError == null,
             );
             final body = widget.builder(
               ctx,

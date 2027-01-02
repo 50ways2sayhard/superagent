@@ -10,6 +10,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/form_error_banner.dart';
 import '../../../core/widgets/guarded_authoring_dialog.dart';
+import '../../../core/widgets/save_mutation_tracker.dart';
 import '../state/insights_bloc.dart';
 
 /// Opens the create/edit form for one layered memory in a guarded modal dialog.
@@ -75,58 +76,84 @@ class _MemoryEditorDialogShell extends StatefulWidget {
 }
 
 class _MemoryEditorDialogShellState extends State<_MemoryEditorDialogShell> {
-  bool _awaitingSave = false;
-  int? _saveStartNonce;
+  final SaveMutationTracker _saveTracker = SaveMutationTracker();
 
-  void _markAwaitingSave() {
-    setState(() {
-      _awaitingSave = true;
-      _saveStartNonce = context.read<InsightsBloc>().state.saveSuccessNonce;
-    });
+  bool _markAwaitingSave({required String targetId}) {
+    final insightsState = context.read<InsightsBloc>().state;
+    if (!_saveTracker.beginSave(
+      saveSuccessNonce: insightsState.saveSuccessNonce,
+      saveErrorNonce: insightsState.saveErrorNonce,
+      isBusy: insightsState.isSaving,
+      expectedAction: 'memory.save',
+      expectedTargetId: targetId,
+      startedLoaded: insightsState.hasLoaded,
+    )) {
+      return false;
+    }
+    setState(() {});
     widget.guard.setBusy(true);
+    return true;
   }
 
   @override
   Widget build(BuildContext context) {
     return BlocListener<InsightsBloc, InsightsState>(
       listener: (ctx, insights) {
-        if (!_awaitingSave) {
-          widget.guard.setBusy(insights.isSaving);
-          return;
-        }
-        if (insights.saveSuccessNonce != _saveStartNonce) {
-          _awaitingSave = false;
-          _saveStartNonce = null;
-          widget.guard.setBusy(false);
-          Navigator.of(ctx).pop();
-        } else if (!insights.isSaving && insights.memorySaveError != null) {
-          setState(() {
-            _awaitingSave = false;
-            _saveStartNonce = null;
-          });
-          widget.guard.setBusy(false);
-        } else {
-          widget.guard.setBusy(insights.isSaving || _awaitingSave);
+        final errorCleared = _saveTracker.clearScopedErrorIfCleared(
+          insights.memorySaveError,
+        );
+        final outcome = _saveTracker.evaluate(
+          saveSuccessNonce: insights.saveSuccessNonce,
+          saveErrorNonce: insights.saveErrorNonce,
+          lastSaveAction: insights.lastSaveAction,
+          lastSaveTargetId: insights.lastSaveTargetId,
+          saveError: insights.memorySaveError,
+          isReset: insights == const InsightsState(),
+          hasLoaded: insights.hasLoaded,
+        );
+        switch (outcome) {
+          case SaveMutationOutcome.succeeded:
+            widget.guard.setBusy(false);
+            Navigator.of(ctx).pop();
+          case SaveMutationOutcome.failed:
+          case SaveMutationOutcome.reset:
+            setState(() {});
+            widget.guard.setBusy(insights.isSaving);
+          case SaveMutationOutcome.none:
+            if (errorCleared) {
+              setState(() {});
+            }
+            widget.guard.setBusy(insights.isSaving || _saveTracker.isAwaiting);
         }
       },
       child: BlocBuilder<InsightsBloc, InsightsState>(
-        builder: (ctx, insights) => SingleChildScrollView(
-          padding: const EdgeInsets.only(top: 12),
-          child: _MemoryEditorForm(
-            memory: widget.memory,
-            projects: widget.projects,
-            roles: widget.roles,
-            profiles: widget.profiles,
-            insights: insights,
-            isBusy: insights.isSaving || _awaitingSave,
-            onDirtyChanged: widget.guard.setDirty,
-            onCancel: widget.guard.requestClose,
-            onSubmit: (event) {
-              _markAwaitingSave();
-              ctx.read<InsightsBloc>().add(event);
-            },
-          ),
-        ),
+        builder: (ctx, insights) {
+          final isBusy = insights.isSaving || _saveTracker.isAwaiting;
+          final effectiveInsights = insights.copyWith(
+            isSaving: isBusy,
+            memorySaveError: _saveTracker.scopedError,
+            clearMemorySaveError: _saveTracker.scopedError == null,
+          );
+          return SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 12),
+            child: _MemoryEditorForm(
+              memory: widget.memory,
+              projects: widget.projects,
+              roles: widget.roles,
+              profiles: widget.profiles,
+              insights: effectiveInsights,
+              isBusy: isBusy,
+              onDirtyChanged: widget.guard.setDirty,
+              onCancel: widget.guard.requestClose,
+              onSubmit: (event) {
+                if (!_markAwaitingSave(targetId: '${event.id ?? event.key}')) {
+                  return;
+                }
+                ctx.read<InsightsBloc>().add(event);
+              },
+            ),
+          );
+        },
       ),
     );
   }
