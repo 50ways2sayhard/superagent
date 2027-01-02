@@ -21,6 +21,7 @@ import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/utils/external_url.dart';
+import '../../../core/widgets/accessible_popover.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
@@ -1135,7 +1136,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final fgColor = (currentValue != null && currentValue.isNotEmpty)
         ? (isSource ? sa.secondary : sa.onSurface)
         : sa.outline;
-    return SaPopover(
+    return AccessiblePopover(
       alignEnd: false,
       popupGap: 4,
       padding: EdgeInsets.zero,
@@ -1149,51 +1150,54 @@ class _GitDiffTabState extends State<GitDiffTab> {
           onSelected(ref);
         },
       ),
-      triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
-        key: buttonKey,
-        semanticLabel: '$semanticLabel：$display',
-        onTap: () {
-          if (entry.refs == null && !entry.refsLoading) {
-            unawaited(_cubit.loadRefs(entry.id));
-          }
-          toggle();
-        },
-        borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: sa.surface,
+      triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+          FocusableInteractiveControl(
+            key: buttonKey,
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            semanticLabel: '$semanticLabel：$display',
+            onTap: () {
+              if (entry.refs == null && !entry.refsLoading) {
+                unawaited(_cubit.loadRefs(entry.id));
+              }
+              toggle();
+            },
             borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-            border: Border.all(color: borderColor),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                border: Border.all(color: borderColor),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    LucideIcons.gitBranch,
+                    size: 11,
+                    color: isSource ? sa.secondary : sa.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      display,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _monoStyle(ctx, fontSize: 10.5, color: fgColor),
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Icon(
+                    LucideIcons.chevronDown,
+                    size: 11,
+                    color: isSource ? sa.secondary : sa.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                LucideIcons.gitBranch,
-                size: 11,
-                color: isSource ? sa.secondary : sa.onSurfaceVariant,
-              ),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  display,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _monoStyle(ctx, fontSize: 10.5, color: fgColor),
-                ),
-              ),
-              const SizedBox(width: 3),
-              Icon(
-                LucideIcons.chevronDown,
-                size: 11,
-                color: isSource ? sa.secondary : sa.onSurfaceVariant,
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 
@@ -1214,7 +1218,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         ? 'Filter by commit: ${shortSha ?? activeSha}${subject != null && subject.isNotEmpty ? ' · $subject' : ''}'
         : 'Filter by commit: All commits';
 
-    return SaPopover(
+    return AccessiblePopover(
       alignEnd: false,
       popupGap: 4,
       padding: EdgeInsets.zero,
@@ -1228,89 +1232,92 @@ class _GitDiffTabState extends State<GitDiffTab> {
           unawaited(_cubit.selectCommit(sha, targetId: entry.id));
         },
       ),
-      triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
-        key: const Key('shell.gitDiff.commitFilterButton'),
-        semanticLabel: semanticLabel,
-        onTap: () {
-          if (entry.commits == null && !entry.commitsLoading) {
-            unawaited(_cubit.loadCommits(entry.id));
-          }
-          toggle();
-        },
-        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 28, maxWidth: 210),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: isFiltered
-                ? AppVisualTokens.accentSubtleSurface(sa.primary)
-                : sa.surface,
+      triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+          FocusableInteractiveControl(
+            key: const Key('shell.gitDiff.commitFilterButton'),
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            semanticLabel: semanticLabel,
+            onTap: () {
+              if (entry.commits == null && !entry.commitsLoading) {
+                unawaited(_cubit.loadCommits(entry.id));
+              }
+              toggle();
+            },
             borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-            border: Border.all(
-              color: isFiltered ? sa.primary : sa.outlineVariant,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                LucideIcons.gitCommitHorizontal,
-                size: 13,
-                color: isFiltered ? sa.primary : sa.onSurfaceVariant,
-              ),
-              const SizedBox(width: 5),
-              if (isFiltered && shortSha != null) ...[
-                Text(
-                  shortSha,
-                  style: buildMonoTextStyle(
-                    base: theme.typography.body.xs,
-                    fontSize: 11.5,
-                    color: sa.primary,
-                  ).copyWith(fontWeight: FontWeight.w600),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 28, maxWidth: 210),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: isFiltered
+                    ? AppVisualTokens.accentSubtleSurface(sa.primary)
+                    : sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                border: Border.all(
+                  color: isFiltered ? sa.primary : sa.outlineVariant,
                 ),
-                if (subject != null && subject.isNotEmpty) ...[
-                  Text(
-                    ' · ',
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 11.5,
-                      color: sa.onSurfaceVariant,
-                    ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    LucideIcons.gitCommitHorizontal,
+                    size: 13,
+                    color: isFiltered ? sa.primary : sa.onSurfaceVariant,
                   ),
-                  Flexible(
-                    child: Text(
-                      subject,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.xs.copyWith(
+                  const SizedBox(width: 5),
+                  if (isFiltered && shortSha != null) ...[
+                    Text(
+                      shortSha,
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
                         fontSize: 11.5,
-                        color: sa.onSurface,
+                        color: sa.primary,
+                      ).copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    if (subject != null && subject.isNotEmpty) ...[
+                      Text(
+                        ' · ',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11.5,
+                          color: sa.onSurfaceVariant,
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          subject,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11.5,
+                            color: sa.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ] else
+                    Flexible(
+                      child: Text(
+                        'All commits',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: sa.onSurface,
+                        ),
                       ),
                     ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    LucideIcons.chevronDown,
+                    size: 12,
+                    color: isFiltered ? sa.primary : sa.onSurfaceVariant,
                   ),
                 ],
-              ] else
-                Flexible(
-                  child: Text(
-                    'All commits',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      color: sa.onSurface,
-                    ),
-                  ),
-                ),
-              const SizedBox(width: 4),
-              Icon(
-                LucideIcons.chevronDown,
-                size: 12,
-                color: isFiltered ? sa.primary : sa.onSurfaceVariant,
               ),
-            ],
+            ),
           ),
-        ),
-      ),
     );
   }
 
@@ -1707,7 +1714,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         children: [
           // Repo / Preset selector
           Flexible(
-            child: SaMenu(
+            child: AccessiblePopoverMenu(
               alignEnd: false,
               popupGap: 4,
               entriesBuilder: (_) {
@@ -1827,62 +1834,65 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 }
                 return entries;
               },
-              triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
-                key: const Key('shell.gitDiff.repoSelector'),
-                semanticLabel: '切换仓库：$repoButtonLabel',
-                onTap: toggle,
-                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-                child: Container(
-                  constraints: const BoxConstraints(
-                    maxWidth: 160,
-                    minHeight: 28,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: sa.surface,
+              triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+                  FocusableInteractiveControl(
+                    key: const Key('shell.gitDiff.repoSelector'),
+                    focusNode: triggerFocusNode,
+                    expanded: expanded,
+                    semanticLabel: '切换仓库：$repoButtonLabel',
+                    onTap: toggle,
                     borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-                    border: Border.all(color: sa.outlineVariant),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        LucideIcons.folderGit2,
-                        size: 13,
-                        color: sa.onSurfaceVariant,
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        maxWidth: 160,
+                        minHeight: 28,
                       ),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          repoButtonLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                            color: sa.onSurface,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: sa.surface,
+                        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                        border: Border.all(color: sa.outlineVariant),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.folderGit2,
+                            size: 13,
+                            color: sa.onSurfaceVariant,
                           ),
-                        ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              repoButtonLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: sa.onSurface,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          Icon(
+                            LucideIcons.chevronDown,
+                            size: 12,
+                            color: sa.onSurfaceVariant,
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 3),
-                      Icon(
-                        LucideIcons.chevronDown,
-                        size: 12,
-                        color: sa.onSurfaceVariant,
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
             ),
           ),
           const SizedBox(width: 6),
           // Scope selector (Working Tree vs Base Branch vs Compare Refs)
           Flexible(
-            child: SaMenu(
+            child: AccessiblePopoverMenu(
               alignEnd: false,
               popupGap: 4,
               entriesBuilder: (_) => <SaMenuEntry>[
@@ -1905,47 +1915,50 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     },
                   ),
               ],
-              triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
-                key: const Key('shell.gitDiff.scopeButton'),
-                semanticLabel: '切换对比范围：$scopeLabel',
-                onTap: toggle,
-                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 28),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: sa.surface,
+              triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+                  FocusableInteractiveControl(
+                    key: const Key('shell.gitDiff.scopeButton'),
+                    focusNode: triggerFocusNode,
+                    expanded: expanded,
+                    semanticLabel: '切换对比范围：$scopeLabel',
+                    onTap: toggle,
                     borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-                    border: Border.all(color: sa.outlineVariant),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          scopeLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: buildMonoTextStyle(
-                            base: theme.typography.body.xs,
-                            fontSize: 11.5,
-                            color: sa.onSurface,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 28),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: sa.surface,
+                        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                        border: Border.all(color: sa.outlineVariant),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              scopeLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: buildMonoTextStyle(
+                                base: theme.typography.body.xs,
+                                fontSize: 11.5,
+                                color: sa.onSurface,
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            LucideIcons.chevronDown,
+                            size: 12,
+                            color: sa.onSurfaceVariant,
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        LucideIcons.chevronDown,
-                        size: 12,
-                        color: sa.onSurfaceVariant,
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
             ),
           ),
           if (activeEntry != null &&
@@ -1955,7 +1968,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
           ],
         ],
       ),
-      trailingBuilder: (context, _) => SaMenu(
+      trailingBuilder: (context, _) => AccessiblePopoverMenu(
         alignEnd: true,
         popupGap: 4,
         entriesBuilder: (_) {
@@ -2058,31 +2071,34 @@ class _GitDiffTabState extends State<GitDiffTab> {
           }
           return entries;
         },
-        triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
-          key: const Key('shell.gitDiff.toolbarOverflow'),
-          semanticLabel: '更多操作',
-          onTap: toggle,
-          borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-          builder: (ctx, hovered, _) => AppTooltip(
-            message: '更多操作',
-            excludeFromSemantics: true,
-            child: Container(
-              width: 28,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: hovered ? sa.surfaceContainerHigh : sa.surface,
-                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-                border: Border.all(color: sa.outlineVariant),
-              ),
-              child: Icon(
-                LucideIcons.ellipsis,
-                size: 14,
-                color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+        triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+            FocusableInteractiveControl(
+              key: const Key('shell.gitDiff.toolbarOverflow'),
+              focusNode: triggerFocusNode,
+              expanded: expanded,
+              semanticLabel: '更多操作',
+              onTap: toggle,
+              borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+              builder: (ctx, hovered, _) => AppTooltip(
+                message: '更多操作',
+                excludeFromSemantics: true,
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: hovered ? sa.surfaceContainerHigh : sa.surface,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    border: Border.all(color: sa.outlineVariant),
+                  ),
+                  child: Icon(
+                    LucideIcons.ellipsis,
+                    size: 14,
+                    color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
       ),
     );
   }

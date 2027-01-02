@@ -30,6 +30,7 @@ class SaButton extends StatefulWidget {
     this.autofocus = false,
     this.semanticLabel,
     this.selected = false,
+    this.expanded,
     super.key,
   }) : _customChild = null;
 
@@ -49,6 +50,7 @@ class SaButton extends StatefulWidget {
     this.autofocus = false,
     this.semanticLabel,
     this.selected = false,
+    this.expanded,
     super.key,
   }) : label = '',
        _customChild = child;
@@ -66,6 +68,7 @@ class SaButton extends StatefulWidget {
   final bool autofocus;
   final String? semanticLabel;
   final bool selected;
+  final bool? expanded;
 
   @override
   State<SaButton> createState() => _SaButtonState();
@@ -183,6 +186,7 @@ class _SaButtonState extends State<SaButton> {
       button: true,
       enabled: enabled,
       selected: widget.selected ? true : null,
+      expanded: widget.expanded,
       label:
           widget.semanticLabel ??
           (widget._customChild == null ? widget.label : null),

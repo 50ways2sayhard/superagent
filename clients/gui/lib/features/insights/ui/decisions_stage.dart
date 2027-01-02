@@ -15,6 +15,7 @@ import '../../governance/state/governance_bloc.dart';
 import '../state/insights_bloc.dart';
 import '../state/memory_search_query.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
+import '../../../core/widgets/accessible_popover.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -798,7 +799,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                               _openLegacyDecisionEditor(entry),
                                     child: const Text('编辑'),
                                   ),
-                                  SaMenu(
+                                  AccessiblePopoverMenu(
                                     alignEnd: true,
                                     popupGap: 4,
                                     entriesBuilder: (_) => <SaMenuEntry>[
@@ -817,11 +818,18 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                             _confirmDeleteLegacy(entry),
                                       ),
                                     ],
-                                    triggerBuilder: (context, _, toggle) =>
-                                        AppIconButton(
+                                    triggerBuilder:
+                                        (
+                                          context,
+                                          expanded,
+                                          triggerFocusNode,
+                                          toggle,
+                                        ) => AppIconButton(
                                           key: Key(
                                             'shell.decisions.moreMenu.${entry.id}',
                                           ),
+                                          focusNode: triggerFocusNode,
+                                          expanded: expanded,
                                           semanticLabel: '更多操作',
                                           variant: SaButtonVariant.ghost,
                                           size: SaButtonSize.xs,
@@ -954,7 +962,7 @@ class _MemoryHairlineRowState extends State<_MemoryHairlineRow> {
                       onPressed: widget.isSaving ? null : widget.onEdit,
                       child: const Text('编辑'),
                     ),
-                    SaMenu(
+                    AccessiblePopoverMenu(
                       alignEnd: true,
                       popupGap: 4,
                       entriesBuilder: (_) => <SaMenuEntry>[
@@ -978,14 +986,21 @@ class _MemoryHairlineRowState extends State<_MemoryHairlineRow> {
                           onSelected: widget.onDelete,
                         ),
                       ],
-                      triggerBuilder: (context, _, toggle) => AppIconButton(
-                        key: Key('shell.memories.moreMenu.${m.id}'),
-                        semanticLabel: '更多操作',
-                        variant: SaButtonVariant.ghost,
-                        size: SaButtonSize.xs,
-                        onPress: widget.isSaving ? null : toggle,
-                        child: const Icon(LucideIcons.ellipsis, size: 15),
-                      ),
+                      triggerBuilder:
+                          (context, expanded, triggerFocusNode, toggle) =>
+                              AppIconButton(
+                                key: Key('shell.memories.moreMenu.${m.id}'),
+                                focusNode: triggerFocusNode,
+                                expanded: expanded,
+                                semanticLabel: '更多操作',
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
+                                onPress: widget.isSaving ? null : toggle,
+                                child: const Icon(
+                                  LucideIcons.ellipsis,
+                                  size: 15,
+                                ),
+                              ),
                     ),
                   ],
                 ],

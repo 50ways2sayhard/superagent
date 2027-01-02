@@ -21,6 +21,7 @@ import '../../connect/state/connection_bloc.dart';
 import '../state/file_browser_cubit.dart';
 import '../../shell/state/right_dock_cubit.dart';
 import '../../../core/widgets/accessible_interactive_viewer.dart';
+import '../../../core/widgets/accessible_popover.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_dialog.dart';
@@ -956,16 +957,19 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         ],
       ),
     );
-    return SaMenu(
+    return AccessiblePopoverMenu(
       key: const Key('shell.fileBrowser.rootSelector'),
       alignEnd: false,
       popupGap: 4,
-      triggerBuilder: (context, _, toggle) => CompactInteractiveChip(
-        onTap: toggle,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-        semanticLabel: '切换根目录：$label',
-        child: trigger,
-      ),
+      triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+          CompactInteractiveChip(
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            onTap: toggle,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            semanticLabel: '切换根目录：$label',
+            child: trigger,
+          ),
       entriesBuilder: (menuContext) => <SaMenuEntry>[
         for (final p in _localProjects)
           SaMenuItem(
@@ -996,12 +1000,16 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   Widget _iconButton({
     Key? key,
+    FocusNode? focusNode,
+    bool? expanded,
     required String semanticLabel,
     required IconData icon,
     VoidCallback? onTap,
   }) {
     return AppIconButton.compact(
       key: key,
+      focusNode: focusNode,
+      expanded: expanded,
       semanticLabel: semanticLabel,
       onPress: onTap,
       borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
@@ -2062,15 +2070,18 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     FileBrowserState state,
   ) {
     final previewPolicyBlocked = state.previewError?.isPolicyBlocked == true;
-    return SaMenu(
+    return AccessiblePopoverMenu(
       key: const Key('shell.fileBrowser.moreActions'),
       alignEnd: true,
       popupGap: 4,
-      triggerBuilder: (context, _, toggle) => _iconButton(
-        semanticLabel: '更多文件操作',
-        icon: LucideIcons.ellipsis,
-        onTap: toggle,
-      ),
+      triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+          _iconButton(
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            semanticLabel: '更多文件操作',
+            icon: LucideIcons.ellipsis,
+            onTap: toggle,
+          ),
       entriesBuilder: (menuContext) => <SaMenuEntry>[
         if (!state.isEditing && preview != null && preview.isText)
           SaMenuItem(
@@ -2691,23 +2702,26 @@ class _FileBrowserFileRowState extends State<_FileBrowserFileRow> {
                   ),
                 ),
               ),
-              SaMenu(
+              AccessiblePopoverMenu(
                 controller: _popoverController,
                 alignEnd: true,
                 popupGap: 4,
                 entriesBuilder: (_) => widget.menuEntriesBuilder(),
-                triggerBuilder: (context, _, toggle) => AppIconButton.compact(
-                  key: Key('shell.fileBrowser.fileActions.${entry.name}'),
-                  semanticLabel: '文件操作 ${entry.name}',
-                  tooltip: '更多操作 (Shift+F10)',
-                  onPress: toggle,
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    LucideIcons.ellipsis,
-                    size: 12,
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
+                triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+                    AppIconButton.compact(
+                      key: Key('shell.fileBrowser.fileActions.${entry.name}'),
+                      focusNode: triggerFocusNode,
+                      expanded: expanded,
+                      semanticLabel: '文件操作 ${entry.name}',
+                      tooltip: '更多操作 (Shift+F10)',
+                      onPress: toggle,
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        LucideIcons.ellipsis,
+                        size: 12,
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
               ),
             ],
           ),

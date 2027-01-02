@@ -12,6 +12,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
 import '../../../../core/platform/shortcut_platform.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/ui/integrations/plugin_entry_model.dart';
 import '../../../governance/state/governance_bloc.dart';
@@ -597,7 +598,7 @@ class CenterStageHeader extends StatelessWidget {
                                     if (showContextualOverflow) ...[
                                       if (middleWidth >= 34)
                                         const SizedBox(width: 6),
-                                      SaMenu(
+                                      AccessiblePopoverMenu(
                                         alignEnd: true,
                                         popupGap: 6,
                                         entriesBuilder: (_) =>
@@ -609,11 +610,18 @@ class CenterStageHeader extends StatelessWidget {
                                               includeQuiet:
                                                   showHiddenQuietInOverflow,
                                             ),
-                                        triggerBuilder: (context, _, toggle) =>
-                                            _OverflowTriggerButton(
+                                        triggerBuilder:
+                                            (
+                                              context,
+                                              expanded,
+                                              triggerFocusNode,
+                                              toggle,
+                                            ) => _OverflowTriggerButton(
                                               buttonKey: const Key(
                                                 'shell.header.sessionOverflowMenu',
                                               ),
+                                              focusNode: triggerFocusNode,
+                                              expanded: expanded,
                                               tooltip: '更多会话选项',
                                               semanticLabel:
                                                   hasActiveHiddenFilter
@@ -735,7 +743,7 @@ class CenterStageHeader extends StatelessWidget {
                             .toggleRightInspector(sizeClass: sizeClass),
                       ),
                     if (sizeClass == WindowSizeClass.compact)
-                      SaMenu(
+                      AccessiblePopoverMenu(
                         alignEnd: true,
                         popupGap: 6,
                         entriesBuilder: (_) {
@@ -863,21 +871,26 @@ class CenterStageHeader extends StatelessWidget {
                             ),
                           ];
                         },
-                        triggerBuilder: (context, _, toggle) =>
-                            _OverflowTriggerButton(
-                              buttonKey: const Key('shell.compactOverflowMenu'),
-                              tooltip: '更多操作',
-                              semanticLabel: compactHasActiveFilter
-                                  ? '更多操作，已开启仅看待我处理'
-                                  : compactHasActiveQuiet
-                                  ? '更多操作，已开启安静模式'
-                                  : '更多操作',
-                              iconSize: 18,
-                              hitSize: 44,
-                              showActiveDot: compactHasActiveToggle,
-                              attentionActive: compactHasActiveFilter,
-                              onTap: toggle,
-                            ),
+                        triggerBuilder:
+                            (context, expanded, triggerFocusNode, toggle) =>
+                                _OverflowTriggerButton(
+                                  buttonKey: const Key(
+                                    'shell.compactOverflowMenu',
+                                  ),
+                                  focusNode: triggerFocusNode,
+                                  expanded: expanded,
+                                  tooltip: '更多操作',
+                                  semanticLabel: compactHasActiveFilter
+                                      ? '更多操作，已开启仅看待我处理'
+                                      : compactHasActiveQuiet
+                                      ? '更多操作，已开启安静模式'
+                                      : '更多操作',
+                                  iconSize: 18,
+                                  hitSize: 44,
+                                  showActiveDot: compactHasActiveToggle,
+                                  attentionActive: compactHasActiveFilter,
+                                  onTap: toggle,
+                                ),
                       ),
                   ],
                 );
@@ -945,6 +958,8 @@ class _HeaderIconButton extends StatelessWidget {
 /// when a hidden session toggle is currently enabled.
 class _OverflowTriggerButton extends StatelessWidget {
   final Key buttonKey;
+  final FocusNode? focusNode;
+  final bool? expanded;
   final String tooltip;
   final String semanticLabel;
   final double iconSize;
@@ -955,6 +970,8 @@ class _OverflowTriggerButton extends StatelessWidget {
 
   const _OverflowTriggerButton({
     required this.buttonKey,
+    this.focusNode,
+    this.expanded,
     required this.tooltip,
     required this.semanticLabel,
     required this.iconSize,
@@ -973,6 +990,8 @@ class _OverflowTriggerButton extends StatelessWidget {
       children: [
         _HeaderIconButton(
           key: buttonKey,
+          focusNode: focusNode,
+          expanded: expanded,
           icon: LucideIcons.ellipsis,
           size: iconSize,
           hitSize: hitSize,

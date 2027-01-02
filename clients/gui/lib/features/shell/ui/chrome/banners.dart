@@ -9,6 +9,7 @@ import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/live_status_region.dart';
@@ -311,7 +312,7 @@ class ShellBannerHost extends StatelessWidget {
       final viewportWidth = MediaQuery.sizeOf(context).width;
       final popoverMaxWidth = (viewportWidth - 24).clamp(0.0, 460.0);
       final overflowLabel = formatShellBannerOverflowLabel(secondary);
-      overflowTrigger = SaPopover(
+      overflowTrigger = AccessiblePopover(
         alignEnd: true,
         padding: EdgeInsets.zero,
         maxWidth: popoverMaxWidth,
@@ -354,14 +355,17 @@ class ShellBannerHost extends StatelessWidget {
             ),
           );
         },
-        triggerBuilder: (context, _, toggle) => SaButton.custom(
-          key: const Key('shell.bannerOverflowTrigger'),
-          variant: SaButtonVariant.outline,
-          size: SaButtonSize.xs,
-          mainAxisSize: MainAxisSize.min,
-          onPressed: toggle,
-          child: Text(overflowLabel),
-        ),
+        triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+            SaButton.custom(
+              key: const Key('shell.bannerOverflowTrigger'),
+              focusNode: triggerFocusNode,
+              expanded: expanded,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPressed: toggle,
+              child: Text(overflowLabel),
+            ),
       );
     }
 
