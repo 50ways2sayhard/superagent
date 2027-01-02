@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 
@@ -7,6 +8,8 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../shared/thinking_level_options.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Display labels for role collaboration modes.
 const Map<String, String> kRoleCollabLabels = <String, String>{
@@ -34,6 +37,7 @@ String roleProviderLabel(String provider) =>
 class RoleCard extends StatelessWidget {
   final RoleView role;
   final bool isAdmin;
+  final bool grouped;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -41,6 +45,7 @@ class RoleCard extends StatelessWidget {
     super.key,
     required this.role,
     required this.isAdmin,
+    this.grouped = false,
     required this.onEdit,
     required this.onDelete,
   });
@@ -68,14 +73,15 @@ class RoleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final t = context.saTokens;
     return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? tokens.panel
-            : tokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
+      decoration: grouped
+          ? null
+          : BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: t.outlineVariant),
+            ),
       key: Key('shell.roles.card.${role.name}'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -94,26 +100,26 @@ class RoleCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                FBadge(
-                  variant: FBadgeVariant.secondary,
+                SaBadge.custom(
+                  variant: SaBadgeVariant.neutral,
                   child: Text(roleCollaborationLabel(role.collaboration)),
                 ),
                 if (isAdmin) ...[
                   const SizedBox(width: 4),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.roles.edit.${role.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onEdit,
+                    onPressed: onEdit,
                     child: const Text('编辑'),
                   ),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.roles.delete.${role.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onDelete,
+                    onPressed: onDelete,
                     child: Text(
                       '删除',
                       style: TextStyle(color: theme.colors.destructive),

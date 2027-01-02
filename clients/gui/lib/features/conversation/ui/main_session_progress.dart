@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -221,7 +223,7 @@ class _MainSessionStepRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(
-            FLucideIcons.sparkles,
+            LucideIcons.sparkles,
             size: 12,
             color: theme.colors.mutedForeground,
           ),
@@ -303,13 +305,13 @@ class _MainSessionStepRow extends StatelessWidget {
                     children: [
                       if (isError)
                         Icon(
-                          FLucideIcons.circleAlert,
+                          LucideIcons.circleAlert,
                           size: 11,
                           color: errorColor,
                         )
                       else if (isOk)
                         Icon(
-                          FLucideIcons.check,
+                          LucideIcons.check,
                           size: 11,
                           color: theme.colors.mutedForeground,
                         ),
@@ -339,7 +341,7 @@ class _MainSessionStepRow extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Icon(
-                  FLucideIcons.bot,
+                  LucideIcons.bot,
                   size: 12,
                   color: theme.colors.mutedForeground,
                 ),

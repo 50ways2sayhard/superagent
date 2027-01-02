@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/mcp_form_helpers.dart';
@@ -7,7 +7,7 @@ import 'package:superagent_gui/features/governance/ui/integrations/mcp_form_sect
 
 Widget _wrapWithTheme(Widget child) {
   return MaterialApp(
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(
         body: SingleChildScrollView(

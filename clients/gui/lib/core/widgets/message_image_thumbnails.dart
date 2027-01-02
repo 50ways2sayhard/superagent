@@ -1,10 +1,15 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../models/hub_models.dart';
 import '../theme/app_visual_tokens.dart';
 import 'accessible_interactive_viewer.dart';
 import 'focusable_interactive_control.dart';
+import 'app_dialog.dart';
 
 /// Formats a concise accessible label for a pasted [ImageAttachmentView] using
 /// its 1-based position, total count, and MIME subtype.
@@ -85,14 +90,12 @@ class _ImageThumb extends StatelessWidget {
 
   void _open(BuildContext context) {
     final label = _semanticLabel;
-    showFDialog<void>(
+    showAppDialog<void>(
       context: context,
-      builder: (ctx, style, animation) => FDialog(
-        style: style,
-        animation: animation,
+      builder: (ctx) => SaDialog.custom(
         clipBehavior: Clip.antiAlias,
         constraints: const BoxConstraints(maxWidth: 900, maxHeight: 700),
-        builder: (_, _) => ConstrainedBox(
+        child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 280, minHeight: 220),
           child: AccessibleInteractiveViewer(
             key: const Key('shell.messageImage.lightbox.viewer'),
@@ -146,6 +149,9 @@ class _ImageThumb extends StatelessWidget {
         decoration: BoxDecoration(
           color: backgroundColor,
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        ),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           border: Border.all(color: borderColor),
         ),
         child: ClipRRect(
@@ -155,7 +161,7 @@ class _ImageThumb extends StatelessWidget {
           child: bytes.isEmpty
               ? Center(
                   child: Icon(
-                    FLucideIcons.imageOff,
+                    LucideIcons.imageOff,
                     size: 20,
                     color: borderColor,
                   ),
@@ -169,7 +175,7 @@ class _ImageThumb extends StatelessWidget {
                   gaplessPlayback: true,
                   errorBuilder: (_, _, _) => Center(
                     child: Icon(
-                      FLucideIcons.image,
+                      LucideIcons.image,
                       size: 20,
                       color: borderColor,
                     ),

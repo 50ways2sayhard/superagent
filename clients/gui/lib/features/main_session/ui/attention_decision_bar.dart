@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -9,6 +10,8 @@ import '../../tickets/ui/shared/ticket_actions.dart';
 import '../../../core/widgets/editorial_card_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../state/main_session_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 int? _findPendingProposalItemId(
   List<ConversationItemView> items,
@@ -82,22 +85,22 @@ class AttentionDecisionBar extends StatelessWidget {
             runSpacing: 6,
             children: [
               if (isPendingApproval)
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.attentionOpenProposalButton'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => _openPendingProposal(context),
+                  onPressed: () => _openPendingProposal(context),
                   child: const Text('前往主会话审批'),
                 ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.attentionApproveButton'),
                 variant: isNormalReview
-                    ? FButtonVariant.primary
-                    : FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => closeTicketWithGuard(
+                onPressed: () => closeTicketWithGuard(
                   context,
                   ticket: ticket,
                   ticketId: ticket.id,
@@ -107,12 +110,12 @@ class AttentionDecisionBar extends StatelessWidget {
                   isPendingApproval ? '直接结束' : (isReview ? '验收通过并结束' : '结束工单'),
                 ),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.attentionArchiveButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => archiveTicketWithUndo(
+                onPressed: () => archiveTicketWithUndo(
                   context,
                   ticket: ticket,
                   ticketId: ticket.id,

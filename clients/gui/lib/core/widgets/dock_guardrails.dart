@@ -1,12 +1,17 @@
 import 'dart:async';
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'action_feedback.dart';
 import 'error_callout.dart';
 import 'live_status_region.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Shared destructive-action confirmation helper for Right Dock controls.
 ///
@@ -100,7 +105,7 @@ class DockStatusBanner extends StatelessWidget {
   const DockStatusBanner.error({
     super.key,
     required this.message,
-    this.icon = FLucideIcons.triangleAlert,
+    this.icon = LucideIcons.triangleAlert,
     this.actionLabel,
     this.onAction,
     this.actionBusy = false,
@@ -113,7 +118,7 @@ class DockStatusBanner extends StatelessWidget {
   const DockStatusBanner.info({
     super.key,
     required this.message,
-    this.icon = FLucideIcons.terminal,
+    this.icon = LucideIcons.terminal,
     this.actionLabel,
     this.onAction,
     this.actionBusy = false,
@@ -132,12 +137,12 @@ class DockStatusBanner extends StatelessWidget {
     final iconColor = isError ? tokens.dangerText : tokens.textSecondary;
 
     final actionWidget = (actionLabel != null && onAction != null)
-        ? FButton(
+        ? SaButton.custom(
             key: actionKey,
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: actionBusy ? null : onAction,
+            onPressed: actionBusy ? null : onAction,
             child: Text(actionLabel!),
           )
         : null;

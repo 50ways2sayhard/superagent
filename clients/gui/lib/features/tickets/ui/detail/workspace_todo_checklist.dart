@@ -1,8 +1,10 @@
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -218,20 +220,14 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
           ),
           if (total > 0) ...[
             const SizedBox(height: 5),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-              child: FDeterminateProgress(
-                value: progress,
-                style: .delta(
-                  constraints: const .tightFor(height: 3.5),
-                  trackDecoration: .shapeDelta(color: tokens.hairline),
-                  fillDecoration: .shapeDelta(
-                    color: done == total
-                        ? tokens.statusSuccess
-                        : theme.colors.primary,
-                  ),
-                ),
-              ),
+            SaProgress(
+              value: progress,
+              showPercentage: false,
+              height: 3.5,
+              trackColor: tokens.hairline,
+              fillColor: done == total
+                  ? tokens.statusSuccess
+                  : theme.colors.primary,
             ),
           ],
           AnimatedDisclosure(
@@ -302,7 +298,7 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
 
   Widget _buildTodoRow(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     TicketTodoItem item,
   ) {
@@ -330,10 +326,10 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
             child: MinTargetBox(
               child: Icon(
                 item.isCompleted
-                    ? FLucideIcons.squareCheck
+                    ? LucideIcons.squareCheck
                     : item.isInProgress
-                    ? FLucideIcons.loader
-                    : FLucideIcons.square,
+                    ? LucideIcons.loader
+                    : LucideIcons.square,
                 size: 14,
                 color: item.isCompleted
                     ? tokens.statusSuccess
@@ -356,13 +352,12 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
                     },
                     child: Semantics(
                       label: '编辑待办事项',
-                      child: FTextField(
+                      child: SaTextField(
                         key: Key('workspace.todo.editInput.${item.id}'),
-                        control: FTextFieldControl.managed(
-                          controller: _editController,
-                        ),
+                        semanticLabel: '编辑待办事项',
+                        controller: _editController,
                         focusNode: _editFocusNode,
-                        onSubmit: (_) => _commitEdit(item),
+                        onSubmitted: (_) => _commitEdit(item),
                         onTapOutside: (_) => _commitEdit(item),
                       ),
                     ),
@@ -424,7 +419,7 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
                   : () => widget.onDelete?.call(item.id),
               child: MinTargetBox(
                 child: Icon(
-                  FLucideIcons.trash2,
+                  LucideIcons.trash2,
                   size: 12.5,
                   color: tokens.textTertiary,
                 ),
@@ -438,7 +433,7 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
 
   Widget _buildAddRow(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
   ) {
     return Row(
@@ -446,13 +441,14 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
         Expanded(
           child: Semantics(
             label: '添加待办事项',
-            child: FTextField(
+            child: SaTextField(
               key: const Key('workspace.todo.addInput'),
-              control: FTextFieldControl.managed(controller: _addController),
+              semanticLabel: '添加待办事项',
+              controller: _addController,
               focusNode: _addFocusNode,
               enabled: !widget.mutating,
               hint: '+ 添加待办事项…',
-              onSubmit: (_) => _submitAdd(),
+              onSubmitted: (_) => _submitAdd(),
             ),
           ),
         ),
@@ -464,7 +460,7 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
           onTap: widget.mutating ? null : _submitAdd,
           child: MinTargetBox(
             child: Icon(
-              FLucideIcons.plus,
+              LucideIcons.plus,
               size: 14,
               color: theme.colors.primary,
             ),

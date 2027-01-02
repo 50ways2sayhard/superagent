@@ -1,7 +1,10 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -13,15 +16,19 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 Future<void> showPluginLogsDialog(
   BuildContext context, {
   required String pluginId,
 }) async {
   final govBloc = context.read<GovernanceBloc>();
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
+    builder: (dialogCtx) => BlocProvider.value(
       value: govBloc,
       child: Semantics(
         role: SemanticsRole.dialog,
@@ -30,15 +37,13 @@ Future<void> showPluginLogsDialog(
         scopesRoute: true,
         namesRoute: true,
         label: '安装日志 · $pluginId',
-        child: FDialog(
-          style: style,
-          animation: animation,
+        child: SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 460,
             maxWidth: 680,
           ),
-          builder: (_, _) => _PluginLogsDialogBody(pluginId: pluginId),
+          child: _PluginLogsDialogBody(pluginId: pluginId),
         ),
       ),
     ),
@@ -113,7 +118,7 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.scrollText,
+                  LucideIcons.scrollText,
                   size: 16,
                   color: tokens.textPrimary,
                 ),
@@ -239,37 +244,37 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.plugins.logs.refresh'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: _loading ? null : _load,
-                  prefix: const Icon(FLucideIcons.refreshCw, size: 12),
+                  onPressed: _loading ? null : _load,
+                  leading: const Icon(LucideIcons.refreshCw, size: 12),
                   child: const Text('刷新'),
                 ),
                 const SizedBox(width: 8),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.plugins.logs.copy'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: content.isEmpty
+                  onPressed: content.isEmpty
                       ? null
                       : () {
                           Clipboard.setData(ClipboardData(text: content));
                           ActionToastScope.maybeOf(context)
                               ?.showInfo('已复制安装日志');
                         },
-                  prefix: const Icon(FLucideIcons.copy, size: 12),
+                  leading: const Icon(LucideIcons.copy, size: 12),
                   child: const Text('复制'),
                 ),
                 const SizedBox(width: 8),
-                FButton(
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.xs,
+                SaButton.custom(
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(),
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text('关闭'),
                 ),
               ],

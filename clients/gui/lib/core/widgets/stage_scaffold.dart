@@ -1,9 +1,14 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'async_state_widgets.dart';
 import 'live_status_region.dart';
+import 'list_page_scaffold.dart';
 import 'search_result_status.dart';
 import 'semantic_heading.dart';
 
@@ -18,13 +23,13 @@ class StageHeaderAction {
     this.key,
     required this.label,
     required this.onPress,
-    this.icon = FLucideIcons.plus,
+    this.icon = LucideIcons.plus,
   });
 }
 
 /// Shared stage header with consistent title, optional count, optional
 /// subtitle, primary creation CTA (`FButtonVariant.primary`,
-/// `FButtonSizeVariant.sm`, `FLucideIcons.plus` prefix), and optional overflow
+/// `FButtonSizeVariant.sm`, `LucideIcons.plus` prefix), and optional overflow
 /// menu. Wraps cleanly at narrow widths without clipping.
 class StageHeader extends StatelessWidget {
   final String title;
@@ -57,7 +62,7 @@ class StageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final displayTitle = itemCount == null
         ? title
         : (itemCountFormatter != null
@@ -66,8 +71,11 @@ class StageHeader extends StatelessWidget {
     final effectiveTitleStyle =
         titleStyle ??
         theme.typography.body.lg.copyWith(
+          fontSize: 24,
+          height: 1.25,
+          letterSpacing: -0.36,
           fontWeight: FontWeight.w600,
-          color: tokens.textPrimary,
+          color: sa.onSurface,
         );
 
     final hasActions =
@@ -106,23 +114,23 @@ class StageHeader extends StatelessWidget {
                   children: [
                     ?statusIndicator,
                     if (secondaryAction != null)
-                      FButton(
+                      SaButton.custom(
                         key: secondaryAction!.key,
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: Icon(secondaryAction!.icon, size: 14),
-                        onPress: secondaryAction!.onPress,
+                        leading: Icon(secondaryAction!.icon, size: 14),
+                        onPressed: secondaryAction!.onPress,
                         child: Text(secondaryAction!.label),
                       ),
                     if (primaryAction != null)
-                      FButton(
+                      SaButton.custom(
                         key: primaryAction!.key,
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: Icon(primaryAction!.icon, size: 14),
-                        onPress: primaryAction!.onPress,
+                        leading: Icon(primaryAction!.icon, size: 14),
+                        onPressed: primaryAction!.onPress,
                         child: Text(primaryAction!.label),
                       ),
                     ?overflowMenu,
@@ -136,7 +144,9 @@ class StageHeader extends StatelessWidget {
           Text(
             trimmedSubtitle,
             style: theme.typography.body.xs.copyWith(
-              color: theme.colors.mutedForeground,
+              fontSize: 13,
+              height: 1.45,
+              color: sa.onSurfaceVariant,
             ),
           ),
         ],
@@ -163,7 +173,7 @@ class StageSavingIndicator extends StatelessWidget {
           child: SizedBox(
             width: 12,
             height: 12,
-            child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+            child: SaSpinner(size: SaSpinnerSize.sm),
           ),
         ),
         const SizedBox(width: 6),
@@ -189,8 +199,8 @@ class InlineBusyButton extends StatelessWidget {
   final String idleLabel;
   final String busyLabel;
   final VoidCallback? onPress;
-  final FButtonVariant variant;
-  final FButtonSizeVariant size;
+  final SaButtonVariant variant;
+  final SaButtonSize size;
   final MainAxisSize mainAxisSize;
 
   const InlineBusyButton({
@@ -200,20 +210,20 @@ class InlineBusyButton extends StatelessWidget {
     required this.idleLabel,
     required this.busyLabel,
     required this.onPress,
-    this.variant = FButtonVariant.outline,
-    this.size = FButtonSizeVariant.xs,
+    this.variant = SaButtonVariant.outline,
+    this.size = SaButtonSize.xs,
     this.mainAxisSize = MainAxisSize.min,
   });
 
   @override
   Widget build(BuildContext context) {
-    return FButton(
+    return SaButton.custom(
       key: buttonKey,
       variant: variant,
       size: size,
       mainAxisSize: mainAxisSize,
-      prefix: isBusy ? const ButtonLoadingSpinner(dimension: 12) : null,
-      onPress: isBusy ? null : onPress,
+      leading: isBusy ? const ButtonLoadingSpinner(dimension: 12) : null,
+      onPressed: isBusy ? null : onPress,
       child: Text(isBusy ? busyLabel : idleLabel),
     );
   }
@@ -319,19 +329,20 @@ class StageReadOnlyBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: tokens.card,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-        border: Border.all(color: tokens.borderSubtle),
+        color: sa.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: sa.outlineVariant),
       ),
       child: Text(
         message,
         style: theme.typography.body.xs.copyWith(
-          color: theme.colors.mutedForeground,
+          fontSize: 12.5,
+          color: sa.onSurfaceVariant,
         ),
       ),
     );
@@ -359,18 +370,19 @@ class StageWarningBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: tokens.statusWarningSurface,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        color: sa.calloutTertiaryWash,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
         border: Border.all(color: tokens.statusWarningBorder),
       ),
       child: Row(
         children: [
           Icon(
-            FLucideIcons.triangleAlert,
+            LucideIcons.triangleAlert,
             size: 15,
             color: tokens.statusWarning,
           ),
@@ -390,12 +402,12 @@ class StageWarningBanner extends StatelessWidget {
           ),
           if (onRetry != null) ...[
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: retryKey,
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: onRetry,
+              onPressed: onRetry,
               child: Text(retryLabel),
             ),
           ],
@@ -413,6 +425,7 @@ class StageEmptyCard extends StatelessWidget {
   final String? description;
   final Widget? action;
   final bool liveStatus;
+  final bool borderless;
 
   const StageEmptyCard({
     super.key,
@@ -422,6 +435,7 @@ class StageEmptyCard extends StatelessWidget {
     this.description,
     this.action,
     this.liveStatus = false,
+    this.borderless = false,
   });
 
   /// Role-aware empty card that requires separate [adminDescription] and
@@ -438,11 +452,23 @@ class StageEmptyCard extends StatelessWidget {
     Widget? adminAction,
     Widget? readOnlyAction,
     this.liveStatus = false,
+    this.borderless = false,
   }) : description = isAdmin ? adminDescription : readOnlyDescription,
        action = isAdmin ? adminAction : readOnlyAction;
 
   @override
   Widget build(BuildContext context) {
+    if (borderless) {
+      final body = ListPageEmptyState(
+        key: cardKey,
+        title: title,
+        description: description,
+        action: action,
+      );
+      return liveStatus
+          ? SearchResultStatus(message: title, child: body)
+          : body;
+    }
     final theme = context.theme;
     final tokens = context.visualTokens;
     final trimmedDescription = description?.trim();

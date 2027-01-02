@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Renders a single schema-driven plugin config/secret field.
 class PluginSchemaFieldInput extends StatelessWidget {
@@ -38,12 +41,12 @@ class PluginSchemaFieldInput extends StatelessWidget {
     final labelText = field.requiredField ? '${field.label} *' : field.label;
 
     if (field.type == 'boolean') {
-      return FCheckbox(
+      return SaCheckbox(
         key: Key('shell.integrations.editor.schema.${field.key}'),
         value: boolValue,
-        onChange: onBoolChanged,
-        label: Text(labelText),
-        description: field.description != null
+        onChanged: (raw) => (onBoolChanged)(raw ?? false),
+        labelWidget: Text(labelText),
+        descriptionWidget: field.description != null
             ? Text(field.description!)
             : null,
       );
@@ -65,20 +68,21 @@ class PluginSchemaFieldInput extends StatelessWidget {
               items.containsValue(enumValue)
           ? enumValue
           : null;
-      return FSelect<String>(
+      return SaSelect<String>(
         key: Key('shell.integrations.editor.schema.${field.key}'),
-        label: Text(labelText),
-        description: field.description != null
+        labelWidget: Text(labelText),
+        descriptionWidget: field.description != null
             ? Text(field.description!)
             : null,
-        hint: field.placeholder ?? '请选择',
-        items: items,
-        control: FSelectControl.lifted(
-          value: selectedValue,
-          onChange: (v) {
-            if (v != null) onEnumChanged(v);
-          },
-        ),
+        placeholder: field.placeholder ?? '请选择',
+        options: [
+          for (final entry in (items).entries)
+            SaSelectOption<String>(value: entry.value, label: entry.key),
+        ],
+        value: selectedValue,
+        onChangedNullable: (v) {
+          if (v != null) onEnumChanged(v);
+        },
       );
     }
 
@@ -119,22 +123,22 @@ class PluginSchemaFieldInput extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FTextField(
+          SaTextField(
             key: Key('shell.integrations.editor.schema.${field.key}'),
-            control: FTextFieldControl.managed(controller: ctrl),
+            controller: ctrl,
             obscureText: true,
-            label: Text(labelText),
-            description: field.description != null
+            labelWidget: Text(labelText),
+            descriptionWidget: field.description != null
                 ? Text(field.description!)
                 : null,
             hint: hint,
           ),
           if (configured) ...[
             const SizedBox(height: 4),
-            FCheckbox(
+            SaCheckbox(
               value: secretCleared,
-              onChange: onSecretClearChanged,
-              label: Text(
+              onChanged: (raw) => (onSecretClearChanged)(raw ?? false),
+              labelWidget: Text(
                 '清除已保存的 ${field.label}',
                 style: theme.typography.body.xs.copyWith(
                   color: tokens.textSecondary,
@@ -146,11 +150,13 @@ class PluginSchemaFieldInput extends StatelessWidget {
       );
     }
 
-    return FTextField(
+    return SaTextField(
       key: Key('shell.integrations.editor.schema.${field.key}'),
-      control: FTextFieldControl.managed(controller: ctrl),
-      label: Text(labelText),
-      description: field.description != null ? Text(field.description!) : null,
+      controller: ctrl,
+      labelWidget: Text(labelText),
+      descriptionWidget: field.description != null
+          ? Text(field.description!)
+          : null,
       hint: field.placeholder ?? (field.type == 'string_list' ? '逗号分隔' : null),
       maxLines: field.type == 'string_list' ? 2 : 1,
     );

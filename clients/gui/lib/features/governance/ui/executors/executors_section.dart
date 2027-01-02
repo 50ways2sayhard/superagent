@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -15,6 +17,8 @@ import '../../../../core/widgets/structured_search_bar.dart';
 import 'executor_card.dart';
 import 'executor_editor_card.dart';
 import '../shared/governance_editor_dialog.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Manages viewing, creating, editing, and deleting local executors (`workers.yaml` profiles).
 class ExecutorsSection extends StatefulWidget {
@@ -169,246 +173,245 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
               : null,
         ),
         if (isAdmin) ...[
-          const SizedBox(height: 10),
-          FCard(
+          const SizedBox(height: 12),
+          Container(
             key: const Key('shell.executors.runtimeProbeBar'),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(FLucideIcons.terminal, size: 13),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '本机运行环境自检',
-                          style: theme.typography.body.xs.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: context.saTokens.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: context.saTokens.outlineVariant),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(LucideIcons.terminal, size: 13),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '本机运行环境自检',
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      FButton(
-                        key: const Key('shell.executors.probeButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        prefix: const Icon(FLucideIcons.refreshCw, size: 11),
-                        onPress: gov.probingRuntimes
-                            ? null
-                            : () => context.read<GovernanceBloc>().add(
-                                const GovernanceRuntimesProbeRequested(),
+                    ),
+                    SaButton.custom(
+                      key: const Key('shell.executors.probeButton'),
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      leading: const Icon(LucideIcons.refreshCw, size: 11),
+                      onPressed: gov.probingRuntimes
+                          ? null
+                          : () => context.read<GovernanceBloc>().add(
+                              const GovernanceRuntimesProbeRequested(),
+                            ),
+                      child: Text(gov.probingRuntimes ? '检测中…' : '重新检测'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (gov.runtimeProbes.isEmpty)
+                  Text(
+                    gov.probingRuntimes
+                        ? '正在探测本机 CLI 版本…'
+                        : !gov.runtimeProbingSupported
+                        ? '当前 Hub 未启用本机运行环境探测。'
+                        : '点击「重新检测」查看 Claude Code / Codex / Pi 可用状态。',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11,
+                      color: theme.colors.mutedForeground,
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final p in gov.runtimeProbes)
+                        () {
+                          final alreadyConfigured = gov.profiles.any(
+                            (profile) => profile.agent == p.agent,
+                          );
+                          final dotColor = !p.available
+                              ? tokens.textTertiary
+                              : p.isUnauthenticated
+                              ? tokens.statusWarning
+                              : p.isAuthUnknown
+                              ? tokens.textSecondary
+                              : tokens.statusSuccess;
+                          final cardBg = p.isUnauthenticated
+                              ? tokens.statusWarningSurface
+                              : !p.available
+                              ? tokens.softCard
+                              : tokens.card;
+                          final cardBorder = p.isUnauthenticated
+                              ? tokens.statusWarningBorder
+                              : tokens.borderSubtle;
+                          return Container(
+                            key: Key('shell.executors.runtime.${p.agent}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusSm,
                               ),
-                        child: Text(gov.probingRuntimes ? '检测中…' : '重新检测'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (gov.runtimeProbes.isEmpty)
-                    Text(
-                      gov.probingRuntimes
-                          ? '正在探测本机 CLI 版本…'
-                          : !gov.runtimeProbingSupported
-                          ? '当前 Hub 未启用本机运行环境探测。'
-                          : '点击「重新检测」查看 Claude Code / Codex / Pi 可用状态。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11,
-                        color: theme.colors.mutedForeground,
-                      ),
-                    )
-                  else
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final p in gov.runtimeProbes)
-                          () {
-                            final alreadyConfigured = gov.profiles.any(
-                              (profile) => profile.agent == p.agent,
-                            );
-                            final dotColor = !p.available
-                                ? tokens.textTertiary
-                                : p.isUnauthenticated
-                                ? tokens.statusWarning
-                                : p.isAuthUnknown
-                                ? tokens.textSecondary
-                                : tokens.statusSuccess;
-                            final cardBg = p.isUnauthenticated
-                                ? tokens.statusWarningSurface
-                                : !p.available
-                                ? tokens.softCard
-                                : tokens.card;
-                            final cardBorder = p.isUnauthenticated
-                                ? tokens.statusWarningBorder
-                                : tokens.borderSubtle;
-                            return Container(
-                              key: Key('shell.executors.runtime.${p.agent}'),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 7,
-                              ),
-                              decoration: BoxDecoration(
-                                color: cardBg,
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusSm,
-                                ),
-                                border: Border.all(color: cardBorder),
-                              ),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 320,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Container(
-                                          key: Key(
-                                            'shell.executors.runtime.${p.agent}.dot',
-                                          ),
-                                          width: 7,
-                                          height: 7,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: dotColor,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: Text(
-                                            p.available
-                                                ? '${p.displayLabel} v${p.version ?? "?"}'
-                                                : '${p.displayLabel} 未检测到',
-                                            style: theme.typography.body.xs
-                                                .copyWith(
-                                                  fontSize: 11,
-                                                  fontWeight: p.available
-                                                      ? FontWeight.w600
-                                                      : FontWeight.w400,
-                                                  color: p.available
-                                                      ? theme.colors.foreground
-                                                      : theme
-                                                            .colors
-                                                            .mutedForeground,
-                                                ),
-                                          ),
-                                        ),
-                                        if (p.isAuthenticated) ...[
-                                          const SizedBox(width: 6),
-                                          _RuntimeAuthBadge(
-                                            badgeKey: Key(
-                                              'shell.executors.runtime.${p.agent}.authBadge',
-                                            ),
-                                            label: '已登录',
-                                            background:
-                                                tokens.statusSuccessSurface,
-                                            foreground: tokens.statusSuccess,
-                                          ),
-                                        ] else if (p.isUnauthenticated) ...[
-                                          const SizedBox(width: 6),
-                                          _RuntimeAuthBadge(
-                                            badgeKey: Key(
-                                              'shell.executors.runtime.${p.agent}.authBadge',
-                                            ),
-                                            label: '未登录',
-                                            background: tokens.elevated,
-                                            borderColor:
-                                                tokens.statusWarningBorder,
-                                            foreground: tokens.statusWarning,
-                                          ),
-                                        ],
-                                        if (p.available &&
-                                            !p.isUnauthenticated &&
-                                            isAdmin &&
-                                            !alreadyConfigured) ...[
-                                          const SizedBox(width: 8),
-                                          FButton(
-                                            key: Key(
-                                              'shell.executors.quickCreate.${p.agent}',
-                                            ),
-                                            variant: FButtonVariant.outline,
-                                            size: FButtonSizeVariant.xs,
-                                            mainAxisSize: MainAxisSize.min,
-                                            onPress: gov.isSaving
-                                                ? null
-                                                : () => context
-                                                      .read<GovernanceBloc>()
-                                                      .add(
-                                                        GovernanceProfileSaved(
-                                                          profile:
-                                                              _defaultProfileFor(
-                                                                p.agent,
-                                                                gov,
-                                                              ),
-                                                        ),
-                                                      ),
-                                            child: const Text('一键启用'),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    if (p.isUnauthenticated) ...[
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        p.authDetail ?? '需要登录 CLI 后才能执行任务',
+                              border: Border.all(color: cardBorder),
+                            ),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 320),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
                                         key: Key(
-                                          'shell.executors.runtime.${p.agent}.authDetail',
+                                          'shell.executors.runtime.${p.agent}.dot',
+                                        ),
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: dotColor,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          p.available
+                                              ? '${p.displayLabel} v${p.version ?? "?"}'
+                                              : '${p.displayLabel} 未检测到',
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontSize: 11,
+                                                fontWeight: p.available
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w400,
+                                                color: p.available
+                                                    ? theme.colors.foreground
+                                                    : theme
+                                                          .colors
+                                                          .mutedForeground,
+                                              ),
+                                        ),
+                                      ),
+                                      if (p.isAuthenticated) ...[
+                                        const SizedBox(width: 6),
+                                        _RuntimeAuthBadge(
+                                          badgeKey: Key(
+                                            'shell.executors.runtime.${p.agent}.authBadge',
+                                          ),
+                                          label: '已登录',
+                                          background:
+                                              tokens.statusSuccessSurface,
+                                          foreground: tokens.statusSuccess,
+                                        ),
+                                      ] else if (p.isUnauthenticated) ...[
+                                        const SizedBox(width: 6),
+                                        _RuntimeAuthBadge(
+                                          badgeKey: Key(
+                                            'shell.executors.runtime.${p.agent}.authBadge',
+                                          ),
+                                          label: '未登录',
+                                          background: tokens.elevated,
+                                          borderColor:
+                                              tokens.statusWarningBorder,
+                                          foreground: tokens.statusWarning,
+                                        ),
+                                      ],
+                                      if (p.available &&
+                                          !p.isUnauthenticated &&
+                                          isAdmin &&
+                                          !alreadyConfigured) ...[
+                                        const SizedBox(width: 8),
+                                        SaButton.custom(
+                                          key: Key(
+                                            'shell.executors.quickCreate.${p.agent}',
+                                          ),
+                                          variant: SaButtonVariant.outline,
+                                          size: SaButtonSize.xs,
+                                          mainAxisSize: MainAxisSize.min,
+                                          onPressed: gov.isSaving
+                                              ? null
+                                              : () => context
+                                                    .read<GovernanceBloc>()
+                                                    .add(
+                                                      GovernanceProfileSaved(
+                                                        profile:
+                                                            _defaultProfileFor(
+                                                              p.agent,
+                                                              gov,
+                                                            ),
+                                                      ),
+                                                    ),
+                                          child: const Text('一键启用'),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (p.isUnauthenticated) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      p.authDetail ?? '需要登录 CLI 后才能执行任务',
+                                      key: Key(
+                                        'shell.executors.runtime.${p.agent}.authDetail',
+                                      ),
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontSize: 11,
+                                        color: tokens.statusWarning,
+                                      ),
+                                    ),
+                                    if (p.loginCommand != null) ...[
+                                      const SizedBox(height: 6),
+                                      CopyableCommandChip(
+                                        key: Key(
+                                          'shell.executors.runtime.${p.agent}.copyLogin',
+                                        ),
+                                        command: p.loginCommand!,
+                                      ),
+                                    ] else ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        p.loginGuidance,
+                                        key: Key(
+                                          'shell.executors.runtime.${p.agent}.loginGuidance',
                                         ),
                                         style: theme.typography.body.xs
                                             .copyWith(
                                               fontSize: 11,
-                                              color: tokens.statusWarning,
+                                              color:
+                                                  theme.colors.mutedForeground,
                                             ),
                                       ),
-                                      if (p.loginCommand != null) ...[
+                                      if (p.agent == 'pi') ...[
                                         const SizedBox(height: 6),
                                         CopyableCommandChip(
                                           key: Key(
                                             'shell.executors.runtime.${p.agent}.copyLogin',
                                           ),
-                                          command: p.loginCommand!,
+                                          command: '~/.pi/agent/models.json',
+                                          tooltip:
+                                              '复制路径: ~/.pi/agent/models.json',
                                         ),
-                                      ] else ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          p.loginGuidance,
-                                          key: Key(
-                                            'shell.executors.runtime.${p.agent}.loginGuidance',
-                                          ),
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontSize: 11,
-                                                color: theme
-                                                    .colors
-                                                    .mutedForeground,
-                                              ),
-                                        ),
-                                        if (p.agent == 'pi') ...[
-                                          const SizedBox(height: 6),
-                                          CopyableCommandChip(
-                                            key: Key(
-                                              'shell.executors.runtime.${p.agent}.copyLogin',
-                                            ),
-                                            command: '~/.pi/agent/models.json',
-                                            tooltip:
-                                                '复制路径: ~/.pi/agent/models.json',
-                                          ),
-                                        ],
                                       ],
                                     ],
                                   ],
-                                ),
+                                ],
                               ),
-                            );
-                          }(),
-                      ],
-                    ),
-                ],
-              ),
+                            ),
+                          );
+                        }(),
+                    ],
+                  ),
+              ],
             ),
           ),
         ],
@@ -418,21 +421,15 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
         ],
         const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              child: Text(
-                countLabel,
-                key: const Key('shell.executors.countPill'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
-                ),
+            Text(
+              countLabel,
+              key: const Key('shell.executors.countPill'),
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: context.saTokens.onSurfaceVariant,
               ),
             ),
             const SizedBox(width: 12),
@@ -471,9 +468,10 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
         else if (gov.profiles.isEmpty)
           StageEmptyCard.roleAware(
             cardKey: const Key('shell.executors.emptyProfiles'),
-            icon: FLucideIcons.cpu,
+            icon: LucideIcons.cpu,
             title: '暂未配置本机执行器',
             isAdmin: isAdmin,
+            borderless: true,
             adminDescription:
                 '点击右上角「新建执行器」添加配置，或在服务端目录运行 superagent init 生成 workers.yaml。',
             readOnlyDescription: '暂未配置本机执行器，请联系管理员添加。',
@@ -481,30 +479,48 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
         else if (filtered.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.executors.emptyFiltered'),
-            icon: FLucideIcons.cpu,
+            icon: LucideIcons.cpu,
             title: '没有匹配的本机执行器',
             description: '当前筛选条件下未找到匹配的执行器，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            borderless: true,
+            action: SaButton.custom(
               key: const Key('shell.executors.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )
         else
-          for (final p in filtered)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: ExecutorCard(
-                profile: p,
-                isAdmin: isAdmin,
-                onEdit: () => _openEditor(p),
-                onDelete: () => _confirmDelete(p),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: context.saTokens.outlineVariant),
+                bottom: BorderSide(color: context.saTokens.outlineVariant),
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < filtered.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      height: 1,
+                      color: context.saTokens.outlineVariant,
+                    ),
+                  ExecutorCard(
+                    profile: filtered[i],
+                    isAdmin: isAdmin,
+                    grouped: true,
+                    onEdit: () => _openEditor(filtered[i]),
+                    onDelete: () => _confirmDelete(filtered[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
       ],
     );
   }

@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/platform/system_fonts.dart';
@@ -15,6 +18,8 @@ import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../adapter/terminal_adapter.dart';
 import '../state/terminal_session_registry.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// M3 terminal tab: toolbar (status/cwd/clear/restart) above the ghostty
 /// emulator view, wired through [TerminalTabSession].
@@ -230,7 +235,7 @@ class _TerminalTabState extends State<TerminalTab> {
                 DockToolbarAction(
                   key: const Key('shell.terminal.clearButton'),
                   focusNode: _clearButtonFocusNode,
-                  icon: FLucideIcons.eraser,
+                  icon: LucideIcons.eraser,
                   label: '清屏',
                   semanticLabel: '清屏',
                   onPress: kTerminalNativeSupported
@@ -239,7 +244,7 @@ class _TerminalTabState extends State<TerminalTab> {
                 ),
                 DockToolbarAction(
                   key: const Key('shell.terminal.restartButton'),
-                  icon: FLucideIcons.rotateCcw,
+                  icon: LucideIcons.rotateCcw,
                   label: '重启终端',
                   semanticLabel: '重启终端',
                   onPress: isBusy
@@ -252,7 +257,7 @@ class _TerminalTabState extends State<TerminalTab> {
                 session.status == TerminalSessionStatus.exited)
               DockStatusBanner.info(
                 key: const Key('shell.terminal.exitedBanner'),
-                icon: FLucideIcons.terminal,
+                icon: LucideIcons.terminal,
                 message: '终端会话已退出 (代码 ${session.exitCode ?? 0})',
                 actionLabel: '重启终端',
                 actionKey: const Key('shell.terminal.exitedRestartButton'),
@@ -287,7 +292,7 @@ class _TerminalTabState extends State<TerminalTab> {
     );
   }
 
-  Widget _buildBody(FThemeData theme, TerminalTabSession session) {
+  Widget _buildBody(AppThemeData theme, TerminalTabSession session) {
     if (!kTerminalNativeSupported) {
       return session.adapter.buildView(
         key: const Key('shell.terminal.unsupported'),
@@ -310,7 +315,7 @@ class _TerminalTabState extends State<TerminalTab> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                FLucideIcons.terminal,
+                LucideIcons.terminal,
                 size: 28,
                 color: theme.colors.mutedForeground,
               ),
@@ -323,11 +328,11 @@ class _TerminalTabState extends State<TerminalTab> {
                 ),
               ),
               const SizedBox(height: 10),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.terminal.retryButton'),
-                size: FButtonSizeVariant.xs,
-                variant: FButtonVariant.outline,
-                onPress:
+                size: SaButtonSize.xs,
+                variant: SaButtonVariant.outline,
+                onPressed:
                     (session.isRestarting ||
                         session.status == TerminalSessionStatus.connecting)
                     ? null

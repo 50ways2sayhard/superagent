@@ -4,8 +4,9 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -36,7 +37,7 @@ Widget _wrapTestApp(Widget child) {
   );
   return MaterialApp(
     theme: theme,
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: child),
     ),
@@ -159,12 +160,10 @@ void main() {
           _wrapTestApp(
             Column(
               children: [
-                FTextField(
+                SaTextField(
                   key: const Key('test.isolatedInput'),
-                  control: FTextFieldControl.managed(
-                    controller: textController,
-                  ),
-                  label: const Text('输入'),
+                  controller: textController,
+                  labelWidget: const Text('输入'),
                 ),
                 Expanded(
                   child: AccessibleInteractiveViewer(
@@ -256,45 +255,45 @@ void main() {
         await tester.pumpWidget(
           _wrapTestApp(
             Builder(
-              builder: (context) => FButton(
+              builder: (context) => SaButton.custom(
                 key: const Key('open.dialog'),
-                onPress: () {
-                  showFDialog<void>(
+                onPressed: () {
+                  showSaDialog<void>(
                     context: context,
-                    builder: (ctx, style, animation) => FDialog(
-                      style: style,
-                      animation: animation,
-                      builder: (_, _) {
-                        var hovered = false;
-                        var focused = false;
-                        return StatefulBuilder(
-                          builder: (context, setState) =>
-                              AccessibleHoverFocusPopover(
-                                triggerHovered: hovered,
-                                triggerFocused: focused,
-                                overlayBuilder: (_) => Container(
-                                  key: const Key('dialog.popoverCard'),
-                                  padding: const EdgeInsets.all(12),
-                                  child: const Text('Popover Detail'),
-                                ),
-                                child: FocusableInteractiveControl(
-                                  key: const Key('dialog.popoverTrigger'),
-                                  enabled: true,
-                                  focusableWhenReadOnly: true,
-                                  button: false,
-                                  onTap: null,
-                                  onHoverChanged: (v) =>
-                                      setState(() => hovered = v),
-                                  onFocusChanged: (v) =>
-                                      setState(() => focused = v),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(12),
-                                    child: Text('Trigger'),
+                    builder: (ctx) => SaDialog.custom(
+                      child: Builder(
+                        builder: (ctx) {
+                          var hovered = false;
+                          var focused = false;
+                          return StatefulBuilder(
+                            builder: (context, setState) =>
+                                AccessibleHoverFocusPopover(
+                                  triggerHovered: hovered,
+                                  triggerFocused: focused,
+                                  overlayBuilder: (_) => Container(
+                                    key: const Key('dialog.popoverCard'),
+                                    padding: const EdgeInsets.all(12),
+                                    child: const Text('Popover Detail'),
+                                  ),
+                                  child: FocusableInteractiveControl(
+                                    key: const Key('dialog.popoverTrigger'),
+                                    enabled: true,
+                                    focusableWhenReadOnly: true,
+                                    button: false,
+                                    onTap: null,
+                                    onHoverChanged: (v) =>
+                                        setState(() => hovered = v),
+                                    onFocusChanged: (v) =>
+                                        setState(() => focused = v),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: Text('Trigger'),
+                                    ),
                                   ),
                                 ),
-                              ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   );
                 },

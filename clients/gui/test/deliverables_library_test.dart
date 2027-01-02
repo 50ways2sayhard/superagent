@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -20,6 +20,8 @@ import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dia
 import 'package:superagent_gui/features/tickets/ui/inspector/artifact_search_bar.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 void main() {
   group('DeliverableView source metadata', () {
@@ -173,10 +175,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Excludes handoff from rows; redundant subheader is gone.
-      expect(
-        find.byKey(const Key('shell.board.view.artifacts')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('shell.nav.artifacts')), findsOneWidget);
       expect(find.textContaining('全部产物'), findsNothing);
       expect(
         find.byKey(const Key('shell.rightPanel.artifactsMatchCount')),
@@ -220,10 +219,10 @@ void main() {
         findsOneWidget,
       );
 
-      // Close task detail tab in Right Dock, then return to Work Artifacts library and jump to plan.
+      // Close task detail tab in Right Dock, then return to Artifacts nav and jump to plan.
       await tester.tap(find.byKey(const Key('shell.rightDock.close.ticket')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shell.board.view.artifacts')));
+      await tester.tap(find.byKey(const Key('shell.nav.artifacts')));
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const Key('shell.inspector.deliverable.-1000001')),
@@ -235,8 +234,7 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.jumpToSource')),
       );
       await tester.pumpAndSettle();
-      expect(layoutCubit.state.section, NavSection.work);
-      expect(layoutCubit.state.boardViewMode, 'plans');
+      expect(layoutCubit.state.section, NavSection.plans);
     },
   );
 
@@ -509,13 +507,14 @@ void main() {
           theme: ThemeData.light().copyWith(
             extensions: const [AppVisualTokens.light],
           ),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: Builder(
               builder: (context) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('test.openArtifactDialog'),
-                  onPress: () => showArtifactDetailDialog(context, deliverable),
+                  onPressed: () =>
+                      showArtifactDetailDialog(context, deliverable),
                   child: const Text('Open'),
                 ),
               ),
@@ -568,7 +567,7 @@ void main() {
           theme: ThemeData.light().copyWith(
             extensions: const [AppVisualTokens.light],
           ),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: Builder(
               builder: (context) {
@@ -1022,10 +1021,10 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.loadingBody')),
         findsOneWidget,
       );
-      final copyButtonLoading = tester.widget<FButton>(
+      final copyButtonLoading = tester.widget<SaButton>(
         find.byKey(const Key('shell.artifactDialog.copy')),
       );
-      expect(copyButtonLoading.onPress, isNull);
+      expect(copyButtonLoading.onPressed, isNull);
       expect(recordedCalls.length, 2);
       expect(recordedCalls.last.reportId, 501);
       expect(recordedCalls.last.includeBody, isTrue);
@@ -1039,10 +1038,10 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.loadingBody')),
         findsNothing,
       );
-      final copyButtonLoaded = tester.widget<FButton>(
+      final copyButtonLoaded = tester.widget<SaButton>(
         find.byKey(const Key('shell.artifactDialog.copy')),
       );
-      expect(copyButtonLoaded.onPress, isNotNull);
+      expect(copyButtonLoaded.onPressed, isNotNull);
       expect(
         find.textContaining('Full lazy markdown content from Hub.'),
         findsOneWidget,

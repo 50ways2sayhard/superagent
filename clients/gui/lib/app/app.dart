@@ -4,8 +4,12 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../core/config/app_defaults.dart';
 import '../core/local_hub/local_hub_models.dart';
@@ -260,38 +264,42 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
           final platformBrightness =
               MediaQuery.maybePlatformBrightnessOf(context) ??
               WidgetsBinding.instance.platformDispatcher.platformBrightness;
-          final fTheme = layout.isDarkFor(platformBrightness)
+          final isDark = layout.isDarkFor(platformBrightness);
+          final fTheme = isDark
               ? systemCjkDarkDesktopTheme
               : systemCjkLightDesktopTheme;
+          final saTokens = isDark ? SaTokens.dark : SaTokens.light;
           return MaterialApp(
             title: _appTitle,
             debugShowCheckedModeBanner: false,
             theme: buildAppMaterialTheme(fTheme),
             locale: const Locale('zh', 'CN'),
             localizationsDelegates: const [
-              ...FLocalizations.localizationsDelegates,
               GlobalMaterialLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,
               GlobalWidgetsLocalizations.delegate,
             ],
-            supportedLocales: const [
-              Locale('zh', 'CN'),
-              ...FLocalizations.supportedLocales,
-            ],
-            builder: (context, child) => FTheme(
-              data: fTheme,
-              child:
-                  BlocSelector<
-                    GovernanceBloc,
-                    GovernanceState,
-                    _SourceDisplaySnapshot
-                  >(
-                    selector: _selectSourceDisplaySnapshot,
-                    builder: (context, snapshot) => SourceDisplayScope(
-                      sources: snapshot.sources,
-                      child: child ?? const SizedBox.shrink(),
-                    ),
-                  ),
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+            builder: (context, child) => SaTheme(
+              data: saTokens,
+              child: DefaultTextHeightBehavior(
+                textHeightBehavior: SaTypography.textHeightBehavior,
+                child: AppTheme(
+                  data: fTheme,
+                  child:
+                      BlocSelector<
+                        GovernanceBloc,
+                        GovernanceState,
+                        _SourceDisplaySnapshot
+                      >(
+                        selector: _selectSourceDisplaySnapshot,
+                        builder: (context, snapshot) => SourceDisplayScope(
+                          sources: snapshot.sources,
+                          child: child ?? const SizedBox.shrink(),
+                        ),
+                      ),
+                ),
+              ),
             ),
             home: BlocBuilder<ConnectionBloc, HubConnectionState>(
               buildWhen: _shouldRebuildRootHome,
@@ -449,8 +457,9 @@ class _AutoConnectingView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return FScaffold(
-      childPad: false,
+    return Material(
+      type: MaterialType.canvas,
+      color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
         child: Stack(
@@ -485,8 +494,8 @@ class _AutoConnectingView extends StatelessWidget {
                         const SizedBox(
                           width: 24,
                           height: 24,
-                          child: FCircularProgress(
-                            size: FCircularProgressSizeVariant.sm,
+                          child: Center(
+                            child: SaSpinner(size: SaSpinnerSize.md),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -514,12 +523,12 @@ class _AutoConnectingView extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        FButton(
+                        SaButton.custom(
                           key: const Key('connect.cancelAutoReconnect'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => context.read<ConnectionBloc>().add(
+                          onPressed: () => context.read<ConnectionBloc>().add(
                             const ConnectionDisconnected(),
                           ),
                           child: const Text('手动切换连接'),
@@ -583,8 +592,9 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
     final isPortConflict =
         conn.localFailureKind == LocalHubFailureKind.portConflict;
 
-    return FScaffold(
-      childPad: false,
+    return Material(
+      type: MaterialType.canvas,
+      color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
         child: Stack(
@@ -622,10 +632,10 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                           Row(
                             children: [
                               if (isNeedsInit)
-                                const Icon(FLucideIcons.sparkles, size: 22)
+                                const Icon(LucideIcons.sparkles, size: 22)
                               else if (isFailed)
                                 Icon(
-                                  FLucideIcons.triangleAlert,
+                                  LucideIcons.triangleAlert,
                                   size: 22,
                                   color: theme.colors.destructive,
                                 )
@@ -633,8 +643,8 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 const SizedBox(
                                   width: 20,
                                   height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
+                                  child: Center(
+                                    child: SaSpinner(size: SaSpinnerSize.md),
                                   ),
                                 ),
                               const SizedBox(width: 10),
@@ -656,12 +666,12 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 AppIconButton(
                                   key: const Key('connect.cancelSwitchButton'),
                                   semanticLabel: '取消切换',
-                                  variant: FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.ghost,
+                                  size: SaButtonSize.xs,
                                   onPress: () => context
                                       .read<ConnectionBloc>()
                                       .add(const ConnectionSwitchCancelled()),
-                                  child: const Icon(FLucideIcons.x, size: 16),
+                                  child: const Icon(LucideIcons.x, size: 16),
                                 ),
                             ],
                           ),
@@ -675,20 +685,21 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                               ),
                             ),
                             const SizedBox(height: 20),
-                            FButton(
+                            SaButton.custom(
                               key: const Key('connect.localInitButton'),
-                              onPress: () => context.read<ConnectionBloc>().add(
-                                const LocalHubInitializeAndStartRequested(),
-                              ),
+                              onPressed: () =>
+                                  context.read<ConnectionBloc>().add(
+                                    const LocalHubInitializeAndStartRequested(),
+                                  ),
                               child: const Text('初始化并启动本机服务'),
                             ),
                             const SizedBox(height: 10),
-                            FButton(
+                            SaButton.custom(
                               key: const Key('connect.switchToRemoteButton'),
-                              variant: FButtonVariant.outline,
-                              onPress: () => context.read<ConnectionBloc>().add(
-                                const LocalHubAutoStartCancelled(),
-                              ),
+                              variant: SaButtonVariant.outline,
+                              onPressed: () => context
+                                  .read<ConnectionBloc>()
+                                  .add(const LocalHubAutoStartCancelled()),
                               child: const Text('连接其他服务'),
                             ),
                           ] else if (isFailed) ...[
@@ -743,14 +754,12 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                             ],
                             if (isPortConflict) ...[
                               const SizedBox(height: 12),
-                              FTextField(
+                              SaTextField(
                                 key: const Key(
                                   'connect.localPortOverrideField',
                                 ),
-                                control: FTextFieldControl.managed(
-                                  controller: _portController,
-                                ),
-                                label: const Text('改用其他本机端口启动（可选）'),
+                                controller: _portController,
+                                labelWidget: const Text('改用其他本机端口启动（可选）'),
                                 hint: '例如 8788',
                               ),
                             ],
@@ -759,10 +768,10 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
-                                FButton(
+                                SaButton.custom(
                                   key: const Key('connect.localRetryButton'),
                                   mainAxisSize: MainAxisSize.min,
-                                  onPress: () =>
+                                  onPressed: () =>
                                       context.read<ConnectionBloc>().add(
                                         LocalHubConnectRequested(
                                           portOverride: _parsedOverridePort(),
@@ -772,24 +781,24 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 ),
                                 if (conn.localLogFile != null &&
                                     conn.localLogFile!.isNotEmpty)
-                                  FButton(
+                                  SaButton.custom(
                                     key: const Key(
                                       'connect.localOpenLogButton',
                                     ),
-                                    variant: FButtonVariant.outline,
+                                    variant: SaButtonVariant.outline,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () => context
+                                    onPressed: () => context
                                         .read<ConnectionBloc>()
                                         .revealLocalPath(conn.localLogFile!),
                                     child: const Text('查看日志'),
                                   ),
-                                FButton(
+                                SaButton.custom(
                                   key: const Key(
                                     'connect.switchToRemoteButton',
                                   ),
-                                  variant: FButtonVariant.outline,
+                                  variant: SaButtonVariant.outline,
                                   mainAxisSize: MainAxisSize.min,
-                                  onPress: () => context
+                                  onPressed: () => context
                                       .read<ConnectionBloc>()
                                       .add(const LocalHubAutoStartCancelled()),
                                   child: const Text('连接其他服务'),
@@ -806,12 +815,12 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                             const SizedBox(height: 16),
                             Align(
                               alignment: Alignment.centerLeft,
-                              child: FButton(
+                              child: SaButton.custom(
                                 key: const Key('connect.cancelAutoReconnect'),
-                                variant: FButtonVariant.outline,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.outline,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => context
+                                onPressed: () => context
                                     .read<ConnectionBloc>()
                                     .add(const LocalHubAutoStartCancelled()),
                                 child: const Text('连接其他服务'),
