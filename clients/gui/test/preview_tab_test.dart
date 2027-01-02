@@ -1944,4 +1944,170 @@ void main() {
       expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
     },
   );
+
+  test('PreviewCubit.fetchLogs derives lastLogSeq monotonically from returned entries and ignores ahead-by-one nextSeq', () async {
+    final transport =
+        _CustomPreviewLogsTransport(
+            user: const HubUser(login: 'admin', admin: true),
+          )
+          ..currentPreviewState = const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+          )
+          ..previewLogStreamingSupported = false;
+
+    final conn = ConnectionBloc(
+      clientFactory: ({required String baseUrl, required String token}) =>
+          transport,
+    );
+    addTearDown(conn.close);
+    conn.add(
+      const ConnectionRequested(
+        hubUrl: 'http://127.0.0.1:4100',
+        token: 'test-token',
+      ),
+    );
+    await conn.stream.firstWhere((s) => s.isConnected);
+
+    final cubit = PreviewCubit(
+      connection: conn,
+      projectName: 'web-app',
+      rootPath: '/repo/web',
+    );
+    addTearDown(cubit.close);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    // 1. Simulate an older Hub returning nextSeq = lastSeq + 1 (ahead by 1).
+    transport.nextLogsHandler = ({int? afterSeq}) async {
+      expect(afterSeq, isNull);
+      return const PreviewLogsResultView(
+        workspaceRoot: '/repo/web',
+        entries: [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 1',
+            at: 1700000000001,
+          ),
+          PreviewLogEntryView(
+            seq: 2,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 2',
+            at: 1700000000002,
+          ),
+        ],
+        nextSeq: 3, // Older Hub off-by-one nextSeq
+      );
+    };
+    await cubit.fetchLogs();
+    expect(cubit.state.lastLogSeq, 2);
+    expect(cubit.state.logs.map((e) => e.seq), [1, 2]);
+
+    // 2. Subsequent poll must pass afterSeq == 2 and receive seq 3 without dropping it.
+    transport.nextLogsHandler = ({int? afterSeq}) async {
+      expect(afterSeq, 2);
+      return const PreviewLogsResultView(
+        workspaceRoot: '/repo/web',
+        entries: [
+          PreviewLogEntryView(
+            seq: 3,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 3',
+            at: 1700000000003,
+          ),
+        ],
+        nextSeq: 4,
+      );
+    };
+    await cubit.fetchLogs();
+    expect(cubit.state.lastLogSeq, 3);
+    expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3]);
+
+    // 3. Overlapping/stale poll returning older seq must not regress lastLogSeq.
+    final slowCompleter = Completer<PreviewLogsResultView>();
+    var callIndex = 0;
+    transport.nextLogsHandler = ({int? afterSeq}) {
+      callIndex++;
+      if (callIndex == 1) {
+        return slowCompleter.future;
+      }
+      return Future.value(
+        const PreviewLogsResultView(
+          workspaceRoot: '/repo/web',
+          entries: [
+            PreviewLogEntryView(
+              seq: 4,
+              server: 'web',
+              stream: 'stdout',
+              line: 'line 4',
+              at: 1700000000004,
+            ),
+            PreviewLogEntryView(
+              seq: 5,
+              server: 'web',
+              stream: 'stdout',
+              line: 'line 5',
+              at: 1700000000005,
+            ),
+          ],
+          nextSeq: 5,
+        ),
+      );
+    };
+
+    final stalePoll = cubit.fetchLogs();
+    await cubit.fetchLogs();
+    expect(cubit.state.lastLogSeq, 5);
+
+    slowCompleter.complete(
+      const PreviewLogsResultView(
+        workspaceRoot: '/repo/web',
+        entries: [
+          PreviewLogEntryView(
+            seq: 4,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 4',
+            at: 1700000000004,
+          ),
+        ],
+        nextSeq: 4,
+      ),
+    );
+    await stalePoll;
+    expect(cubit.state.lastLogSeq, 5);
+    expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3, 4, 5]);
+  });
+}
+
+class _CustomPreviewLogsTransport extends FakeTransport {
+  _CustomPreviewLogsTransport({required super.user});
+
+  Future<PreviewLogsResultView> Function({int? afterSeq})? nextLogsHandler;
+
+  @override
+  Future<PreviewLogsResultView> previewLogs({
+    String? project,
+    String? path,
+    String? server,
+    int? afterSeq,
+    int? limit,
+  }) {
+    final handler = nextLogsHandler;
+    if (handler != null) {
+      return handler(afterSeq: afterSeq);
+    }
+    return super.previewLogs(
+      project: project,
+      path: path,
+      server: server,
+      afterSeq: afterSeq,
+      limit: limit,
+    );
+  }
 }

@@ -744,6 +744,7 @@ class PreviewCubit extends Cubit<PreviewState> {
           clearFailure: true,
         ),
       );
+      unawaited(_syncLogTransport(backfill: state.logsOpen));
       return true;
     } catch (e) {
       _emitActionFailure(
@@ -980,24 +981,21 @@ class PreviewCubit extends Cubit<PreviewState> {
       );
       if (isClosed) return;
       if (res.entries.isEmpty) return;
-      _appendLogs(res.entries, explicitNextSeq: res.nextSeq);
+      _appendLogs(res.entries);
     } catch (_) {
       // Non-fatal background log poll / backfill.
     }
   }
 
-  void _appendLogs(List<PreviewLogEntryView> incoming, {int? explicitNextSeq}) {
+  void _appendLogs(List<PreviewLogEntryView> incoming) {
     if (isClosed || incoming.isEmpty) return;
     final seen = <int>{for (final e in state.logs) e.seq};
     final deduped = <PreviewLogEntryView>[];
     var maxSeq = state.lastLogSeq;
     for (final entry in incoming) {
+      if (entry.seq > maxSeq) maxSeq = entry.seq;
       if (entry.seq > 0 && !seen.add(entry.seq)) continue;
       deduped.add(entry);
-      if (entry.seq > maxSeq) maxSeq = entry.seq;
-    }
-    if (explicitNextSeq != null && explicitNextSeq > maxSeq) {
-      maxSeq = explicitNextSeq;
     }
     if (deduped.isEmpty && maxSeq == state.lastLogSeq) return;
     final merged = [...state.logs, ...deduped];
