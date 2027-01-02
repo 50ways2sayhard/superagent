@@ -6,6 +6,7 @@ import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
@@ -664,7 +665,7 @@ class _PluginsStageState extends State<PluginsStage>
                   )
                 : null,
             overflowMenu: isAdmin
-                ? SaMenu(
+                ? AccessiblePopoverMenu(
                     alignEnd: true,
                     popupGap: 4,
                     entriesBuilder: (_) => <SaMenuEntry>[
@@ -690,14 +691,17 @@ class _PluginsStageState extends State<PluginsStage>
                           onSelected: () => _handleDisableAll(context, entries),
                         ),
                     ],
-                    triggerBuilder: (ctx, _, toggle) => AppIconButton(
-                      key: const Key('shell.plugins.moreMenu'),
-                      semanticLabel: '更多操作',
-                      variant: SaButtonVariant.ghost,
-                      size: SaButtonSize.xs,
-                      onPress: toggle,
-                      child: const Icon(LucideIcons.ellipsis, size: 16),
-                    ),
+                    triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+                        AppIconButton(
+                          key: const Key('shell.plugins.moreMenu'),
+                          focusNode: triggerFocusNode,
+                          expanded: expanded,
+                          semanticLabel: '更多操作',
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          onPress: toggle,
+                          child: const Icon(LucideIcons.ellipsis, size: 16),
+                        ),
                   )
                 : null,
           ),

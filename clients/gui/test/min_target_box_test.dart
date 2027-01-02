@@ -2503,4 +2503,175 @@ index 1111111..2222222 100644
       },
     );
   });
+
+  group('Desktop SaCheckbox minimum 24px target size', () {
+    for (final entry in <(String, AppThemeData, SaTokens, ThemeData)>[
+      (
+        'light',
+        systemCjkLightDesktopTheme,
+        SaTokens.light,
+        ThemeData.light().copyWith(extensions: const [AppVisualTokens.light]),
+      ),
+      (
+        'dark',
+        systemCjkDarkDesktopTheme,
+        SaTokens.dark,
+        ThemeData.dark().copyWith(extensions: const [AppVisualTokens.dark]),
+      ),
+    ]) {
+      final (themeName, appTheme, saTokens, materialTheme) = entry;
+
+      testWidgets(
+        'single-line body.xs and default sm SaCheckbox meet 24px height, keep 16px box, and toggle on top-edge tap ($themeName)',
+        (tester) async {
+          var xsValue = false;
+          var smValue = false;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: materialTheme,
+              home: SaTheme(
+                data: saTokens,
+                child: AppTheme(
+                  data: appTheme,
+                  child: Scaffold(
+                    body: Center(
+                      child: StatefulBuilder(
+                        builder: (context, setState) => Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SaCheckbox(
+                              key: const Key('checkbox.bodyXs'),
+                              value: xsValue,
+                              labelWidget: Text(
+                                '暂存全部安全变更',
+                                style: appTheme.typography.body.xs,
+                              ),
+                              onChanged: (v) =>
+                                  setState(() => xsValue = v ?? false),
+                            ),
+                            SaCheckbox(
+                              key: const Key('checkbox.defaultSm'),
+                              value: smValue,
+                              label: '执行插件目录内准备步骤',
+                              onChanged: (v) =>
+                                  setState(() => smValue = v ?? false),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          final xsFinder = find.byKey(const Key('checkbox.bodyXs'));
+          final smFinder = find.byKey(const Key('checkbox.defaultSm'));
+          _expectMinTarget(tester, xsFinder, 'body.xs SaCheckbox ($themeName)');
+          _expectMinTarget(
+            tester,
+            smFinder,
+            'default sm SaCheckbox ($themeName)',
+          );
+
+          // Visual checkbox square remains 16x16.
+          final xsVisualBox = tester.getSize(
+            find.descendant(
+              of: xsFinder,
+              matching: find.byType(AnimatedContainer),
+            ),
+          );
+          expect(xsVisualBox, const Size(16.0, 16.0));
+
+          // Tapping 2.0px below the top edge toggles the checkbox.
+          final xsRect = tester.getRect(xsFinder);
+          await tester.tapAt(Offset(xsRect.left + 8, xsRect.top + 2));
+          await tester.pump();
+          expect(xsValue, isTrue);
+
+          final smRect = tester.getRect(smFinder);
+          await tester.tapAt(Offset(smRect.left + 8, smRect.top + 2));
+          await tester.pump();
+          expect(smValue, isTrue);
+        },
+      );
+
+      testWidgets(
+        'stacked body.xs SaCheckbox rows in a Column have >= 24px height and zero overlap ($themeName)',
+        (tester) async {
+          final selected = <int>{};
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: materialTheme,
+              home: SaTheme(
+                data: saTokens,
+                child: AppTheme(
+                  data: appTheme,
+                  child: Scaffold(
+                    body: Center(
+                      child: StatefulBuilder(
+                        builder: (context, setState) => Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var i = 0; i < 3; i++)
+                              SaCheckbox(
+                                key: Key('checkbox.stacked.$i'),
+                                value: selected.contains(i),
+                                labelWidget: Text(
+                                  'MCP Server $i (mcp-$i · 只读)',
+                                  style: appTheme.typography.body.xs,
+                                ),
+                                onChanged: (v) => setState(() {
+                                  if (v ?? false) {
+                                    selected.add(i);
+                                  } else {
+                                    selected.remove(i);
+                                  }
+                                }),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          final rects = <Rect>[];
+          for (var i = 0; i < 3; i++) {
+            final finder = find.byKey(Key('checkbox.stacked.$i'));
+            _expectMinTarget(
+              tester,
+              finder,
+              'stacked SaCheckbox #$i ($themeName)',
+            );
+            rects.add(tester.getRect(finder));
+          }
+
+          for (var i = 0; i < rects.length; i++) {
+            for (var j = i + 1; j < rects.length; j++) {
+              _expectNonOverlapping(
+                rects[i],
+                rects[j],
+                'stacked SaCheckbox #$i ($themeName)',
+                'stacked SaCheckbox #$j ($themeName)',
+              );
+            }
+          }
+
+          // Top-edge tap on the middle row toggles only row 1.
+          await tester.tapAt(Offset(rects[1].left + 8, rects[1].top + 2));
+          await tester.pump();
+          expect(selected, equals({1}));
+        },
+      );
+    }
+  });
 }

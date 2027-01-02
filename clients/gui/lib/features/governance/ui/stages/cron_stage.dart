@@ -7,6 +7,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -372,7 +373,7 @@ class _CronStageState extends State<CronStage>
 
     final overflowMenu =
         isAdmin && _activeTab == CronStageTab.jobs && hasAnyEnabled
-        ? SaMenu(
+        ? AccessiblePopoverMenu(
             alignEnd: true,
             popupGap: 6,
             entriesBuilder: (_) => <SaMenuEntry>[
@@ -383,32 +384,37 @@ class _CronStageState extends State<CronStage>
                 onSelected: () => _handleDisableAll(context, jobs),
               ),
             ],
-            triggerBuilder: (_, _, toggle) => AppTooltip(
-              message: '更多操作',
-              child: FocusableInteractiveControl(
-                key: const Key('shell.cron.moreMenu'),
-                semanticLabel: '更多操作',
-                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-                onTap: toggle,
-                builder: (_, hovered, focused) => SaAnimatedSurface(
-                  baseColor: sa.surface,
-                  color: hovered
-                      ? sa.surfaceContainerHigh
-                      : sa.surfaceContainer,
-                  borderColor: focused ? sa.outline : sa.outlineVariant,
-                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-                  width: 30,
-                  height: 30,
-                  child: Center(
-                    child: Icon(
-                      LucideIcons.ellipsis,
-                      size: 14,
-                      color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+            triggerBuilder: (_, expanded, triggerFocusNode, toggle) =>
+                AppTooltip(
+                  message: '更多操作',
+                  child: FocusableInteractiveControl(
+                    key: const Key('shell.cron.moreMenu'),
+                    focusNode: triggerFocusNode,
+                    expanded: expanded,
+                    semanticLabel: '更多操作',
+                    borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                    onTap: toggle,
+                    builder: (_, hovered, focused) => SaAnimatedSurface(
+                      baseColor: sa.surface,
+                      color: hovered
+                          ? sa.surfaceContainerHigh
+                          : sa.surfaceContainer,
+                      borderColor: focused ? sa.outline : sa.outlineVariant,
+                      borderRadius: BorderRadius.circular(
+                        SaTokens.radiusDefault,
+                      ),
+                      width: 30,
+                      height: 30,
+                      child: Center(
+                        child: Icon(
+                          LucideIcons.ellipsis,
+                          size: 14,
+                          color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
           )
         : null;
 

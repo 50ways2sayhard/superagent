@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'accessible_popover.dart';
 import 'app_tooltip.dart';
 import 'board_shortcut_isolation_scope.dart';
 import 'focusable_interactive_control.dart';
@@ -201,6 +202,8 @@ class EditorialGhostAction extends StatelessWidget {
   final String? tooltip;
   final Color? foregroundColor;
   final bool compact;
+  final FocusNode? focusNode;
+  final bool? expanded;
 
   const EditorialGhostAction({
     super.key,
@@ -211,6 +214,8 @@ class EditorialGhostAction extends StatelessWidget {
     this.tooltip,
     this.foregroundColor,
     this.compact = false,
+    this.focusNode,
+    this.expanded,
   });
 
   @override
@@ -221,7 +226,9 @@ class EditorialGhostAction extends StatelessWidget {
     final hasTooltip = tooltip != null && tooltip!.isNotEmpty;
     final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
 
-    Widget content = FocusableInteractiveControl(
+    return FocusableInteractiveControl(
+      focusNode: focusNode,
+      expanded: expanded,
       onTap: onTap,
       disabledMouseCursor: MouseCursor.defer,
       borderRadius: radius,
@@ -231,7 +238,7 @@ class EditorialGhostAction extends StatelessWidget {
             foregroundColor ??
             (enabled && hovered ? tokens.textPrimary : tokens.textSecondary);
         final effectiveFg = enabled ? fg : AppVisualTokens.disabledOf(fg);
-        return DecoratedBox(
+        Widget inner = DecoratedBox(
           decoration: BoxDecoration(
             color: enabled && hovered ? tokens.hover : Colors.transparent,
             borderRadius: radius,
@@ -266,21 +273,20 @@ class EditorialGhostAction extends StatelessWidget {
             ),
           ),
         );
+        if (hasTooltip) {
+          inner = AppTooltip(
+            message: tooltip!,
+            excludeFromSemantics: !hasLabel,
+            child: inner,
+          );
+        }
+        return inner;
       },
     );
-
-    if (hasTooltip) {
-      content = AppTooltip(
-        message: tooltip!,
-        excludeFromSemantics: !hasLabel,
-        child: content,
-      );
-    }
-    return content;
   }
 }
 
-/// Loomr-style inline `暂缓 ⌄` menu trigger backed by [SaMenu].
+/// Loomr-style inline `暂缓 ⌄` menu trigger backed by [AccessiblePopoverMenu].
 class EditorialSnoozeMenu extends StatelessWidget {
   final Key? triggerKey;
   final Key? key4h;
@@ -308,7 +314,7 @@ class EditorialSnoozeMenu extends StatelessWidget {
     return BoardShortcutIsolationScope(
       child: Semantics(
         container: true,
-        child: SaMenu(
+        child: AccessiblePopoverMenu(
           alignEnd: true,
           popupGap: 4,
           minWidth: 132,
@@ -332,14 +338,17 @@ class EditorialSnoozeMenu extends StatelessWidget {
               onSelected: () => onSnooze(const Duration(days: 3)),
             ),
           ],
-          triggerBuilder: (ctx, _, toggle) => EditorialGhostAction(
-            key: triggerKey,
-            label: label,
-            trailingIcon: LucideIcons.chevronDown,
-            compact: compact,
-            tooltip: '暂缓提醒',
-            onTap: disabled ? null : toggle,
-          ),
+          triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+              EditorialGhostAction(
+                key: triggerKey,
+                focusNode: triggerFocusNode,
+                expanded: expanded,
+                label: label,
+                trailingIcon: LucideIcons.chevronDown,
+                compact: compact,
+                tooltip: '暂缓提醒',
+                onTap: disabled ? null : toggle,
+              ),
         ),
       ),
     );

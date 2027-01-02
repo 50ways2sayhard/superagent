@@ -4,6 +4,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
@@ -106,7 +107,7 @@ class ProjectScopeSelector extends StatelessWidget {
         ProjectView(name: name, kind: 'local', path: '', ownerRole: ''),
     ];
 
-    return SaMenu(
+    return AccessiblePopoverMenu(
       alignEnd: false,
       popupGap: 6,
       minWidth: 230,
@@ -197,13 +198,15 @@ class ProjectScopeSelector extends StatelessWidget {
           onSelected: onOpenProjectsSettings,
         ),
       ],
-      triggerBuilder: (ctx, _, toggle) => Row(
+      triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           AppTooltip(
             message: tooltipText,
             child: FocusableInteractiveControl(
               key: const Key('shell.header.projectScopeSelector'),
+              focusNode: triggerFocusNode,
+              expanded: expanded,
               onTap: toggle,
               semanticLabel: semanticLabel,
               borderRadius: radius,
