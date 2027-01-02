@@ -729,6 +729,13 @@ export async function runRoleCard(c: Ctx, payload: RoleCard) {
       )
     })
     if (!shouldSend) return
+  } else if (payload.kind === 'dispatch' || payload.kind === 'recovery') {
+    tx(c.db, () => {
+      const claimedIds = claimPendingRoleInputs(c.db, payload.ticketId, c.now())
+      if (claimedIds.length > 0) {
+        c.notifyChange?.({ kind: 'ticket.inputs', ticketId: payload.ticketId })
+      }
+    })
   }
   await c.roleSessions.send(payload)
 }

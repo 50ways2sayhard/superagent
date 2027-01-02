@@ -7462,6 +7462,36 @@ test('role ticket interruptAndRedirect waits for roleSessions.cancel and role-cl
   await dispatchStarted
   const ticketId = sentCards[0].ticketId
 
+  // Initial dispatch input is already claimed by runRoleCard: no pending inputs yet,
+  // and any initial `input:` row rejects edit/cancel with 409 even when no worker was spawned.
+  const afterDispatchInputs = (await h.call('/api/v1/messages', { ticketId })).body.inputs as {
+    id: string
+    text: string
+    assignmentId?: string
+  }[]
+  assert.equal(
+    afterDispatchInputs.some((i) => i.id.startsWith('input:') && !i.assignmentId),
+    false,
+    'initial dispatch input must be claimed by runRoleCard',
+  )
+  const initialInputRow = afterDispatchInputs.find((i) => i.id.startsWith('input:'))
+  if (initialInputRow) {
+    assert.ok(initialInputRow.assignmentId, 'initial dispatch input must expose assignmentId')
+    const initEdit = await h.call('/api/v1/inputs/update', {
+      ticketId,
+      inputId: initialInputRow.id,
+      text: 'Should not mutate claimed initial input',
+    })
+    assert.equal(initEdit.status, 409)
+    assert.equal(initEdit.body.code, 'INPUT_ALREADY_BOUND')
+    const initCancel = await h.call('/api/v1/inputs/cancel', {
+      ticketId,
+      inputId: initialInputRow.id,
+    })
+    assert.equal(initCancel.status, 409)
+    assert.equal(initCancel.body.code, 'INPUT_ALREADY_BOUND')
+  }
+
   // Queue a follow-up while dispatch role_card is still running.
   const queued = await h.call('/api/v1/reply', {
     ticketId,
@@ -7478,6 +7508,7 @@ test('role ticket interruptAndRedirect waits for roleSessions.cancel and role-cl
   }[]
   const pendingInput = beforeInputs.find((i) => i.id.startsWith('input:') && !i.assignmentId)
   assert.ok(pendingInput)
+  assert.equal(pendingInput.text, 'Check role session cancel ordering first')
 
   const edited = await h.call('/api/v1/inputs/update', {
     ticketId,
