@@ -60,6 +60,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
           id: 'hub_paused',
           severity: 'warn',
           summary: `Hub is paused by ${p.by}${p.reason ? ` (${p.reason})` : ''}`,
+          hint: 'Run `superagent resume` to resume Hub dispatch.',
           details: { by: p.by, ...(p.reason ? { reason: p.reason } : {}) },
         }
       : { id: 'hub_paused', severity: 'ok', summary: 'Hub dispatch is active' },
@@ -73,6 +74,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
       id: 'queues_dead',
       severity: 'fail',
       summary: `Dead queue items found (effects: ${effectCounts.dead}, outbox: ${outboxCounts.dead})`,
+      hint: 'Inspect dead items with `superagent debug queues --state dead` and check recent errors with `superagent debug journal`.',
       details: { effect: effectCounts, outbox: outboxCounts },
     })
   } else if (effectCounts.retrying > 0 || outboxCounts.retrying > 0) {
@@ -80,6 +82,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
       id: 'queues_retrying',
       severity: 'warn',
       summary: `Retrying queue items (effects: ${effectCounts.retrying}, outbox: ${outboxCounts.retrying})`,
+      hint: 'Inspect retrying items with `superagent debug queues --state retrying` to see backoff errors.',
       details: { effect: effectCounts, outbox: outboxCounts },
     })
   } else {
@@ -101,6 +104,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
           id: 'assignments_silent',
           severity: 'fail',
           summary: `${silent.length} running assignment(s) silent beyond threshold`,
+          hint: 'Inspect silent assignments with `superagent debug assignment <id>` or check runner logs with `superagent debug assignment <id> --logs stderr.log`.',
           details: { items: silent.slice(0, 20) },
         }
       : { id: 'assignments_silent', severity: 'ok', summary: 'No silent running assignments' },
@@ -114,6 +118,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
           id: 'assignments_orphaned_pending',
           severity: 'fail',
           summary: `${orphaned.length} pending assignment(s) have no queued launch effect`,
+          hint: 'Inspect orphaned assignments with `superagent debug assignment <id>` and verify queued effects with `superagent debug queues`.',
           details: { assignmentIds: orphaned.slice(0, 20) },
         }
       : {
@@ -131,6 +136,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
           id: 'assignments_on_closed_tickets',
           severity: 'fail',
           summary: `${staleActive.length} active assignment(s) belong to ended or archived tickets`,
+          hint: 'Inspect affected tickets and assignments with `superagent debug ticket <ticketId>` or `superagent debug assignment <id>`.',
           details: { items: staleActive.slice(0, 20) },
         }
       : {
@@ -148,6 +154,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
           id: 'plan_dangling_step_tickets',
           severity: 'fail',
           summary: `${danglingSteps.length} plan step(s) reference missing tickets`,
+          hint: 'Inspect affected plans with `superagent debug state plans` and `superagent plan show <slug>`.',
           details: { items: danglingSteps.slice(0, 20) },
         }
       : {
@@ -165,6 +172,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
           id: 'proposals_expired_pending',
           severity: 'warn',
           summary: `${expiredProposals.length} pending control proposal(s) are past expiration`,
+          hint: 'Review expired proposals with `superagent proposal list` and approve or reject them as needed.',
           details: { proposalIds: expiredProposals.slice(0, 20).map((x) => x.id) },
         }
       : {
@@ -182,6 +190,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
           id: 'questions_pending',
           severity: 'warn',
           summary: `${pendingQuestions.count} pending user question(s) waiting for response`,
+          hint: 'Review and answer pending questions with `superagent question list`.',
           details: pendingQuestions,
         }
       : { id: 'questions_pending', severity: 'ok', summary: 'No pending user questions' },
@@ -196,18 +205,26 @@ export function debugDoctor(c: InspectCtx): DoctorView {
       const walBytes = existsSync(walPath) ? statSync(walPath).size : 0
       const modeOctal = (st.mode & 0o777).toString(8).padStart(3, '0')
       const warnings: string[] = []
+      const hints: string[] = []
       if ((st.mode & 0o077) !== 0) {
         warnings.push(`database permissions are ${modeOctal} (recommended 600)`)
+        hints.push(`run \`chmod 600 ${dbResolved}\` to restrict database permissions`)
       }
       if (walBytes > 64 * 1024 * 1024) {
         warnings.push(`WAL file is large (${Math.round(walBytes / (1024 * 1024))} MiB)`)
+        hints.push('restart the Hub or run a WAL checkpoint to shrink the WAL file')
       }
+      let insideLocalProject = false
       for (const proj of c.projects ?? []) {
         if (proj.kind !== 'local' || !proj.path) continue
         const projRoot = resolve(expandHome(proj.path) ?? proj.path)
         if (isInsideDir(dbResolved, projRoot)) {
           warnings.push(`database file resides inside local project "${proj.name}"`)
+          insideLocalProject = true
         }
+      }
+      if (insideLocalProject) {
+        hints.push('move hub.db outside the project directory and update `db` in hub.yaml')
       }
       checks.push(
         warnings.length > 0
@@ -215,6 +232,7 @@ export function debugDoctor(c: InspectCtx): DoctorView {
               id: 'db_hygiene',
               severity: 'warn',
               summary: warnings.join('; '),
+              hint: `${hints.join('; ')}.`,
               details: { sizeBytes: st.size, walBytes, mode: modeOctal },
             }
           : {

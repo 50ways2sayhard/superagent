@@ -10,6 +10,7 @@ import { Runner } from '../../src/adapters/runner/runner.ts'
 import { openStore } from '../../src/hub/store/db.ts'
 import { openInspector } from '../../src/hub/inspect/index.ts'
 import { redactString, redactValue } from '../../src/hub/inspect/redact.ts'
+import { doctor as doctorCmd, formatDoctorDetails } from '../../clients/cli/commands/debug.ts'
 import { parse as parseCliArgs } from '../../clients/cli/options.ts'
 import { clientHub } from '../support/client-hub.ts'
 import { ScriptedAgent, tempDbPath } from '../support/fakes.ts'
@@ -615,4 +616,238 @@ process.exit(1)
   const brokenWorkers = brokenDoc.checks.find((c) => c.id === 'workers_config')
   assert.equal(brokenWorkers?.severity, 'fail')
   assert.match(brokenWorkers?.hint ?? '', /workers\.yaml/)
+})
+
+test('debugDoctor populates actionable hints on all 9 core checks when warn or fail', () => {
+  const dbPath = tempDbPath()
+  const now = 1_700_000_000_000
+  const rw = openStore(dbPath)
+  try {
+    // 1. hub_paused
+    rw.prepare('INSERT OR REPLACE INTO hub_state (key, value) VALUES (?, ?)').run(
+      'paused',
+      JSON.stringify({ by: 'alice', reason: 'maintenance' }),
+    )
+
+    // 2a. queues_retrying (tested before injecting dead queue)
+    rw.prepare(
+      "INSERT INTO effect (kind, payload, next_at, done, attempts, last_error) VALUES ('eval', '{}', ?, 0, 2, 'temporary failure')",
+    ).run(now + 60_000)
+
+    // 3. assignments_silent (running assignment on open ticket with stale journal event)
+    rw.prepare(
+      "INSERT INTO ticket (id, short_name, mandate, channel, created_at) VALUES ('T-open', 'open-ticket', 'work', 'cli:1', ?)",
+    ).run(now - 7_200_000)
+    rw.prepare(
+      "INSERT INTO assignment (id, ticket_id, status, role, prompt, context, attempt, created_at) VALUES ('A-silent-1', 'T-open', 'running', 'work', 'p', '[]', 1, ?)",
+    ).run(now - 7_200_000)
+    rw.prepare(
+      "INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, 'assignment.started', 'T-open', 'A-silent-1', '{}')",
+    ).run(now - 7_200_000)
+
+    // 4. assignments_orphaned_pending (pending assignment with no launch effect)
+    rw.prepare(
+      "INSERT INTO assignment (id, ticket_id, status, role, prompt, context, attempt, created_at) VALUES ('A-orphan-1', 'T-open', 'pending', 'work', 'p', '[]', 1, ?)",
+    ).run(now - 60_000)
+
+    // 5. assignments_on_closed_tickets (pending assignment on ended ticket)
+    rw.prepare(
+      "INSERT INTO ticket (id, short_name, mandate, channel, ended, created_at) VALUES ('T-closed', 'closed-ticket', 'done', 'cli:1', 'completed', ?)",
+    ).run(now - 120_000)
+    rw.prepare(
+      "INSERT INTO assignment (id, ticket_id, status, role, prompt, context, attempt, created_at) VALUES ('A-closed-1', 'T-closed', 'pending', 'work', 'p', '[]', 1, ?)",
+    ).run(now - 60_000)
+
+    // 6. plan_dangling_step_tickets
+    const planRes = rw
+      .prepare(
+        "INSERT INTO plan (slug, title, initiator, created_at, updated_at) VALUES ('release-v1', 'Release v1', 'alice', ?, ?)",
+      )
+      .run(now - 60_000, now - 60_000)
+    rw.prepare(
+      "INSERT INTO plan_step (plan_id, step_key, sort_order, title, ticket_id) VALUES (?, 'deploy', 1, 'Deploy', 'T-missing-99')",
+    ).run(Number(planRes.lastInsertRowid))
+
+    // 7. proposals_expired_pending
+    rw.prepare(
+      "INSERT INTO control_proposal (id, trigger_id, actor, domain, action, risk_level, summary, status, created_at, expires_at) VALUES ('P-exp-1', 'trig-1', 'alice', 'config', 'update', 'high', 'Expired proposal', 'pending', ?, ?)",
+    ).run(now - 120_000, now - 10_000)
+
+    // 8. questions_pending
+    rw.prepare(
+      "INSERT INTO user_question (id, caller_kind, initiator, questions_json, status, created_at) VALUES ('Q-1', 'worker', 'alice', '[]', 'pending', ?)",
+    ).run(now - 30_000)
+  } finally {
+    rw.close()
+  }
+
+  // 9. db_hygiene (relax mode to 0644 to trigger permissions warning)
+  chmodSync(dbPath, 0o644)
+
+  const inspectRetrying = openInspector(dbPath, () => now, { readOnly: true })
+  try {
+    const doc = inspectRetrying.debugDoctor()
+    const byId = new Map(doc.checks.map((c) => [c.id, c]))
+
+    assert.equal(byId.get('hub_paused')?.severity, 'warn')
+    assert.match(byId.get('hub_paused')?.hint ?? '', /superagent resume/)
+
+    assert.equal(byId.get('queues_retrying')?.severity, 'warn')
+    assert.match(byId.get('queues_retrying')?.hint ?? '', /superagent debug queues/)
+
+    assert.equal(byId.get('assignments_silent')?.severity, 'fail')
+    assert.match(byId.get('assignments_silent')?.hint ?? '', /superagent debug assignment/)
+
+    assert.equal(byId.get('assignments_orphaned_pending')?.severity, 'fail')
+    assert.match(
+      byId.get('assignments_orphaned_pending')?.hint ?? '',
+      /superagent debug assignment/,
+    )
+
+    assert.equal(byId.get('assignments_on_closed_tickets')?.severity, 'fail')
+    assert.match(byId.get('assignments_on_closed_tickets')?.hint ?? '', /superagent debug ticket/)
+
+    assert.equal(byId.get('plan_dangling_step_tickets')?.severity, 'fail')
+    assert.match(byId.get('plan_dangling_step_tickets')?.hint ?? '', /superagent debug state plans/)
+
+    assert.equal(byId.get('proposals_expired_pending')?.severity, 'warn')
+    assert.match(byId.get('proposals_expired_pending')?.hint ?? '', /superagent proposal list/)
+
+    assert.equal(byId.get('questions_pending')?.severity, 'warn')
+    assert.match(byId.get('questions_pending')?.hint ?? '', /superagent question list/)
+
+    assert.equal(byId.get('db_hygiene')?.severity, 'warn')
+    assert.match(byId.get('db_hygiene')?.hint ?? '', /chmod 600/)
+
+    for (const ch of doc.checks) {
+      if (ch.severity === 'warn' || ch.severity === 'fail') {
+        assert.ok(ch.hint && ch.hint.trim().length > 0, `expected non-empty hint on ${ch.id}`)
+      }
+    }
+  } finally {
+    inspectRetrying.close()
+  }
+
+  // 2b. queues_dead
+  const dbDead = new DatabaseSync(dbPath)
+  try {
+    dbDead
+      .prepare(
+        "INSERT INTO effect (kind, payload, next_at, done, attempts, last_error) VALUES ('eval', '{}', 0, -1, 5, 'fatal')",
+      )
+      .run()
+  } finally {
+    dbDead.close()
+  }
+  const inspectDead = openInspector(dbPath, () => now, { readOnly: true })
+  try {
+    const doc = inspectDead.debugDoctor()
+    const deadCheck = doc.checks.find((c) => c.id === 'queues_dead')
+    assert.equal(deadCheck?.severity, 'fail')
+    assert.match(deadCheck?.hint ?? '', /superagent debug queues --state dead/)
+  } finally {
+    inspectDead.close()
+  }
+})
+
+test('CLI doctor human mode prints compact bounded details and hints while preserving --json', async () => {
+  assert.equal(
+    formatDoctorDetails({ assignmentIds: ['A-1', 'A-2', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7'] }),
+    'assignments: A-1, A-2, A-3, A-4, A-5 (+2 more)',
+  )
+  assert.equal(
+    formatDoctorDetails({ proposalIds: ['P-1', 'P-2', 'P-3', 'P-4', 'P-5', 'P-6'] }),
+    'proposals: P-1, P-2, P-3, P-4, P-5 (+1 more)',
+  )
+  assert.equal(
+    formatDoctorDetails({
+      items: [
+        { assignmentId: 'A-1', ticketId: 'T-1' },
+        { assignmentId: 'A-2', ticketId: 'T-2' },
+        { assignmentId: 'A-3', ticketId: 'T-3' },
+        { assignmentId: 'A-4', ticketId: 'T-4' },
+        { assignmentId: 'A-5', ticketId: 'T-5' },
+        { assignmentId: 'A-6', ticketId: 'T-6' },
+      ],
+    }),
+    'affected: A-1 (T-1), A-2 (T-2), A-3 (T-3), A-4 (T-4), A-5 (T-5) (+1 more)',
+  )
+  assert.equal(
+    formatDoctorDetails({
+      items: [{ planSlug: 'release-v1', stepKey: 'deploy', ticketId: 'T-missing' }],
+    }),
+    'affected: release-v1:deploy (T-missing)',
+  )
+  assert.equal(
+    formatDoctorDetails({
+      effect: { pending: 1, retrying: 2, dead: 3 },
+      outbox: { pending: 0, retrying: 0, dead: 1 },
+    }),
+    'effect(dead=3, retrying=2, pending=1), outbox(dead=1, retrying=0, pending=0)',
+  )
+
+  const sampleView = {
+    ok: false,
+    code: 1,
+    checkedAt: 1_700_000_000_000,
+    summary: { ok: 1, warn: 1, fail: 1 },
+    checks: [
+      {
+        id: 'queues_health',
+        severity: 'ok',
+        summary: 'Queues healthy',
+        details: {
+          effect: { pending: 0, retrying: 0, dead: 0 },
+          outbox: { pending: 0, retrying: 0, dead: 0 },
+        },
+      },
+      {
+        id: 'proposals_expired_pending',
+        severity: 'warn',
+        summary: '6 pending control proposal(s) are past expiration',
+        hint: 'Review expired proposals with `superagent proposal list`.',
+        details: { proposalIds: ['P-1', 'P-2', 'P-3', 'P-4', 'P-5', 'P-6'] },
+      },
+      {
+        id: 'assignments_orphaned_pending',
+        severity: 'fail',
+        summary: '7 pending assignment(s) have no queued launch effect',
+        hint: 'Inspect orphaned assignments with `superagent debug assignment <id>`.',
+        details: { assignmentIds: ['A-1', 'A-2', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7'] },
+      },
+    ],
+  }
+  const stubApi = { call: async () => sampleView }
+
+  const lines: string[] = []
+  const origLog = console.log
+  console.log = (...args: unknown[]) => {
+    lines.push(args.map(String).join(' '))
+  }
+  try {
+    const code = await doctorCmd(stubApi, parseCliArgs(['doctor']).values)
+    assert.equal(code, 1)
+  } finally {
+    console.log = origLog
+  }
+
+  const out = lines.join('\n')
+  assert.match(out, /details: proposals: P-1, P-2, P-3, P-4, P-5 \(\+1 more\)/)
+  assert.match(out, /hint: Review expired proposals/)
+  assert.match(out, /details: assignments: A-1, A-2, A-3, A-4, A-5 \(\+2 more\)/)
+  assert.match(out, /hint: Inspect orphaned assignments/)
+  // OK check details must not be rendered in human mode.
+  assert.doesNotMatch(out, /effect\(dead=0/)
+
+  const jsonLines: string[] = []
+  console.log = (...args: unknown[]) => {
+    jsonLines.push(args.map(String).join(' '))
+  }
+  try {
+    const code = await doctorCmd(stubApi, parseCliArgs(['doctor', '--json']).values)
+    assert.equal(code, 1)
+  } finally {
+    console.log = origLog
+  }
+  assert.deepEqual(JSON.parse(jsonLines.join('\n')), sampleView)
 })
