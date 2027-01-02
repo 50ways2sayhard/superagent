@@ -451,7 +451,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
 
     final mediaSize = MediaQuery.sizeOf(context);
     final viewInsets = MediaQuery.viewInsetsOf(context);
-    final cardWidth = math.max(0.0, math.min(mediaSize.width - 32.0, 480.0));
+    final cardWidth = math.max(0.0, math.min(mediaSize.width - 32.0, 620.0));
 
     return BoardShortcutIsolationScope(
       child: LayoutBuilder(
@@ -905,8 +905,6 @@ class _QuickSearchResultRow extends StatelessWidget {
     final popupColors = CompletionPopupColors.of(context);
     final bg = selected ? popupColors.selectedFill : Colors.transparent;
     final isCommand = item.kind == QuickSearchResultKind.command;
-    final showInlineMeta =
-        !isCommand && item.subtitle != null && item.subtitle!.isNotEmpty;
 
     return MouseRegion(
       onHover: (_) => onHover(),
@@ -935,37 +933,16 @@ class _QuickSearchResultRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.sm.copyWith(
-                          fontSize: 13,
-                          height: 1.38,
-                          fontWeight: FontWeight.w500,
-                          color: selected ? sa.onSurface : sa.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    if (showInlineMeta) ...[
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          item.subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: buildMonoTextStyle(
-                            base: theme.typography.body.xs,
-                            fontSize: 11,
-                            color: sa.outline,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+                child: Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 13,
+                    height: 1.38,
+                    fontWeight: FontWeight.w500,
+                    color: selected ? sa.onSurface : sa.onSurfaceVariant,
+                  ),
                 ),
               ),
               if (item.matchedByBody) ...[
