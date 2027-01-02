@@ -556,20 +556,52 @@ class _LocalHubBootstrapView extends StatefulWidget {
 }
 
 class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
+  static final RegExp _digitsOnly = RegExp(r'^\d+$');
+  static const String _invalidPortMessage = '请输入 1 到 65535 之间的有效端口号';
+
   final TextEditingController _portController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _portController.addListener(_onPortChanged);
+  }
+
+  void _onPortChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _portController.removeListener(_onPortChanged);
     _portController.dispose();
     super.dispose();
   }
 
-  int? _parsedOverridePort() {
+  String? _validateOverridePort() {
     final raw = _portController.text.trim();
     if (raw.isEmpty) return null;
+    if (!_digitsOnly.hasMatch(raw)) return _invalidPortMessage;
+    final port = int.tryParse(raw);
+    if (port == null || port < 1 || port > 65535) return _invalidPortMessage;
+    return null;
+  }
+
+  int? _parsedOverridePort() {
+    final raw = _portController.text.trim();
+    if (raw.isEmpty || !_digitsOnly.hasMatch(raw)) return null;
     final port = int.tryParse(raw);
     if (port == null || port < 1 || port > 65535) return null;
     return port;
+  }
+
+  void _retryLocalHub({required bool isPortConflict}) {
+    if (isPortConflict && _validateOverridePort() != null) return;
+    context.read<ConnectionBloc>().add(
+      LocalHubConnectRequested(
+        portOverride: isPortConflict ? _parsedOverridePort() : null,
+      ),
+    );
   }
 
   String _stageTitle(LocalHubBootstrapStage stage) => switch (stage) {
@@ -591,6 +623,8 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
     final isFailed = stage == LocalHubBootstrapStage.failed;
     final isPortConflict =
         conn.localFailureKind == LocalHubFailureKind.portConflict;
+    final portError = isPortConflict ? _validateOverridePort() : null;
+    final canRetry = !isPortConflict || portError == null;
 
     return Material(
       type: MaterialType.canvas,
@@ -761,6 +795,23 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 controller: _portController,
                                 labelWidget: const Text('改用其他本机端口启动（可选）'),
                                 hint: '例如 8788',
+                                mono: true,
+                                errorText: portError,
+                                keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _retryLocalHub(
+                                  isPortConflict: isPortConflict,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '启动成功后将自动保存新端口到 hub.yaml',
+                                key: const Key(
+                                  'connect.localPortOverrideHelper',
+                                ),
+                                style: theme.typography.body.xs.copyWith(
+                                  color: theme.colors.mutedForeground,
+                                ),
                               ),
                             ],
                             const SizedBox(height: 16),
@@ -771,12 +822,11 @@ class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
                                 SaButton.custom(
                                   key: const Key('connect.localRetryButton'),
                                   mainAxisSize: MainAxisSize.min,
-                                  onPressed: () =>
-                                      context.read<ConnectionBloc>().add(
-                                        LocalHubConnectRequested(
-                                          portOverride: _parsedOverridePort(),
-                                        ),
-                                      ),
+                                  onPressed: canRetry
+                                      ? () => _retryLocalHub(
+                                          isPortConflict: isPortConflict,
+                                        )
+                                      : null,
                                   child: const Text('重试启动'),
                                 ),
                                 if (conn.localLogFile != null &&
