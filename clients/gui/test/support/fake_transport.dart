@@ -201,6 +201,7 @@ class FakeTransport implements SuperAgentTransport {
   List<ScheduledWakeupView> currentWakeups = [];
   WorkspacePreviewStateView? currentPreviewState;
   PreviewDetectResultView? nextPreviewDetectResult;
+  LaunchConfigView? lastSavedPreviewConfig;
   List<PreviewLogEntryView> currentPreviewLogs = [];
   PreviewVerifyResultView? nextPreviewVerifyResult;
   IntegrationTestResultView? nextIntegrationTestResult;
@@ -5825,6 +5826,7 @@ class FakeTransport implements SuperAgentTransport {
         'Saving .superagent/launch.json requires explicit confirmation',
       );
     }
+    lastSavedPreviewConfig = config;
     final root = path ?? currentPreviewState?.workspaceRoot ?? '/tmp/workspace';
     currentPreviewState = WorkspacePreviewStateView(
       workspaceRoot: root,

@@ -19,6 +19,7 @@ class DevServersPopover extends StatelessWidget {
   final List<PreviewServerStateView> servers;
   final int runningCount;
   final bool hasConfig;
+  final String? configError;
   final bool isAdmin;
   final bool canConfigure;
   final Map<String, String> busyActions;
@@ -36,6 +37,7 @@ class DevServersPopover extends StatelessWidget {
     required this.servers,
     required this.runningCount,
     required this.hasConfig,
+    this.configError,
     required this.isAdmin,
     this.canConfigure = true,
     this.busyActions = const {},
@@ -74,6 +76,9 @@ class DevServersPopover extends StatelessWidget {
     final detectBusy = busyActions.containsKey(PreviewCubit.actionDetect);
     final saveBusy = busyActions.containsKey(PreviewCubit.actionSaveConfig);
     final triggerBusy = _triggerBusyLabel;
+    final trimmedConfigError = configError?.trim();
+    final hasConfigError =
+        trimmedConfigError != null && trimmedConfigError.isNotEmpty;
 
     return SaPopover(
       alignEnd: true,
@@ -120,7 +125,8 @@ class DevServersPopover extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    if (hasConfig && onEditLaunchJson != null)
+                    if ((hasConfig || hasConfigError) &&
+                        onEditLaunchJson != null)
                       FocusableInteractiveControl(
                         key: const Key('preview.devServers.editLaunchJson'),
                         button: true,
@@ -132,17 +138,30 @@ class DevServersPopover extends StatelessWidget {
                           close();
                           onEditLaunchJson!();
                         },
-                        child: Padding(
+                        child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
                             vertical: 3,
                           ),
+                          decoration: hasConfigError
+                              ? BoxDecoration(
+                                  color: tokens.dangerSurface,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusXs,
+                                  ),
+                                  border: Border.all(color: tokens.alertBorder),
+                                )
+                              : null,
                           child: Text(
                             previewEditLaunchJsonLabel,
                             style: theme.typography.body.xs.copyWith(
                               fontSize: 11,
-                              color: tokens.link,
-                              fontWeight: FontWeight.w500,
+                              color: hasConfigError
+                                  ? tokens.dangerText
+                                  : tokens.link,
+                              fontWeight: hasConfigError
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
                             ),
                           ),
                         ),
@@ -192,6 +211,59 @@ class DevServersPopover extends StatelessWidget {
                     '当前预览未绑定本地工作区，请先选择项目或直接在地址栏输入手动回环地址。',
                     style: theme.typography.body.xs.copyWith(
                       color: tokens.textSecondary,
+                    ),
+                  ),
+                )
+              else if (hasConfigError)
+                Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Container(
+                    key: const Key('preview.devServers.configError'),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: tokens.dangerSurface,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusSm,
+                      ),
+                      border: Border.all(color: tokens.alertBorder),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            LucideIcons.circleAlert,
+                            size: 14,
+                            color: tokens.dangerText,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '$previewConfigErrorPrefix（.superagent/launch.json）',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.dangerText,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                trimmedConfigError,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.dangerText,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 )
