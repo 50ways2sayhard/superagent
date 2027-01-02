@@ -193,15 +193,22 @@ class _FocusableInteractiveControlState
       );
     }
 
-    if (focused && widget.showFocusRing) {
+    // Keep DecoratedBox stably mounted whenever showFocusRing is enabled so
+    // toggling focus highlight (e.g. pointer <-> keyboard transitions) never
+    // unmounts stateful descendants such as SaPopover/EditorialSnoozeMenu.
+    if (widget.showFocusRing) {
       content = DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: FocusableInteractiveControl.focusRingDecoration(
-          context,
-          borderRadius: widget.borderRadius,
-          shape: widget.shape,
-          color: widget.focusRingColor,
-        ),
+        position: focused
+            ? DecorationPosition.foreground
+            : DecorationPosition.background,
+        decoration: focused
+            ? FocusableInteractiveControl.focusRingDecoration(
+                context,
+                borderRadius: widget.borderRadius,
+                shape: widget.shape,
+                color: widget.focusRingColor,
+              )
+            : const BoxDecoration(),
         child: content,
       );
     }

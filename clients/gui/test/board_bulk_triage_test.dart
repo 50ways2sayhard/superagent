@@ -846,15 +846,38 @@ void main() {
     );
 
     testWidgets(
-      'X does not toggle background card when EditorialSnoozeMenu popover is open',
+      'EditorialSnoozeMenu isolates X and Ctrl+A only when overlay is open, not on collapsed trigger',
       (tester) async {
         final env = await pumpBoardStage(tester, uiTickets);
 
-        // Open EditorialSnoozeMenu on T-10 (personReview)
+        // Focus the collapsed EditorialSnoozeMenu trigger on T-10 without opening it.
         final snoozeTrigger = find.byKey(
           const Key('shell.ticketTile.snoozeTrigger.T-10'),
         );
         expect(snoozeTrigger, findsOneWidget);
+        final triggerFocusNode = Focus.of(
+          tester.element(
+            find
+                .descendant(of: snoozeTrigger, matching: find.byType(Row))
+                .first,
+          ),
+        );
+        triggerFocusNode.requestFocus();
+        await tester.pumpAndSettle();
+        expect(triggerFocusNode.hasPrimaryFocus, isTrue);
+
+        // Collapsed trigger must not block board-level Ctrl+A or Esc.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, {'T-10', 'T-11', 'T-12'});
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // Open EditorialSnoozeMenu on T-10 (personReview)
         await tester.tap(snoozeTrigger);
         await tester.pumpAndSettle();
         expect(
@@ -862,8 +885,14 @@ void main() {
           findsOneWidget,
         );
 
-        // Pressing X while the snooze popover is open must not bubble to T-10's card Focus
+        // Pressing X or Ctrl+A while the snooze popover is open must be isolated
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
         expect(env.board.state.selectedTicketIds, isEmpty);
 

@@ -309,41 +309,40 @@ class EditorialSnoozeMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BoardShortcutIsolationScope(
-      child: Semantics(
-        container: true,
-        child: SaMenu(
-          alignEnd: true,
-          popupGap: 4,
-          minWidth: 132,
-          entries: <SaMenuEntry>[
-            SaMenuItem(
-              key: key4h,
-              icon: const Icon(LucideIcons.clock, size: 14),
-              label: '4 小时',
-              onSelected: () => onSnooze(const Duration(hours: 4)),
-            ),
-            SaMenuItem(
-              key: key1d,
-              icon: const Icon(LucideIcons.clock, size: 14),
-              label: '1 天',
-              onSelected: () => onSnooze(const Duration(days: 1)),
-            ),
-            SaMenuItem(
-              key: key3d,
-              icon: const Icon(LucideIcons.clock, size: 14),
-              label: '3 天',
-              onSelected: () => onSnooze(const Duration(days: 3)),
-            ),
-          ],
-          triggerBuilder: (ctx, _, toggle) => EditorialGhostAction(
-            key: triggerKey,
-            label: label,
-            trailingIcon: LucideIcons.chevronDown,
-            compact: compact,
-            tooltip: '暂缓提醒',
-            onTap: disabled ? null : toggle,
+    return Semantics(
+      container: true,
+      child: SaMenu(
+        alignEnd: true,
+        popupGap: 4,
+        minWidth: 132,
+        overlayBuilder: (_, child) => BoardShortcutIsolationScope(child: child),
+        entries: <SaMenuEntry>[
+          SaMenuItem(
+            key: key4h,
+            icon: const Icon(LucideIcons.clock, size: 14),
+            label: '4 小时',
+            onSelected: () => onSnooze(const Duration(hours: 4)),
           ),
+          SaMenuItem(
+            key: key1d,
+            icon: const Icon(LucideIcons.clock, size: 14),
+            label: '1 天',
+            onSelected: () => onSnooze(const Duration(days: 1)),
+          ),
+          SaMenuItem(
+            key: key3d,
+            icon: const Icon(LucideIcons.clock, size: 14),
+            label: '3 天',
+            onSelected: () => onSnooze(const Duration(days: 3)),
+          ),
+        ],
+        triggerBuilder: (ctx, _, toggle) => EditorialGhostAction(
+          key: triggerKey,
+          label: label,
+          trailingIcon: LucideIcons.chevronDown,
+          compact: compact,
+          tooltip: '暂缓提醒',
+          onTap: disabled ? null : toggle,
         ),
       ),
     );

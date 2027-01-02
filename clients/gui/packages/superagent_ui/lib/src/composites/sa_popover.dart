@@ -83,6 +83,7 @@ class SaPopover extends StatefulWidget {
   const SaPopover({
     required this.triggerBuilder,
     required this.contentBuilder,
+    this.overlayBuilder,
     this.controller,
     this.alignEnd = true,
     this.popupGap = 6,
@@ -98,6 +99,10 @@ class SaPopover extends StatefulWidget {
   triggerBuilder;
   final Widget Function(BuildContext context, VoidCallback close)
   contentBuilder;
+
+  /// Optional wrapper applied only to the open overlay subtree (including its
+  /// root focus node), leaving [triggerBuilder] unwrapped.
+  final Widget Function(BuildContext context, Widget child)? overlayBuilder;
   final SaPopoverController? controller;
   final bool alignEnd;
   final double popupGap;
@@ -240,6 +245,47 @@ class _SaPopoverState extends State<SaPopover>
         ? math.max(120.0, mediaH - 24.0)
         : math.max(120.0, openAbove ? spaceAbove : spaceBelow);
 
+    final overlayFocusChild = Focus(
+      focusNode: _overlayFocus,
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          _close();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: widget.maxWidth != null
+              ? math.min(widget.minWidth, widget.maxWidth!)
+              : widget.minWidth,
+          maxWidth: widget.maxWidth ?? double.infinity,
+          maxHeight: maxPopupHeight,
+        ),
+        child: widget.bare
+            ? SingleChildScrollView(
+                child: widget.contentBuilder(context, _close),
+              )
+            : Container(
+                padding: widget.padding,
+                decoration: BoxDecoration(
+                  color: t.overlayBg,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  boxShadow: t.overlayShadow,
+                ),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  border: Border.all(color: t.overlayBorder),
+                ),
+                child: SingleChildScrollView(
+                  child: widget.contentBuilder(context, _close),
+                ),
+              ),
+      ),
+    );
+
     return CompositedTransformFollower(
       link: _link,
       showWhenUnlinked: false,
@@ -272,50 +318,9 @@ class _SaPopoverState extends State<SaPopover>
                 ),
               );
             },
-            child: Focus(
-              focusNode: _overlayFocus,
-              autofocus: true,
-              onKeyEvent: (_, event) {
-                if (event is KeyDownEvent &&
-                    event.logicalKey == LogicalKeyboardKey.escape) {
-                  _close();
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minWidth: widget.maxWidth != null
-                      ? math.min(widget.minWidth, widget.maxWidth!)
-                      : widget.minWidth,
-                  maxWidth: widget.maxWidth ?? double.infinity,
-                  maxHeight: maxPopupHeight,
-                ),
-                child: widget.bare
-                    ? SingleChildScrollView(
-                        child: widget.contentBuilder(context, _close),
-                      )
-                    : Container(
-                        padding: widget.padding,
-                        decoration: BoxDecoration(
-                          color: t.overlayBg,
-                          borderRadius: BorderRadius.circular(
-                            SaTokens.radiusDefault,
-                          ),
-                          boxShadow: t.overlayShadow,
-                        ),
-                        foregroundDecoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(
-                            SaTokens.radiusDefault,
-                          ),
-                          border: Border.all(color: t.overlayBorder),
-                        ),
-                        child: SingleChildScrollView(
-                          child: widget.contentBuilder(context, _close),
-                        ),
-                      ),
-              ),
-            ),
+            child: widget.overlayBuilder != null
+                ? widget.overlayBuilder!(context, overlayFocusChild)
+                : overlayFocusChild,
           ),
         ),
       ),
@@ -348,6 +353,7 @@ class SaMenu extends StatelessWidget {
     this.entries = const <SaMenuEntry>[],
     this.entriesBuilder,
     required this.triggerBuilder,
+    this.overlayBuilder,
     this.controller,
     this.alignEnd = true,
     this.popupGap = 6,
@@ -363,6 +369,9 @@ class SaMenu extends StatelessWidget {
   final List<SaMenuEntry> Function(BuildContext context)? entriesBuilder;
   final Widget Function(BuildContext context, bool isOpen, VoidCallback toggle)
   triggerBuilder;
+
+  /// Optional wrapper applied only to the open menu overlay subtree.
+  final Widget Function(BuildContext context, Widget child)? overlayBuilder;
   final SaPopoverController? controller;
   final bool alignEnd;
   final double popupGap;
@@ -380,6 +389,7 @@ class SaMenu extends StatelessWidget {
       maxWidth: maxWidth,
       reducedMotionOverride: reducedMotionOverride,
       triggerBuilder: triggerBuilder,
+      overlayBuilder: overlayBuilder,
       contentBuilder: (ctx, close) => _SaMenuList(
         entries: entriesBuilder != null ? entriesBuilder!(ctx) : entries,
         onClose: close,
