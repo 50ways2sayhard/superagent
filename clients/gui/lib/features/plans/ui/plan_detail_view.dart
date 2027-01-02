@@ -305,7 +305,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildWithGovernanceSlices(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final sa = context.saTokens;
