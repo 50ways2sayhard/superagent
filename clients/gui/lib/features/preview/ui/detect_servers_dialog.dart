@@ -1,9 +1,10 @@
-import 'package:flutter/semantics.dart' show SemanticsRole;
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/semantic_heading.dart';
 
@@ -15,25 +16,19 @@ Future<DetectServersDialogOutcome> showDetectServersConfirmDialog(
   BuildContext context, {
   required PreviewDetectResultView detection,
 }) async {
-  final outcome = await showFDialog<DetectServersDialogOutcome>(
+  final outcome = await showAppDialog<DetectServersDialogOutcome>(
     context: context,
-    builder: (dialogCtx, style, animation) => Semantics(
-      role: SemanticsRole.dialog,
-      container: true,
-      explicitChildNodes: true,
-      scopesRoute: true,
+    builder: (dialogCtx) => SaDialog.custom(
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 280,
+        maxWidth: 460,
+        maxHeight: 620,
+      ),
+      semanticLabel: '确认写入开发服务配置',
       namesRoute: true,
-      label: '确认写入开发服务配置',
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 280,
-          maxWidth: 460,
-          maxHeight: 620,
-        ),
-        builder: (ctx, _) {
+      child: Builder(
+        builder: (ctx) {
           final tokens = ctx.visualTokens;
           final theme = ctx.theme;
           final servers = detection.suggestedConfig.servers;
@@ -175,31 +170,31 @@ Future<DetectServersDialogOutcome> showDetectServersConfirmDialog(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('preview.detectDialog.cancel'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () =>
+                      onPressed: () =>
                           Navigator.of(ctx)
                               .pop(DetectServersDialogOutcome.cancel),
                       child: const Text('取消'),
                     ),
                     if (servers.isEmpty)
-                      FButton(
+                      SaButton.custom(
                         key: const Key('preview.detectDialog.createLaunchJson'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(ctx)
+                        onPressed: () => Navigator.of(ctx)
                             .pop(DetectServersDialogOutcome.createEmptyAndOpen),
                         child: const Text('创建 .superagent/launch.json'),
                       )
                     else
-                      FButton(
+                      SaButton.custom(
                         key: const Key('preview.detectDialog.confirm'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () =>
+                        onPressed: () =>
                             Navigator.of(ctx)
                                 .pop(DetectServersDialogOutcome.saveDetected),
                         child: const Text('确认写入配置'),
@@ -222,25 +217,19 @@ Future<bool> showConfirmStartServerDialog(
   BuildContext context, {
   required PreviewServerStateView server,
 }) async {
-  final confirmed = await showFDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (dialogCtx, style, animation) => Semantics(
-      role: SemanticsRole.dialog,
-      container: true,
-      explicitChildNodes: true,
-      scopesRoute: true,
+    builder: (dialogCtx) => SaDialog.custom(
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 280,
+        maxWidth: 420,
+        maxHeight: 560,
+      ),
+      semanticLabel: '确认启动开发服务',
       namesRoute: true,
-      label: '确认启动开发服务',
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 280,
-          maxWidth: 420,
-          maxHeight: 560,
-        ),
-        builder: (ctx, _) {
+      child: Builder(
+        builder: (ctx) {
           final tokens = ctx.visualTokens;
           final theme = ctx.theme;
           return SingleChildScrollView(
@@ -304,19 +293,19 @@ Future<bool> showConfirmStartServerDialog(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('preview.startConfirmDialog.cancel'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(ctx).pop(false),
+                      onPressed: () => Navigator.of(ctx).pop(false),
                       child: const Text('取消'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('preview.startConfirmDialog.confirm'),
-                      size: FButtonSizeVariant.xs,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(ctx).pop(true),
+                      onPressed: () => Navigator.of(ctx).pop(true),
                       child: const Text('确认启动'),
                     ),
                   ],

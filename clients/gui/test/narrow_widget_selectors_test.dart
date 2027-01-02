@@ -1,6 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -65,7 +65,7 @@ PlanActivityEntry _makePlanActivity(int id, {int planId = 1}) {
 Widget _wrapWithForui(Widget child) {
   return MaterialApp(
     theme: ThemeData.light().copyWith(extensions: [AppVisualTokens.light]),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: child),
     ),

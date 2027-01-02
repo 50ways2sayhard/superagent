@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -17,6 +19,10 @@ import '../../../git_diff/state/diff_parser.dart';
 import '../../state/ticket_detail_bloc.dart';
 import '../shared/ticket_actions.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 /// Opens a Forui two-pane modal listing automatic private Git ref checkpoints
 /// for [ticket], previewing the file diff against the current working tree, and
 /// allowing the user to restore any checkpoint (with an automatic pre-rewind
@@ -28,39 +34,37 @@ Future<void> showCheckpointRewindDialog(
 }) async {
   final bloc = context.read<TicketDetailBloc>();
   bloc.add(TicketCheckpointsRequested(ticketId: ticket.id));
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogContext, _, animation) =>
-        BlocProvider<TicketDetailBloc>.value(
-          value: bloc,
-          child: Semantics(
-            role: SemanticsRole.dialog,
-            container: true,
-            explicitChildNodes: true,
-            scopesRoute: true,
-            namesRoute: true,
-            label: '检查点回退 · ${ticket.id}',
-            child: FDialog(
-              animation: animation,
-              constraints: responsiveDialogConstraints(
-                dialogContext,
-                minWidth: 280,
-                maxWidth: 840,
-                maxHeight: 740,
-              ),
-              builder: (_, _) => _CheckpointRewindDialogBody(
-                ticket: ticket,
-                initialCheckpointId: initialCheckpointId,
-                onBranchCreated: (childTicketId) {
-                  if (context.mounted) {
-                    openTicketInRightPanel(context, childTicketId);
-                  }
-                },
-              ),
-            ),
+    builder: (dialogContext) => BlocProvider<TicketDetailBloc>.value(
+      value: bloc,
+      child: Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label: '检查点回退 · ${ticket.id}',
+        child: SaDialog.custom(
+          constraints: responsiveDialogConstraints(
+            dialogContext,
+            minWidth: 280,
+            maxWidth: 840,
+            maxHeight: 740,
+          ),
+          child: _CheckpointRewindDialogBody(
+            ticket: ticket,
+            initialCheckpointId: initialCheckpointId,
+            onBranchCreated: (childTicketId) {
+              if (context.mounted) {
+                openTicketInRightPanel(context, childTicketId);
+              }
+            },
           ),
         ),
+      ),
+    ),
   );
 }
 
@@ -331,7 +335,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildHeader(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     TicketSummary activeTicket,
   ) {
@@ -340,7 +344,7 @@ class _CheckpointRewindDialogBodyState
       children: [
         Row(
           children: [
-            Icon(FLucideIcons.history, size: 16, color: tokens.textPrimary),
+            Icon(LucideIcons.history, size: 16, color: tokens.textPrimary),
             const SizedBox(width: 8),
             Expanded(
               child: SemanticHeading(
@@ -368,7 +372,7 @@ class _CheckpointRewindDialogBodyState
                   borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 ),
                 child: Icon(
-                  FLucideIcons.x,
+                  LucideIcons.x,
                   size: 15,
                   color: tokens.textSecondary,
                 ),
@@ -390,7 +394,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildBody(
     BuildContext context, {
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketSummary activeTicket,
@@ -538,7 +542,7 @@ class _CheckpointRewindDialogBodyState
   }
 
   Widget _buildCheckpointListPane({
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketSummary activeTicket,
@@ -630,7 +634,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildDiffPreviewPane(
     BuildContext context, {
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketSummary activeTicket,
@@ -674,11 +678,11 @@ class _CheckpointRewindDialogBodyState
               ),
             ),
             const SizedBox(height: 8),
-            FButton(
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+            SaButton.custom(
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () {
+              onPressed: () {
                 setState(() => _pendingFrameDiffId = null);
                 context.read<TicketDetailBloc>().add(
                   TicketCheckpointDiffRequested(
@@ -930,7 +934,7 @@ class _CheckpointRewindDialogBodyState
   }
 
   Widget _buildUnifiedDiffContent({
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required CheckpointDiffFile file,
     required List<DiffHunk> hunks,
@@ -1098,7 +1102,7 @@ class _CheckpointRewindDialogBodyState
 
   Widget _buildFooter(
     BuildContext context, {
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
     required TicketDetailState detail,
     required TicketCheckpointView? selected,
@@ -1114,21 +1118,21 @@ class _CheckpointRewindDialogBodyState
       spacing: 8,
       runSpacing: 8,
       children: [
-        FButton(
+        SaButton.custom(
           key: const Key('shell.rewindDialog.close'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.sm,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.sm,
           mainAxisSize: MainAxisSize.min,
-          onPress: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).pop(),
           child: const Text('关闭'),
         ),
         if (selected != null && detail.checkpointsIsGitWorkspace) ...[
-          FButton(
+          SaButton.custom(
             key: Key('shell.rewindDialog.restore.${selected.id}'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.sm,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.sm,
             mainAxisSize: MainAxisSize.min,
-            onPress: isWorking || detail.rewinding || detail.branching
+            onPressed: isWorking || detail.rewinding || detail.branching
                 ? null
                 : () => _confirmAndRewind(
                     context,
@@ -1138,13 +1142,13 @@ class _CheckpointRewindDialogBodyState
                   ),
             child: const Text('恢复工作区文件'),
           ),
-          FButton(
+          SaButton.custom(
             key: Key('shell.rewindDialog.branch.${selected.id}'),
-            variant: FButtonVariant.primary,
-            size: FButtonSizeVariant.sm,
+            variant: SaButtonVariant.primary,
+            size: SaButtonSize.sm,
             mainAxisSize: MainAxisSize.min,
-            prefix: const Icon(FLucideIcons.gitBranch, size: 13),
-            onPress: isWorking || detail.rewinding || detail.branching
+            leading: const Icon(LucideIcons.gitBranch, size: 13),
+            onPressed: isWorking || detail.rewinding || detail.branching
                 ? null
                 : () => _branchFromCheckpoint(context, checkpoint: selected),
             child: Text(detail.branching ? '创建中…' : '创建分支工单'),

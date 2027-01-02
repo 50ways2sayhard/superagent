@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:superagent_gui/core/config/app_defaults.dart';
@@ -512,7 +512,7 @@ void main() {
           useMaterial3: true,
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
+        home: AppTheme(
           data: fTheme,
           child: RepositoryProvider<TerminalSessionRegistry>.value(
             value: registry,

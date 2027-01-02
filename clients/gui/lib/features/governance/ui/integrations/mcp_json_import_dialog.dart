@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -247,7 +251,7 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       border: Border.all(color: tokens.borderSubtle),
                     ),
                     child: Icon(
-                      FLucideIcons.terminal,
+                      LucideIcons.terminal,
                       size: 16,
                       color: tokens.textPrimary,
                     ),
@@ -280,10 +284,10 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                   AppIconButton(
                     key: const Key('shell.mcps.importJson.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -297,40 +301,16 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    FTextField.multiline(
+                    SaTextField(
                       key: const Key('shell.mcps.importJson.input'),
                       enabled: !isSaving,
-                      control: FTextFieldControl.managed(
-                        controller: _jsonCtrl,
-                        onChange: (v) => _onJsonChanged(v.text),
-                      ),
-                      label: const Text('MCP Servers JSON'),
+                      controller: _jsonCtrl,
+                      onChanged: _onJsonChanged,
+                      labelWidget: const Text('MCP Servers JSON'),
                       hint: _sampleHint,
                       minLines: 7,
                       maxLines: 10,
-                      style: () {
-                        final monoStyle = buildMonoTextStyle();
-                        return FTextFieldStyleDelta.delta(
-                          contentTextStyle: .delta([
-                            .all(
-                              .delta(
-                                fontFamily: monoStyle.fontFamily,
-                                fontFamilyFallback:
-                                    monoStyle.fontFamilyFallback,
-                              ),
-                            ),
-                          ]),
-                          hintTextStyle: .delta([
-                            .all(
-                              .delta(
-                                fontFamily: monoStyle.fontFamily,
-                                fontFamilyFallback:
-                                    monoStyle.fontFamilyFallback,
-                              ),
-                            ),
-                          ]),
-                        );
-                      }(),
+                      mono: true,
                     ),
                     if (_syntaxError != null || _previewError != null) ...[
                       const SizedBox(height: 10),
@@ -372,31 +352,31 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              FButton(
+                              SaButton.custom(
                                 key: const Key(
                                   'shell.mcps.importJson.mode.skip',
                                 ),
                                 variant: _conflictMode == 'skip'
-                                    ? FButtonVariant.secondary
-                                    : FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                    ? SaButtonVariant.secondary
+                                    : SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: isSaving
+                                onPressed: isSaving
                                     ? null
                                     : () => _setConflictMode('skip'),
                                 child: const Text('跳过已存在'),
                               ),
                               const SizedBox(width: 2),
-                              FButton(
+                              SaButton.custom(
                                 key: const Key(
                                   'shell.mcps.importJson.mode.overwrite',
                                 ),
                                 variant: _conflictMode == 'overwrite'
-                                    ? FButtonVariant.secondary
-                                    : FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                    ? SaButtonVariant.secondary
+                                    : SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: isSaving
+                                onPressed: isSaving
                                     ? null
                                     : () => _setConflictMode('overwrite'),
                                 child: const Text('覆盖已存在'),
@@ -413,6 +393,11 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       key: const Key('shell.mcps.importJson.previewList'),
                       decoration: BoxDecoration(
                         color: tokens.elevated,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMd,
+                        ),
+                      ),
+                      foregroundDecoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusMd,
                         ),
@@ -480,21 +465,21 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          FButton(
+                          SaButton.custom(
                             key: const Key('shell.mcps.importJson.cancel'),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.sm,
+                            variant: SaButtonVariant.outline,
+                            size: SaButtonSize.sm,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: isSaving ? null : widget.onCancel,
+                            onPressed: isSaving ? null : widget.onCancel,
                             child: const Text('取消'),
                           ),
                           const SizedBox(width: 8),
-                          FButton(
+                          SaButton.custom(
                             key: const Key('shell.mcps.importJson.submit'),
-                            variant: FButtonVariant.primary,
-                            size: FButtonSizeVariant.sm,
+                            variant: SaButtonVariant.primary,
+                            size: SaButtonSize.sm,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: _canImport
+                            onPressed: _canImport
                                 ? () => widget.onCommit(
                                     _previewedJson!,
                                     _previewedConflictMode!,
@@ -686,7 +671,7 @@ class _ImportAlertBanner extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 1),
             child: Icon(
-              FLucideIcons.circleAlert,
+              LucideIcons.circleAlert,
               size: 14,
               color: tokens.dangerText,
             ),

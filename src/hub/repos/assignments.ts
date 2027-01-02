@@ -1318,10 +1318,27 @@ type RawDeliverableRow = {
   plan_title: string | null
 }
 
+const COMPACT_REPORT_DATA_SQL = `CASE
+  WHEN json_valid(r.data) AND json_type(r.data) = 'object' THEN json_object(
+    'pr', CASE WHEN json_type(r.data, '$.pr') = 'text' THEN json_extract(r.data, '$.pr') ELSE NULL END,
+    'diffTargets', CASE WHEN json_type(r.data, '$.diffTargets') = 'array' THEN json(json_extract(r.data, '$.diffTargets')) ELSE NULL END,
+    'files', CASE WHEN json_type(r.data, '$.files') = 'array' THEN json(json_extract(r.data, '$.files')) ELSE NULL END,
+    'hasSummary', CASE WHEN json_type(r.data, '$.summary') = 'text' AND trim(json_extract(r.data, '$.summary'), char(9, 10, 13, 32)) != '' THEN json('true') ELSE json('false') END,
+    'deliverable', CASE WHEN json_type(r.data, '$.deliverable') = 'object' THEN json_object(
+      'kind', CASE WHEN json_type(r.data, '$.deliverable.kind') = 'text' THEN json_extract(r.data, '$.deliverable.kind') ELSE NULL END,
+      'title', CASE WHEN json_type(r.data, '$.deliverable.title') = 'text' THEN json_extract(r.data, '$.deliverable.title') ELSE NULL END,
+      'links', CASE WHEN json_type(r.data, '$.deliverable.links') = 'array' THEN json(json_extract(r.data, '$.deliverable.links')) ELSE NULL END,
+      'hasBody', CASE WHEN json_type(r.data, '$.deliverable.body') = 'text' AND trim(json_extract(r.data, '$.deliverable.body'), char(9, 10, 13, 32)) != '' THEN json('true') ELSE json('false') END
+    ) ELSE NULL END
+  )
+  ELSE ''
+END AS data`
+
 function reportRowsBaseSql(
   statusCondition: string,
   withPlanTable: boolean,
   withTicketTitleJoin = false,
+  includeBody = true,
 ): string {
   const planSelect = withPlanTable
     ? 't.plan_id, p.slug AS plan_slug, p.title AS plan_title'
@@ -1330,7 +1347,8 @@ function reportRowsBaseSql(
   const titleJoin = withTicketTitleJoin
     ? "\n  LEFT JOIN hub_state hs ON hs.key = 'ticket_title:' || r.ticket_id"
     : ''
-  return `SELECT r.id, r.ticket_id, r.assignment_id, a.role AS assignment_role, r.origin, r.status, r.data, r.at, t.short_name, t.placement, t.mandate, ${planSelect}
+  const dataSelect = includeBody ? 'r.data' : COMPACT_REPORT_DATA_SQL
+  return `SELECT r.id, r.ticket_id, r.assignment_id, a.role AS assignment_role, r.origin, r.status, ${dataSelect}, r.at, t.short_name, t.placement, t.mandate, ${planSelect}
   FROM report r
   JOIN ticket t ON t.id = r.ticket_id
   LEFT JOIN assignment a ON a.id = r.assignment_id${planJoin}${titleJoin}
@@ -1568,7 +1586,12 @@ function queryReportRowsForTickets(
   db: Db,
   statusCondition: string,
   ticketIds: string[],
-  opts?: { planId?: number; initiator?: string; excludeReportIds?: readonly number[] },
+  opts?: {
+    planId?: number
+    initiator?: string
+    excludeReportIds?: readonly number[]
+    includeBody?: boolean
+  },
 ): DeliverableReportRow[] {
   if (ticketIds.length === 0) return []
   const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
@@ -1576,7 +1599,8 @@ function queryReportRowsForTickets(
   const hasPlanTable = tableExists(db, 'plan')
   if (typeof opts?.planId === 'number' && !hasPlanTable) return []
 
-  const baseSql = reportRowsBaseSql(statusCondition, hasPlanTable)
+  const includeBody = opts?.includeBody !== false
+  const baseSql = reportRowsBaseSql(statusCondition, hasPlanTable, false, includeBody)
   const extraClauses: string[] = []
   const extraParams: (string | number)[] = []
   if (typeof opts?.planId === 'number') {
@@ -1616,7 +1640,12 @@ function queryReportRowsForTickets(
 export function listDeliverableReportRowsForTickets(
   db: Db,
   ticketIds: string[],
-  opts?: { planId?: number; initiator?: string; excludeReportIds?: readonly number[] },
+  opts?: {
+    planId?: number
+    initiator?: string
+    excludeReportIds?: readonly number[]
+    includeBody?: boolean
+  },
 ): DeliverableReportRow[] {
   return queryReportRowsForTickets(db, DELIVERABLE_STATUS_SQL, ticketIds, opts)
 }
@@ -1780,7 +1809,12 @@ export function listDeliverableCountReportRowsForTickets(
 export function listStepProcessReportRowsForTickets(
   db: Db,
   ticketIds: string[],
-  opts?: { planId?: number; initiator?: string },
+  opts?: {
+    planId?: number
+    initiator?: string
+    excludeReportIds?: readonly number[]
+    includeBody?: boolean
+  },
 ): DeliverableReportRow[] {
   return queryReportRowsForTickets(db, STEP_PROCESS_STATUS_SQL, ticketIds, opts)
 }

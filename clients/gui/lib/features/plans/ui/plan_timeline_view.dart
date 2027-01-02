@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -312,7 +314,7 @@ class _TimelineRow extends StatelessWidget {
         fill: tokens.statusSuccessSurface,
         ring: tokens.statusSuccessBorder,
         iconColor: tokens.statusSuccess,
-        icon: FLucideIcons.check,
+        icon: LucideIcons.check,
         milestone: true,
       );
     }
@@ -326,19 +328,19 @@ class _TimelineRow extends StatelessWidget {
         fill: tokens.dangerSurface,
         ring: tokens.dangerBorder,
         iconColor: tokens.dangerText,
-        icon: FLucideIcons.circleAlert,
+        icon: LucideIcons.circleAlert,
         milestone: true,
       );
     }
 
     // Task / execution milestones: crisp tokens.card badge.
     final milestoneIcons = switch (item.kind) {
-      'plan.executed' => FLucideIcons.sparkles,
-      'ticket.created' => FLucideIcons.plus,
-      'ticket.started' => FLucideIcons.play,
-      'ticket.unblocked' => FLucideIcons.play,
-      'plan.created' => FLucideIcons.plus,
-      'plan.saved_by_role' => FLucideIcons.fileText,
+      'plan.executed' => LucideIcons.sparkles,
+      'ticket.created' => LucideIcons.plus,
+      'ticket.started' => LucideIcons.play,
+      'ticket.unblocked' => LucideIcons.play,
+      'plan.created' => LucideIcons.plus,
+      'plan.saved_by_role' => LucideIcons.fileText,
       _ => null,
     };
     if (milestoneIcons != null) {
@@ -353,11 +355,11 @@ class _TimelineRow extends StatelessWidget {
 
     // Routine status changes / updates / archived: quiet canvas badge.
     final routineIcon = switch (item.kind) {
-      'plan.updated' => FLucideIcons.pencil,
-      'plan.archived' => FLucideIcons.archive,
-      'plan.unarchived' => FLucideIcons.archive,
-      'plan.status_changed' => FLucideIcons.arrowRight,
-      _ => FLucideIcons.dot,
+      'plan.updated' => LucideIcons.pencil,
+      'plan.archived' => LucideIcons.archive,
+      'plan.unarchived' => LucideIcons.archive,
+      'plan.status_changed' => LucideIcons.arrowRight,
+      _ => LucideIcons.dot,
     };
     return (
       fill: tokens.canvas,

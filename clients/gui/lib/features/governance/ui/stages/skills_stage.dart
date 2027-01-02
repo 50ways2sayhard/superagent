@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -18,6 +20,8 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Visual browser for machine-local Skills (`workers.yaml` `skills.local`, E8).
 class SkillsStage extends StatefulWidget {
@@ -146,7 +150,7 @@ class _SkillsStageState extends State<SkillsStage> {
               ? StageHeaderAction(
                   key: const Key('shell.skills.reloadButton'),
                   label: '刷新',
-                  icon: FLucideIcons.refreshCw,
+                  icon: LucideIcons.refreshCw,
                   onPress: widget.gov.isLoading
                       ? null
                       : () => context.read<GovernanceBloc>().add(
@@ -160,7 +164,7 @@ class _SkillsStageState extends State<SkillsStage> {
         const SizedBox(height: 12),
         if (!widget.gov.isLoading && widget.gov.skills.isEmpty)
           const StageEmptyCard(
-            icon: FLucideIcons.sparkles,
+            icon: LucideIcons.sparkles,
             title: '当前未配置本地 Skills',
             description: '可在 workers.yaml 的 skills.local 中添加技能目录。',
           )
@@ -213,69 +217,82 @@ class _SkillsStageState extends State<SkillsStage> {
     );
   }
 
-  Widget _buildListPane(FThemeData theme, List<LocalSkillSummaryView> skills) {
-    return FCard(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SemanticHeading(
-              level: 2,
-              child: Text(
-                '已加载技能 (${skills.length})',
-                style: theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w600,
+  Widget _buildListPane(
+    AppThemeData theme,
+    List<LocalSkillSummaryView> skills,
+  ) {
+    final sa = context.saTokens;
+    return Container(
+      key: const Key('shell.skills.listPane'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: sa.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: sa.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              '已加载技能 (${skills.length})',
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: sa.onSurface,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          AsyncListSection(
+            isLoading: widget.gov.isLoading && widget.gov.skills.isEmpty,
+            isEmpty: skills.isEmpty,
+            denseSkeleton: true,
+            skeletonKey: const Key('shell.skills.loading'),
+            emptyBuilder: (_) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: SearchResultStatus(
+                message: '没有匹配当前筛选条件的技能。',
+                style: theme.typography.body.xs.copyWith(
+                  color: sa.onSurfaceVariant,
                 ),
               ),
             ),
-            const SizedBox(height: 8),
-            AsyncListSection(
-              isLoading: widget.gov.isLoading && widget.gov.skills.isEmpty,
-              isEmpty: skills.isEmpty,
-              denseSkeleton: true,
-              skeletonKey: const Key('shell.skills.loading'),
-              emptyBuilder: (_) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: SearchResultStatus(
-                  message: '没有匹配当前筛选条件的技能。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-              ),
-              contentBuilder: (_) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [for (final s in skills) _buildSkillTile(theme, s)],
-              ),
+            contentBuilder: (_) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [for (final s in skills) _buildSkillTile(theme, s)],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildSkillTile(FThemeData theme, LocalSkillSummaryView s) {
-    final tokens = context.visualTokens;
+  Widget _buildSkillTile(AppThemeData theme, LocalSkillSummaryView s) {
+    final sa = context.saTokens;
     final selected = s.name == _selectedSkillName;
     final shortHash = s.version.length > 12
         ? s.version.substring(0, 12)
         : s.version;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 4),
       child: FocusableInteractiveControl(
         key: Key('shell.skills.item.${s.name}'),
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
         selected: selected,
         onTap: () => _selectSkill(s),
-        child: Container(
+        builder: (_, hovered, _) => SaAnimatedSurface(
+          baseColor: sa.surfaceContainerLow,
+          color: selected
+              ? sa.surfaceContainer
+              : hovered
+              ? sa.hoverOverlay
+              : null,
+          borderWidth: 0,
+          borderRadius: BorderRadius.circular(SaTokens.radiusSm),
           padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: selected ? tokens.active : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -291,10 +308,10 @@ class _SkillsStageState extends State<SkillsStage> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  FBadge(
+                  SaBadge.custom(
                     variant: s.bind == 'always'
-                        ? FBadgeVariant.secondary
-                        : FBadgeVariant.outline,
+                        ? SaBadgeVariant.neutral
+                        : SaBadgeVariant.outline,
                     child: Text(s.bind == 'always' ? '始终' : '匹配'),
                   ),
                 ],
@@ -329,20 +346,22 @@ class _SkillsStageState extends State<SkillsStage> {
 
   Widget _buildViewerPane(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     LocalSkillSummaryView? skill,
   ) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     if (skill == null) {
-      return FCard(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            '从左侧选择一个本地技能以浏览 SKILL.md 与关联文件。',
-            style: theme.typography.body.xs.copyWith(
-              color: theme.colors.mutedForeground,
-            ),
-          ),
+      return Container(
+        key: const Key('shell.skills.viewerPane'),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: sa.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+          border: Border.all(color: sa.outlineVariant),
+        ),
+        child: Text(
+          '从左侧选择一个本地技能以浏览 SKILL.md 与关联文件。',
+          style: theme.typography.body.xs.copyWith(color: sa.onSurfaceVariant),
         ),
       );
     }
@@ -353,158 +372,160 @@ class _SkillsStageState extends State<SkillsStage> {
         ? SkillFileView.splitFrontmatter(file.content)
         : null;
 
-    return FCard(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(FLucideIcons.fileText, size: 14),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '${skill.name} / $_selectedFilePath',
-                    overflow: TextOverflow.ellipsis,
-                    style: buildMonoTextStyle(
-                      base: theme.typography.body.sm,
-                      fontWeight: FontWeight.w600,
-                    ),
+    return Container(
+      key: const Key('shell.skills.viewerPane'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: sa.surface,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: sa.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.fileText, size: 14),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${skill.name} / $_selectedFilePath',
+                  overflow: TextOverflow.ellipsis,
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.sm,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (skill.whenCapability != null)
-                  FBadge(
-                    variant: FBadgeVariant.outline,
-                    child: Text(skill.whenCapability!),
+              ),
+              if (skill.whenCapability != null)
+                SaBadge.custom(
+                  variant: SaBadgeVariant.outline,
+                  child: Text(skill.whenCapability!),
+                ),
+            ],
+          ),
+          if (skill.files.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final rel in skill.files)
+                  SaButton.custom(
+                    key: Key('shell.skills.file.$rel'),
+                    variant: rel == _selectedFilePath
+                        ? SaButtonVariant.primary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPressed: () => unawaited(_loadFile(skill.name, rel)),
+                    child: Text(rel),
                   ),
               ],
             ),
-            if (skill.files.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final rel in skill.files)
-                    FButton(
-                      key: Key('shell.skills.file.$rel'),
-                      variant: rel == _selectedFilePath
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => unawaited(_loadFile(skill.name, rel)),
-                      child: Text(rel),
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 12),
-            if (_loadingFile)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 20),
-                child: Center(
-                  child: AsyncLoadingIndicator(
-                    label: '正在加载技能文件…',
-                    size: FCircularProgressSizeVariant.xs,
-                    dimension: 18,
-                  ),
+          ],
+          const SizedBox(height: 12),
+          if (_loadingFile)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: AsyncLoadingIndicator(
+                  label: '正在加载技能文件…',
+                  size: SaSpinnerSize.sm,
+                  dimension: 18,
                 ),
-              )
-            else if (_fileError != null)
-              AsyncErrorCard(
-                key: const Key('shell.skills.fileErrorCard'),
-                title: '读取文件失败',
-                message: _fileError!,
-                retryButtonKey: const Key('shell.skills.fileRetry'),
-                onRetry: () =>
-                    unawaited(_loadFile(skill.name, _selectedFilePath)),
-              )
-            else if (file != null) ...[
-              if (split != null && split.frontmatter.isNotEmpty) ...[
-                Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.card,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusMd,
+              ),
+            )
+          else if (_fileError != null)
+            AsyncErrorCard(
+              key: const Key('shell.skills.fileErrorCard'),
+              title: '读取文件失败',
+              message: _fileError!,
+              retryButtonKey: const Key('shell.skills.fileRetry'),
+              onRetry: () =>
+                  unawaited(_loadFile(skill.name, _selectedFilePath)),
+            )
+          else if (file != null) ...[
+            if (split != null && split.frontmatter.isNotEmpty) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: sa.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  border: Border.all(color: sa.outlineVariant),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FocusableInteractiveControl(
+                      key: const Key('shell.skills.frontmatterToggle'),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                      expanded: _frontmatterExpanded,
+                      onTap: () => setState(
+                        () => _frontmatterExpanded = !_frontmatterExpanded,
+                      ),
+                      child: Row(
+                        children: [
+                          AnimatedDisclosureChevron(
+                            expanded: _frontmatterExpanded,
+                            size: 13,
+                            color: theme.colors.mutedForeground,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '元数据 Frontmatter (${split.frontmatter.length})',
+                            style: theme.typography.body.xs.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      FocusableInteractiveControl(
-                        key: const Key('shell.skills.frontmatterToggle'),
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusXs,
-                        ),
-                        expanded: _frontmatterExpanded,
-                        onTap: () => setState(
-                          () => _frontmatterExpanded = !_frontmatterExpanded,
-                        ),
-                        child: Row(
+                    AnimatedDisclosure(
+                      expanded: _frontmatterExpanded,
+                      builder: (_) => Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            AnimatedDisclosureChevron(
-                              expanded: _frontmatterExpanded,
-                              size: 13,
-                              color: theme.colors.mutedForeground,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '元数据 Frontmatter (${split.frontmatter.length})',
-                              style: theme.typography.body.xs.copyWith(
-                                fontWeight: FontWeight.w600,
+                            for (final e in split.frontmatter.entries)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 2),
+                                child: Text(
+                                  '${e.key}: ${e.value}',
+                                  style: buildMonoTextStyle(
+                                    base: theme.typography.body.xs,
+                                    color: theme.colors.mutedForeground,
+                                  ),
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ),
-                      AnimatedDisclosure(
-                        expanded: _frontmatterExpanded,
-                        builder: (_) => Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final e in split.frontmatter.entries)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 2),
-                                  child: Text(
-                                    '${e.key}: ${e.value}',
-                                    style: buildMonoTextStyle(
-                                      base: theme.typography.body.xs,
-                                      color: theme.colors.mutedForeground,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-              if (isMarkdown && split != null)
-                MarkdownMessageBody(data: split.body)
-              else
-                SelectableText(
-                  file.content,
-                  style: buildMonoTextStyle(
-                    base: theme.typography.body.xs,
-                    height: 1.45,
-                  ),
-                ),
+              ),
             ],
+            if (isMarkdown && split != null)
+              MarkdownMessageBody(data: split.body)
+            else
+              SelectableText(
+                file.content,
+                style: buildMonoTextStyle(
+                  base: theme.typography.body.xs,
+                  height: 1.45,
+                ),
+              ),
           ],
-        ),
+        ],
       ),
     );
   }

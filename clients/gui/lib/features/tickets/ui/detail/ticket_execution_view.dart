@@ -1,6 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -18,6 +20,8 @@ import 'task_diagnostics_tab.dart';
 import 'ticket_session_progress.dart';
 import 'worker_stream_tab.dart';
 import 'workspace_todo_checklist.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 enum _ExecutionViewMode { live, raw, diagnostics }
 
@@ -711,20 +715,12 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusFull,
-                    ),
-                    child: FDeterminateProgress(
-                      value: progress,
-                      style: .delta(
-                        constraints: const .tightFor(height: 4),
-                        trackDecoration: .shapeDelta(color: tokens.hairline),
-                        fillDecoration: .shapeDelta(
-                          color: theme.colors.primary,
-                        ),
-                      ),
-                    ),
+                  child: SaProgress(
+                    value: progress,
+                    showPercentage: false,
+                    height: 4,
+                    trackColor: tokens.hairline,
+                    fillColor: theme.colors.primary,
                   ),
                 ),
               ],
@@ -747,10 +743,10 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                           padding: const EdgeInsets.only(top: 2),
                           child: Icon(
                             item.isCompleted
-                                ? FLucideIcons.circleCheck
+                                ? LucideIcons.circleCheck
                                 : item.isInProgress
-                                ? FLucideIcons.loader
-                                : FLucideIcons.circle,
+                                ? LucideIcons.loader
+                                : LucideIcons.circle,
                             size: 12,
                             color: item.isCompleted
                                 ? tokens.statusSuccess
@@ -856,12 +852,12 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                       Positioned(
                         right: 12,
                         bottom: 12,
-                        child: FButton(
+                        child: SaButton.custom(
                           key: const Key('shell.execution.followBottom'),
-                          variant: FButtonVariant.secondary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.secondary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () {
+                          onPressed: () {
                             setState(() => _autoFollow = true);
                             _jumpToBottomNow();
                             _scheduleScrollToBottom();
