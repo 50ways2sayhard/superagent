@@ -26,6 +26,7 @@ const ALLOWED_BACKEND_ONLY_OPS = new Set([
   'debug/state',
   'debug/ticket',
   'debug/triggers',
+  'decision-log/add',
   'memories/detail',
   'metrics',
   'models',
