@@ -63,14 +63,10 @@ class TicketInspectorPane extends StatefulWidget {
   State<TicketInspectorPane> createState() => _TicketInspectorPaneState();
 }
 
-class _TicketInspectorPaneState extends State<TicketInspectorPane>
-    with GovernanceSliceActivationMixin<TicketInspectorPane> {
+class _TicketInspectorPaneState extends State<TicketInspectorPane> {
   static const _requiredSlices = {GovernanceSlice.watches};
   TicketDetailBloc? _detailBloc;
   bool _reportedExecutionVisible = false;
-
-  @override
-  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   void _syncExecutionVisibility() {
     final nextVisible =
@@ -116,6 +112,13 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane>
 
   @override
   Widget build(BuildContext context) {
+    return GovernanceSliceActivator(
+      slices: _requiredSlices,
+      child: _buildBody(context),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
     final gov = widget.gov;
     final detail = widget.detail;
     final theme = context.theme;

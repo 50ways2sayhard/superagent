@@ -68,3 +68,30 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 }
+
+/// Lightweight wrapper that activates [slices] on the nearest ancestor
+/// [GovernanceBloc] without subscribing its parent widget or [child] to
+/// unrelated [GovernanceBloc] state emissions.
+class GovernanceSliceActivator extends StatefulWidget {
+  final Set<GovernanceSlice> slices;
+  final Widget child;
+
+  const GovernanceSliceActivator({
+    super.key,
+    required this.slices,
+    required this.child,
+  });
+
+  @override
+  State<GovernanceSliceActivator> createState() =>
+      _GovernanceSliceActivatorState();
+}
+
+class _GovernanceSliceActivatorState extends State<GovernanceSliceActivator>
+    with GovernanceSliceActivationMixin<GovernanceSliceActivator> {
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => widget.slices;
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
