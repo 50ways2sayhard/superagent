@@ -46,6 +46,10 @@ enum PreviewFailureSource {
   navigation,
 }
 
+/// Outcome of a start/restart server request so the UI can prompt for
+/// explicit confirmation when the Hub responds with `CONFIRMATION_REQUIRED`.
+enum PreviewServerActionOutcome { succeeded, confirmationRequired, failed }
+
 class PreviewFailure extends Equatable {
   final String message;
   final PreviewFailureSource source;
@@ -348,6 +352,7 @@ class PreviewCubit extends Cubit<PreviewState> {
   LaunchConfigView? _lastFailedConfig;
   bool _lastFailedAutoVerify = true;
   bool _lastFailedStartConfirmed = false;
+  bool _lastFailedRestartConfirmed = false;
 
   PreviewCubit({
     required ConnectionSessionPort connection,
@@ -547,7 +552,10 @@ class PreviewCubit extends Cubit<PreviewState> {
         }
       case PreviewFailureSource.restartServer:
         if (failure.targetServer != null) {
-          await restartServer(failure.targetServer!);
+          await restartServer(
+            failure.targetServer!,
+            confirmed: _lastFailedRestartConfirmed,
+          );
         }
       case PreviewFailureSource.verify:
         await verifyNow();
@@ -778,9 +786,19 @@ class PreviewCubit extends Cubit<PreviewState> {
     }
   }
 
-  Future<void> startServer(String server, {bool confirmed = false}) async {
+  bool _isConfirmationRequiredError(Object error) {
+    return error is SuperAgentApiException &&
+        error.details?['code']?.toString().trim() == 'CONFIRMATION_REQUIRED';
+  }
+
+  Future<PreviewServerActionOutcome> startServer(
+    String server, {
+    bool confirmed = false,
+  }) async {
     final repo = _repo;
-    if (repo == null || !state.hasWorkspaceContext) return;
+    if (repo == null || !state.hasWorkspaceContext) {
+      return PreviewServerActionOutcome.failed;
+    }
     final key = serverActionKey(server);
     _lastFailedStartConfirmed = confirmed;
     _setBusy(key, '启动 $server…');
@@ -791,7 +809,7 @@ class PreviewCubit extends Cubit<PreviewState> {
         server: server,
         confirmed: confirmed,
       );
-      if (isClosed) return;
+      if (isClosed) return PreviewServerActionOutcome.failed;
       final started = ws.servers.where((s) => s.name == server).firstOrNull;
       var nextUrl = state.currentUrl;
       var nextHistory = state.history;
@@ -821,13 +839,19 @@ class PreviewCubit extends Cubit<PreviewState> {
         ),
       );
       unawaited(_syncLogTransport(backfill: state.logsOpen));
+      return PreviewServerActionOutcome.succeeded;
     } catch (e) {
+      if (!confirmed && _isConfirmationRequiredError(e)) {
+        _clearBusy(key);
+        return PreviewServerActionOutcome.confirmationRequired;
+      }
       _emitActionFailure(
         key,
         e,
         source: PreviewFailureSource.startServer,
         targetServer: server,
       );
+      return PreviewServerActionOutcome.failed;
     }
   }
 
@@ -869,42 +893,53 @@ class PreviewCubit extends Cubit<PreviewState> {
     }
   }
 
-  Future<void> restartServer(String server) async {
+  Future<PreviewServerActionOutcome> restartServer(
+    String server, {
+    bool confirmed = false,
+  }) async {
     final repo = _repo;
-    if (repo == null || !state.hasWorkspaceContext) return;
+    if (repo == null || !state.hasWorkspaceContext) {
+      return PreviewServerActionOutcome.failed;
+    }
     final key = serverActionKey(server);
+    _lastFailedRestartConfirmed = confirmed;
     _setBusy(key, '重启 $server…');
     try {
       final ws = await repo.restartServer(
         project: state.projectName,
         path: state.rootPath,
         server: server,
+        confirmed: confirmed,
       );
-      if (!isClosed) {
-        final nextBusy = Map<String, String>.from(state.busyActions)
-          ..remove(key);
-        emit(
-          state.copyWith(
+      if (isClosed) return PreviewServerActionOutcome.failed;
+      final nextBusy = Map<String, String>.from(state.busyActions)..remove(key);
+      emit(
+        state.copyWith(
+          workspace: ws,
+          mountMode: _resolveMountMode(
+            url: state.currentUrl,
             workspace: ws,
-            mountMode: _resolveMountMode(
-              url: state.currentUrl,
-              workspace: ws,
-              manualPreferred: _manualLoopbackPreferred,
-            ),
-            reloadSeq: state.reloadSeq + 1,
-            busyActions: nextBusy,
-            clearFailure: true,
+            manualPreferred: _manualLoopbackPreferred,
           ),
-        );
-        unawaited(_syncLogTransport(backfill: state.logsOpen));
-      }
+          reloadSeq: state.reloadSeq + 1,
+          busyActions: nextBusy,
+          clearFailure: true,
+        ),
+      );
+      unawaited(_syncLogTransport(backfill: state.logsOpen));
+      return PreviewServerActionOutcome.succeeded;
     } catch (e) {
+      if (!confirmed && _isConfirmationRequiredError(e)) {
+        _clearBusy(key);
+        return PreviewServerActionOutcome.confirmationRequired;
+      }
       _emitActionFailure(
         key,
         e,
         source: PreviewFailureSource.restartServer,
         targetServer: server,
       );
+      return PreviewServerActionOutcome.failed;
     }
   }
 

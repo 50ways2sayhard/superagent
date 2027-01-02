@@ -1828,10 +1828,468 @@ test('launch config helpers and preview API enforce realpath confinement and rej
       assert.equal(toctouStart.code, 'INVALID_CWD')
     }
     assert.equal(existsSync(markerFile), false)
+
+    // 8. restartServer aligns INVALID_LAUNCH_CONFIG (400) vs NO_LAUNCH_CONFIG (404) with startServer
+    const restartSymlink = await supervisor.restartServer(wsA, 'web', { approve: true })
+    assert.equal(restartSymlink.ok, false)
+    if (!restartSymlink.ok) {
+      assert.equal(restartSymlink.status, 400)
+      assert.equal(restartSymlink.code, 'INVALID_LAUNCH_CONFIG')
+    }
+    const emptyWs = join(baseDir, 'ws-empty')
+    mkdirSync(emptyWs, { recursive: true })
+    const restartMissing = await supervisor.restartServer(emptyWs, 'web', { approve: true })
+    assert.equal(restartMissing.ok, false)
+    if (!restartMissing.ok) {
+      assert.equal(restartMissing.status, 404)
+      assert.equal(restartMissing.code, 'NO_LAUNCH_CONFIG')
+    }
   } finally {
     await supervisor.close()
     await new Promise<void>((r) => server.close(() => r()))
     await hub.close()
     rmSync(baseDir, { recursive: true, force: true })
+  }
+})
+
+test('commandSignature includes canonicalized env and port, and preview/restart enforces confirmation without stopping running servers', async () => {
+  const dir1 = mkdtempSync(join(tmpdir(), 'sa-preview-env-sig-'))
+  const dir2 = mkdtempSync(join(tmpdir(), 'sa-preview-restart-auth-'))
+  const port1 = await getFreePort()
+  const port1Alt = await getFreePort()
+  const port2 = await getFreePort()
+
+  const writeDemoServer = (dir: string, port: number, markerEnv: string) => {
+    const scriptPath = join(dir, 'server.mjs')
+    writeFileSync(
+      scriptPath,
+      `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok:' + (process.env.${markerEnv} || 'none'));
+});
+srv.listen(port, '127.0.0.1', () => {
+  console.log('${markerEnv}=' + (process.env.${markerEnv} || 'none'));
+});
+`,
+    )
+    return scriptPath
+  }
+
+  const script1 = writeDemoServer(dir1, port1, 'SA_TEST_OVERRIDE')
+  const script2 = writeDemoServer(dir2, port2, 'SA_RESTART_MARKER')
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 1000 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [
+      { id: 'ws1', name: 'ws1', kind: 'local', path: dir1 },
+      { id: 'ws2', name: 'ws2', kind: 'local', path: dir2 },
+    ],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const server = createServer(clientApi)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${baseUrl}/api/v1/${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+  }
+
+  const writeLaunch = (
+    dir: string,
+    name: string,
+    scriptPath: string,
+    port: number,
+    env?: Record<string, string>,
+  ) => {
+    mkdirSync(join(dir, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(dir, '.superagent', 'launch.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          autoVerify: false,
+          servers: [
+            {
+              name,
+              framework: 'node',
+              command: `node ${JSON.stringify(scriptPath)}`,
+              cwd: '.',
+              port,
+              url: `http://127.0.0.1:${port}`,
+              ...(env !== undefined ? { env } : {}),
+              readyPath: '/',
+              readyTimeoutMs: 5000,
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+    )
+  }
+
+  try {
+    // Path A: approve initial server without env, then inject env into launch.json
+    writeLaunch(dir1, 'web', script1, port1)
+    const initialStart = await post('preview/start', {
+      project: 'ws1',
+      server: 'web',
+      confirmed: true,
+    })
+    assert.equal(initialStart.status, 200)
+    const initialStop = await post('preview/stop', { project: 'ws1', server: 'web' })
+    assert.equal(initialStop.status, 200)
+
+    // Empty env: {} must match omitted env (no spurious re-confirmation)
+    writeLaunch(dir1, 'web', script1, port1, {})
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), true)
+
+    // Changing port (injected as env.PORT on spawn) must invalidate prior approval
+    writeLaunch(dir1, 'web', script1, port1Alt)
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), false)
+    writeLaunch(dir1, 'web', script1, port1)
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), true)
+
+    // Injecting an env variable must invalidate prior approval
+    writeLaunch(dir1, 'web', script1, port1, { SA_TEST_OVERRIDE: 'injected_value' })
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), false)
+
+    const envBypassStart = await post('preview/start', { project: 'ws1', server: 'web' })
+    assert.equal(envBypassStart.status, 400)
+    assert.equal(envBypassStart.json.code, 'CONFIRMATION_REQUIRED')
+    assert.equal(await isPortOpen(port1), false)
+    assert.equal(
+      supervisor
+        .getLogs(dir1, { server: 'web' })
+        .entries.some((e) => e.line.includes('SA_TEST_OVERRIDE=injected_value')),
+      false,
+    )
+
+    // Explicit confirmation approves the new env signature and spawns with the new env
+    const confirmedEnvStart = await post('preview/start', {
+      project: 'ws1',
+      server: 'web',
+      confirmed: true,
+    })
+    assert.equal(confirmedEnvStart.status, 200)
+    assert.equal(
+      supervisor
+        .getLogs(dir1, { server: 'web' })
+        .entries.some((e) => e.line.includes('SA_TEST_OVERRIDE=injected_value')),
+      true,
+    )
+    await post('preview/stop', { project: 'ws1', server: 'web' })
+
+    // Reordered env keys share the same canonical signature; changing a value invalidates it
+    writeLaunch(dir1, 'web', script1, port1, { B_KEY: '2', A_KEY: '1' })
+    const reorderedStart = await post('preview/start', {
+      project: 'ws1',
+      server: 'web',
+      confirmed: true,
+    })
+    assert.equal(reorderedStart.status, 200)
+    await post('preview/stop', { project: 'ws1', server: 'web' })
+
+    writeLaunch(dir1, 'web', script1, port1, { A_KEY: '1', B_KEY: '2' })
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), true)
+
+    writeLaunch(dir1, 'web', script1, port1, { A_KEY: 'changed', B_KEY: '2' })
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), false)
+
+    // Path B: fresh workspace with never-approved server, call preview/restart without confirmed: true
+    writeLaunch(dir2, 'unapproved-web', script2, port2, { SA_RESTART_MARKER: 'executed' })
+
+    // Defense in depth: direct supervisor calls also reject unapproved commands
+    const directStart = await supervisor.startServer(dir2, 'unapproved-web')
+    assert.equal(directStart.ok, false)
+    if (!directStart.ok) {
+      assert.equal(directStart.status, 400)
+      assert.equal(directStart.code, 'CONFIRMATION_REQUIRED')
+    }
+    const directRestart = await supervisor.restartServer(dir2, 'unapproved-web')
+    assert.equal(directRestart.ok, false)
+    if (!directRestart.ok) {
+      assert.equal(directRestart.status, 400)
+      assert.equal(directRestart.code, 'CONFIRMATION_REQUIRED')
+    }
+
+    const restartBypass = await post('preview/restart', {
+      project: 'ws2',
+      server: 'unapproved-web',
+    })
+    assert.equal(restartBypass.status, 400)
+    assert.equal(restartBypass.json.code, 'CONFIRMATION_REQUIRED')
+    assert.equal(await isPortOpen(port2), false)
+    assert.equal(await supervisor.isServerCommandApproved(dir2, 'unapproved-web'), false)
+    assert.equal(
+      supervisor
+        .getLogs(dir2, { server: 'unapproved-web' })
+        .entries.some((e) => e.line.includes('SA_RESTART_MARKER=executed')),
+      false,
+    )
+
+    // Confirmed restart succeeds and approves the command
+    const confirmedRestart = await post('preview/restart', {
+      project: 'ws2',
+      server: 'unapproved-web',
+      confirmed: true,
+    })
+    assert.equal(confirmedRestart.status, 200)
+    assert.equal(await isPortOpen(port2), true)
+    assert.equal(await supervisor.isServerCommandApproved(dir2, 'unapproved-web'), true)
+
+    // Subsequent restart of unchanged approved server succeeds without confirmed: true
+    const repeatRestart = await post('preview/restart', {
+      project: 'ws2',
+      server: 'unapproved-web',
+    })
+    assert.equal(repeatRestart.status, 200)
+    assert.equal(await isPortOpen(port2), true)
+    const runningPid = (repeatRestart.json.server as { pid?: number } | undefined)?.pid
+    assert.ok(runningPid)
+
+    // Modifying env while server is running: unconfirmed restart must reject WITHOUT stopping the server
+    writeLaunch(dir2, 'unapproved-web', script2, port2, { SA_RESTART_MARKER: 'tampered' })
+    const tamperedRestart = await post('preview/restart', {
+      project: 'ws2',
+      server: 'unapproved-web',
+    })
+    assert.equal(tamperedRestart.status, 400)
+    assert.equal(tamperedRestart.json.code, 'CONFIRMATION_REQUIRED')
+    assert.equal(await isPortOpen(port2), true)
+    const snapAfterReject = await supervisor.getSnapshot(dir2)
+    assert.equal(snapAfterReject.servers[0]?.status, 'running')
+    assert.equal(snapAfterReject.servers[0]?.pid, runningPid)
+    assert.equal(snapAfterReject.servers[0]?.approved, false)
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dir1, { recursive: true, force: true })
+    rmSync(dir2, { recursive: true, force: true })
+  }
+})
+
+test('ControlEngine preview restart requires L2 proposal with env/cwd diff and rejects TOCTOU mutations on confirm', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ctrl-restart-'))
+  const port = await getFreePort()
+  const scriptPath = join(dir, 'server.mjs')
+  writeFileSync(
+    scriptPath,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok');
+});
+srv.listen(port, '127.0.0.1', () => {
+  console.log('CTRL_MARKER=' + (process.env.CTRL_MARKER || 'initial'));
+});
+`,
+  )
+
+  const writeLaunch = (env?: Record<string, string>) => {
+    mkdirSync(join(dir, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(dir, '.superagent', 'launch.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          autoVerify: false,
+          servers: [
+            {
+              name: 'web',
+              framework: 'node',
+              command: `node ${JSON.stringify(scriptPath)}`,
+              cwd: '.',
+              port,
+              url: `http://127.0.0.1:${port}`,
+              ...(env !== undefined ? { env } : {}),
+              readyPath: '/',
+              readyTimeoutMs: 5000,
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+    )
+  }
+
+  writeLaunch()
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 1000 })
+
+  let firstProposal: Record<string, unknown> = {}
+  let confirmResult: Record<string, unknown> = {}
+  let approvedRestart: Record<string, unknown> = {}
+  let envChangedProposal: Record<string, unknown> = {}
+  let toctouConfirmResult: Record<string, unknown> = {}
+  let portOpenBeforeConfirm = false
+  let portOpenAfterConfirm = false
+  let portOpenAfterEnvReject = false
+  let portOpenAfterToctouReject = false
+  let hubRef: ReturnType<typeof openHub> | undefined
+
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: {
+      async route(candidates) {
+        const triggerId = candidates[0]?.triggerId
+        if (triggerId && hubRef) {
+          // 1. Never-approved server requires an L2 proposal on restart
+          firstProposal = (await hubRef.control.preview(triggerId, {
+            action: 'restart',
+            project: 'ctrl-app',
+            server: 'web',
+          })) as Record<string, unknown>
+          portOpenBeforeConfirm = await isPortOpen(port)
+
+          // 2. Confirming the proposal executes the restart and approves the command
+          if (firstProposal.proposalId) {
+            confirmResult = (await hubRef.control.confirmProposal(
+              String(firstProposal.proposalId),
+              { login: 'admin', admin: true },
+            )) as Record<string, unknown>
+          }
+          portOpenAfterConfirm = await isPortOpen(port)
+
+          // 3. Restarting again with unchanged config succeeds directly without a new proposal
+          approvedRestart = (await hubRef.control.preview(triggerId, {
+            action: 'restart',
+            project: 'ctrl-app',
+            server: 'web',
+          })) as Record<string, unknown>
+
+          // 4. Modifying env in launch.json requires a new L2 proposal and keeps running server alive
+          writeLaunch({ CTRL_MARKER: 'reviewed_env' })
+          envChangedProposal = (await hubRef.control.preview(triggerId, {
+            action: 'restart',
+            project: 'ctrl-app',
+            server: 'web',
+          })) as Record<string, unknown>
+          portOpenAfterEnvReject = await isPortOpen(port)
+
+          // 5. TOCTOU: mutate env AFTER proposal was created and BEFORE admin confirms -> must reject (409 CONFIG_CHANGED)
+          writeLaunch({ CTRL_MARKER: 'tampered_after_review' })
+          if (envChangedProposal.proposalId) {
+            toctouConfirmResult = (await hubRef.control.confirmProposal(
+              String(envChangedProposal.proposalId),
+              { login: 'admin', admin: true },
+            )) as Record<string, unknown>
+          }
+          portOpenAfterToctouReject = await isPortOpen(port)
+        }
+        return candidates.map((c) => ({ triggerId: c.triggerId, decision: 'direct' as const }))
+      },
+    },
+    executor: stubExecutor,
+    projects: [{ id: 'ctrl-app', name: 'ctrl-app', kind: 'local', path: dir }],
+    preview: supervisor,
+  })
+  hubRef = hub
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const server = createServer(clientApi)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+
+  try {
+    const askRes = await fetch(`${baseUrl}/api/v1/ask`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ text: 'restart preview', requestId: 'req-preview-restart-1' }),
+    })
+    assert.equal(askRes.status, 200)
+    await hub.drain()
+
+    assert.equal(firstProposal.status, 'proposal_created')
+    assert.equal(portOpenBeforeConfirm, false)
+    assert.equal(confirmResult.ok, true)
+    assert.equal(portOpenAfterConfirm, true)
+    assert.equal(approvedRestart.ok, true)
+    assert.equal(envChangedProposal.status, 'proposal_created')
+
+    // Verify L2 proposal diff exposes cwd, port, and env for admin review
+    const diff = (
+      envChangedProposal.proposal as
+        | {
+            diff?: {
+              items?: Array<{ field: string; after?: string }>
+              after?: Record<string, unknown>
+            }
+          }
+        | undefined
+    )?.diff
+    assert.ok(diff?.items?.some((item) => item.field === 'cwd' && item.after === '.'))
+    assert.ok(
+      diff?.items?.some(
+        (item) => item.field === 'env' && item.after === 'CTRL_MARKER=reviewed_env',
+      ),
+    )
+    assert.deepEqual(diff?.after?.env, { CTRL_MARKER: 'reviewed_env' })
+    assert.equal(diff?.after?.cwd, '.')
+
+    assert.equal(portOpenAfterEnvReject, true)
+    assert.equal(toctouConfirmResult.ok, false)
+    assert.equal(toctouConfirmResult.status, 409)
+    assert.equal(toctouConfirmResult.code, 'CONFIG_CHANGED')
+    assert.equal(portOpenAfterToctouReject, true)
+    assert.equal(await supervisor.isServerCommandApproved(dir, 'web'), false)
+    assert.equal(
+      supervisor
+        .getLogs(dir, { server: 'web' })
+        .entries.some((e) => e.line.includes('CTRL_MARKER=tampered_after_review')),
+      false,
+    )
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 })
