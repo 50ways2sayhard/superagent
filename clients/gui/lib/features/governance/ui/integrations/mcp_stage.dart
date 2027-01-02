@@ -7,17 +7,16 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/async_state_widgets.dart';
-import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
+import '../shared/governance_list_chrome.dart';
 import '../shared/governance_slice_activation_mixin.dart';
+import '../shared/governance_stage_feedback.dart';
 import 'integration_editor_dialog.dart';
-import 'integration_stage_feedback.dart';
 import 'mcp_detail_view.dart';
 import 'mcp_json_import_dialog.dart';
 import 'watches_summary_card.dart';
@@ -51,7 +50,7 @@ class _McpStageState extends State<McpStage>
   };
   String _searchQuery = '';
   String? _selectedMcpId;
-  late final IntegrationStageFeedbackTracker _feedback;
+  late final GovernanceStageFeedbackTracker _feedback;
 
   @override
   Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
@@ -61,16 +60,16 @@ class _McpStageState extends State<McpStage>
   @override
   void initState() {
     super.initState();
-    _feedback = IntegrationStageFeedbackTracker.fromState(widget.gov);
+    _feedback = GovernanceStageFeedbackTracker.fromState(widget.gov);
   }
 
   void _reconcileGovernance(GovernanceState next) {
-    final toasts = _feedback.reconcile(
+    final toasts = _feedback.reconcileIntegration(
       next,
       matchesScope: _isMcpItem,
       disableAllToast: '已停用全部 MCP 服务',
     );
-    dispatchIntegrationStageToasts(context, toasts, isMounted: () => mounted);
+    dispatchGovernanceStageToasts(context, toasts, isMounted: () => mounted);
   }
 
   @override
@@ -166,7 +165,6 @@ class _McpStageState extends State<McpStage>
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final isAdmin = widget.conn.user?.admin == true;
     final gov = widget.gov;
     final mcps = gov.integrations.where((i) => i.isMcp).toList();
@@ -186,7 +184,10 @@ class _McpStageState extends State<McpStage>
             .where((w) => w.integrationId == item.id)
             .toList();
         final detailSaveError =
-            IntegrationStageFeedbackTracker.isScopedError(gov, _isMcpItem) &&
+            GovernanceStageFeedbackTracker.isScopedIntegrationError(
+                  gov,
+                  _isMcpItem,
+                ) &&
                 gov.lastSaveTargetId == item.id
             ? gov.saveError
             : null;
@@ -331,60 +332,38 @@ class _McpStageState extends State<McpStage>
           ],
 
           // Toolbar: quiet count summary + GitHub-style search box
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                countLabel,
-                style: theme.typography.body.xs.copyWith(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: context.saTokens.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 380),
-                    child: StructuredSearchBar(
-                      query: _searchQuery,
-                      schema: kMcpSearchSchema,
-                      facets: buildMcpSearchFacets(mcps),
-                      fieldKey: const Key('shell.mcps.search'),
-                      clearButtonKey: const Key('shell.mcps.search.clear'),
-                      filterToggleKey: const Key('shell.mcps.filterToggle'),
-                      suggestionsKey: const Key('shell.mcps.suggestions'),
-                      activeFiltersKey: const Key('shell.mcps.activeFilters'),
-                      suggestionKeyPrefix: 'shell.mcps.suggestion',
-                      chipKeyPrefix: 'shell.mcps.chip',
-                      hint: '搜索服务，或输入 status: transport:…',
-                      onQueryChanged: (q) => setState(() => _searchQuery = q),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          GovernanceListToolbar(
+            countLabel: countLabel,
+            searchBar: StructuredSearchBar(
+              query: _searchQuery,
+              schema: kMcpSearchSchema,
+              facets: buildMcpSearchFacets(mcps),
+              fieldKey: const Key('shell.mcps.search'),
+              clearButtonKey: const Key('shell.mcps.search.clear'),
+              filterToggleKey: const Key('shell.mcps.filterToggle'),
+              suggestionsKey: const Key('shell.mcps.suggestions'),
+              activeFiltersKey: const Key('shell.mcps.activeFilters'),
+              suggestionKeyPrefix: 'shell.mcps.suggestion',
+              chipKeyPrefix: 'shell.mcps.chip',
+              hint: '搜索服务，或输入 status: transport:…',
+              onQueryChanged: (q) => setState(() => _searchQuery = q),
+            ),
           ),
           const SizedBox(height: 16),
 
-          if (IntegrationStageFeedbackTracker.isScopedError(
-            gov,
-            _isMcpItem,
-          )) ...[
-            InlineErrorBanner(
-              key: const Key('shell.mcps.saveErrorBanner'),
-              message: gov.saveError!,
-              dismissKey: const Key('shell.mcps.saveErrorBanner.dismiss'),
-              onDismiss: () => context.read<GovernanceBloc>().add(
-                const GovernanceSaveErrorCleared(),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
+          GovernanceScopedErrorBanner(
+            message:
+                GovernanceStageFeedbackTracker.isScopedIntegrationError(
+                  gov,
+                  _isMcpItem,
+                )
+                ? gov.saveError
+                : null,
+            bannerKey: const Key('shell.mcps.saveErrorBanner'),
+            dismissKey: const Key('shell.mcps.saveErrorBanner.dismiss'),
+          ),
 
-          AsyncSliceSection<List<IntegrationView>>(
+          GovernanceAsyncGroupedList<List<IntegrationView>, IntegrationView>(
             slice: gov.integrationsSlice,
             isEmpty: (_) => mcps.isEmpty,
             errorTitle: '加载 MCP 服务失败',
@@ -413,55 +392,22 @@ class _McpStageState extends State<McpStage>
                 child: const Text('导入 JSON'),
               ),
             ),
-            contentBuilder: (_, _) => filtered.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 28),
-                    child: Center(
-                      child: SearchResultStatus(
-                        message: '未找到匹配的 MCP 服务',
-                        style: theme.typography.body.xs.copyWith(
-                          color: context.saTokens.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  )
-                : DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: BorderSide(color: context.saTokens.outlineVariant),
-                        bottom: BorderSide(
-                          color: context.saTokens.outlineVariant,
-                        ),
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < filtered.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              color: context.saTokens.outlineVariant,
-                            ),
-                          _McpRow(
-                            item: filtered[i],
-                            isAdmin: isAdmin,
-                            isBusy: gov.isSaving,
-                            onTap: () {
-                              if (gov.saveError != null) {
-                                context.read<GovernanceBloc>().add(
-                                  const GovernanceSaveErrorCleared(),
-                                );
-                              }
-                              setState(() => _selectedMcpId = filtered[i].id);
-                            },
-                            onToggle: (v) =>
-                                _handleToggle(context, filtered[i], v),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+            filteredItems: filtered,
+            emptyFilteredMessage: '未找到匹配的 MCP 服务',
+            itemBuilder: (_, item) => _McpRow(
+              item: item,
+              isAdmin: isAdmin,
+              isBusy: gov.isSaving,
+              onTap: () {
+                if (gov.saveError != null) {
+                  context.read<GovernanceBloc>().add(
+                    const GovernanceSaveErrorCleared(),
+                  );
+                }
+                setState(() => _selectedMcpId = item.id);
+              },
+              onToggle: (v) => _handleToggle(context, item, v),
+            ),
           ),
 
           if (mcpWatches.isNotEmpty) ...[
