@@ -8,7 +8,13 @@ import type {
 } from '../../protocol/assignment.ts'
 import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { Db } from '../store/db.ts'
-import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
+import {
+  actorTextPairKey,
+  forEachActorTextPairChunk,
+  forEachPositiveIntIdChunk,
+  forEachStringIdChunk,
+  type ActorTextPair,
+} from './sql.ts'
 
 // What Placement needs to know about a Ticket (§8.5); stored on the Ticket at accept.
 export interface TicketPlacement {
@@ -1040,6 +1046,52 @@ export function listTicketInspectRowsByIds(
   return out
 }
 
+export interface ExternalIssueTicketRow {
+  id: string
+  shortName: string
+  placement: string | null
+  ended: string | null
+  archived: string | null
+  longLived: boolean
+}
+
+export function listNonArchivedExternalIssueTicketRows(
+  db: Db,
+  initiator?: string,
+): ExternalIssueTicketRow[] {
+  const scopedInitiator = initiator !== undefined ? initiator.trim() : undefined
+  if (scopedInitiator !== undefined && !scopedInitiator) return []
+  const baseSql =
+    "SELECT id, short_name, placement, ended, archived, json_extract(mandate, '$.longLived') AS long_lived FROM ticket WHERE archived IS NULL AND placement IS NOT NULL AND json_valid(placement) AND json_extract(placement, '$.externalIssue') IS NOT NULL"
+  const rows = scopedInitiator
+    ? (db
+        .prepare(`${baseSql} AND ${TICKET_INITIATOR_MATCH_SQL} ORDER BY created_at, id`)
+        .all(scopedInitiator) as unknown as {
+        id: string
+        short_name: string
+        placement: string | null
+        ended: string | null
+        archived: string | null
+        long_lived: string | null
+      }[])
+    : (db.prepare(`${baseSql} ORDER BY created_at, id`).all() as unknown as {
+        id: string
+        short_name: string
+        placement: string | null
+        ended: string | null
+        archived: string | null
+        long_lived: string | null
+      }[])
+  return rows.map((r) => ({
+    id: r.id,
+    shortName: r.short_name,
+    placement: r.placement,
+    ended: r.ended,
+    archived: r.archived,
+    longLived: Boolean(r.long_lived),
+  }))
+}
+
 export interface LiveTicketPhaseRow {
   id: string
   shortName: string
@@ -1406,6 +1458,40 @@ export function listTicketIdsByInputTriggers(
       .all(...chunk) as unknown as { trigger_id: string; ticket_id: string }[]
     for (const r of rows) {
       if (!out.has(r.trigger_id)) out.set(r.trigger_id, r.ticket_id)
+    }
+  })
+  return out
+}
+
+export function listLatestTicketIdsByInputAuthorTextPairs(
+  db: Db,
+  pairs: readonly ActorTextPair[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  const bestIdByKey = new Map<string, number>()
+  forEachActorTextPairChunk(pairs, (_chunk, valuesSql, params) => {
+    const rows = db
+      .prepare(
+        `WITH pairs(author, text) AS (VALUES ${valuesSql})
+         SELECT pairs.author, pairs.text, input.ticket_id, input.id
+           FROM pairs
+           JOIN input
+             ON json_extract(input.item, '$.author') = pairs.author
+            AND json_extract(input.item, '$.text') = pairs.text`,
+      )
+      .all(...params) as unknown as {
+      author: string
+      text: string
+      ticket_id: string
+      id: number
+    }[]
+    for (const r of rows) {
+      const key = actorTextPairKey(r.author, r.text)
+      const prevId = bestIdByKey.get(key)
+      if (prevId === undefined || r.id > prevId) {
+        bestIdByKey.set(key, r.id)
+        out.set(key, r.ticket_id)
+      }
     }
   })
   return out

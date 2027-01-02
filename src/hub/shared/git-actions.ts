@@ -1181,6 +1181,105 @@ export async function mergePr(input: {
 const MAX_REVIEW_THREAD_PAGES = 5
 const MAX_GRAPHQL_ID_LENGTH = 256
 const MAX_REVIEW_REPLY_LENGTH = 32_768
+const PR_THREAD_OWNERSHIP_CACHE_TTL_MS = 10 * 60 * 1000
+const PR_THREAD_OWNERSHIP_CACHE_MAX_ENTRIES = 2_000
+
+interface PrThreadOwnershipCacheEntry {
+  repoRoot: string
+  hostname: string
+  ownerRepo: string
+  prNumber: number
+  threadId: string
+  expiresAt: number
+}
+
+const prThreadOwnershipCache = new Map<string, PrThreadOwnershipCacheEntry>()
+
+function makePrThreadOwnershipCacheKey(
+  repoRoot: string,
+  hostname: string,
+  threadId: string,
+): string {
+  return `${repoRoot}\0${hostname}\0${threadId}`
+}
+
+function recordPrThreadOwnership(entry: {
+  repoRoot: string
+  hostname: string
+  ownerRepo: string
+  prNumber: number
+  threadId: string
+}): void {
+  const hostname = normalizeRemoteHostname(entry.hostname)
+  const ownerRepo = entry.ownerRepo.trim().toLowerCase()
+  const threadId = entry.threadId.trim()
+  if (
+    !entry.repoRoot ||
+    !hostname ||
+    !ownerRepo ||
+    !threadId ||
+    !Number.isInteger(entry.prNumber) ||
+    entry.prNumber <= 0
+  ) {
+    return
+  }
+  const now = Date.now()
+  const key = makePrThreadOwnershipCacheKey(entry.repoRoot, hostname, threadId)
+  prThreadOwnershipCache.delete(key)
+  prThreadOwnershipCache.set(key, {
+    repoRoot: entry.repoRoot,
+    hostname,
+    ownerRepo,
+    prNumber: entry.prNumber,
+    threadId,
+    expiresAt: now + PR_THREAD_OWNERSHIP_CACHE_TTL_MS,
+  })
+  if (prThreadOwnershipCache.size > PR_THREAD_OWNERSHIP_CACHE_MAX_ENTRIES) {
+    for (const [existingKey, existing] of prThreadOwnershipCache) {
+      if (now >= existing.expiresAt) {
+        prThreadOwnershipCache.delete(existingKey)
+      }
+    }
+    while (prThreadOwnershipCache.size > PR_THREAD_OWNERSHIP_CACHE_MAX_ENTRIES) {
+      const oldestKey = prThreadOwnershipCache.keys().next().value
+      if (oldestKey === undefined) break
+      prThreadOwnershipCache.delete(oldestKey)
+    }
+  }
+}
+
+function hasCachedPrThreadOwnership(input: {
+  repoRoot: string
+  hostname: string
+  ownerRepo: string
+  threadId: string
+  expectedPrNumber?: number
+}): boolean {
+  const hostname = normalizeRemoteHostname(input.hostname)
+  const threadId = input.threadId.trim()
+  if (!input.repoRoot || !hostname || !threadId) return false
+  const key = makePrThreadOwnershipCacheKey(input.repoRoot, hostname, threadId)
+  const cached = prThreadOwnershipCache.get(key)
+  if (!cached) return false
+  if (Date.now() >= cached.expiresAt) {
+    prThreadOwnershipCache.delete(key)
+    return false
+  }
+  if (
+    cached.repoRoot !== input.repoRoot ||
+    cached.hostname !== hostname ||
+    cached.threadId !== threadId
+  ) {
+    return false
+  }
+  if (cached.ownerRepo !== input.ownerRepo.trim().toLowerCase()) {
+    return false
+  }
+  if (input.expectedPrNumber !== undefined && cached.prNumber !== input.expectedPrNumber) {
+    return false
+  }
+  return true
+}
 
 const PR_REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $prNumber: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -1269,6 +1368,7 @@ const PR_REVIEW_THREAD_OWNERSHIP_QUERY = `query($threadId: ID!) {
       id
       pullRequest {
         number
+        url
         repository {
           nameWithOwner
         }
@@ -1277,14 +1377,88 @@ const PR_REVIEW_THREAD_OWNERSHIP_QUERY = `query($threadId: ID!) {
   }
 }`
 
-function parseGithubRemoteOwnerRepo(remoteUrl: string): string | null {
+function normalizeRemoteHostname(rawHost: string): string {
+  return rawHost.trim().toLowerCase().replace(/^.*@/, '').replace(/:\d+$/, '').replace(/\.+$/, '')
+}
+
+function isGithubRemoteHost(rawHost: string): boolean {
+  const host = normalizeRemoteHostname(rawHost)
+  if (!host) return false
+  if (host === 'github.com' || host.endsWith('.github.com')) {
+    return true
+  }
+  const configuredGhHost = process.env.GH_HOST?.trim()
+  if (configuredGhHost) {
+    const normalizedGhHost = normalizeRemoteHostname(
+      configuredGhHost.replace(/^https?:\/\//i, '').replace(/\/.*$/, ''),
+    )
+    if (normalizedGhHost && host === normalizedGhHost) {
+      return true
+    }
+  }
+  return false
+}
+
+interface ParsedRemoteOwnerRepo {
+  hostname: string
+  owner: string
+  name: string
+  ownerRepo: string
+}
+
+function parseGithubRemoteOwnerRepo(remoteUrl: string): ParsedRemoteOwnerRepo | null {
   const trimmed = remoteUrl.trim()
   if (!trimmed) return null
-  const httpsMatch = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(trimmed)
-  if (httpsMatch) return `${httpsMatch[1]}/${httpsMatch[2]}`
-  const sshMatch = /^(?:ssh:\/\/)?git@[^:/]+[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(trimmed)
-  if (sshMatch) return `${sshMatch[1]}/${sshMatch[2]}`
+  const httpsMatch = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(trimmed)
+  if (httpsMatch) {
+    const hostname = normalizeRemoteHostname(httpsMatch[1])
+    if (!hostname) return null
+    const owner = httpsMatch[2]
+    const name = httpsMatch[3]
+    return { hostname, owner, name, ownerRepo: `${owner}/${name}` }
+  }
+  const sshMatch = /^(?:ssh:\/\/)?git@([^:/]+)(?::\d+)?[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(
+    trimmed,
+  )
+  if (sshMatch) {
+    const hostname = normalizeRemoteHostname(sshMatch[1])
+    if (!hostname) return null
+    const owner = sshMatch[2]
+    const name = sshMatch[3]
+    return { hostname, owner, name, ownerRepo: `${owner}/${name}` }
+  }
   return null
+}
+
+async function resolveLocalOriginOwnerRepo(
+  run: ExecCommandFn,
+  repoRoot: string,
+): Promise<ParsedRemoteOwnerRepo | null> {
+  const remoteRes = await run('git', repoRoot, ['remote', 'get-url', 'origin'])
+  if (remoteRes.exitCode !== 0) return null
+  return parseGithubRemoteOwnerRepo(remoteRes.stdout)
+}
+
+async function hasNonOriginGhResolvedRemote(
+  run: ExecCommandFn,
+  repoRoot: string,
+): Promise<boolean> {
+  const res = await run('git', repoRoot, ['config', '--get-regexp', '^remote\\..+\\.gh-resolved$'])
+  if (res.exitCode !== 0 || !res.stdout.trim()) return false
+  for (const rawLine of res.stdout.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const match = /^remote\.(.+)\.gh-resolved\s+(.+)$/i.exec(line)
+    if (!match) continue
+    const remoteName = match[1]
+    const resolvedVal = match[2].trim().toLowerCase()
+    if (remoteName === 'origin') {
+      if (resolvedVal && resolvedVal !== 'base') return true
+    } else if (resolvedVal && resolvedVal !== 'other') {
+      return true
+    }
+  }
+  return false
 }
 
 async function verifyPrReviewThreadOwnership(
@@ -1293,10 +1467,21 @@ async function verifyPrReviewThreadOwnership(
   threadId: string,
   expectedPrNumber?: number,
 ): Promise<FsBrowseError | null> {
-  const remoteRes = await defaultExecCommand('git', repoRoot, ['remote', 'get-url', 'origin'])
-  const expectedOwnerRepo =
-    remoteRes.exitCode === 0 ? parseGithubRemoteOwnerRepo(remoteRes.stdout) : null
+  const localOrigin = await resolveLocalOriginOwnerRepo(run, repoRoot)
+  const expectedOwnerRepo = localOrigin?.ownerRepo ?? null
   if (!expectedOwnerRepo && expectedPrNumber === undefined) {
+    return null
+  }
+  if (
+    localOrigin &&
+    hasCachedPrThreadOwnership({
+      repoRoot,
+      hostname: localOrigin.hostname,
+      ownerRepo: localOrigin.ownerRepo,
+      threadId,
+      expectedPrNumber,
+    })
+  ) {
     return null
   }
   const checkRes = await run(
@@ -1331,6 +1516,7 @@ async function verifyPrReviewThreadOwnership(
         id?: string
         pullRequest?: {
           number?: number
+          url?: string
           repository?: { nameWithOwner?: string } | null
         } | null
       } | null
@@ -1349,6 +1535,8 @@ async function verifyPrReviewThreadOwnership(
   const pr = parsed.data?.node?.pullRequest
   const actualOwnerRepo = pr?.repository?.nameWithOwner?.trim() ?? ''
   const actualPrNumber = typeof pr?.number === 'number' ? pr.number : null
+  const actualPrUrlMeta = typeof pr?.url === 'string' ? parsePrUrlOwnerRepo(pr.url) : null
+  const actualHostname = actualPrUrlMeta?.hostname ?? localOrigin?.hostname ?? ''
   if (
     !pr ||
     (expectedOwnerRepo && actualOwnerRepo.toLowerCase() !== expectedOwnerRepo.toLowerCase()) ||
@@ -1359,6 +1547,15 @@ async function verifyPrReviewThreadOwnership(
       code: 'THREAD_REPO_MISMATCH',
       error: 'Review thread does not belong to the target repository or pull request',
     }
+  }
+  if (actualHostname && actualOwnerRepo && actualPrNumber !== null) {
+    recordPrThreadOwnership({
+      repoRoot,
+      hostname: actualHostname,
+      ownerRepo: actualOwnerRepo,
+      prNumber: actualPrNumber,
+      threadId,
+    })
   }
   return null
 }
@@ -1371,12 +1568,14 @@ function isValidGraphqlNodeId(value: string): boolean {
 
 function parsePrUrlOwnerRepo(
   url: string,
-): { owner: string; name: string; prNumber: number } | null {
-  const match = /https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)/i.exec(url.trim())
+): { hostname: string; owner: string; name: string; prNumber: number } | null {
+  const match = /https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)/i.exec(url.trim())
   if (!match) return null
-  const prNumber = Number.parseInt(match[3], 10)
+  const hostname = normalizeRemoteHostname(match[1])
+  if (!hostname) return null
+  const prNumber = Number.parseInt(match[4], 10)
   if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return null
-  return { owner: match[1], name: match[2], prNumber }
+  return { hostname, owner: match[2], name: match[3], prNumber }
 }
 
 function isGhInsufficientScopeError(message: string): boolean {
@@ -1524,6 +1723,391 @@ function classifyPrReviewMutationError(rawError: string, fallback: string): FsBr
   return { status: 400, error: cleaned }
 }
 
+function isGraphqlPrOrRepoNotFoundError(message: string): boolean {
+  const lower = message.toLowerCase()
+  return (
+    lower.includes('could not resolve to a pullrequest') ||
+    lower.includes('could not resolve to a repository')
+  )
+}
+
+async function resolvePrMetadataViaGhView(
+  run: ExecCommandFn,
+  repoRoot: string,
+  branch: string | null,
+  inputPrNumber?: number,
+): Promise<
+  | { ok: true; hostname: string; owner: string; name: string; prNumber: number; prUrl: string }
+  | { ok: false; response: PrReviewThreadsResult | FsBrowseError }
+> {
+  const viewArgs = ['pr', 'view']
+  if (inputPrNumber !== undefined) viewArgs.push(String(inputPrNumber))
+  viewArgs.push('--json', 'number,url')
+
+  const viewRes = await run('gh', repoRoot, viewArgs, NETWORK_TIMEOUT_MS)
+  if (viewRes.enoent) {
+    return {
+      ok: false,
+      response: {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: false,
+        ghAuthenticated: false,
+        ghNotice:
+          'GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run `gh auth login` to inspect PR review threads.',
+        prNumber: null,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      },
+    }
+  }
+  if (viewRes.timedOut)
+    return { ok: false, response: { status: 504, error: 'gh pr view timed out' } }
+  if (viewRes.exitCode !== 0) {
+    const errText = viewRes.stderr.trim()
+    if (isGhUnauthenticatedError(errText)) {
+      return {
+        ok: false,
+        response: {
+          isGitRepo: true,
+          repoRoot,
+          branch,
+          ghAvailable: true,
+          ghAuthenticated: false,
+          ghNotice:
+            'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to inspect PR review threads.',
+          prNumber: null,
+          threads: [],
+          unresolvedCount: 0,
+          outdatedCount: 0,
+          resolvedCount: 0,
+        },
+      }
+    }
+    if (isNoPrFoundError(errText)) {
+      return {
+        ok: false,
+        response: {
+          isGitRepo: true,
+          repoRoot,
+          branch,
+          ghAvailable: true,
+          ghAuthenticated: true,
+          prNumber: null,
+          threads: [],
+          unresolvedCount: 0,
+          outdatedCount: 0,
+          resolvedCount: 0,
+        },
+      }
+    }
+    return {
+      ok: false,
+      response: {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        ghNotice: sanitizeGhNotice(errText) || 'Unable to inspect pull request for current branch.',
+        prNumber: null,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      },
+    }
+  }
+
+  let parsedView: { number?: number; url?: string }
+  try {
+    parsedView = JSON.parse(viewRes.stdout) as { number?: number; url?: string }
+  } catch {
+    return {
+      ok: false,
+      response: {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        ghNotice: 'Failed to parse GitHub CLI pull request metadata.',
+        prNumber: null,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      },
+    }
+  }
+  const prUrl = typeof parsedView.url === 'string' ? parsedView.url.trim() : ''
+  const parsedOwnerRepo = prUrl ? parsePrUrlOwnerRepo(prUrl) : null
+  const prNumber = parsedOwnerRepo?.prNumber ?? parsedView.number ?? inputPrNumber ?? null
+  if (!parsedOwnerRepo || !prNumber) {
+    return {
+      ok: false,
+      response: {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        ghNotice: 'Unable to determine GitHub repository owner and pull request number.',
+        prNumber,
+        ...(prUrl ? { prUrl } : {}),
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      },
+    }
+  }
+  return {
+    ok: true,
+    hostname: parsedOwnerRepo.hostname,
+    owner: parsedOwnerRepo.owner,
+    name: parsedOwnerRepo.name,
+    prNumber,
+    prUrl,
+  }
+}
+
+async function fetchPrReviewThreadsPages(
+  run: ExecCommandFn,
+  repoRoot: string,
+  branch: string | null,
+  target: {
+    hostname: string
+    owner: string
+    name: string
+    prNumber: number
+    prUrl: string
+    allowNullPrFallback: boolean
+  },
+): Promise<
+  | { kind: 'fallback' }
+  | { kind: 'error'; response: PrReviewThreadsResult | FsBrowseError }
+  | {
+      kind: 'ok'
+      prNumber: number
+      prUrl: string
+      hostname: string
+      ownerRepo: string
+      threads: PrReviewThread[]
+      threadsTruncated: boolean
+    }
+> {
+  const threads: PrReviewThread[] = []
+  let afterCursor: string | null = null
+  let threadsTruncated = false
+  let resolvedPrNumber = target.prNumber
+  let resolvedPrUrl = target.prUrl
+
+  for (let page = 0; page < MAX_REVIEW_THREAD_PAGES; page++) {
+    const gqlArgs = [
+      'api',
+      'graphql',
+      '-f',
+      `query=${PR_REVIEW_THREADS_QUERY}`,
+      '-f',
+      `owner=${target.owner}`,
+      '-f',
+      `name=${target.name}`,
+      '-F',
+      `prNumber=${target.prNumber}`,
+    ]
+    if (afterCursor) {
+      gqlArgs.push('-f', `after=${afterCursor}`)
+    }
+    const gqlRes = await run('gh', repoRoot, gqlArgs, NETWORK_TIMEOUT_MS)
+    if (gqlRes.enoent) {
+      return {
+        kind: 'error',
+        response: {
+          isGitRepo: true,
+          repoRoot,
+          branch,
+          ghAvailable: false,
+          ghAuthenticated: false,
+          ghNotice: resolvedPrUrl
+            ? 'GitHub CLI (gh) is not installed.'
+            : 'GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run `gh auth login` to inspect PR review threads.',
+          prNumber: resolvedPrUrl ? resolvedPrNumber : null,
+          ...(resolvedPrUrl ? { prUrl: resolvedPrUrl } : {}),
+          threads: [],
+          unresolvedCount: 0,
+          outdatedCount: 0,
+          resolvedCount: 0,
+        },
+      }
+    }
+    if (gqlRes.timedOut) {
+      return { kind: 'error', response: { status: 504, error: 'gh api graphql timed out' } }
+    }
+    if (gqlRes.exitCode !== 0) {
+      const errText = gqlRes.stderr.trim()
+      if (isGhUnauthenticatedError(errText)) {
+        return {
+          kind: 'error',
+          response: {
+            isGitRepo: true,
+            repoRoot,
+            branch,
+            ghAvailable: true,
+            ghAuthenticated: false,
+            ghNotice: resolvedPrUrl
+              ? 'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal.'
+              : 'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to inspect PR review threads.',
+            prNumber: resolvedPrUrl ? resolvedPrNumber : null,
+            ...(resolvedPrUrl ? { prUrl: resolvedPrUrl } : {}),
+            threads: [],
+            unresolvedCount: 0,
+            outdatedCount: 0,
+            resolvedCount: 0,
+          },
+        }
+      }
+      if (target.allowNullPrFallback && page === 0 && isGraphqlPrOrRepoNotFoundError(errText)) {
+        return { kind: 'fallback' }
+      }
+      return {
+        kind: 'error',
+        response: {
+          isGitRepo: true,
+          repoRoot,
+          branch,
+          ghAvailable: true,
+          ghAuthenticated: true,
+          ghNotice: sanitizeGhNotice(errText) || 'Failed to load PR review threads.',
+          prNumber: resolvedPrNumber,
+          ...(resolvedPrUrl ? { prUrl: resolvedPrUrl } : {}),
+          threads: [],
+          unresolvedCount: 0,
+          outdatedCount: 0,
+          resolvedCount: 0,
+        },
+      }
+    }
+
+    let gqlJson: {
+      data?: {
+        repository?: {
+          pullRequest?: {
+            number?: number
+            url?: string
+            reviewThreads?: {
+              pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }
+              nodes?: (RawGraphqlReviewThread | null)[] | null
+            }
+          } | null
+        } | null
+      }
+      errors?: unknown[]
+    }
+    try {
+      gqlJson = JSON.parse(gqlRes.stdout) as typeof gqlJson
+    } catch {
+      return {
+        kind: 'error',
+        response: {
+          isGitRepo: true,
+          repoRoot,
+          branch,
+          ghAvailable: true,
+          ghAuthenticated: true,
+          ghNotice: 'Failed to parse GitHub GraphQL review threads response.',
+          prNumber: resolvedPrNumber,
+          ...(resolvedPrUrl ? { prUrl: resolvedPrUrl } : {}),
+          threads: [],
+          unresolvedCount: 0,
+          outdatedCount: 0,
+          resolvedCount: 0,
+        },
+      }
+    }
+
+    const pullRequest = gqlJson.data?.repository?.pullRequest ?? null
+    const gqlError = extractGraphqlErrorMessage(gqlJson)
+    if (
+      target.allowNullPrFallback &&
+      page === 0 &&
+      !pullRequest &&
+      (!gqlError || isGraphqlPrOrRepoNotFoundError(gqlError))
+    ) {
+      return { kind: 'fallback' }
+    }
+    if (gqlError) {
+      return {
+        kind: 'error',
+        response: {
+          isGitRepo: true,
+          repoRoot,
+          branch,
+          ghAvailable: true,
+          ghAuthenticated: true,
+          ghNotice: gqlError,
+          prNumber: resolvedPrNumber,
+          ...(resolvedPrUrl ? { prUrl: resolvedPrUrl } : {}),
+          threads: [],
+          unresolvedCount: 0,
+          outdatedCount: 0,
+          resolvedCount: 0,
+        },
+      }
+    }
+
+    if (typeof pullRequest?.url === 'string' && pullRequest.url.trim()) {
+      resolvedPrUrl = pullRequest.url.trim()
+    }
+    if (
+      typeof pullRequest?.number === 'number' &&
+      Number.isInteger(pullRequest.number) &&
+      pullRequest.number > 0
+    ) {
+      resolvedPrNumber = pullRequest.number
+    }
+
+    const reviewThreads = pullRequest?.reviewThreads
+    const rawNodes = Array.isArray(reviewThreads?.nodes) ? reviewThreads.nodes : []
+    for (const node of rawNodes) {
+      const normalized = normalizePrReviewThread(node)
+      if (normalized) threads.push(normalized)
+    }
+
+    const hasNext = reviewThreads?.pageInfo?.hasNextPage === true
+    const endCursor =
+      typeof reviewThreads?.pageInfo?.endCursor === 'string' &&
+      reviewThreads.pageInfo.endCursor.trim()
+        ? reviewThreads.pageInfo.endCursor.trim()
+        : null
+    if (!hasNext || !endCursor) break
+    if (page === MAX_REVIEW_THREAD_PAGES - 1) {
+      threadsTruncated = true
+      break
+    }
+    afterCursor = endCursor
+  }
+
+  const parsedUrlMeta = resolvedPrUrl ? parsePrUrlOwnerRepo(resolvedPrUrl) : null
+  const hostname = parsedUrlMeta?.hostname ?? target.hostname
+  const ownerRepo = parsedUrlMeta
+    ? `${parsedUrlMeta.owner}/${parsedUrlMeta.name}`
+    : `${target.owner}/${target.name}`
+
+  return {
+    kind: 'ok',
+    prNumber: resolvedPrNumber,
+    prUrl: resolvedPrUrl,
+    hostname,
+    ownerRepo,
+    threads,
+    threadsTruncated,
+  }
+}
+
 export async function listPrReviewThreads(input: {
   path?: string
   prNumber?: number
@@ -1560,255 +2144,75 @@ export async function listPrReviewThreads(input: {
   }
   const branch = await detectBranch(repoRoot)
 
-  const viewArgs = ['pr', 'view']
-  if (input.prNumber !== undefined) viewArgs.push(String(input.prNumber))
-  viewArgs.push('--json', 'number,url')
+  let pageResult: {
+    kind: 'ok'
+    prNumber: number
+    prUrl: string
+    hostname: string
+    ownerRepo: string
+    threads: PrReviewThread[]
+    threadsTruncated: boolean
+  } | null = null
 
-  const viewRes = await run('gh', repoRoot, viewArgs, NETWORK_TIMEOUT_MS)
-  if (viewRes.enoent) {
-    return {
-      isGitRepo: true,
-      repoRoot,
-      branch,
-      ghAvailable: false,
-      ghAuthenticated: false,
-      ghNotice:
-        'GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run `gh auth login` to inspect PR review threads.',
-      prNumber: null,
-      threads: [],
-      unresolvedCount: 0,
-      outdatedCount: 0,
-      resolvedCount: 0,
+  if (input.prNumber !== undefined) {
+    const localOrigin = await resolveLocalOriginOwnerRepo(run, repoRoot)
+    if (
+      localOrigin &&
+      isGithubRemoteHost(localOrigin.hostname) &&
+      !(await hasNonOriginGhResolvedRemote(run, repoRoot))
+    ) {
+      const directRes = await fetchPrReviewThreadsPages(run, repoRoot, branch, {
+        hostname: localOrigin.hostname,
+        owner: localOrigin.owner,
+        name: localOrigin.name,
+        prNumber: input.prNumber,
+        prUrl: '',
+        allowNullPrFallback: true,
+      })
+      if (directRes.kind === 'error') return directRes.response
+      if (directRes.kind === 'ok') pageResult = directRes
     }
   }
-  if (viewRes.timedOut) return { status: 504, error: 'gh pr view timed out' }
-  if (viewRes.exitCode !== 0) {
-    const errText = viewRes.stderr.trim()
-    if (isGhUnauthenticatedError(errText)) {
-      return {
-        isGitRepo: true,
-        repoRoot,
-        branch,
-        ghAvailable: true,
-        ghAuthenticated: false,
-        ghNotice:
-          'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to inspect PR review threads.',
-        prNumber: null,
-        threads: [],
-        unresolvedCount: 0,
-        outdatedCount: 0,
-        resolvedCount: 0,
-      }
-    }
-    if (isNoPrFoundError(errText)) {
+
+  if (!pageResult) {
+    const viewMeta = await resolvePrMetadataViaGhView(run, repoRoot, branch, input.prNumber)
+    if (!viewMeta.ok) return viewMeta.response
+    const fallbackRes = await fetchPrReviewThreadsPages(run, repoRoot, branch, {
+      hostname: viewMeta.hostname,
+      owner: viewMeta.owner,
+      name: viewMeta.name,
+      prNumber: viewMeta.prNumber,
+      prUrl: viewMeta.prUrl,
+      allowNullPrFallback: false,
+    })
+    if (fallbackRes.kind === 'error') return fallbackRes.response
+    if (fallbackRes.kind === 'fallback') {
       return {
         isGitRepo: true,
         repoRoot,
         branch,
         ghAvailable: true,
         ghAuthenticated: true,
-        prNumber: null,
+        prNumber: viewMeta.prNumber,
+        ...(viewMeta.prUrl ? { prUrl: viewMeta.prUrl } : {}),
         threads: [],
         unresolvedCount: 0,
         outdatedCount: 0,
         resolvedCount: 0,
       }
     }
-    return {
-      isGitRepo: true,
-      repoRoot,
-      branch,
-      ghAvailable: true,
-      ghAuthenticated: true,
-      ghNotice: sanitizeGhNotice(errText) || 'Unable to inspect pull request for current branch.',
-      prNumber: null,
-      threads: [],
-      unresolvedCount: 0,
-      outdatedCount: 0,
-      resolvedCount: 0,
-    }
+    pageResult = fallbackRes
   }
 
-  let parsedView: { number?: number; url?: string }
-  try {
-    parsedView = JSON.parse(viewRes.stdout) as { number?: number; url?: string }
-  } catch {
-    return {
-      isGitRepo: true,
+  const { prNumber, prUrl, hostname, ownerRepo, threads, threadsTruncated } = pageResult
+  for (const thread of threads) {
+    recordPrThreadOwnership({
       repoRoot,
-      branch,
-      ghAvailable: true,
-      ghAuthenticated: true,
-      ghNotice: 'Failed to parse GitHub CLI pull request metadata.',
-      prNumber: null,
-      threads: [],
-      unresolvedCount: 0,
-      outdatedCount: 0,
-      resolvedCount: 0,
-    }
-  }
-  const prUrl = typeof parsedView.url === 'string' ? parsedView.url.trim() : ''
-  const parsedOwnerRepo = prUrl ? parsePrUrlOwnerRepo(prUrl) : null
-  const prNumber = parsedOwnerRepo?.prNumber ?? parsedView.number ?? input.prNumber ?? null
-  if (!parsedOwnerRepo || !prNumber) {
-    return {
-      isGitRepo: true,
-      repoRoot,
-      branch,
-      ghAvailable: true,
-      ghAuthenticated: true,
-      ghNotice: 'Unable to determine GitHub repository owner and pull request number.',
+      hostname,
+      ownerRepo,
       prNumber,
-      ...(prUrl ? { prUrl } : {}),
-      threads: [],
-      unresolvedCount: 0,
-      outdatedCount: 0,
-      resolvedCount: 0,
-    }
-  }
-
-  const threads: PrReviewThread[] = []
-  let afterCursor: string | null = null
-  let threadsTruncated = false
-  for (let page = 0; page < MAX_REVIEW_THREAD_PAGES; page++) {
-    const gqlArgs = [
-      'api',
-      'graphql',
-      '-f',
-      `query=${PR_REVIEW_THREADS_QUERY}`,
-      '-f',
-      `owner=${parsedOwnerRepo.owner}`,
-      '-f',
-      `name=${parsedOwnerRepo.name}`,
-      '-F',
-      `prNumber=${prNumber}`,
-    ]
-    if (afterCursor) {
-      gqlArgs.push('-f', `after=${afterCursor}`)
-    }
-    const gqlRes = await run('gh', repoRoot, gqlArgs, NETWORK_TIMEOUT_MS)
-    if (gqlRes.enoent) {
-      return {
-        isGitRepo: true,
-        repoRoot,
-        branch,
-        ghAvailable: false,
-        ghAuthenticated: false,
-        ghNotice: 'GitHub CLI (gh) is not installed.',
-        prNumber,
-        prUrl,
-        threads: [],
-        unresolvedCount: 0,
-        outdatedCount: 0,
-        resolvedCount: 0,
-      }
-    }
-    if (gqlRes.timedOut) return { status: 504, error: 'gh api graphql timed out' }
-    if (gqlRes.exitCode !== 0) {
-      const errText = gqlRes.stderr.trim()
-      if (isGhUnauthenticatedError(errText)) {
-        return {
-          isGitRepo: true,
-          repoRoot,
-          branch,
-          ghAvailable: true,
-          ghAuthenticated: false,
-          ghNotice: 'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal.',
-          prNumber,
-          prUrl,
-          threads: [],
-          unresolvedCount: 0,
-          outdatedCount: 0,
-          resolvedCount: 0,
-        }
-      }
-      return {
-        isGitRepo: true,
-        repoRoot,
-        branch,
-        ghAvailable: true,
-        ghAuthenticated: true,
-        ghNotice: sanitizeGhNotice(errText) || 'Failed to load PR review threads.',
-        prNumber,
-        prUrl,
-        threads: [],
-        unresolvedCount: 0,
-        outdatedCount: 0,
-        resolvedCount: 0,
-      }
-    }
-
-    let gqlJson: {
-      data?: {
-        repository?: {
-          pullRequest?: {
-            number?: number
-            url?: string
-            reviewThreads?: {
-              pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }
-              nodes?: (RawGraphqlReviewThread | null)[] | null
-            }
-          } | null
-        } | null
-      }
-      errors?: unknown[]
-    }
-    try {
-      gqlJson = JSON.parse(gqlRes.stdout) as typeof gqlJson
-    } catch {
-      return {
-        isGitRepo: true,
-        repoRoot,
-        branch,
-        ghAvailable: true,
-        ghAuthenticated: true,
-        ghNotice: 'Failed to parse GitHub GraphQL review threads response.',
-        prNumber,
-        prUrl,
-        threads: [],
-        unresolvedCount: 0,
-        outdatedCount: 0,
-        resolvedCount: 0,
-      }
-    }
-
-    const gqlError = extractGraphqlErrorMessage(gqlJson)
-    if (gqlError) {
-      return {
-        isGitRepo: true,
-        repoRoot,
-        branch,
-        ghAvailable: true,
-        ghAuthenticated: true,
-        ghNotice: gqlError,
-        prNumber,
-        prUrl,
-        threads: [],
-        unresolvedCount: 0,
-        outdatedCount: 0,
-        resolvedCount: 0,
-      }
-    }
-
-    const reviewThreads = gqlJson.data?.repository?.pullRequest?.reviewThreads
-    const rawNodes = Array.isArray(reviewThreads?.nodes) ? reviewThreads.nodes : []
-    for (const node of rawNodes) {
-      const normalized = normalizePrReviewThread(node)
-      if (normalized) threads.push(normalized)
-    }
-
-    const hasNext = reviewThreads?.pageInfo?.hasNextPage === true
-    const endCursor =
-      typeof reviewThreads?.pageInfo?.endCursor === 'string' &&
-      reviewThreads.pageInfo.endCursor.trim()
-        ? reviewThreads.pageInfo.endCursor.trim()
-        : null
-    if (!hasNext || !endCursor) break
-    if (page === MAX_REVIEW_THREAD_PAGES - 1) {
-      threadsTruncated = true
-      break
-    }
-    afterCursor = endCursor
+      threadId: thread.id,
+    })
   }
 
   let unresolvedCount = 0
@@ -1834,7 +2238,7 @@ export async function listPrReviewThreads(input: {
     ghAvailable: true,
     ghAuthenticated: true,
     prNumber,
-    prUrl,
+    ...(prUrl ? { prUrl } : {}),
     ...(truncated ? { truncated: true } : {}),
     threads,
     unresolvedCount,

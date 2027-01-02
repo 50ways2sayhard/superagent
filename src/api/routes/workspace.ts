@@ -30,23 +30,21 @@ import {
 } from '../fs-browse.ts'
 import { canGlobalDebug, fail, type ClientApiDeps, type RouteDef } from './types.ts'
 
-function buildLinkedTicketsIndex(
+export function buildLinkedTicketsIndex(
   d: ClientApiDeps,
   user: Parameters<typeof canGlobalDebug>[0],
 ): {
   byKey: Map<string, ExternalIssueLinkedTicket[]>
   byUrl: Map<string, ExternalIssueLinkedTicket[]>
 } {
-  const tickets = d.inspect.tickets({
-    ...(canGlobalDebug(user) ? {} : { initiator: user.login }),
-    includeArchived: false,
-  })
+  const tickets = d.inspect.externalIssueLinkedTickets(
+    canGlobalDebug(user) ? undefined : { initiator: user.login },
+  )
   const byKey = new Map<string, ExternalIssueLinkedTicket[]>()
   const byUrl = new Map<string, ExternalIssueLinkedTicket[]>()
   for (const t of tickets) {
-    if (!t.externalIssue) continue
     const entry: ExternalIssueLinkedTicket = {
-      ticketId: t.id,
+      ticketId: t.ticketId,
       shortName: t.shortName,
       phase: t.phase,
       ...(t.title ? { title: t.title } : {}),

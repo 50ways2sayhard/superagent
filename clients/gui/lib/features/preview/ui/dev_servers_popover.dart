@@ -8,9 +8,11 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
+import '../../../core/widgets/accessible_popover_trigger.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/live_status_region.dart';
+import '../../../core/widgets/status_indicators.dart';
 import '../state/preview_cubit.dart';
 
 /// Popover menu listing Hub-managed `.superagent/launch.json` dev servers with
@@ -52,11 +54,19 @@ class DevServersPopover extends StatelessWidget {
     this.availableWidth,
   });
 
-  Color _dotColor(AppVisualTokens tokens, PreviewServerStateView server) {
-    if (server.isRunning) return tokens.statusLive;
-    if (server.isStarting) return tokens.statusWarning;
-    if (server.isError) return tokens.dangerText;
-    return tokens.textTertiary;
+  ({StatusTone tone, String label}) _serverStatus(
+    PreviewServerStateView server,
+  ) {
+    if (server.isRunning) {
+      return (tone: StatusTone.live, label: '运行中');
+    }
+    if (server.isStarting) {
+      return (tone: StatusTone.warning, label: '启动中');
+    }
+    if (server.isError) {
+      return (tone: StatusTone.attention, label: '异常');
+    }
+    return (tone: StatusTone.muted, label: '已停止');
   }
 
   String? get _triggerBusyLabel {
@@ -333,12 +343,13 @@ class DevServersPopover extends StatelessWidget {
           ),
         );
       },
-      triggerBuilder: (context, _, toggle) => FocusableInteractiveControl(
+      triggerBuilder: (context, isOpen, toggle) => AccessiblePopoverTrigger(
         key: const Key('preview.devServers.trigger'),
+        isOpen: isOpen,
+        onToggle: toggle,
         button: true,
         semanticLabel: '管理开发服务',
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-        onTap: toggle,
         builder: (ctx, hovered, _) => Container(
           constraints: const BoxConstraints(minHeight: 28),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -428,6 +439,7 @@ class DevServersPopover extends StatelessWidget {
     final serverBusy = busyActions.containsKey(
       PreviewCubit.serverActionKey(server.name),
     );
+    final status = _serverStatus(server);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -437,7 +449,8 @@ class DevServersPopover extends StatelessWidget {
             child: FocusableInteractiveControl(
               key: Key('preview.devServers.item.${server.name}'),
               button: true,
-              semanticLabel: '切换到 ${server.name} (${server.url})',
+              semanticLabel:
+                  '切换到 ${server.name}，${status.label} (${server.url})',
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               onTap: () {
                 close();
@@ -449,57 +462,49 @@ class DevServersPopover extends StatelessWidget {
                   color: hovered ? tokens.hover : Colors.transparent,
                   borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: _dotColor(tokens, server),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  server.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: tokens.textPrimary,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                ':${server.port}',
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  color: tokens.textTertiary,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Text(
-                            server.lastError?.isNotEmpty == true
-                                ? server.lastError!
-                                : server.command,
-                            maxLines: 1,
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            server.name,
                             overflow: TextOverflow.ellipsis,
                             style: theme.typography.body.xs.copyWith(
-                              fontSize: 11,
-                              color: server.lastError?.isNotEmpty == true
-                                  ? tokens.dangerText
-                                  : tokens.textSecondary,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
                             ),
                           ),
-                        ],
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          ':${server.port}',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textTertiary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        AccessibleStatusIndicator(
+                          key: Key('preview.devServers.status.${server.name}'),
+                          tone: status.tone,
+                          label: status.label,
+                          iconSize: 12,
+                        ),
+                      ],
+                    ),
+                    Text(
+                      server.lastError?.isNotEmpty == true
+                          ? server.lastError!
+                          : server.command,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11,
+                        color: server.lastError?.isNotEmpty == true
+                            ? tokens.dangerText
+                            : tokens.textSecondary,
                       ),
                     ),
                   ],

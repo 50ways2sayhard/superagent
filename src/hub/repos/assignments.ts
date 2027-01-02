@@ -1270,17 +1270,34 @@ export function hasAssignmentWithStatus(
     .get(ticketId, status)
 }
 
-export function listActiveAssignmentStatusSets(db: Db): {
+export function listActiveAssignmentStatusSets(
+  db: Db,
+  ticketIds?: readonly string[],
+): {
   running: Set<string>
   pending: Set<string>
 } {
+  const running = new Set<string>()
+  const pending = new Set<string>()
+  if (ticketIds !== undefined) {
+    forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+      const rows = db
+        .prepare(
+          `SELECT DISTINCT ticket_id, status FROM assignment WHERE ticket_id IN (${placeholders}) AND status IN ('running', 'pending')`,
+        )
+        .all(...chunk) as unknown as { ticket_id: string; status: string }[]
+      for (const r of rows) {
+        if (r.status === 'running') running.add(r.ticket_id)
+        else if (r.status === 'pending') pending.add(r.ticket_id)
+      }
+    })
+    return { running, pending }
+  }
   const rows = db
     .prepare(
       "SELECT DISTINCT ticket_id, status FROM assignment WHERE status IN ('running', 'pending')",
     )
     .all() as unknown as { ticket_id: string; status: string }[]
-  const running = new Set<string>()
-  const pending = new Set<string>()
   for (const r of rows) {
     if (r.status === 'running') running.add(r.ticket_id)
     else if (r.status === 'pending') pending.add(r.ticket_id)
