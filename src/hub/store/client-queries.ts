@@ -221,7 +221,8 @@ export function createClientApiQueries(
         const images = r.triggerData
           ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
           : undefined
-        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images, r.assignmentId)
+        const effectiveAssignmentId = r.assignmentId ?? (r.roleClaimedAt !== null ? 'role' : null)
+        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images, effectiveAssignmentId)
       }
       return inputs.sort((a, b) => a.at - b.at)
     },

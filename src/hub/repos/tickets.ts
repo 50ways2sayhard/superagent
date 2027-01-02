@@ -577,6 +577,22 @@ export function listPendingTicketInputs(
 ): { id: number; item: ContextItem; triggerId: string | null }[] {
   const rows = db
     .prepare(
+      'SELECT id, item, trigger_id FROM input WHERE ticket_id = ? AND assignment_id IS NULL AND role_claimed_at IS NULL ORDER BY id',
+    )
+    .all(ticketId) as unknown as { id: number; item: string; trigger_id: string | null }[]
+  return rows.map((r) => ({
+    id: r.id,
+    item: JSON.parse(r.item) as ContextItem,
+    triggerId: r.trigger_id,
+  }))
+}
+
+export function listUnboundWorkTicketInputs(
+  db: Db,
+  ticketId: string,
+): { id: number; item: ContextItem; triggerId: string | null }[] {
+  const rows = db
+    .prepare(
       'SELECT id, item, trigger_id FROM input WHERE ticket_id = ? AND assignment_id IS NULL ORDER BY id',
     )
     .all(ticketId) as unknown as { id: number; item: string; trigger_id: string | null }[]
@@ -585,6 +601,34 @@ export function listPendingTicketInputs(
     item: JSON.parse(r.item) as ContextItem,
     triggerId: r.trigger_id,
   }))
+}
+
+export function claimPendingRoleInputs(db: Db, ticketId: string, claimedAt: number): number[] {
+  const rows = db
+    .prepare(
+      'SELECT id FROM input WHERE ticket_id = ? AND assignment_id IS NULL AND role_claimed_at IS NULL ORDER BY id',
+    )
+    .all(ticketId) as unknown as { id: number }[]
+  if (rows.length === 0) return []
+  const ids = rows.map((r) => r.id)
+  const stmt = db.prepare(
+    'UPDATE input SET role_claimed_at = ? WHERE id = ? AND ticket_id = ? AND assignment_id IS NULL AND role_claimed_at IS NULL',
+  )
+  const claimed: number[] = []
+  for (const id of ids) {
+    if (Number(stmt.run(claimedAt, id, ticketId).changes) > 0) {
+      claimed.push(id)
+    }
+  }
+  return claimed
+}
+
+export function hasAnyTicketInputs(db: Db, ticketId: string, inputIds: readonly number[]): boolean {
+  if (inputIds.length === 0) return false
+  const placeholders = inputIds.map(() => '?').join(', ')
+  return !!db
+    .prepare(`SELECT 1 FROM input WHERE ticket_id = ? AND id IN (${placeholders}) LIMIT 1`)
+    .get(ticketId, ...inputIds)
 }
 
 export function bindInputsToAssignment(db: Db, inputIds: number[], assignmentId: string): void {
@@ -600,12 +644,26 @@ export function getTicketInputById(
   ticketId: string,
   inputId: number,
 ):
-  | { id: number; item: ContextItem; triggerId: string | null; assignmentId: string | null }
+  | {
+      id: number
+      item: ContextItem
+      triggerId: string | null
+      assignmentId: string | null
+      roleClaimedAt: number | null
+    }
   | undefined {
   const row = db
-    .prepare('SELECT id, item, trigger_id, assignment_id FROM input WHERE id = ? AND ticket_id = ?')
+    .prepare(
+      'SELECT id, item, trigger_id, assignment_id, role_claimed_at FROM input WHERE id = ? AND ticket_id = ?',
+    )
     .get(inputId, ticketId) as
-    | { id: number; item: string; trigger_id: string | null; assignment_id: string | null }
+    | {
+        id: number
+        item: string
+        trigger_id: string | null
+        assignment_id: string | null
+        role_claimed_at: number | null
+      }
     | undefined
   if (!row) return undefined
   return {
@@ -613,6 +671,7 @@ export function getTicketInputById(
     item: JSON.parse(row.item) as ContextItem,
     triggerId: row.trigger_id,
     assignmentId: row.assignment_id,
+    roleClaimedAt: row.role_claimed_at,
   }
 }
 
@@ -624,10 +683,12 @@ export function updatePendingTicketInput(
 ): 'updated' | 'already_bound' | 'not_found' {
   const existing = getTicketInputById(db, ticketId, inputId)
   if (!existing) return 'not_found'
-  if (existing.assignmentId !== null) return 'already_bound'
+  if (existing.assignmentId !== null || existing.roleClaimedAt !== null) return 'already_bound'
   const nextItem: ContextItem = { ...existing.item, text }
   const res = db
-    .prepare('UPDATE input SET item = ? WHERE id = ? AND ticket_id = ? AND assignment_id IS NULL')
+    .prepare(
+      'UPDATE input SET item = ? WHERE id = ? AND ticket_id = ? AND assignment_id IS NULL AND role_claimed_at IS NULL',
+    )
     .run(JSON.stringify(nextItem), inputId, ticketId)
   if (Number(res.changes) > 0) return 'updated'
   const after = getTicketInputById(db, ticketId, inputId)
@@ -640,7 +701,9 @@ export function deletePendingTicketInput(
   inputId: number,
 ): 'deleted' | 'already_bound' | 'not_found' {
   const res = db
-    .prepare('DELETE FROM input WHERE id = ? AND ticket_id = ? AND assignment_id IS NULL')
+    .prepare(
+      'DELETE FROM input WHERE id = ? AND ticket_id = ? AND assignment_id IS NULL AND role_claimed_at IS NULL',
+    )
     .run(inputId, ticketId)
   if (Number(res.changes) > 0) return 'deleted'
   const after = getTicketInputById(db, ticketId, inputId)
@@ -1257,23 +1320,25 @@ export function listTicketInputsWithTriggers(
   id: number
   item: ContextItem
   assignmentId: string | null
+  roleClaimedAt: number | null
   receivedAt: number | null
   triggerData: string | null
 }[] {
   const rows = (afterId !== undefined
     ? db
         .prepare(
-          'SELECT i.id, i.item, i.assignment_id, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
+          'SELECT i.id, i.item, i.assignment_id, i.role_claimed_at, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
         )
         .all(ticketId, afterId)
     : db
         .prepare(
-          'SELECT i.id, i.item, i.assignment_id, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
+          'SELECT i.id, i.item, i.assignment_id, i.role_claimed_at, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
         )
         .all(ticketId)) as unknown as {
     id: number
     item: string
     assignment_id: string | null
+    role_claimed_at: number | null
     received_at: number | null
     trigger_data: string | null
   }[]
@@ -1281,6 +1346,7 @@ export function listTicketInputsWithTriggers(
     id: r.id,
     item: JSON.parse(r.item) as ContextItem,
     assignmentId: r.assignment_id,
+    roleClaimedAt: r.role_claimed_at,
     receivedAt: r.received_at,
     triggerData: r.trigger_data,
   }))

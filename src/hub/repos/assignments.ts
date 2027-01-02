@@ -196,6 +196,20 @@ export function getAssignmentTicketId(db: Db, assignmentId: string): string {
   return row.ticket_id
 }
 
+export function getAssignmentCancelScope(
+  db: Db,
+  assignmentId: string,
+): { ticketId: string; sessionRef: string | null } | undefined {
+  const row = db
+    .prepare('SELECT ticket_id, session_ref FROM assignment WHERE id = ?')
+    .get(assignmentId) as { ticket_id: string; session_ref: string | null } | undefined
+  if (!row) return undefined
+  return {
+    ticketId: row.ticket_id,
+    sessionRef: row.session_ref,
+  }
+}
+
 export function getAssignmentStatusAndRole(
   db: Db,
   assignmentId: string,

@@ -1080,7 +1080,11 @@ export function stopTicket(
     return 'stopped'
   })
   if (res === 'stopped') {
-    void Promise.resolve(c.roleSessions?.cancel?.(ticketId)).catch(() => {})
+    if (c.cancelRoleSession) {
+      c.cancelRoleSession(ticketId)
+    } else {
+      void Promise.resolve(c.roleSessions?.cancel?.(ticketId)).catch(() => {})
+    }
   }
   return res
 }
@@ -1128,6 +1132,20 @@ export function cancelPendingInput(
   })
 }
 
+const MAX_REDIRECT_REASON_LEN = 64
+
+function normalizeRedirectReason(reason?: string): string | undefined {
+  if (!reason) return undefined
+  const trimmed = reason.trim()
+  if (!trimmed) return undefined
+  const code = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, MAX_REDIRECT_REASON_LEN)
+  return code || 'user_redirect'
+}
+
 // Cancel the active turn without setting `ticket_stopped`, then immediately launch pending
 // follow-up inputs on the same session via `deliverFollowUp`.
 export function interruptAndRedirect(
@@ -1136,6 +1154,7 @@ export function interruptAndRedirect(
   by: { login: string; admin: boolean },
   reason?: string,
 ): 'redirected' | 'not_found' | 'forbidden' | 'ended' | 'no_pending_inputs' {
+  const normalizedReason = normalizeRedirectReason(reason)
   const res = tx(
     c.db,
     (): 'redirected' | 'not_found' | 'forbidden' | 'ended' | 'no_pending_inputs' => {
@@ -1153,7 +1172,11 @@ export function interruptAndRedirect(
         c,
         'ticket.redirected',
         { ticketId },
-        { by: by.login, pendingCount: pending.length, ...(reason ? { reason } : {}) },
+        {
+          by: by.login,
+          pendingCount: pending.length,
+          ...(normalizedReason ? { reason: normalizedReason } : {}),
+        },
       )
       deliverFollowUp(c, ticketId)
       notePhase(c, ticketId)
@@ -1162,7 +1185,11 @@ export function interruptAndRedirect(
     },
   )
   if (res === 'redirected') {
-    void Promise.resolve(c.roleSessions?.cancel?.(ticketId)).catch(() => {})
+    if (c.cancelRoleSession) {
+      c.cancelRoleSession(ticketId)
+    } else {
+      void Promise.resolve(c.roleSessions?.cancel?.(ticketId)).catch(() => {})
+    }
   }
   return res
 }

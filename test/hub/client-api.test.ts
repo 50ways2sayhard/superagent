@@ -7303,3 +7303,242 @@ test('POST /api/v1/inputs/redirect cancels active turn without setting ticket_st
   assert.equal(endedRedirect.status, 409)
   assert.equal(endedRedirect.body.code, 'TICKET_ALREADY_ENDED')
 })
+
+test('interruptAndRedirect gates fast-lane launch until in-flight cancel completes for the same ticket/sessionRef and normalizes reason', async (t) => {
+  const launchedSpecs: AssignmentSpec[] = []
+  let events!: ExecutorEvents
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markFirstStarted = r))
+  let markCancelEntered!: () => void
+  const cancelEntered = new Promise<void>((r) => (markCancelEntered = r))
+  let releaseCancel!: () => void
+  const cancelGate = new Promise<void>((r) => (releaseCancel = r))
+  let markSecondStarted!: () => void
+  const secondStarted = new Promise<void>((r) => (markSecondStarted = r))
+
+  const executor: Executor = {
+    attach(ev) {
+      events = ev
+    },
+    launch(spec: AssignmentSpec) {
+      launchedSpecs.push(spec)
+      events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+      events.accepted(spec.assignmentId)
+      if (launchedSpecs.length === 1) markFirstStarted()
+      if (launchedSpecs.length === 2) markSecondStarted()
+    },
+    async cancel() {
+      markCancelEntered()
+      await cancelGate
+    },
+    busy: () => false,
+    async idle() {},
+    async close() {},
+  }
+
+  const h = await clientHub(t, { overrides: { executor } })
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'Initial task',
+    requestId: 'gate-ask-1',
+  })
+  assert.equal(asked.status, 200)
+  await firstStarted
+  const ticketId = (await h.call('/api/v1/why', { ref: asked.body.triggerId })).body
+    .ticketId as string
+
+  const queued = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Redirected instruction',
+    requestId: 'gate-reply-1',
+  })
+  assert.equal(queued.status, 200)
+
+  const longReason = `User Redirect!! ${'x'.repeat(120)}`
+  const redirected = await h.call('/api/v1/inputs/redirect', {
+    ticketId,
+    reason: longReason,
+  })
+  assert.equal(redirected.status, 200)
+
+  // Wait until cancel is actively in flight, then flush several turns of the event loop.
+  await cancelEntered
+  for (let i = 0; i < 5; i++) {
+    await new Promise<void>((r) => setImmediate(r))
+  }
+  // Second launch MUST still be gated because cancel has not finished yet.
+  assert.equal(launchedSpecs.length, 1)
+
+  // Release cancel -> second launch proceeds immediately with the same resumeRef.
+  releaseCancel()
+  await secondStarted
+  assert.equal(launchedSpecs.length, 2)
+  assert.equal(launchedSpecs[1].resumeRef, `sess-${launchedSpecs[0].assignmentId}`)
+
+  // Verify journal reason is normalized and capped at 64 chars.
+  const redirectedEntry = h.hub
+    .trace(ticketId)
+    .entries.find((e) => e.kind === 'ticket.redirected') as
+    | { kind: string; data?: { reason?: string } }
+    | undefined
+  assert.ok(redirectedEntry?.data?.reason)
+  assert.ok(redirectedEntry.data.reason.length <= 64)
+  assert.match(redirectedEntry.data.reason, /^[a-z0-9._-]+$/)
+
+  events.report(launchedSpecs[1].assignmentId, { status: 'ready', summary: 'Done' })
+  events.ended(launchedSpecs[1].assignmentId, { reason: 'turn_end' })
+  await h.hub.drain()
+})
+
+test('role ticket interruptAndRedirect waits for roleSessions.cancel and role-claimed inputs reject edit/cancel with 409', async (t) => {
+  const sentCards: { kind: string; ticketId: string; inputIds?: number[] }[] = []
+  let cancelCalled = false
+  let releaseCancel!: () => void
+  const cancelGate = new Promise<void>((r) => (releaseCancel = r))
+  let markCancelEntered!: () => void
+  const cancelEntered = new Promise<void>((r) => (markCancelEntered = r))
+  let markDispatchStarted!: () => void
+  const dispatchStarted = new Promise<void>((r) => (markDispatchStarted = r))
+  let releaseDispatch!: () => void
+  const dispatchGate = new Promise<void>((r) => (releaseDispatch = r))
+  let markFollowupSent!: () => void
+  const followupSent = new Promise<void>((r) => (markFollowupSent = r))
+
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': new ScriptedAgent(() => []) },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      roles: [
+        {
+          name: 'coder',
+          prompt: 'Code.',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-opus-5-5',
+          },
+          workers: ['w-coder'],
+          collaboration: 'solo',
+        },
+      ],
+      roleSessions: {
+        async send(card) {
+          sentCards.push(
+            card.kind === 'followup'
+              ? { kind: card.kind, ticketId: card.ticketId, inputIds: card.inputIds }
+              : { kind: card.kind, ticketId: card.ticketId },
+          )
+          if (card.kind === 'dispatch') {
+            markDispatchStarted()
+            await dispatchGate
+          } else if (card.kind === 'followup') {
+            markFollowupSent()
+          }
+        },
+        async cancel() {
+          cancelCalled = true
+          markCancelEntered()
+          await cancelGate
+        },
+      },
+    },
+  })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: '@coder investigate the queue bug',
+    requestId: 'role-redirect-ask-1',
+  })
+  assert.equal(asked.status, 200)
+  await dispatchStarted
+  const ticketId = sentCards[0].ticketId
+
+  // Queue a follow-up while dispatch role_card is still running.
+  const queued = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Check role session cancel ordering first',
+    requestId: 'role-redirect-reply-1',
+  })
+  assert.equal(queued.status, 200)
+
+  // Before followup role_card runs, the input is still pending (assignmentId omitted) and editable.
+  const beforeInputs = (await h.call('/api/v1/messages', { ticketId })).body.inputs as {
+    id: string
+    text: string
+    assignmentId?: string
+  }[]
+  const pendingInput = beforeInputs.find((i) => i.id.startsWith('input:') && !i.assignmentId)
+  assert.ok(pendingInput)
+
+  const edited = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: pendingInput.id,
+    text: 'Check role session cancel ordering and input claim',
+  })
+  assert.equal(edited.status, 200)
+
+  // Trigger interruptAndRedirect while dispatch is active; finish dispatch so only cancelGate blocks followup.
+  const redirected = await h.call('/api/v1/inputs/redirect', {
+    ticketId,
+    reason: 'role redirect',
+  })
+  assert.equal(redirected.status, 200)
+  releaseDispatch()
+  await cancelEntered
+  assert.equal(cancelCalled, true)
+
+  for (let i = 0; i < 5; i++) {
+    await new Promise<void>((r) => setImmediate(r))
+  }
+  // Followup role_card MUST NOT be dispatched while roleSessions.cancel is still in flight.
+  assert.equal(
+    sentCards.filter((c) => c.kind === 'followup').length,
+    0,
+    'followup role_card must wait for roleSessions.cancel',
+  )
+
+  // Release roleSessions.cancel -> followup role_card is now dispatched and claims the input.
+  releaseCancel()
+  await followupSent
+  await h.hub.drain()
+
+  assert.equal(sentCards.filter((c) => c.kind === 'followup').length, 1)
+
+  // Even though the role replied directly without spawning a worker (no worker assignment_id),
+  // the role-claimed input is no longer pending in /messages and rejects edit/cancel/redirect with 409.
+  const afterInputs = (await h.call('/api/v1/messages', { ticketId })).body.inputs as {
+    id: string
+    text: string
+    assignmentId?: string
+  }[]
+  const claimed = afterInputs.find((i) => i.id === pendingInput.id)
+  assert.ok(claimed?.assignmentId, 'role-claimed input must expose non-null assignmentId')
+
+  const editConflict = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: pendingInput.id,
+    text: 'Too late edit',
+  })
+  assert.equal(editConflict.status, 409)
+  assert.equal(editConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  const cancelConflict = await h.call('/api/v1/inputs/cancel', {
+    ticketId,
+    inputId: pendingInput.id,
+  })
+  assert.equal(cancelConflict.status, 409)
+  assert.equal(cancelConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  const redirectConflict = await h.call('/api/v1/inputs/redirect', { ticketId })
+  assert.equal(redirectConflict.status, 409)
+  assert.equal(redirectConflict.body.code, 'NO_PENDING_INPUTS')
+})

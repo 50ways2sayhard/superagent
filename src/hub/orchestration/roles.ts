@@ -85,13 +85,15 @@ import {
 } from '../repos/plans.ts'
 import {
   bindInputsToAssignment,
+  claimPendingRoleInputs,
   getLatestTicketInput,
   getTicketForRoleContext,
   getTicketMandateRaw,
   getTicketScopeRow,
+  hasAnyTicketInputs,
   insertTicketInput,
   listAllTicketInputs,
-  listPendingTicketInputs,
+  listUnboundWorkTicketInputs,
   updateTicketPlanAndPlacement,
 } from '../repos/tickets.ts'
 import {
@@ -713,6 +715,21 @@ export async function runRoleCard(c: Ctx, payload: RoleCard) {
     })
     if (!liveTicket(c, payload.ticketId)) return
   }
+  if (payload.kind === 'followup') {
+    const shouldSend = tx(c.db, () => {
+      const claimedIds = claimPendingRoleInputs(c.db, payload.ticketId, c.now())
+      if (claimedIds.length > 0) {
+        c.notifyChange?.({ kind: 'ticket.inputs', ticketId: payload.ticketId })
+        return true
+      }
+      // Retry safety: if inputs were already claimed on an earlier attempt and still exist, send.
+      // If all queued inputs were canceled before this followup card ever ran, skip sending.
+      return (
+        payload.inputIds.length > 0 && hasAnyTicketInputs(c.db, payload.ticketId, payload.inputIds)
+      )
+    })
+    if (!shouldSend) return
+  }
   await c.roleSessions.send(payload)
 }
 
@@ -988,7 +1005,7 @@ function workerPromptFor(
 }
 
 function workInputsPending(c: Ctx, ticketId: string) {
-  return listPendingTicketInputs(c.db, ticketId)
+  return listUnboundWorkTicketInputs(c.db, ticketId)
 }
 
 function chainKey(ticketId: string, sessionRef: string | null, assignmentId: string): string {

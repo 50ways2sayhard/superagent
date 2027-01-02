@@ -2193,7 +2193,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           if (state.openTicketId == event.ticketId)
             _refreshInputsAfterMutation(active, event.ticketId, emit),
         ]);
-        _connection.reportError('该排队消息已被当前轮次读取，已刷新排队列表');
+        _connection.reportError(
+          _queuedInputConflictMessage(e, fallback: '该排队消息已被当前轮次读取，已刷新排队列表'),
+        );
       } else {
         _reportError(e, '更新排队消息失败');
       }
@@ -2242,7 +2244,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           if (state.openTicketId == event.ticketId)
             _refreshInputsAfterMutation(active, event.ticketId, emit),
         ]);
-        _connection.reportError('该排队消息已被当前轮次读取，已刷新排队列表');
+        _connection.reportError(
+          _queuedInputConflictMessage(e, fallback: '该排队消息已被当前轮次读取，已刷新排队列表'),
+        );
       } else {
         _reportError(e, '移除排队消息失败');
       }
@@ -2283,11 +2287,26 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           if (state.openTicketId == event.ticketId)
             _refreshInputsAfterMutation(active, event.ticketId, emit),
         ]);
-        _connection.reportError('排队消息已被当前轮次读取，已刷新排队列表');
+        _connection.reportError(
+          _queuedInputConflictMessage(e, fallback: '排队消息已被当前轮次读取，已刷新排队列表'),
+        );
       } else {
         _reportError(e, '中断并立即发送失败');
       }
     }
+  }
+
+  String _queuedInputConflictMessage(
+    SuperAgentApiException error, {
+    required String fallback,
+  }) {
+    final code = error.details?['code']?.toString().trim();
+    return switch (code) {
+      'INPUT_ALREADY_BOUND' => '该排队消息已被当前轮次读取，已刷新排队列表',
+      'TICKET_ALREADY_ENDED' => '该工单已结束，无法操作排队消息，已刷新状态',
+      'NO_PENDING_INPUTS' => '当前没有待发送的排队消息，已刷新排队列表',
+      _ => fallback,
+    };
   }
 
   Future<void> _onRetryRequested(

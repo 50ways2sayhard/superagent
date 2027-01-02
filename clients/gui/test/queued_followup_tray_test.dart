@@ -308,4 +308,63 @@ void main() {
     await blocs.gov.close();
     await blocs.conn.close();
   });
+
+  test('TicketDetailBloc differentiates 409 conflict codes for queued input actions', () async {
+    final ticket = _workingTicket();
+    final transport = FakeTransport(
+      initialTickets: [ticket],
+      initialInputs: {ticket.id: _initialInputs()},
+    );
+    final blocs = await _bootBlocs(transport);
+    blocs.detail.add(TicketPanelOpened(ticket.id));
+    await blocs.detail.stream.firstWhere(
+      (s) => s.openTicketId == ticket.id && s.inputs.length == 3,
+    );
+
+    // 1. NO_PENDING_INPUTS on redirect (all inputs already bound).
+    transport.ticketInputs[ticket.id] = _initialInputs()
+        .map(
+          (i) => TicketInput(
+            id: i.id,
+            author: i.author,
+            source: i.source,
+            text: i.text,
+            assignmentId: i.assignmentId ?? 'A-2',
+            at: i.at,
+          ),
+        )
+        .toList();
+    final noPendingFuture = blocs.conn.stream.firstWhere(
+      (s) => s.errorMessage != null,
+    );
+    blocs.detail.add(TicketInterruptAndRedirectRequested(ticketId: ticket.id));
+    final noPendingState = await noPendingFuture;
+    expect(noPendingState.errorMessage, contains('当前没有待发送的排队消息'));
+
+    // 2. TICKET_ALREADY_ENDED on update.
+    blocs.conn.clearError();
+    transport.nextQueuedInputError = const SuperAgentApiException(
+      409,
+      'that ticket has already ended',
+      {'code': 'TICKET_ALREADY_ENDED'},
+    );
+    final endedFuture = blocs.conn.stream.firstWhere(
+      (s) => s.errorMessage != null,
+    );
+    blocs.detail.add(
+      TicketQueuedInputUpdateRequested(
+        ticketId: ticket.id,
+        inputId: 'input:101',
+        text: 'Edit after end',
+      ),
+    );
+    final endedState = await endedFuture;
+    expect(endedState.errorMessage, contains('该工单已结束'));
+
+    await blocs.session.close();
+    await blocs.detail.close();
+    await blocs.board.close();
+    await blocs.gov.close();
+    await blocs.conn.close();
+  });
 }
