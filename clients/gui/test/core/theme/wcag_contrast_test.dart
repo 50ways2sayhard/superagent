@@ -8,6 +8,8 @@ import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
 import 'package:superagent_gui/core/widgets/status_indicators.dart';
+import 'package:superagent_gui/features/conversation/ui/conversation_minimap.dart';
+import 'package:superagent_gui/features/conversation/ui/lazy_conversation_list.dart';
 import 'package:superagent_gui/features/file_browser/ui/code_syntax_highlighter.dart';
 
 /// WCAG 2.2 relative luminance (https://www.w3.org/TR/WCAG22/#dfn-relative-luminance).
@@ -76,6 +78,82 @@ void main() {
       }
     });
 
+    test('scrollIndicator tokens, minimap tick states, and scrollbar thumb states meet >= 3.0:1 contrast against canvas', () {
+      for (final mode in modes) {
+        final t = mode.tokens;
+        final surfaces = <(String, Color)>[
+          ('canvas', t.canvas),
+          ('panel', t.panel),
+          ('card', t.card),
+          ('softCard', t.softCard),
+          ('elevated', t.elevated),
+        ];
+
+        // Tokens must be fully opaque so contrast is deterministic.
+        expect(t.scrollIndicatorIdle.a, 1.0);
+        expect(t.scrollIndicatorActive.a, 1.0);
+
+        final indicators = <(String, Color)>[
+          ('scrollIndicatorIdle', t.scrollIndicatorIdle),
+          ('scrollIndicatorActive', t.scrollIndicatorActive),
+          (
+            'minimap.inactive',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: false,
+              hovered: false,
+              focused: false,
+            ),
+          ),
+          (
+            'minimap.active',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: true,
+              hovered: false,
+              focused: false,
+            ),
+          ),
+          (
+            'minimap.hovered',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: false,
+              hovered: true,
+              focused: false,
+            ),
+          ),
+          (
+            'minimap.focused',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: false,
+              hovered: false,
+              focused: true,
+            ),
+          ),
+          ('scrollbar.idle', virtualScrollbarThumbColorFor(t, active: false)),
+          (
+            'scrollbar.hoveredOrDragging',
+            virtualScrollbarThumbColorFor(t, active: true),
+          ),
+        ];
+
+        for (final (name, color) in indicators) {
+          for (final (surfaceName, surface) in surfaces) {
+            final ratio = _contrastRatio(color, surface);
+            expect(
+              ratio,
+              greaterThanOrEqualTo(3.0),
+              reason:
+                  '[${mode.name}] $name on $surfaceName: '
+                  '${ratio.toStringAsFixed(2)}:1 < 3.0:1',
+            );
+          }
+        }
+      }
+    });
+
     test('dangerBadgeFg on dangerBadgeBg and qualifier pairs meet >= 4.5:1 contrast', () {
       for (final mode in modes) {
         final t = mode.tokens;
@@ -132,6 +210,76 @@ void main() {
         }
       },
     );
+    test('systemCjk desktop theme destructive aligns with dangerText and meets >= 4.5:1 contrast', () {
+      final themes =
+          <({String name, AppThemeData theme, AppVisualTokens tokens})>[
+            (
+              name: 'light',
+              theme: systemCjkLightDesktopTheme,
+              tokens: AppVisualTokens.light,
+            ),
+            (
+              name: 'dark',
+              theme: systemCjkDarkDesktopTheme,
+              tokens: AppVisualTokens.dark,
+            ),
+          ];
+
+      for (final entry in themes) {
+        final colors = entry.theme.colors;
+        final t = entry.tokens;
+
+        expect(
+          colors.destructive,
+          t.dangerText,
+          reason:
+              '[${entry.name}] theme.colors.destructive must match '
+              'AppVisualTokens.${entry.name}.dangerText',
+        );
+
+        final surfaces = <(String, Color)>[
+          ('canvas', t.canvas),
+          ('card', t.card),
+          ('panel', t.panel),
+          ('userBubble', t.userBubble),
+          ('softCard', t.softCard),
+          ('hover', t.hover),
+          ('active', t.active),
+          (
+            'dangerSurface on canvas',
+            Color.alphaBlend(t.dangerSurface, t.canvas),
+          ),
+          (
+            'dangerSurface on softCard',
+            Color.alphaBlend(t.dangerSurface, t.softCard),
+          ),
+        ];
+
+        for (final (surfaceName, surface) in surfaces) {
+          final ratio = _contrastRatio(colors.destructive, surface);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(4.5),
+            reason:
+                '[${entry.name}] theme.colors.destructive on $surfaceName: '
+                '${ratio.toStringAsFixed(2)}:1 < 4.5:1',
+          );
+        }
+
+        final fgRatio = _contrastRatio(
+          colors.destructiveForeground,
+          colors.destructive,
+        );
+        expect(
+          fgRatio,
+          greaterThanOrEqualTo(4.5),
+          reason:
+              '[${entry.name}] theme.colors.destructiveForeground on '
+              'theme.colors.destructive: '
+              '${fgRatio.toStringAsFixed(2)}:1 < 4.5:1',
+        );
+      }
+    });
   });
 
   group('WCAG 2.2 AA contrast — statusToneColors & StatusBadge', () {

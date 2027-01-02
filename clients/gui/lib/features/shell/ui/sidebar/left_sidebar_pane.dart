@@ -323,6 +323,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                   if (needsPersonCount > 0 &&
                                       labelOpacity > 0.01) ...[
                                     const SizedBox(width: 6),
+                                    // live-region-static
                                     Container(
                                       key: const Key(
                                         'shell.nav.workbenchBadge',
@@ -1273,6 +1274,7 @@ class _SidebarNavEntryTile extends StatelessWidget {
                                 const SizedBox(width: 6),
                               ],
                               if (badgeCount > 0)
+                                // live-region-static
                                 Container(
                                   key: badgeKey,
                                   padding: const EdgeInsets.symmetric(

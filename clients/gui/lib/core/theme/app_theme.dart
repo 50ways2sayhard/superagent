@@ -52,7 +52,7 @@ class AppColors {
       card: tokens.card,
       primary: tokens.actionBg,
       primaryForeground: tokens.actionFg,
-      destructive: sa.error,
+      destructive: tokens.dangerText,
       destructiveForeground: sa.onError,
       error: sa.error,
       errorForeground: sa.onError,
