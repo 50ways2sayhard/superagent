@@ -7,6 +7,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -443,11 +444,17 @@ class _McpRow extends StatelessWidget {
     final toolCount = item.status.toolCount ?? item.status.tools.length;
     final hasError = item.enabled && item.status.state == 'error';
 
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: Key('shell.mcps.row.${item.id}'),
-        onTap: onTap,
+    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+    return FocusableInteractiveControl(
+      key: Key('shell.mcps.row.${item.id}'),
+      borderRadius: radius,
+      excludeSemantics: false,
+      onTap: onTap,
+      builder: (context, hovered, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: hovered ? tokens.hover : Colors.transparent,
+          borderRadius: radius,
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(

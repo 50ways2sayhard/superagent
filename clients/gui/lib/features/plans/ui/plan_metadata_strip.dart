@@ -9,7 +9,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/action_feedback.dart';
-import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/owner_watch_chips.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../governance/state/governance_bloc.dart';
@@ -76,47 +76,38 @@ class PlanMetadataStrip extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               // Copyable @plan:<slug> chip
-              Material(
-                type: MaterialType.transparency,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: const Key('plans.detail.copyMention'),
-                  onTap: () => _copyMention(context, plan.slug),
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                  child: MinTargetBox(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sa.surface,
-                        borderRadius: BorderRadius.circular(
-                          SaTokens.radiusFull,
+              FocusableInteractiveControl(
+                key: const Key('plans.detail.copyMention'),
+                onTap: () => _copyMention(context, plan.slug),
+                borderRadius: BorderRadius.circular(SaTokens.radiusFull),
+                builder: (context, hovered, _) => Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: hovered ? tokens.hover : sa.surface,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusFull),
+                    border: Border.all(color: sa.outlineVariant),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '@plan:${plan.slug}',
+                        style: buildMonoTextStyle(
+                          base: theme.typography.body.xs,
+                          fontSize: 11,
+                          color: tokens.textPrimary,
                         ),
-                        border: Border.all(color: sa.outlineVariant),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '@plan:${plan.slug}',
-                            style: buildMonoTextStyle(
-                              base: theme.typography.body.xs,
-                              fontSize: 11,
-                              color: tokens.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            LucideIcons.copy,
-                            size: 11,
-                            color: tokens.textTertiary,
-                          ),
-                        ],
+                      const SizedBox(width: 4),
+                      Icon(
+                        LucideIcons.copy,
+                        size: 11,
+                        color: tokens.textTertiary,
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -201,65 +192,51 @@ class PlanMetadataStrip extends StatelessWidget {
                   ),
                 ),
               if (sourceTicketId != null && sourceTicketId.isNotEmpty)
-                Material(
-                  type: MaterialType.transparency,
+                FocusableInteractiveControl(
+                  key: const Key('plans.detail.sourceTicketLink'),
+                  onTap: () => openTicketInRightPanel(context, sourceTicketId),
                   borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    key: const Key('plans.detail.sourceTicketLink'),
-                    onTap: () =>
-                        openTicketInRightPanel(context, sourceTicketId),
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
+                  builder: (context, hovered, _) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
                     ),
-                    child: MinTargetBox(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.softCard,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
+                    decoration: BoxDecoration(
+                      color: hovered ? tokens.hover : tokens.softCard,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.ticket, size: 11, color: tokens.link),
+                        const SizedBox(width: 4),
+                        Text(
+                          '来源',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textTertiary,
                           ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              LucideIcons.ticket,
-                              size: 11,
-                              color: tokens.link,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '来源',
-                              style: theme.typography.body.xs.copyWith(
-                                fontSize: 11,
-                                color: tokens.textTertiary,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              sourceTicketId,
-                              style: theme.typography.body.xs.copyWith(
-                                fontSize: 11.5,
-                                color: tokens.link,
-                                fontWeight: FontWeight.w500,
-                                decoration: TextDecoration.underline,
-                                decorationColor: tokens.link,
-                              ),
-                            ),
-                            const SizedBox(width: 3),
-                            Icon(
-                              LucideIcons.arrowUpRight,
-                              size: 11,
-                              color: tokens.link,
-                            ),
-                          ],
+                        const SizedBox(width: 4),
+                        Text(
+                          sourceTicketId,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11.5,
+                            color: tokens.link,
+                            fontWeight: FontWeight.w500,
+                            decoration: TextDecoration.underline,
+                            decorationColor: tokens.link,
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 3),
+                        Icon(
+                          LucideIcons.arrowUpRight,
+                          size: 11,
+                          color: tokens.link,
+                        ),
+                      ],
                     ),
                   ),
                 ),

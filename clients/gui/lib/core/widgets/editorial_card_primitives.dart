@@ -6,7 +6,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_tooltip.dart';
-import 'layout_primitives.dart';
+import 'focusable_interactive_control.dart';
 
 /// Attention-based surface elevation tiers for cards across the workbench and dock:
 /// - [elevated]: High-attention items requiring immediate human decision (`tokens.elevated`, subtle border, soft shadow).
@@ -217,67 +217,68 @@ class EditorialGhostAction extends StatefulWidget {
 }
 
 class _EditorialGhostActionState extends State<EditorialGhostAction> {
-  bool _hovered = false;
-
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final enabled = widget.onTap != null;
     final hasLabel = widget.label.isNotEmpty;
-    final fg =
-        widget.foregroundColor ??
-        (enabled && _hovered ? tokens.textPrimary : tokens.textSecondary);
-    final effectiveFg = enabled ? fg : AppVisualTokens.disabledOf(fg);
+    final hasTooltip = widget.tooltip != null && widget.tooltip!.isNotEmpty;
+    final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
 
-    Widget content = MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-          hoverColor: tokens.hover,
-          onTap: widget.onTap,
-          child: MinTargetBox(
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: widget.compact ? 5 : 6,
-                vertical: widget.compact ? 3 : 4,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.icon != null) ...[
-                    Icon(widget.icon, size: 12.5, color: effectiveFg),
-                    if (hasLabel) SizedBox(width: widget.compact ? 3.5 : 4.5),
-                  ],
-                  if (hasLabel)
-                    Text(
-                      widget.label,
-                      style: TextStyle(
-                        fontSize: widget.compact ? 11.5 : 12,
-                        fontWeight: FontWeight.w500,
-                        color: effectiveFg,
-                        height: 1.2,
-                      ),
-                    ),
-                  if (widget.trailingIcon != null) ...[
-                    const SizedBox(width: 2.5),
-                    Icon(widget.trailingIcon, size: 12, color: effectiveFg),
-                  ],
+    Widget content = FocusableInteractiveControl(
+      onTap: widget.onTap,
+      disabledMouseCursor: MouseCursor.defer,
+      borderRadius: radius,
+      semanticLabel: !hasLabel && hasTooltip ? widget.tooltip : null,
+      builder: (context, hovered, _) {
+        final fg =
+            widget.foregroundColor ??
+            (enabled && hovered ? tokens.textPrimary : tokens.textSecondary);
+        final effectiveFg = enabled ? fg : AppVisualTokens.disabledOf(fg);
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: enabled && hovered ? tokens.hover : Colors.transparent,
+            borderRadius: radius,
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.compact ? 5 : 6,
+              vertical: widget.compact ? 3 : 4,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.icon != null) ...[
+                  Icon(widget.icon, size: 12.5, color: effectiveFg),
+                  if (hasLabel) SizedBox(width: widget.compact ? 3.5 : 4.5),
                 ],
-              ),
+                if (hasLabel)
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontSize: widget.compact ? 11.5 : 12,
+                      fontWeight: FontWeight.w500,
+                      color: effectiveFg,
+                      height: 1.2,
+                    ),
+                  ),
+                if (widget.trailingIcon != null) ...[
+                  const SizedBox(width: 2.5),
+                  Icon(widget.trailingIcon, size: 12, color: effectiveFg),
+                ],
+              ],
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
 
-    if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
-      content = AppTooltip(message: widget.tooltip!, child: content);
+    if (hasTooltip) {
+      content = AppTooltip(
+        message: widget.tooltip!,
+        excludeFromSemantics: !hasLabel,
+        child: content,
+      );
     }
     return content;
   }

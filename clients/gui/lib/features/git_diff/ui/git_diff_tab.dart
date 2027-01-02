@@ -4548,199 +4548,199 @@ class _ChangedFileTile extends StatelessWidget {
       _ => sa.onSurfaceVariant,
     };
 
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: sa.hoverOverlay,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          decoration: BoxDecoration(
-            color: active ? sa.surfaceContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-            border: Border.all(
-              color: active ? sa.outlineVariant : Colors.transparent,
-            ),
+    final radius = BorderRadius.circular(SaTokens.radiusSm);
+    return FocusableInteractiveControl(
+      onTap: onTap,
+      borderRadius: radius,
+      selected: active,
+      excludeSemantics: false,
+      builder: (context, hovered, _) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        decoration: BoxDecoration(
+          color: active
+              ? sa.surfaceContainer
+              : (hovered ? sa.hoverOverlay : Colors.transparent),
+          borderRadius: radius,
+          border: Border.all(
+            color: active ? sa.outlineVariant : Colors.transparent,
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (onToggleViewed != null) ...[
-                InkWell(
-                  onTap: onToggleViewed,
-                  borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-                  canRequestFocus: false,
-                  child: SizedBox(
-                    width: AppVisualTokens.minTargetSize,
-                    height: AppVisualTokens.minTargetSize,
-                    child: Center(
-                      child: SaCheckbox(
-                        key: Key('shell.gitDiff.fileViewed.${file.path}'),
-                        value: viewed,
-                        semanticLabel: viewed
-                            ? 'Mark ${file.fileName} as unviewed'
-                            : 'Mark ${file.fileName} as viewed',
-                        onChanged: (_) => onToggleViewed?.call(),
-                      ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (onToggleViewed != null) ...[
+              FocusableInteractiveControl(
+                onTap: onToggleViewed,
+                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                excludeSemantics: false,
+                child: SizedBox(
+                  width: AppVisualTokens.minTargetSize,
+                  height: AppVisualTokens.minTargetSize,
+                  child: Center(
+                    child: SaCheckbox(
+                      key: Key('shell.gitDiff.fileViewed.${file.path}'),
+                      value: viewed,
+                      semanticLabel: viewed
+                          ? 'Mark ${file.fileName} as unviewed'
+                          : 'Mark ${file.fileName} as viewed',
+                      onChanged: (_) => onToggleViewed?.call(),
                     ),
                   ),
                 ),
-                const SizedBox(width: 4),
-              ],
-              Expanded(
-                child: Opacity(
-                  opacity: viewed ? 0.6 : 1.0,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              file.fileName,
-                              style:
-                                  buildMonoTextStyle(
-                                    base: theme.typography.body.xs,
-                                    fontSize: 11.5,
-                                    height: 1.25,
-                                    color: active
-                                        ? sa.onSurface
-                                        : sa.onSurfaceVariant,
-                                  ).copyWith(
-                                    fontWeight: active
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                  ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Expanded(
+              child: Opacity(
+                opacity: viewed ? 0.6 : 1.0,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            file.fileName,
+                            style:
+                                buildMonoTextStyle(
+                                  base: theme.typography.body.xs,
+                                  fontSize: 11.5,
+                                  height: 1.25,
+                                  color: active
+                                      ? sa.onSurface
+                                      : sa.onSurfaceVariant,
+                                ).copyWith(
+                                  fontWeight: active
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          file.status,
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
+                            fontSize: 10.5,
+                            height: 1.2,
+                            color: statusColor,
+                          ).copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                    if (file.directoryPath != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        file.directoryPath!,
+                        style: buildMonoTextStyle(
+                          base: theme.typography.body.xs,
+                          fontSize: 10,
+                          height: 1.2,
+                          color: sa.outline,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        if (file.binary)
+                          Text(
+                            'BIN',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
+                              fontSize: 10,
+                              color: sa.outline,
+                            ),
+                          )
+                        else ...[
+                          Text(
+                            '+${file.added}',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
+                              fontSize: 10.5,
+                              color: tokens.diffAddedMarker,
                             ),
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            file.status,
+                            '-${file.removed}',
                             style: buildMonoTextStyle(
                               base: theme.typography.body.xs,
                               fontSize: 10.5,
-                              height: 1.2,
-                              color: statusColor,
-                            ).copyWith(fontWeight: FontWeight.w600),
+                              color: file.removed > 0
+                                  ? tokens.diffRemovedMarker
+                                  : sa.outline,
+                            ),
                           ),
                         ],
-                      ),
-                      if (file.directoryPath != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          file.directoryPath!,
-                          style: buildMonoTextStyle(
-                            base: theme.typography.body.xs,
-                            fontSize: 10,
-                            height: 1.2,
-                            color: sa.outline,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        if (commentCount > 0 ||
+                            unresolvedPrReviewCount > 0) ...[
+                          const Spacer(),
+                          if (unresolvedPrReviewCount > 0)
+                            Container(
+                              key: Key(
+                                'shell.gitDiff.fileReviewBadge.${file.path}',
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.statusWarningSurface,
+                                borderRadius: BorderRadius.circular(
+                                  SaTokens.radiusFull,
+                                ),
+                                border: Border.all(
+                                  color: tokens.statusWarningBorder,
+                                ),
+                              ),
+                              child: Text(
+                                '$unresolvedPrReviewCount',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.statusWarning,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (unresolvedPrReviewCount > 0 && commentCount > 0)
+                            const SizedBox(width: 4),
+                          if (commentCount > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: sa.primary,
+                                borderRadius: BorderRadius.circular(
+                                  SaTokens.radiusFull,
+                                ),
+                              ),
+                              child: Text(
+                                '$commentCount',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: sa.onPrimary,
+                                ),
+                              ),
+                            ),
+                        ],
                       ],
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          if (file.binary)
-                            Text(
-                              'BIN',
-                              style: buildMonoTextStyle(
-                                base: theme.typography.body.xs,
-                                fontSize: 10,
-                                color: sa.outline,
-                              ),
-                            )
-                          else ...[
-                            Text(
-                              '+${file.added}',
-                              style: buildMonoTextStyle(
-                                base: theme.typography.body.xs,
-                                fontSize: 10.5,
-                                color: tokens.diffAddedMarker,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '-${file.removed}',
-                              style: buildMonoTextStyle(
-                                base: theme.typography.body.xs,
-                                fontSize: 10.5,
-                                color: file.removed > 0
-                                    ? tokens.diffRemovedMarker
-                                    : sa.outline,
-                              ),
-                            ),
-                          ],
-                          if (commentCount > 0 ||
-                              unresolvedPrReviewCount > 0) ...[
-                            const Spacer(),
-                            if (unresolvedPrReviewCount > 0)
-                              Container(
-                                key: Key(
-                                  'shell.gitDiff.fileReviewBadge.${file.path}',
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.statusWarningSurface,
-                                  borderRadius: BorderRadius.circular(
-                                    SaTokens.radiusFull,
-                                  ),
-                                  border: Border.all(
-                                    color: tokens.statusWarningBorder,
-                                  ),
-                                ),
-                                child: Text(
-                                  '$unresolvedPrReviewCount',
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: tokens.statusWarning,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            if (unresolvedPrReviewCount > 0 && commentCount > 0)
-                              const SizedBox(width: 4),
-                            if (commentCount > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: sa.primary,
-                                  borderRadius: BorderRadius.circular(
-                                    SaTokens.radiusFull,
-                                  ),
-                                ),
-                                child: Text(
-                                  '$commentCount',
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: sa.onPrimary,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

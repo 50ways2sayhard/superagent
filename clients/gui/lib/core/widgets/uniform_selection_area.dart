@@ -12,6 +12,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../../core/theme/app_theme.dart';
 
+import 'focusable_interactive_control.dart';
 import 'quote_intent_scope.dart';
 import '../theme/app_visual_tokens.dart';
 import '../platform/text_selection_colors.dart';
@@ -198,6 +199,7 @@ class _UniformSelectionAreaState extends State<UniformSelectionArea> {
                       onQuote: () {
                         final text = _bubbleText;
                         _removeQuoteBubble();
+                        WidgetsBinding.instance.ensureVisualUpdate();
                         _quoteScope?.handleQuote(
                           text,
                           target: _quoteSource?.target,
@@ -484,29 +486,24 @@ class _QuoteBubble extends StatelessWidget {
     // selection toolbar: that widget is hard-wired to full-screen layout
     // constraints and fixed widths, which does not fit the free-floating
     // bubble use case.
-    return Material(
-      color: Colors.transparent,
-      child: Container(
+    return FocusableInteractiveControl(
+      onTap: onQuote,
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+      builder: (context, hovered, _) => Container(
         decoration: ShapeDecoration(
-          color: theme.colors.secondary,
+          color: hovered ? context.visualTokens.hover : theme.colors.secondary,
           shape: RoundedRectangleBorder(
             side: BorderSide(color: context.visualTokens.borderSubtle),
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
           ),
           shadows: context.visualTokens.floatingShadow,
         ),
-        child: InkWell(
-          customBorder: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          ),
-          onTap: onQuote,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            child: Text(
-              '引用',
-              style: theme.typography.body.sm.copyWith(
-                color: theme.colors.foreground,
-              ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Text(
+            '引用',
+            style: theme.typography.body.sm.copyWith(
+              color: theme.colors.foreground,
             ),
           ),
         ),

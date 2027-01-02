@@ -7,6 +7,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
@@ -812,11 +813,17 @@ class _PluginRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: Key('shell.plugins.row.${entry.id}'),
-        onTap: onTap,
+    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+    return FocusableInteractiveControl(
+      key: Key('shell.plugins.row.${entry.id}'),
+      borderRadius: radius,
+      excludeSemantics: false,
+      onTap: onTap,
+      builder: (context, hovered, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: hovered ? tokens.hover : Colors.transparent,
+          borderRadius: radius,
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(

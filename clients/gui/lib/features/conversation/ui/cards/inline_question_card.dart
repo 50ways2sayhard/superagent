@@ -1015,17 +1015,20 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             () {
               final isSelected = selectedKeys.contains(opt.key);
               final isRecommended = _isRecommendedOption(opt);
-              return Material(
-                type: MaterialType.transparency,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: Key(
-                    'shell.questionCard.option.${card.questionId}.${q.id}.${opt.key}',
+              final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+              return FocusableInteractiveControl(
+                key: Key(
+                  'shell.questionCard.option.${card.questionId}.${q.id}.${opt.key}',
+                ),
+                borderRadius: radius,
+                selected: !q.multiSelect ? isSelected : null,
+                checked: q.multiSelect ? isSelected : null,
+                onTap: _submitting ? null : () => _toggleOption(q, opt),
+                builder: (context, hovered, _) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: hovered ? tokens.hover : Colors.transparent,
+                    borderRadius: radius,
                   ),
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                  hoverColor: tokens.hover,
-                  onTap: _submitting ? null : () => _toggleOption(q, opt),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 6,
