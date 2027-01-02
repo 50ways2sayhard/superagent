@@ -735,8 +735,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     int? afterSeq,
     int? limit,
   });
-  Future<bool> previewSubscribeLogs({String? project, String? path});
-  Future<void> previewUnsubscribeLogs();
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  });
+  Future<void> previewUnsubscribeLogs({String? token});
   Future<PreviewVerifyResultView> previewVerify({
     String? project,
     String? path,
@@ -3632,13 +3636,19 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  }) async {
     if (!isWebSocketConnected) return false;
     try {
-      final data = await _callWs(
-        'preview/logs/subscribe',
-        _previewWorkspaceArgs(project: project, path: path),
-      );
+      final trimmedToken = token?.trim();
+      final data = await _callWs('preview/logs/subscribe', {
+        ..._previewWorkspaceArgs(project: project, path: path),
+        if (trimmedToken != null && trimmedToken.isNotEmpty)
+          'token': trimmedToken,
+      });
       return data['subscribed'] == true;
     } on SuperAgentApiException catch (e) {
       if (e.status == 404 || e.status == 501 || e.status == 503) {
@@ -3651,10 +3661,16 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<void> previewUnsubscribeLogs() async {
+  Future<void> previewUnsubscribeLogs({String? token}) async {
     if (!isWebSocketConnected) return;
     try {
-      await _callWs('preview/logs/unsubscribe', const {});
+      final trimmedToken = token?.trim();
+      await _callWs(
+        'preview/logs/unsubscribe',
+        trimmedToken != null && trimmedToken.isNotEmpty
+            ? {'token': trimmedToken}
+            : const {},
+      );
     } catch (_) {
       // Non-fatal cleanup.
     }

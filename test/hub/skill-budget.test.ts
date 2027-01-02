@@ -245,7 +245,7 @@ test('directSolo prompt never inlines SKILL.md body; read_skills loads on demand
     await engine.readSkills?.({ name: betaName })
     await engine.readSkills?.({ name: betaName })
     await engine.readSkills?.({ name: betaName })
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'done' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'done' })
   })
   hub1.receive(issueComment({ commentId: 9001, body: '@superagent run skill test' }))
   await hub1.drain()
@@ -293,7 +293,7 @@ test('directSolo prompt never inlines SKILL.md body; read_skills loads on demand
     if (card.kind !== 'dispatch') return
     catalogAfterRestart = engine.boundSkillCatalog?.('coder')
     listAfterRestart = await engine.readSkills?.()
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'done2' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'done2' })
   })
   t.after(() => hub2.close())
   hub2.receive(issueComment({ commentId: 9002, body: '@superagent check skill ranking' }))

@@ -834,6 +834,199 @@ test('.fvmrc and GitHub Actions workflows wire Flutter SDK version dynamically w
   )
 })
 
+function normalizeShellCommand(script: string): string {
+  return script
+    .replace(/\\\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function hasFlutterBuildWithNoPub(
+  script: string,
+  target: 'macos' | 'web',
+  mode: '--debug' | '--release',
+): boolean {
+  const normalized = normalizeShellCommand(script)
+  return (
+    new RegExp(`(?:^|\\s)flutter build ${target}(?:\\s|$)`).test(normalized) &&
+    new RegExp(`(?:^|\\s)${mode}(?:\\s|$)`).test(normalized) &&
+    /(?:^|\s)--no-pub(?:\s|$)/.test(normalized)
+  )
+}
+
+function getEffectiveWorkingDirectory(job: WorkflowJob, step: WorkflowStep): string | undefined {
+  if (typeof step['working-directory'] === 'string') {
+    return step['working-directory'].trim()
+  }
+  if (typeof job.defaults?.run?.['working-directory'] === 'string') {
+    return job.defaults.run['working-directory'].trim()
+  }
+  return undefined
+}
+
+function validateReleaseWorkflowParity(workflowContent: string): void {
+  const parsed = parseYaml(workflowContent) as WorkflowDocument | null
+  assert.ok(
+    parsed && typeof parsed === 'object',
+    '.github/workflows/release.yml must parse as YAML',
+  )
+
+  const jobs = parsed.jobs
+  assert.ok(jobs && typeof jobs === 'object', '.github/workflows/release.yml must define jobs')
+
+  const macosJob = jobs['build-macos']
+  assert.ok(
+    macosJob && Array.isArray(macosJob.steps),
+    '.github/workflows/release.yml must define a build-macos job with steps',
+  )
+  const macosSteps = macosJob.steps as WorkflowStep[]
+
+  const macosPubGetIndex = macosSteps.findIndex(
+    (step) =>
+      getEffectiveWorkingDirectory(macosJob, step) === 'clients/gui' &&
+      typeof step.run === 'string' &&
+      normalizeShellCommand(step.run).includes('flutter pub get --enforce-lockfile'),
+  )
+  assert.ok(
+    macosPubGetIndex >= 0,
+    'build-macos must run `flutter pub get --enforce-lockfile` in clients/gui',
+  )
+
+  const macosDebugBuildIndex = macosSteps.findIndex(
+    (step) =>
+      getEffectiveWorkingDirectory(macosJob, step) === 'clients/gui' &&
+      typeof step.run === 'string' &&
+      hasFlutterBuildWithNoPub(step.run, 'macos', '--debug'),
+  )
+  assert.ok(
+    macosDebugBuildIndex > macosPubGetIndex,
+    'build-macos must run `flutter build macos --debug --no-pub` in clients/gui after `flutter pub get --enforce-lockfile`',
+  )
+
+  const macosRunnerTestsIndex = macosSteps.findIndex((step) => {
+    if (getEffectiveWorkingDirectory(macosJob, step) !== 'clients/gui/macos') return false
+    if (typeof step.run !== 'string') return false
+    const normalized = normalizeShellCommand(step.run)
+    return (
+      normalized.includes('xcodebuild test') &&
+      normalized.includes('-workspace Runner.xcworkspace') &&
+      normalized.includes('-scheme Runner') &&
+      normalized.includes('-configuration Debug') &&
+      normalized.includes("-destination 'platform=macOS'") &&
+      normalized.includes('CODE_SIGNING_ALLOWED=NO')
+    )
+  })
+  assert.ok(
+    macosRunnerTestsIndex > macosDebugBuildIndex,
+    'build-macos must run `xcodebuild test` for RunnerTests in clients/gui/macos after `flutter build macos --debug --no-pub`',
+  )
+
+  const macosReleaseBuildIndex = macosSteps.findIndex(
+    (step) =>
+      getEffectiveWorkingDirectory(macosJob, step) === 'clients/gui' &&
+      typeof step.run === 'string' &&
+      hasFlutterBuildWithNoPub(step.run, 'macos', '--release'),
+  )
+  assert.ok(
+    macosReleaseBuildIndex > macosRunnerTestsIndex,
+    'build-macos must run `flutter build macos --release --no-pub` in clients/gui after RunnerTests',
+  )
+
+  const macosSmokeCheckIndex = macosSteps.findIndex((step) => {
+    if (typeof step.run !== 'string') return false
+    const lintIndex = step.run.indexOf('plutil -lint "$APP_BUNDLE/Contents/Info.plist"')
+    const plistBuddyIndex = step.run.indexOf(
+      '/usr/libexec/PlistBuddy -c \'Print :CFBundleShortVersionString\' "$APP_BUNDLE/Contents/Info.plist"',
+    )
+    return lintIndex >= 0 && plistBuddyIndex > lintIndex
+  })
+  assert.ok(
+    macosSmokeCheckIndex > macosReleaseBuildIndex,
+    'build-macos smoke check must run `plutil -lint "$APP_BUNDLE/Contents/Info.plist"` before PlistBuddy reads version keys',
+  )
+
+  const webJob = jobs['build-web']
+  assert.ok(
+    webJob && Array.isArray(webJob.steps),
+    '.github/workflows/release.yml must define a build-web job with steps',
+  )
+  const webSteps = webJob.steps as WorkflowStep[]
+
+  const webPubGetIndex = webSteps.findIndex(
+    (step) =>
+      getEffectiveWorkingDirectory(webJob, step) === 'clients/gui' &&
+      typeof step.run === 'string' &&
+      normalizeShellCommand(step.run).includes('flutter pub get --enforce-lockfile'),
+  )
+  assert.ok(
+    webPubGetIndex >= 0,
+    'build-web must run `flutter pub get --enforce-lockfile` in clients/gui',
+  )
+
+  const webReleaseBuildIndex = webSteps.findIndex(
+    (step) =>
+      getEffectiveWorkingDirectory(webJob, step) === 'clients/gui' &&
+      typeof step.run === 'string' &&
+      hasFlutterBuildWithNoPub(step.run, 'web', '--release'),
+  )
+  assert.ok(
+    webReleaseBuildIndex > webPubGetIndex,
+    'build-web must run `flutter build web --release --no-pub` in clients/gui after `flutter pub get --enforce-lockfile`',
+  )
+}
+
+test('.github/workflows/release.yml runs macOS Debug build, RunnerTests, Info.plist lint, and --no-pub release builds', () => {
+  const releaseWorkflow = readFileSync(resolve(ROOT, '.github/workflows/release.yml'), 'utf8')
+  validateReleaseWorkflowParity(releaseWorkflow)
+})
+
+test('validateReleaseWorkflowParity fails when macOS tests, Info.plist lint, or --no-pub flags are missing', () => {
+  const baseWorkflow = readFileSync(resolve(ROOT, '.github/workflows/release.yml'), 'utf8')
+
+  assert.throws(
+    () =>
+      validateReleaseWorkflowParity(
+        baseWorkflow.replace('flutter build macos --debug --no-pub', 'echo skipped'),
+      ),
+    /flutter build macos --debug --no-pub/,
+  )
+
+  assert.throws(
+    () => validateReleaseWorkflowParity(baseWorkflow.replace('xcodebuild test', 'echo skipped')),
+    /xcodebuild test/,
+  )
+
+  assert.throws(
+    () =>
+      validateReleaseWorkflowParity(
+        baseWorkflow.replace('plutil -lint "$APP_BUNDLE/Contents/Info.plist"', ''),
+      ),
+    /plutil -lint "\$APP_BUNDLE\/Contents\/Info\.plist"/,
+  )
+
+  assert.throws(
+    () =>
+      validateReleaseWorkflowParity(
+        baseWorkflow.replace(
+          'flutter build macos \\\n            --release \\\n            --no-pub',
+          'flutter build macos \\\n            --release',
+        ),
+      ),
+    /flutter build macos --release --no-pub/,
+  )
+
+  assert.throws(
+    () =>
+      validateReleaseWorkflowParity(
+        baseWorkflow.replace(
+          'flutter build web \\\n            --release \\\n            --no-pub',
+          'flutter build web \\\n            --release',
+        ),
+      ),
+    /flutter build web --release --no-pub/,
+  )
+})
+
 test('validateFvmrc fails with an actionable error when .fvmrc is invalid or missing flutter version', () => {
   assert.throws(() => validateFvmrc('{ invalid json'), /\.fvmrc must contain valid JSON/)
   assert.throws(() => validateFvmrc('{}'), /\.fvmrc must define a non-empty string "flutter"/)
@@ -1062,4 +1255,178 @@ jobs:
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
 `
   assert.throws(() => validateReleasePublishWorkflow(missingDraftFalseWorkflow), /--draft=false/)
+})
+
+interface AuditWorkflowDocument extends WorkflowDocument {
+  on?: {
+    schedule?: unknown
+    workflow_dispatch?: unknown
+  }
+  permissions?: Record<string, string>
+}
+
+function expandWorkflowSteps(
+  steps: WorkflowStep[],
+  resolveLocalAction: LocalActionResolver,
+): WorkflowStep[] {
+  const expanded: WorkflowStep[] = []
+  for (const step of steps) {
+    if (typeof step?.uses === 'string' && step.uses.startsWith('./')) {
+      const localAction = resolveLocalAction(step.uses)
+      if (localAction) {
+        const actionDoc = parseYaml(localAction.content) as CompositeActionDocument | null
+        if (actionDoc?.runs?.using === 'composite' && Array.isArray(actionDoc.runs.steps)) {
+          expanded.push(...(actionDoc.runs.steps as WorkflowStep[]))
+          continue
+        }
+      }
+    }
+    expanded.push(step)
+  }
+  return expanded
+}
+
+function validateWorkflowNpmAuditGate(
+  workflowPath: string,
+  jobName: string,
+  workflowContent: string,
+  resolveLocalAction: LocalActionResolver = resolveLocalCompositeAction,
+): void {
+  const workflow = parseYaml(workflowContent) as AuditWorkflowDocument | null
+  const job = workflow?.jobs?.[jobName]
+  assert.ok(job && typeof job === 'object', `${workflowPath} must define job "${jobName}"`)
+
+  const rawSteps = Array.isArray(job.steps) ? (job.steps as WorkflowStep[]) : []
+  const steps = expandWorkflowSteps(rawSteps, resolveLocalAction)
+  const installIdx = steps.findIndex(
+    (step) => typeof step?.run === 'string' && /(?:^|\s)npm ci(?:\s|$)/.test(step.run),
+  )
+  assert.ok(
+    installIdx >= 0,
+    `${workflowPath} job "${jobName}" must run \`npm ci\` (inline or via a local composite action) before auditing dependencies`,
+  )
+
+  const auditIdx = steps.findIndex(
+    (step) => typeof step?.run === 'string' && /(?:^|\s)npm run audit:deps(?:\s|$)/.test(step.run),
+  )
+  assert.ok(
+    auditIdx >= 0,
+    `${workflowPath} job "${jobName}" must invoke \`npm run audit:deps\` to check high/critical production vulnerabilities`,
+  )
+  assert.ok(
+    auditIdx > installIdx,
+    `${workflowPath} job "${jobName}" must run \`npm run audit:deps\` after \`npm ci\``,
+  )
+}
+
+test('dependency-audit workflow schedules npm run audit:deps after npm ci with read-only permissions', () => {
+  const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>
+  }
+  assert.equal(
+    pkg.scripts?.['audit:deps'],
+    'npm audit --omit=dev --audit-level=high',
+    'package.json must define scripts["audit:deps"] as "npm audit --omit=dev --audit-level=high"',
+  )
+
+  const auditWorkflowPath = '.github/workflows/dependency-audit.yml'
+  const auditContent = readFileSync(resolve(ROOT, auditWorkflowPath), 'utf8')
+  const parsed = parseYaml(auditContent) as AuditWorkflowDocument | null
+  assert.ok(
+    Array.isArray(parsed?.on?.schedule) && parsed.on.schedule.length > 0,
+    `${auditWorkflowPath} must configure a schedule trigger`,
+  )
+  assert.ok(
+    parsed?.on && Object.prototype.hasOwnProperty.call(parsed.on, 'workflow_dispatch'),
+    `${auditWorkflowPath} must allow manual workflow_dispatch runs`,
+  )
+  assert.equal(
+    parsed?.permissions?.contents,
+    'read',
+    `${auditWorkflowPath} must declare read-only contents permissions`,
+  )
+
+  validateWorkflowNpmAuditGate(auditWorkflowPath, 'npm-audit', auditContent)
+})
+
+test('validateWorkflowNpmAuditGate supports local composite actions and rejects missing or misordered audit:deps', () => {
+  const compositeWorkflow = `
+name: Dependency Audit
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/setup-node
+      - name: Audit production dependencies
+        run: npm run audit:deps
+`
+  const setupNodeCompositeAction = `
+name: Set up Node.js
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      run: npm ci --ignore-scripts
+`
+  validateWorkflowNpmAuditGate(
+    '.github/workflows/dependency-audit.yml',
+    'npm-audit',
+    compositeWorkflow,
+    (usesRef) =>
+      usesRef === './.github/actions/setup-node'
+        ? {
+            actionPath: '.github/actions/setup-node/action.yml',
+            content: setupNodeCompositeAction,
+          }
+        : null,
+  )
+
+  const missingAuditWorkflow = `
+name: Dependency Audit
+on: workflow_dispatch
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install dependencies
+        run: npm ci
+      - name: Test
+        run: npm test
+`
+  assert.throws(
+    () =>
+      validateWorkflowNpmAuditGate(
+        '.github/workflows/dependency-audit.yml',
+        'npm-audit',
+        missingAuditWorkflow,
+      ),
+    /must invoke `npm run audit:deps`/,
+  )
+
+  const misorderedAuditWorkflow = `
+name: Dependency Audit
+on: workflow_dispatch
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Audit dependencies
+        run: npm run audit:deps
+      - name: Install dependencies
+        run: npm ci
+`
+  assert.throws(
+    () =>
+      validateWorkflowNpmAuditGate(
+        '.github/workflows/dependency-audit.yml',
+        'npm-audit',
+        misorderedAuditWorkflow,
+      ),
+    /must run `npm run audit:deps` after `npm ci`/,
+  )
 })
