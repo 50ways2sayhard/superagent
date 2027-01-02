@@ -546,6 +546,8 @@ void main() {
   testWidgets(
     'keyboard Ctrl+C copies multi-line selection with newlines even without QuoteIntentScope',
     (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -630,12 +632,13 @@ void main() {
 
       expect(copied, 'bravo charlie delta echo\nfoxtrot ');
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(
     'selectedPlainText orders virtualized ListView rows visually after scrolling up',
     (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -759,12 +762,13 @@ void main() {
             'row-53 payload text',
       ]);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(
     'CopySelectionTextIntent passes through when selection is empty or focus is in a nested EditableText',
     (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -842,7 +846,6 @@ void main() {
 
       expect(copied, 'editable');
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   group('normalizeQuotedSelection', () {
