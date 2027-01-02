@@ -1162,6 +1162,7 @@ export interface PlanArtifactRecord {
   kind: PlanArtifactKind
   title: string
   body: string | null
+  hasBody?: boolean
   pr: string | null
   filePath: string | null
   links: string[]
@@ -1187,7 +1188,8 @@ type RawPlanArtifactRow = {
   key: string
   kind: string
   title: string
-  body: string | null
+  body?: string | null
+  has_body?: number | boolean
   pr: string | null
   file_path: string | null
   links_json: string
@@ -1219,7 +1221,7 @@ function parseArtifactDiffTargets(raw: string | null | undefined): GitDiffTarget
   }
 }
 
-function mapPlanArtifactRow(r: RawPlanArtifactRow): PlanArtifactRecord {
+function mapPlanArtifactRow(r: RawPlanArtifactRow, includeBody = true): PlanArtifactRecord {
   const diffTargets = parseArtifactDiffTargets(r.meta_json)
   return {
     id: r.id,
@@ -1227,7 +1229,8 @@ function mapPlanArtifactRow(r: RawPlanArtifactRow): PlanArtifactRecord {
     key: r.key,
     kind: r.kind as PlanArtifactKind,
     title: r.title,
-    body: r.body,
+    body: includeBody ? (r.body ?? null) : null,
+    ...(includeBody ? {} : { hasBody: Boolean(r.has_body) }),
     pr: r.pr,
     filePath: r.file_path,
     links: parseArtifactLinks(r.links_json),
@@ -1307,12 +1310,50 @@ export function deletePlanArtifact(db: Db, planId: number, key: string): boolean
   return Number(res.changes ?? 0) > 0
 }
 
-export function listPlanArtifacts(db: Db, planId: number): PlanArtifactRecord[] {
+export function listPlanArtifacts(
+  db: Db,
+  planId: number,
+  opts?: { includeBody?: boolean },
+): PlanArtifactRecord[] {
   if (!tableExists(db, 'plan_artifact')) return []
+  const includeBody = opts?.includeBody !== false
+  const projection = includeBody
+    ? '*'
+    : `id, plan_id, key, kind, title,
+      (body IS NOT NULL AND TRIM(body, char(9, 10, 13, 32)) != '') AS has_body,
+      pr, file_path, links_json, meta_json,
+      source_ticket_id, source_report_id, role, created_at, updated_at`
   const rows = db
-    .prepare('SELECT * FROM plan_artifact WHERE plan_id = ? ORDER BY updated_at DESC, id DESC')
+    .prepare(
+      `SELECT ${projection} FROM plan_artifact WHERE plan_id = ? ORDER BY updated_at DESC, id DESC`,
+    )
     .all(planId) as unknown as RawPlanArtifactRow[]
-  return rows.map(mapPlanArtifactRow)
+  return rows.map((row) => mapPlanArtifactRow(row, includeBody))
+}
+
+export function getPlanArtifactBodiesByIds(
+  db: Db,
+  ids: readonly number[],
+): Map<number, { body: string | null; filePath: string | null }> {
+  const out = new Map<number, { body: string | null; filePath: string | null }>()
+  if (!tableExists(db, 'plan_artifact')) return out
+  const unique = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))]
+  if (unique.length === 0) return out
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500)
+    const placeholders = chunk.map(() => '?').join(', ')
+    const rows = db
+      .prepare(`SELECT id, body, file_path FROM plan_artifact WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as {
+      id: number
+      body: string | null
+      file_path: string | null
+    }[]
+    for (const r of rows) {
+      out.set(r.id, { body: r.body, filePath: r.file_path })
+    }
+  }
+  return out
 }
 
 export function listPlanArtifactDiffTargets(db: Db, planId: number): GitDiffTarget[] {

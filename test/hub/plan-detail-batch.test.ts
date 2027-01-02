@@ -1265,3 +1265,309 @@ test('getPlanDetail() summary mode (includeArtifactBodies: false) omits artifact
     db.close()
   }
 })
+
+test('getPlanDetail() summary mode pushes body-omitting SQL projections, filters excluded step report IDs in SQL, handles malformed JSON and filePath artifacts, and deduplicates non-PR collisions on longLived tickets identically to full mode', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const stripBodies = <
+    T extends {
+      artifacts: { body?: string; hasBody?: boolean }[]
+      stepReports: { body?: string; hasBody?: boolean }[]
+    },
+  >(
+    detail: T,
+  ) => {
+    const project = (items: { body?: string; hasBody?: boolean }[]) =>
+      items.map(({ body, ...rest }) => ({
+        ...rest,
+        hasBody: Boolean(rest.hasBody || body?.trim()),
+      }))
+    return {
+      ...detail,
+      artifacts: project(detail.artifacts),
+      stepReports: project(detail.stepReports),
+    }
+  }
+
+  try {
+    db.exec('BEGIN')
+    const planId = Number(
+      db
+        .prepare(
+          `INSERT INTO plan (slug, title, summary, body_markdown, status, version, initiator, created_at, updated_at)
+           VALUES ('sql-proj-plan', 'SQL Projection Plan', 'Summary', '# Plan Body', ?, 1, 'alice', ?, ?)`,
+        )
+        .run(PLAN_STATUS_CODE.executing, now - 10_000, now - 1_000).lastInsertRowid,
+    )
+
+    const insertStep = db.prepare(
+      `INSERT INTO plan_step (plan_id, step_key, sort_order, title, description, role, ticket_id)
+       VALUES (?, ?, ?, ?, ?, 'coder', ?)`,
+    )
+    const insertTicket = db.prepare(
+      `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, plan_step_id, created_at)
+       VALUES (?, ?, ?, '{}', '[]', NULL, NULL, ?, ?, ?, ?)`,
+    )
+    const insertAssign = db.prepare(
+      `INSERT INTO assignment (id, ticket_id, status, role, prompt, context, accepted, attempt, created_at)
+       VALUES (?, ?, 'done', 'work', 'run', '[]', 1, 1, ?)`,
+    )
+    const insertReport = db.prepare(
+      `INSERT INTO report (ticket_id, assignment_id, status, data, at, origin)
+       VALUES (?, ?, ?, ?, ?, 'role')`,
+    )
+
+    // Step 1: regular ticket with execution artifact, step process report, and a malformed report.data row
+    const tid1 = 'PROJ-T-1'
+    const step1Id = Number(
+      insertStep.run(planId, 'S1', 1, 'Regular Step', 'Desc', tid1).lastInsertRowid,
+    )
+    insertTicket.run(
+      tid1,
+      'regular-step',
+      '{}',
+      JSON.stringify({ role: 'coder', initiator: 'alice' }),
+      planId,
+      step1Id,
+      now - 9_000,
+    )
+    insertAssign.run('A-proj-1-step', tid1, now - 8_000)
+    insertAssign.run('A-proj-1-bad', tid1, now - 7_500)
+    insertAssign.run('A-proj-1-final', tid1, now - 7_000)
+
+    insertReport.run(
+      tid1,
+      'A-proj-1-step',
+      'waiting',
+      JSON.stringify({
+        status: 'waiting',
+        summary: 'STEP_SUMMARY_MARKER ' + 'W'.repeat(2048),
+        deliverable: {
+          kind: 'handoff',
+          title: 'Step 1 Handoff',
+          body: 'STEP_BODY_MARKER ' + 'H'.repeat(4096),
+        },
+      }),
+      now - 8_000,
+    )
+    insertReport.run(tid1, 'A-proj-1-bad', 'blocked', '{not valid json', now - 7_500)
+    insertReport.run(
+      tid1,
+      'A-proj-1-final',
+      'ready',
+      JSON.stringify({
+        status: 'ready',
+        summary: 'Ready',
+        deliverable: {
+          kind: 'report',
+          title: 'Step 1 Deliverable',
+          body: 'EXEC_BODY_MARKER ' + 'E'.repeat(4096),
+          links: ['https://example.com/spec'],
+        },
+        files: ['src/index.ts'],
+      }),
+      now - 7_000,
+    )
+
+    // Curated artifacts: one with body, one with filePath only (body=null)
+    upsertPlanArtifact(db, {
+      planId,
+      key: 'curated-with-body',
+      kind: 'document',
+      title: 'Curated With Body',
+      body: 'CURATED_BODY_MARKER ' + 'C'.repeat(4096),
+      role: 'architect',
+      at: now - 2_000,
+    })
+    const fileOnlyCurated = upsertPlanArtifact(db, {
+      planId,
+      key: 'curated-file-only',
+      kind: 'file',
+      title: 'Curated File Only',
+      body: null,
+      filePath: 'docs/architecture.md',
+      role: 'architect',
+      at: now - 1_500,
+    })
+    db.exec('COMMIT')
+
+    const ctx = { db, now: () => now, projects: [], lifecycleHooks: [] }
+
+    // Capture SQL in summary mode (no non-PR metadata collisions yet)
+    const fullDetail = getPlanDetail(ctx, planId, { includeArtifactBodies: true })!
+    const { result: summaryDetailResult, queries: summaryQueries } = captureSql(db, () =>
+      getPlanDetail(ctx, planId, { includeArtifactBodies: false }),
+    )
+    const summaryDetail = summaryDetailResult!
+
+    assert.deepEqual(summaryDetail, stripBodies(fullDetail))
+
+    // Verify filePath-only curated artifact preserves hasBody: true
+    const fileOnlyView = summaryDetail.artifacts.find(
+      (a) => a.reportId === -(1_000_000 + fileOnlyCurated.id),
+    )!
+    assert.ok(fileOnlyView)
+    assert.equal(fileOnlyView.hasBody, true)
+    assert.equal('body' in fileOnlyView, false)
+
+    // Verify plan_artifact query omits body and projects has_body
+    const planArtifactQueries = summaryQueries.filter((q) =>
+      /\bFROM\s+plan_artifact\b/i.test(q.sql),
+    )
+    assert.ok(planArtifactQueries.length > 0)
+    for (const q of planArtifactQueries) {
+      assert.ok(!/SELECT\s+\*\s+FROM\s+plan_artifact/i.test(q.sql), `unexpected SELECT *: ${q.sql}`)
+      assert.ok(/\bAS\s+has_body\b/i.test(q.sql), `expected has_body projection: ${q.sql}`)
+    }
+
+    // Verify report queries project compact JSON with json_valid(r.data) instead of raw r.data
+    const reportQueries = summaryQueries.filter((q) => /\bFROM\s+report\s+r\b/i.test(q.sql))
+    assert.ok(reportQueries.length >= 2, 'expected deliverable and step report queries')
+    for (const q of reportQueries) {
+      assert.ok(!/,\s*r\.data\s*,/i.test(q.sql), `unexpected raw r.data selection: ${q.sql}`)
+      assert.ok(/json_valid\(r\.data\)/i.test(q.sql), `expected json_valid(r.data) guard: ${q.sql}`)
+      assert.ok(/json_object\(/i.test(q.sql), `expected json_object projection: ${q.sql}`)
+    }
+
+    // Verify stepReportsForTickets forwards excludeReportIds into SQL
+    const stepReportQuery = reportQueries.find((q) => /r\.status\s*!=\s*'progress'/i.test(q.sql))
+    assert.ok(stepReportQuery, 'expected step process report query')
+    assert.ok(
+      /r\.id\s+NOT\s+IN\s*\(/i.test(stepReportQuery.sql),
+      `expected excludeReportIds in SQL: ${stepReportQuery.sql}`,
+    )
+
+    // Verify zero fallback report body lookups when there are no non-PR metadata collisions
+    const fallbackBodyQueries = summaryQueries.filter((q) =>
+      /SELECT\s+id,\s*status,\s*data\s+FROM\s+report\s+WHERE\s+id\s+IN/i.test(q.sql),
+    )
+    assert.equal(fallbackBodyQueries.length, 0)
+
+    // Now add a longLived ticket with non-PR metadata collisions:
+    // 2 identical-body reports (must deduplicate to 1), 1 different-body report (must stay distinct),
+    // and 1 body-less report with same metadata (must stay distinct).
+    db.exec('BEGIN')
+    const tidLong = 'PROJ-T-LONG'
+    const step2Id = Number(
+      insertStep.run(planId, 'S2', 2, 'Long-Lived Step', 'Desc', tidLong).lastInsertRowid,
+    )
+    insertTicket.run(
+      tidLong,
+      'long-lived-step',
+      JSON.stringify({ longLived: true }),
+      JSON.stringify({ role: 'coder', initiator: 'alice' }),
+      planId,
+      step2Id,
+      now - 6_000,
+    )
+    const sharedLinks = ['https://example.com/runbook']
+    const sharedFiles = ['src/service.ts']
+    insertAssign.run('A-long-1', tidLong, now - 5_400)
+    insertAssign.run('A-long-2', tidLong, now - 5_300)
+    insertAssign.run('A-long-3', tidLong, now - 5_200)
+    insertAssign.run('A-long-4', tidLong, now - 5_100)
+
+    const repDupOlder = Number(
+      insertReport.run(
+        tidLong,
+        'A-long-1',
+        'ready',
+        JSON.stringify({
+          status: 'ready',
+          deliverable: {
+            kind: 'report',
+            title: 'Periodic Audit',
+            body: 'IDENTICAL_AUDIT_BODY',
+            links: sharedLinks,
+          },
+          files: sharedFiles,
+        }),
+        now - 5_400,
+      ).lastInsertRowid,
+    )
+    const repDiffBody = Number(
+      insertReport.run(
+        tidLong,
+        'A-long-2',
+        'ready',
+        JSON.stringify({
+          status: 'ready',
+          deliverable: {
+            kind: 'report',
+            title: 'Periodic Audit',
+            body: 'DIFFERENT_AUDIT_BODY',
+            links: sharedLinks,
+          },
+          files: sharedFiles,
+        }),
+        now - 5_300,
+      ).lastInsertRowid,
+    )
+    const repDupNewer = Number(
+      insertReport.run(
+        tidLong,
+        'A-long-3',
+        'ready',
+        JSON.stringify({
+          status: 'ready',
+          deliverable: {
+            kind: 'report',
+            title: 'Periodic Audit',
+            body: 'IDENTICAL_AUDIT_BODY',
+            links: sharedLinks,
+          },
+          files: sharedFiles,
+        }),
+        now - 5_200,
+      ).lastInsertRowid,
+    )
+    const repNoBody = Number(
+      insertReport.run(
+        tidLong,
+        'A-long-4',
+        'ready',
+        JSON.stringify({
+          status: 'ready',
+          deliverable: {
+            kind: 'report',
+            title: 'Periodic Audit',
+            links: sharedLinks,
+          },
+          files: sharedFiles,
+        }),
+        now - 5_100,
+      ).lastInsertRowid,
+    )
+    db.exec('COMMIT')
+
+    const fullWithCollision = getPlanDetail(ctx, planId, { includeArtifactBodies: true })!
+    const { result: summaryWithCollisionResult, queries: collisionQueries } = captureSql(db, () =>
+      getPlanDetail(ctx, planId, { includeArtifactBodies: false }),
+    )
+    const summaryWithCollision = summaryWithCollisionResult!
+
+    assert.deepEqual(summaryWithCollision, stripBodies(fullWithCollision))
+
+    const longLivedArtifacts = summaryWithCollision.artifacts.filter((a) => a.ticketId === tidLong)
+    assert.deepEqual(
+      longLivedArtifacts.map((a) => a.reportId),
+      [repNoBody, repDupNewer, repDiffBody],
+      `expected repDupOlder (${repDupOlder}) to be deduplicated against repDupNewer (${repDupNewer}) while keeping repDiffBody and repNoBody`,
+    )
+    assert.equal(longLivedArtifacts.find((a) => a.reportId === repNoBody)?.hasBody, false)
+    assert.equal(longLivedArtifacts.find((a) => a.reportId === repDupNewer)?.hasBody, true)
+    assert.equal(longLivedArtifacts.find((a) => a.reportId === repDiffBody)?.hasBody, true)
+
+    // Verify fallback lookup fetched ONLY the 3 colliding body-bearing report IDs (not repNoBody or unrelated reports)
+    const collisionFallbacks = collisionQueries.filter((q) =>
+      /SELECT\s+id,\s*status,\s*data\s+FROM\s+report\s+WHERE\s+id\s+IN/i.test(q.sql),
+    )
+    assert.equal(collisionFallbacks.length, 1)
+    assert.deepEqual(
+      [...(collisionFallbacks[0].params as number[])].sort((a, b) => a - b),
+      [repDupOlder, repDiffBody, repDupNewer].sort((a, b) => a - b),
+    )
+  } finally {
+    db.close()
+  }
+})
