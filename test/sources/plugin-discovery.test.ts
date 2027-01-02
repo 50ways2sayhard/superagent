@@ -453,4 +453,36 @@ test('manifest and install.json readers reject symlinks and allow link mode unde
   const asyncManifest = await loadPluginManifestAsync(linkEntryDir)
   assert.equal(asyncManifest.id, 'dev-plug')
   assert.equal(asyncManifest.installMeta?.mode, 'link')
+
+  // 5) discoverInstalledPlugins and discoverInstalledPluginsAsync reject symlinked <hubDir>/plugins/<id> roots
+  const outsidePlugins = join(root, 'outside-plugins')
+  writeMinimalPlugin(outsidePlugins, 'escaped-plug', '1.0.0')
+  const hubPlugins = join(root, 'hub-plugins')
+  mkdirSync(hubPlugins, { recursive: true })
+  writeMinimalPlugin(hubPlugins, 'real-plug', '1.0.0')
+  symlinkSync(join(outsidePlugins, 'escaped-plug'), join(hubPlugins, 'escaped-plug'))
+
+  const syncLogs: Record<string, unknown>[] = []
+  const discoveredSync = discoverInstalledPlugins(hubPlugins, (e) => syncLogs.push(e))
+  assert.deepEqual(
+    discoveredSync.map((p) => p.id),
+    ['real-plug'],
+  )
+  assert.ok(
+    syncLogs.some(
+      (e) => e.kind === 'plugin.manifest_error' && /symbolic link/i.test(String(e.error ?? '')),
+    ),
+  )
+
+  const asyncLogs: Record<string, unknown>[] = []
+  const discoveredAsync = await discoverInstalledPluginsAsync(hubPlugins, (e) => asyncLogs.push(e))
+  assert.deepEqual(
+    discoveredAsync.map((p) => p.id),
+    ['real-plug'],
+  )
+  assert.ok(
+    asyncLogs.some(
+      (e) => e.kind === 'plugin.manifest_error' && /symbolic link/i.test(String(e.error ?? '')),
+    ),
+  )
 })

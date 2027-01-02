@@ -4,8 +4,8 @@
 // compatibility checking, and non-spawning prerequisite PATH probing.
 // Malformed manifests are skipped with a structured log entry so a broken plugin
 // package never breaks the Integrations page or Hub startup.
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { access, lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { expandHome } from '../../../config/path.ts'
@@ -657,13 +657,21 @@ export function discoverInstalledPlugins(
   for (const name of entries) {
     if (name.startsWith('.')) continue
     const dir = join(pluginsDir, name)
-    let isDir = false
+    let st
     try {
-      isDir = statSync(dir).isDirectory()
+      st = lstatSync(dir)
     } catch {
       continue
     }
-    if (!isDir) continue
+    if (st.isSymbolicLink()) {
+      log?.({
+        kind: 'plugin.manifest_error',
+        dir,
+        error: `disallowed symbolic link: plugin directory ${dir}`,
+      })
+      continue
+    }
+    if (!st.isDirectory()) continue
     const hasManifestOrPointer =
       existsSync(join(dir, 'plugin.yaml')) ||
       existsSync(join(dir, 'plugin.yml')) ||
@@ -706,13 +714,21 @@ export async function discoverInstalledPluginsAsync(
     entries.map(async (name): Promise<InstalledPluginManifest | null> => {
       if (name.startsWith('.')) return null
       const dir = join(pluginsDir, name)
-      let isDir = false
+      let st
       try {
-        isDir = (await stat(dir)).isDirectory()
+        st = await lstat(dir)
       } catch {
         return null
       }
-      if (!isDir) return null
+      if (st.isSymbolicLink()) {
+        log?.({
+          kind: 'plugin.manifest_error',
+          dir,
+          error: `disallowed symbolic link: plugin directory ${dir}`,
+        })
+        return null
+      }
+      if (!st.isDirectory()) return null
       const [hasYaml, hasYml, hasInstallJson] = await Promise.all([
         pathExistsAsync(join(dir, 'plugin.yaml')),
         pathExistsAsync(join(dir, 'plugin.yml')),

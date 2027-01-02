@@ -14,7 +14,6 @@ import {
   mkdir,
   open,
   readdir,
-  readFile,
   realpath,
   rename,
   rm,
@@ -23,8 +22,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
-import { gunzip } from 'node:zlib'
+import { createGunzip } from 'node:zlib'
 import { expandHome } from '../../../config/path.ts'
 import type {
   InstalledPluginManifest,
@@ -64,7 +62,10 @@ const DEFAULT_STEP_TIMEOUT_SEC = 180
 const DEFAULT_LOG_TAIL_BYTES = 16 * 1024
 const SKIP_CHECKSUM_NAMES = new Set(['install.json', 'install.log', '.git', 'node_modules'])
 const COPY_SKIP_NAMES = new Set(['.git', 'install.json', 'install.log'])
-const gunzipAsync = promisify(gunzip)
+const DEFAULT_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
+const MAX_TAR_METADATA_BYTES = 1 * 1024 * 1024
+
+class ArchiveValidationError extends Error {}
 
 function isTarballPath(p: string): boolean {
   const lower = p.toLowerCase()
@@ -262,21 +263,40 @@ function verifyTarHeaderChecksum(buf: Buffer, offset: number): boolean {
   return unsignedSum === expected || signedSum === expected
 }
 
-function parsePaxRecords(data: Buffer): Map<string, string> {
+function parsePaxRecords(archivePath: string, data: Buffer): Map<string, string> {
   const out = new Map<string, string>()
   let pos = 0
   while (pos < data.length) {
     const spaceIdx = data.indexOf(0x20, pos)
-    if (spaceIdx <= pos) break
-    const lenStr = data.subarray(pos, spaceIdx).toString('ascii')
-    const recLen = Number.parseInt(lenStr, 10)
-    if (!Number.isFinite(recLen) || recLen <= 0 || pos + recLen > data.length) break
-    const record = data.subarray(spaceIdx + 1, pos + recLen).toString('utf8')
-    const trimmed = record.endsWith('\n') ? record.slice(0, -1) : record
-    const eqIdx = trimmed.indexOf('=')
-    if (eqIdx > 0) {
-      out.set(trimmed.slice(0, eqIdx), trimmed.slice(eqIdx + 1))
+    if (spaceIdx <= pos) {
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains malformed PAX extended header`,
+      )
     }
+    const lenStr = data.subarray(pos, spaceIdx).toString('ascii')
+    if (!/^\d+$/.test(lenStr)) {
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains malformed PAX record length`,
+      )
+    }
+    const recLen = Number.parseInt(lenStr, 10)
+    const minLen = spaceIdx - pos + 2
+    if (!Number.isSafeInteger(recLen) || recLen < minLen || pos + recLen > data.length) {
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains invalid PAX record length`,
+      )
+    }
+    if (data[pos + recLen - 1] !== 0x0a) {
+      throw new ArchiveValidationError(`archive "${archivePath}" contains unterminated PAX record`)
+    }
+    const record = data.subarray(spaceIdx + 1, pos + recLen - 1).toString('utf8')
+    const eqIdx = record.indexOf('=')
+    if (eqIdx <= 0) {
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains malformed PAX record entry`,
+      )
+    }
+    out.set(record.slice(0, eqIdx), record.slice(eqIdx + 1))
     pos += recLen
   }
   return out
@@ -284,92 +304,143 @@ function parsePaxRecords(data: Buffer): Map<string, string> {
 
 function assertSafeArchiveEntryPath(archivePath: string, entryPath: string): void {
   if (!entryPath) {
-    throw new Error(`archive "${archivePath}" contains entry with empty path`)
+    throw new ArchiveValidationError(`archive "${archivePath}" contains entry with empty path`)
   }
   if (entryPath.includes('\0')) {
-    throw new Error(`archive "${archivePath}" contains invalid NUL byte in entry path`)
+    throw new ArchiveValidationError(
+      `archive "${archivePath}" contains invalid NUL byte in entry path`,
+    )
   }
   if (entryPath.startsWith('/') || entryPath.startsWith('\\') || /^[A-Za-z]:/.test(entryPath)) {
-    throw new Error(`archive "${archivePath}" contains disallowed absolute path: ${entryPath}`)
+    throw new ArchiveValidationError(
+      `archive "${archivePath}" contains disallowed absolute path: ${entryPath}`,
+    )
   }
   const segments = entryPath.split(/[\\/]/)
   if (segments.some((seg) => seg === '..')) {
-    throw new Error(`archive "${archivePath}" contains disallowed path traversal: ${entryPath}`)
+    throw new ArchiveValidationError(
+      `archive "${archivePath}" contains disallowed path traversal: ${entryPath}`,
+    )
   }
 }
 
-async function validateTarballArchive(archivePath: string): Promise<void> {
-  const raw = await readFile(archivePath)
-  let tarBuf: Buffer
-  if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
-    try {
-      tarBuf = await gunzipAsync(raw)
-    } catch (err) {
-      throw new Error(
-        `failed to inspect archive "${archivePath}": ${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
-  } else {
-    tarBuf = raw
+async function hasGzipMagic(archivePath: string): Promise<boolean> {
+  const fh = await open(archivePath, 'r')
+  try {
+    const magic = Buffer.alloc(2)
+    const { bytesRead } = await fh.read(magic, 0, 2, 0)
+    return bytesRead === 2 && magic[0] === 0x1f && magic[1] === 0x8b
+  } finally {
+    await fh.close()
   }
+}
 
-  let offset = 0
+export async function validateTarballArchive(
+  archivePath: string,
+  opts?: { maxUncompressedBytes?: number },
+): Promise<void> {
+  const maxUncompressedBytes = opts?.maxUncompressedBytes ?? DEFAULT_MAX_ARCHIVE_UNCOMPRESSED_BYTES
+  const gzipped = await hasGzipMagic(archivePath)
+  const fileStream = createReadStream(archivePath)
+  const gunzipStream = gzipped ? createGunzip({ chunkSize: 16 * 1024 }) : undefined
+  if (gunzipStream) {
+    fileStream.on('error', (err) => gunzipStream.destroy(err))
+    fileStream.pipe(gunzipStream)
+  }
+  const inputStream = gunzipStream ?? fileStream
+
+  let totalBytes = 0
+  const headerBuf = Buffer.alloc(512)
+  let headerFilled = 0
+  const parserState: { mode: 'header' | 'metadata' | 'skip' } = { mode: 'header' }
+  let metadataType: 'x' | 'g' | 'L' = 'x'
+  let metadataChunks: Buffer[] = []
+  let metadataRemaining = 0
+  let metadataPadRemaining = 0
+  let skipRemaining = 0
+  let consecutiveZeroBlocks = 0
   let globalPax = new Map<string, string>()
   let nextPax: Map<string, string> | undefined
   let nextGnuLongName: string | undefined
 
-  while (offset < tarBuf.length) {
-    if (offset + 512 > tarBuf.length) {
-      const rest = tarBuf.subarray(offset)
-      if (rest.every((b) => b === 0)) break
-      throw new Error(`archive "${archivePath}" is truncated or malformed`)
-    }
-    if (isZeroTarBlock(tarBuf, offset)) {
-      break
-    }
-    if (!verifyTarHeaderChecksum(tarBuf, offset)) {
-      throw new Error(`archive "${archivePath}" has an invalid tar header`)
-    }
-
-    const name = readTarString(tarBuf, offset, 100)
-    const magic = readTarString(tarBuf, offset + 257, 6)
-    const prefix = magic.startsWith('ustar') ? readTarString(tarBuf, offset + 345, 155) : ''
-    const headerSize = readTarNumber(tarBuf, offset + 124, 12)
-    const typeByte = tarBuf[offset + 156]
-    const typeFlag = typeByte === 0 ? '0' : String.fromCharCode(typeByte)
-
-    const paxSizeRaw = nextPax?.get('size') ?? globalPax.get('size')
-    const entrySize =
-      paxSizeRaw !== undefined && /^\d+$/.test(paxSizeRaw)
-        ? Number.parseInt(paxSizeRaw, 10)
-        : headerSize
-    if (!Number.isSafeInteger(entrySize) || entrySize < 0) {
-      throw new Error(`archive "${archivePath}" contains entry with invalid size`)
-    }
-
-    const dataStart = offset + 512
-    const dataEnd = dataStart + entrySize
-    if (dataEnd > tarBuf.length) {
-      throw new Error(`archive "${archivePath}" is truncated`)
-    }
-    const nextOffset = dataStart + Math.ceil(entrySize / 512) * 512
-
-    if (typeFlag === 'x') {
-      const parsed = parsePaxRecords(tarBuf.subarray(dataStart, dataEnd))
+  const applyMetadataPayload = (payload: Buffer): void => {
+    if (metadataType === 'x') {
+      const parsed = parsePaxRecords(archivePath, payload)
       nextPax = nextPax ? new Map([...nextPax, ...parsed]) : parsed
-      offset = nextOffset
-      continue
-    }
-    if (typeFlag === 'g') {
-      const parsed = parsePaxRecords(tarBuf.subarray(dataStart, dataEnd))
+    } else if (metadataType === 'g') {
+      const parsed = parsePaxRecords(archivePath, payload)
       globalPax = new Map([...globalPax, ...parsed])
-      offset = nextOffset
-      continue
+    } else {
+      nextGnuLongName = payload.toString('utf8').replace(/\0+$/, '')
     }
-    if (typeFlag === 'L') {
-      nextGnuLongName = tarBuf.subarray(dataStart, dataEnd).toString('utf8').replace(/\0+$/, '')
-      offset = nextOffset
-      continue
+  }
+
+  const processHeaderBlock = (): void => {
+    if (isZeroTarBlock(headerBuf, 0)) {
+      if (nextPax !== undefined || nextGnuLongName !== undefined) {
+        throw new ArchiveValidationError(
+          `archive "${archivePath}" has dangling extended header before end of archive`,
+        )
+      }
+      consecutiveZeroBlocks += 1
+      return
+    }
+    if (consecutiveZeroBlocks > 0) {
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains unexpected data after zero block`,
+      )
+    }
+    if (!verifyTarHeaderChecksum(headerBuf, 0)) {
+      throw new ArchiveValidationError(`archive "${archivePath}" has an invalid tar header`)
+    }
+
+    const name = readTarString(headerBuf, 0, 100)
+    const magic = readTarString(headerBuf, 257, 6)
+    const prefix = magic.startsWith('ustar') ? readTarString(headerBuf, 345, 155) : ''
+    const headerSize = readTarNumber(headerBuf, 124, 12)
+    const typeByte = headerBuf[156]
+    const typeFlag = typeByte === 0 ? '0' : String.fromCharCode(typeByte)
+    const isMetadataHeader = typeFlag === 'x' || typeFlag === 'g' || typeFlag === 'L'
+
+    let entrySize: number
+    if (isMetadataHeader) {
+      entrySize = headerSize
+    } else {
+      const paxSizeRaw = nextPax?.get('size') ?? globalPax.get('size')
+      if (paxSizeRaw !== undefined) {
+        if (!/^\d+$/.test(paxSizeRaw)) {
+          throw new ArchiveValidationError(
+            `archive "${archivePath}" contains entry with invalid PAX size`,
+          )
+        }
+        entrySize = Number.parseInt(paxSizeRaw, 10)
+      } else {
+        entrySize = headerSize
+      }
+    }
+    if (!Number.isSafeInteger(entrySize) || entrySize < 0) {
+      throw new ArchiveValidationError(`archive "${archivePath}" contains entry with invalid size`)
+    }
+
+    const paddedSize = Math.ceil(entrySize / 512) * 512
+    const padBytes = paddedSize - entrySize
+
+    if (isMetadataHeader) {
+      if (entrySize > MAX_TAR_METADATA_BYTES) {
+        throw new ArchiveValidationError(
+          `archive "${archivePath}" metadata header exceeds maximum allowed size`,
+        )
+      }
+      metadataType = typeFlag
+      if (entrySize === 0) {
+        applyMetadataPayload(Buffer.alloc(0))
+      } else {
+        metadataChunks = []
+        metadataRemaining = entrySize
+        metadataPadRemaining = padBytes
+        parserState.mode = 'metadata'
+      }
+      return
     }
 
     const entryPath =
@@ -381,25 +452,104 @@ async function validateTarballArchive(archivePath: string): Promise<void> {
     nextGnuLongName = undefined
 
     if (typeFlag === '2') {
-      throw new Error(`archive "${archivePath}" contains disallowed symbolic link: ${entryPath}`)
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains disallowed symbolic link: ${entryPath}`,
+      )
     }
     if (typeFlag === '1' || typeFlag === 'K') {
-      throw new Error(`archive "${archivePath}" contains disallowed hard link: ${entryPath}`)
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains disallowed hard link: ${entryPath}`,
+      )
     }
     if (typeFlag === '3' || typeFlag === '4') {
-      throw new Error(`archive "${archivePath}" contains disallowed device node: ${entryPath}`)
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains disallowed device node: ${entryPath}`,
+      )
     }
     if (typeFlag === '6') {
-      throw new Error(`archive "${archivePath}" contains disallowed FIFO entry: ${entryPath}`)
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" contains disallowed FIFO entry: ${entryPath}`,
+      )
     }
     if (typeFlag !== '0' && typeFlag !== '5') {
-      throw new Error(
+      throw new ArchiveValidationError(
         `archive "${archivePath}" contains unsupported entry type "${typeFlag}": ${entryPath}`,
       )
     }
 
     assertSafeArchiveEntryPath(archivePath, entryPath)
-    offset = nextOffset
+    if (paddedSize > 0) {
+      skipRemaining = paddedSize
+      parserState.mode = 'skip'
+    }
+  }
+
+  try {
+    for await (const rawChunk of inputStream) {
+      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk)
+      totalBytes += chunk.length
+      if (totalBytes > maxUncompressedBytes) {
+        throw new ArchiveValidationError(
+          `archive "${archivePath}" exceeds maximum allowed uncompressed size (${maxUncompressedBytes} bytes)`,
+        )
+      }
+
+      let pos = 0
+      while (pos < chunk.length) {
+        if (parserState.mode === 'skip') {
+          const take = Math.min(skipRemaining, chunk.length - pos)
+          pos += take
+          skipRemaining -= take
+          if (skipRemaining === 0) parserState.mode = 'header'
+        } else if (parserState.mode === 'metadata') {
+          const take = Math.min(metadataRemaining, chunk.length - pos)
+          metadataChunks.push(Buffer.from(chunk.subarray(pos, pos + take)))
+          pos += take
+          metadataRemaining -= take
+          if (metadataRemaining === 0) {
+            const payload = Buffer.concat(metadataChunks)
+            metadataChunks = []
+            applyMetadataPayload(payload)
+            if (metadataPadRemaining > 0) {
+              skipRemaining = metadataPadRemaining
+              metadataPadRemaining = 0
+              parserState.mode = 'skip'
+            } else {
+              parserState.mode = 'header'
+            }
+          }
+        } else {
+          const take = Math.min(512 - headerFilled, chunk.length - pos)
+          chunk.copy(headerBuf, headerFilled, pos, pos + take)
+          headerFilled += take
+          pos += take
+          if (headerFilled === 512) {
+            headerFilled = 0
+            processHeaderBlock()
+          }
+        }
+      }
+    }
+
+    if (parserState.mode === 'metadata' || parserState.mode === 'skip') {
+      throw new ArchiveValidationError(`archive "${archivePath}" is truncated`)
+    }
+    if (headerFilled > 0 && !headerBuf.subarray(0, headerFilled).every((b) => b === 0)) {
+      throw new ArchiveValidationError(`archive "${archivePath}" is truncated or malformed`)
+    }
+    if (nextPax !== undefined || nextGnuLongName !== undefined) {
+      throw new ArchiveValidationError(
+        `archive "${archivePath}" has dangling extended header at end of archive`,
+      )
+    }
+  } catch (err) {
+    if (err instanceof ArchiveValidationError) throw err
+    throw new Error(
+      `failed to inspect archive "${archivePath}": ${err instanceof Error ? err.message : String(err)}`,
+    )
+  } finally {
+    if (gunzipStream && !gunzipStream.destroyed) gunzipStream.destroy()
+    if (!fileStream.destroyed) fileStream.destroy()
   }
 }
 
@@ -474,7 +624,7 @@ async function findUnwrappedPackageDir(extractRoot: string): Promise<string> {
 }
 
 async function copyFilteredPluginDir(srcDir: string, destDir: string): Promise<void> {
-  await assertNoSymlinks(srcDir, COPY_SKIP_NAMES)
+  await assertNoSymlinks(srcDir, SKIP_CHECKSUM_NAMES)
   await cp(srcDir, destDir, {
     recursive: true,
     filter: (src) => {

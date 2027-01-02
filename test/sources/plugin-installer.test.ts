@@ -24,6 +24,7 @@ import {
   PluginInstaller,
   computePluginChecksum,
   parsePluginSourceSpec,
+  validateTarballArchive,
 } from '../../src/adapters/sources/plugin/installer.ts'
 import { serve } from '../../src/server/serve.ts'
 import { tempDir } from '../support/tmp.ts'
@@ -1394,4 +1395,148 @@ test('PluginInstaller and computePluginChecksum reject symlinks, hard links, and
   symlinkSync('../demo-tool/cli.js', join(nmDir, 'node_modules', '.bin', 'demo-tool'))
   const checksum = await computePluginChecksum(nmDir)
   assert.match(checksum, /^sha256:/)
+
+  // 8) Local source with node_modules/.bin symlinks installs cleanly (copyFilteredPluginDir skips node_modules in assertNoSymlinks)
+  const localNmInstall = await installer.install({
+    source: nmDir,
+    skipSelfCheck: true,
+    runSetup: false,
+  })
+  assert.equal(localNmInstall.ok, true, localNmInstall.error ?? '')
+  assert.equal(localNmInstall.plugin.id, 'cs-nm')
+})
+
+function buildTarHeaderBlock(entry: { name: string; size: number; typeFlag?: string }): Buffer {
+  const header = Buffer.alloc(512, 0)
+  header.write(entry.name, 0, 100, 'utf8')
+  header.write('0000644\0', 100, 8, 'ascii')
+  header.write('0000000\0', 108, 8, 'ascii')
+  header.write('0000000\0', 116, 8, 'ascii')
+  header.write(`${entry.size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii')
+  header.write('00000000000\0', 136, 12, 'ascii')
+  header.fill(0x20, 148, 156)
+  header.write(entry.typeFlag ?? '0', 156, 1, 'ascii')
+  header.write('ustar\0', 257, 6, 'ascii')
+  header.write('00', 263, 2, 'ascii')
+  let sum = 0
+  for (let i = 0; i < 512; i += 1) sum += header[i]
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
+  return header
+}
+
+function buildPaddedDataBlock(content: Buffer): Buffer {
+  if (content.length === 0) return Buffer.alloc(0)
+  const paddedLen = Math.ceil(content.length / 512) * 512
+  const block = Buffer.alloc(paddedLen, 0)
+  content.copy(block)
+  return block
+}
+
+test('validateTarballArchive enforces uncompressed size cap, rejects lone-zero-block smuggling, and strictly parses PAX headers', async () => {
+  const root = tempDir('sa-tar-hardening-')
+  const pluginsDir = join(root, 'plugins')
+  const installer = new PluginInstaller({ pluginsDir, hubVersion: '0.6.0', platform: 'linux' })
+
+  // 1) Gzip bomb exceeding maxUncompressedBytes is rejected without OOM
+  const bombPath = join(root, 'gzip-bomb.tgz')
+  writeFileSync(bombPath, gzipSync(Buffer.alloc(2 * 1024 * 1024, 0)))
+  await assert.rejects(
+    () => validateTarballArchive(bombPath, { maxUncompressedBytes: 64 * 1024 }),
+    /exceeds maximum allowed uncompressed size/i,
+  )
+
+  // 2) Single 512-byte zero block followed by traversal entry is rejected (no early-exit bypass)
+  const safeContent = Buffer.from('id: ok\n', 'utf8')
+  const evilContent = Buffer.from('pwned', 'utf8')
+  const loneZeroTraversalTar = join(root, 'lone-zero-traversal.tgz')
+  writeFileSync(
+    loneZeroTraversalTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({ name: 'plugin.yaml', size: safeContent.length }),
+        buildPaddedDataBlock(safeContent),
+        Buffer.alloc(512, 0), // lone zero block!
+        buildTarHeaderBlock({ name: '../escape.txt', size: evilContent.length }),
+        buildPaddedDataBlock(evilContent),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => installer.previewInstall({ source: loneZeroTraversalTar }),
+    /unexpected data after zero block/i,
+  )
+
+  // 3) Single 512-byte zero block followed by hard link is also rejected
+  const loneZeroHardlinkTar = join(root, 'lone-zero-hardlink.tgz')
+  writeFileSync(
+    loneZeroHardlinkTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({ name: 'plugin.yaml', size: safeContent.length }),
+        buildPaddedDataBlock(safeContent),
+        Buffer.alloc(512, 0),
+        buildTarHeaderBlock({ name: 'hl.txt', size: 0, typeFlag: '1' }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(
+    () => validateTarballArchive(loneZeroHardlinkTar),
+    /unexpected data after zero block/i,
+  )
+
+  // 4) Malformed PAX extended header throws explicitly instead of silently breaking
+  const malformedPaxPayload = Buffer.from('not-a-valid-pax-record', 'utf8')
+  const malformedPaxTar = join(root, 'malformed-pax.tgz')
+  writeFileSync(
+    malformedPaxTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({
+          name: 'PaxHeaders/file',
+          size: malformedPaxPayload.length,
+          typeFlag: 'x',
+        }),
+        buildPaddedDataBlock(malformedPaxPayload),
+        buildTarHeaderBlock({ name: 'safe.txt', size: 0 }),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await assert.rejects(() => validateTarballArchive(malformedPaxTar), /PAX/i)
+
+  // 5) globalPax size must NOT be applied to subsequent metadata headers (x/g/L)
+  const formatPax = (key: string, value: string): string => {
+    const body = ` ${key}=${value}\n`
+    let len = Buffer.byteLength(body, 'utf8') + 1
+    while (String(len).length + Buffer.byteLength(body, 'utf8') !== len) {
+      len = String(len).length + Buffer.byteLength(body, 'utf8')
+    }
+    return `${len}${body}`
+  }
+  const globalPaxBuf = Buffer.from(formatPax('size', '4'), 'utf8')
+  const nextPaxBuf = Buffer.from(formatPax('path', 'safe/from-pax.txt'), 'utf8')
+  assert.ok(nextPaxBuf.length > 4)
+  const fileData = Buffer.from('1234', 'utf8')
+  const globalPaxTar = join(root, 'global-pax-metadata-size.tgz')
+  writeFileSync(
+    globalPaxTar,
+    gzipSync(
+      Buffer.concat([
+        buildTarHeaderBlock({
+          name: 'pax_global_header',
+          size: globalPaxBuf.length,
+          typeFlag: 'g',
+        }),
+        buildPaddedDataBlock(globalPaxBuf),
+        buildTarHeaderBlock({ name: 'PaxHeaders/entry', size: nextPaxBuf.length, typeFlag: 'x' }),
+        buildPaddedDataBlock(nextPaxBuf),
+        buildTarHeaderBlock({ name: 'placeholder', size: 0, typeFlag: '0' }),
+        buildPaddedDataBlock(fileData),
+        Buffer.alloc(1024, 0),
+      ]),
+    ),
+  )
+  await validateTarballArchive(globalPaxTar)
 })
