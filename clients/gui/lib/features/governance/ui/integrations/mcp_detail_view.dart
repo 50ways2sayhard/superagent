@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -14,6 +16,8 @@ import 'watches_summary_card.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Builds a compact single-line summary of an MCP server's command or endpoint URL.
 String formatMcpEndpoint(IntegrationView item) {
@@ -32,7 +36,7 @@ String formatMcpEndpoint(IntegrationView item) {
 
 /// Returns a quiet badge style icon for an MCP server based on its transport.
 IconData mcpTransportIcon(IntegrationView item) {
-  return item.transport == 'http' ? FLucideIcons.globe : FLucideIcons.terminal;
+  return item.transport == 'http' ? LucideIcons.globe : LucideIcons.terminal;
 }
 
 /// Returns human-friendly permission label for an MCP server.
@@ -304,7 +308,7 @@ class _McpDetailViewState extends State<McpDetailView> {
           menuActions: [
             GovernanceDetailMenuAction(
               key: const Key('shell.mcps.detail.test'),
-              icon: FLucideIcons.plug,
+              icon: LucideIcons.plug,
               label: '测试连接',
               onPress: () {
                 setState(() => _testedHere = true);
@@ -313,14 +317,14 @@ class _McpDetailViewState extends State<McpDetailView> {
             ),
             GovernanceDetailMenuAction(
               key: const Key('shell.mcps.detail.refresh'),
-              icon: FLucideIcons.refreshCw,
+              icon: LucideIcons.refreshCw,
               label: '刷新工具列表',
               onPress: widget.onRefreshTools,
             ),
             GovernanceDetailMenuAction(
               key: const Key('shell.mcps.detail.delete'),
               destructive: true,
-              icon: FLucideIcons.trash2,
+              icon: LucideIcons.trash2,
               label: '删除服务',
               onPress: widget.onDelete,
             ),
@@ -414,12 +418,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                 ),
                 if (widget.isAdmin) ...[
                   const SizedBox(height: 8),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.mcps.detail.reconnect'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: widget.isBusy ? null : widget.onRefreshTools,
+                    onPressed: widget.isBusy ? null : widget.onRefreshTools,
                     child: const Text('重新连接'),
                   ),
                 ],
@@ -497,12 +501,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                     const SizedBox(height: 4),
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: FButton(
+                      child: SaButton.custom(
                         key: const Key('shell.mcps.detail.toolsToggle'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () =>
+                        onPressed: () =>
                             setState(() => _toolsExpanded = !_toolsExpanded),
                         child: Text(
                           _toolsExpanded
@@ -537,65 +541,75 @@ class _McpDetailViewState extends State<McpDetailView> {
                   message: _formError!,
                   margin: const EdgeInsets.only(bottom: 12),
                 ),
-              FTextField(
+              SaTextField(
                 key: const Key('shell.mcps.detail.name'),
-                control: FTextFieldControl.managed(controller: _form.nameCtrl),
-                label: const Text('显示名称'),
+                controller: _form.nameCtrl,
+                labelWidget: const Text('显示名称'),
                 hint: '例如：GitLab (gitlab.example.com)',
               ),
               const SizedBox(height: 12),
-              FSelect<String>(
+              SaSelect<String>(
                 key: const Key('shell.mcps.detail.transport'),
-                label: const Text('连接方式'),
-                items: const {'本地命令 (stdio)': 'stdio', '远程服务 (HTTP)': 'http'},
-                control: FSelectControl.lifted(
-                  value: _form.transport,
-                  onChange: (v) {
-                    if (v != null) setState(() => _form.transport = v);
-                  },
-                ),
+                labelWidget: const Text('连接方式'),
+                options: [
+                  for (final entry in (const {
+                    '本地命令 (stdio)': 'stdio',
+                    '远程服务 (HTTP)': 'http',
+                  }).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _form.transport,
+                onChangedNullable: (v) {
+                  if (v != null) setState(() => _form.transport = v);
+                },
               ),
               const SizedBox(height: 12),
-              FSelect<String>(
+              SaSelect<String>(
                 key: const Key('shell.mcps.detail.accessMode'),
-                label: const Text('工具权限'),
-                description: Text(
+                labelWidget: const Text('工具权限'),
+                descriptionWidget: Text(
                   _form.accessMode == 'read_only'
                       ? '只读模式会拦截写入类工具调用。'
                       : '读写模式允许已授权角色直接调用写入工具。',
                 ),
-                items: const {'只读（推荐）': 'read_only', '读写': 'read_write'},
-                control: FSelectControl.lifted(
-                  value: _form.accessMode,
-                  onChange: (v) {
-                    if (v != null) setState(() => _form.accessMode = v);
-                  },
-                ),
+                options: [
+                  for (final entry in (const {
+                    '只读（推荐）': 'read_only',
+                    '读写': 'read_write',
+                  }).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _form.accessMode,
+                onChangedNullable: (v) {
+                  if (v != null) setState(() => _form.accessMode = v);
+                },
               ),
               const SizedBox(height: 12),
               if (isStdio) ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.mcps.detail.command'),
-                  control: FTextFieldControl.managed(
-                    controller: _form.commandCtrl,
-                  ),
-                  label: const Text('启动命令'),
+                  controller: _form.commandCtrl,
+                  labelWidget: const Text('启动命令'),
                   hint: '/opt/homebrew/bin/glab',
                 ),
                 const SizedBox(height: 12),
-                FTextField(
+                SaTextField(
                   key: const Key('shell.mcps.detail.args'),
-                  control: FTextFieldControl.managed(
-                    controller: _form.argsCtrl,
-                  ),
-                  label: const Text('启动参数'),
+                  controller: _form.argsCtrl,
+                  labelWidget: const Text('启动参数'),
                   hint: 'mcp serve',
                 ),
               ] else
-                FTextField(
+                SaTextField(
                   key: const Key('shell.mcps.detail.url'),
-                  control: FTextFieldControl.managed(controller: _form.urlCtrl),
-                  label: const Text('服务地址 URL'),
+                  controller: _form.urlCtrl,
+                  labelWidget: const Text('服务地址 URL'),
                   hint: 'https://mcp.example.com/mcp',
                 ),
               const SizedBox(height: 14),
@@ -641,12 +655,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                 const SizedBox(height: 14),
                 GovernanceDetailActionBar(
                   trailing: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.mcps.detail.testButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: widget.isBusy || isTesting
+                      onPressed: widget.isBusy || isTesting
                           ? null
                           : () {
                               setState(() => _testedHere = true);
@@ -654,12 +668,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                             },
                       child: Text(isTesting ? '测试中…' : '测试连接'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.integrations.editor.save'),
-                      variant: FButtonVariant.primary,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.primary,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: widget.isBusy ? null : _handleSave,
+                      onPressed: widget.isBusy ? null : _handleSave,
                       child: Text(widget.isBusy ? '保存中…' : '保存设置'),
                     ),
                   ],

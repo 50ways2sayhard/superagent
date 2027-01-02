@@ -4,13 +4,16 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import 'chat_scroll_coordinator.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/chat_scroll_constants.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Computes virtual scrollbar geometry for a reverse-anchored (`reverse: true`)
 /// conversation list, remaining invariant as older pages append above
@@ -699,7 +702,7 @@ class _RenderTopAlignedReverseViewport extends RenderViewport {
       if (itemHeight != null && minExt <= maxExt) {
         final clampedTarget = (targetK + itemHeight).clamp(minExt, maxExt);
         final delta = clampedTarget - offset.pixels;
-        if (delta.abs() > 0.5) {
+        if (delta.abs() > 0.01) {
           offset.correctBy(delta);
           super.performLayout();
           final nextSplit = _measureSplitExtents();
@@ -1027,19 +1030,19 @@ class _OlderHistoryBanner extends StatelessWidget {
             ? AsyncLoadingIndicator(
                 key: const Key('shell.conversation.loadingOlder'),
                 label: '正在加载更早会话…',
-                size: FCircularProgressSizeVariant.xs,
+                size: SaSpinnerSize.sm,
                 dimension: 14,
                 showLabel: true,
                 labelStyle: theme.typography.body.xs.copyWith(
                   color: theme.colors.mutedForeground,
                 ),
               )
-            : FButton(
+            : SaButton.custom(
                 key: const Key('shell.conversation.loadOlderButton'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: onTap,
+                onPressed: onTap,
                 child: Text(
                   '向上滚动或点击加载更早会话',
                   style: theme.typography.body.xs.copyWith(

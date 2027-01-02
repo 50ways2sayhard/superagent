@@ -1,7 +1,8 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -10,6 +11,10 @@ import '../../../core/widgets/collapsible_command_preview.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
 
 /// Computes `skipHookIds` and `approvedPlanHookIds` from user checkbox state
 /// for a list of active plan hooks.
@@ -98,21 +103,27 @@ class PlanHookPreviewChecklist extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      FCheckbox(
+                      SaCheckbox(
                         key: Key('$keyPrefix.${h.id}.checkbox'),
                         enabled: !approvalBlocked,
                         value: approvalBlocked
                             ? false
                             : (checked[h.id] ?? false),
-                        label: Text(
+                        labelWidget: Text(
                           h.name,
                           style: theme.typography.body.xs.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        onChange: approvalBlocked
+                        onChanged:
+                            (approvalBlocked
+                                    ? null
+                                    : (v) => onChanged(h.id, v)) ==
+                                null
                             ? null
-                            : (v) => onChanged(h.id, v),
+                            : (v) => (approvalBlocked
+                                  ? null
+                                  : (v) => onChanged(h.id, v))!(v ?? false),
                       ),
                       const SizedBox(height: 6),
                       Padding(
@@ -121,13 +132,13 @@ class PlanHookPreviewChecklist extends StatelessWidget {
                           spacing: 6,
                           runSpacing: 4,
                           children: [
-                            FBadge(
-                              variant: FBadgeVariant.secondary,
+                            SaBadge.custom(
+                              variant: SaBadgeVariant.neutral,
                               child: Text(h.sourceScopeLabel),
                             ),
                             if (h.requiresApproval)
-                              FBadge(
-                                variant: FBadgeVariant.destructive,
+                              SaBadge.custom(
+                                variant: SaBadgeVariant.error,
                                 child: const Text('Agent 提议 · 需确认'),
                               ),
                           ],
@@ -186,25 +197,23 @@ Future<void> confirmAndAcceptPlan(
     for (final h in activeHooks) h.id: !h.requiresApproval,
   };
 
-  final confirmed = await showFDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (dialogCtx, style, animation) => Semantics(
+    builder: (dialogCtx) => Semantics(
       role: SemanticsRole.dialog,
       container: true,
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
       label: '验收通过「${plan.title}」',
-      child: FDialog(
-        style: style,
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: 360,
           maxWidth: 520,
           maxHeight: 640,
         ),
-        builder: (innerCtx, _) => StatefulBuilder(
+        child: StatefulBuilder(
           builder: (ctx, setState) {
             final theme = ctx.theme;
             return Padding(
@@ -241,18 +250,18 @@ Future<void> confirmAndAcceptPlan(
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx).pop(false),
+                        onPressed: () => Navigator.of(dialogCtx).pop(false),
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('plans.accept.confirm'),
-                        variant: FButtonVariant.primary,
+                        variant: SaButtonVariant.primary,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx).pop(true),
+                        onPressed: () => Navigator.of(dialogCtx).pop(true),
                         child: const Text('确认验收'),
                       ),
                     ],

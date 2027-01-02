@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -21,6 +21,8 @@ import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart'
 
 import 'support/dart_source_utils.dart';
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 final Directory _libDir = Directory('lib');
 
@@ -549,27 +551,30 @@ final c = Colors.red;
           }),
         ];
 
-        for (final entry in <(String, ThemeData, FThemeData, AppVisualTokens)>[
-          (
-            'light',
-            ThemeData.light().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            systemCjkLightDesktopTheme,
-            AppVisualTokens.light,
-          ),
-          (
-            'dark',
-            ThemeData.dark().copyWith(extensions: const [AppVisualTokens.dark]),
-            systemCjkDarkDesktopTheme,
-            AppVisualTokens.dark,
-          ),
-        ]) {
+        for (final entry
+            in <(String, ThemeData, AppThemeData, AppVisualTokens)>[
+              (
+                'light',
+                ThemeData.light().copyWith(
+                  extensions: const [AppVisualTokens.light],
+                ),
+                systemCjkLightDesktopTheme,
+                AppVisualTokens.light,
+              ),
+              (
+                'dark',
+                ThemeData.dark().copyWith(
+                  extensions: const [AppVisualTokens.dark],
+                ),
+                systemCjkDarkDesktopTheme,
+                AppVisualTokens.dark,
+              ),
+            ]) {
           final (_, matTheme, fTheme, tokens) = entry;
           await tester.pumpWidget(
             MaterialApp(
               theme: matTheme,
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: Scaffold(body: PlanStepsGraphView(steps: steps)),
               ),
@@ -625,7 +630,7 @@ final c = Colors.red;
           toolMs: 1500,
         );
 
-        for (final entry in <(ThemeData, FThemeData, AppVisualTokens)>[
+        for (final entry in <(ThemeData, AppThemeData, AppVisualTokens)>[
           (
             ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
@@ -643,7 +648,7 @@ final c = Colors.red;
           await tester.pumpWidget(
             MaterialApp(
               theme: matTheme,
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: const Scaffold(body: RunTimingBar(timing: timing)),
               ),
@@ -684,15 +689,15 @@ final c = Colors.red;
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkDarkDesktopTheme,
               child: Scaffold(
                 body: Builder(
                   builder: (ctx) => Column(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('open.custom'),
-                        onPress: () async {
+                        onPressed: () async {
                           customResult = await showConfirmActionDialog(
                             ctx,
                             title: '删除测试项',
@@ -704,9 +709,9 @@ final c = Colors.red;
                         },
                         child: const Text('Open Custom'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('open.default'),
-                        onPress: () async {
+                        onPressed: () async {
                           defaultResult = await showConfirmActionDialog(
                             ctx,
                             title: '默认确认',
@@ -727,7 +732,7 @@ final c = Colors.red;
         await tester.tap(find.byKey(const Key('open.custom')));
         await tester.pumpAndSettle();
 
-        expect(find.byType(FDialog), findsOneWidget);
+        expect(find.byType(SaDialog), findsOneWidget);
         expect(find.byType(AlertDialog), findsNothing);
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         expect(find.byKey(const Key('shell.custom.confirm')), findsOneWidget);
@@ -796,7 +801,7 @@ final c = Colors.red;
             theme: ThemeData.dark().copyWith(
               extensions: const [AppVisualTokens.dark],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkDarkDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -839,7 +844,7 @@ final c = Colors.red;
         await tester.tap(find.byKey(const Key('shell.mcps.detail.delete')));
         await tester.pumpAndSettle();
 
-        expect(find.byType(FDialog), findsOneWidget);
+        expect(find.byType(SaDialog), findsOneWidget);
         expect(find.byType(AlertDialog), findsNothing);
         expect(
           find.byKey(const Key('shell.mcps.delete.confirm.fs-mcp')),

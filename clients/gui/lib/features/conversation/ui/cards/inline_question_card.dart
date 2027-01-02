@@ -1,7 +1,9 @@
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -24,6 +26,8 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/quote_intent_scope.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import 'question_context_block.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Neutral positional marker shown on an option (`A`, `B`, …).
 ///
@@ -64,7 +68,7 @@ class _OptionSelectorIndicator extends StatelessWidget {
           ),
         ),
         child: selected
-            ? Icon(FLucideIcons.check, size: 11.5, color: tokens.canvas)
+            ? Icon(LucideIcons.check, size: 11.5, color: tokens.canvas)
             : null,
       );
     }
@@ -636,15 +640,15 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                       AppIconButton(
                         key: Key('shell.questionCard.prev.${card.questionId}'),
                         semanticLabel: '上一题',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: (_submitting || _index <= 0)
                             ? null
                             : () => setState(() {
                                 _error = null;
                                 _index -= 1;
                               }),
-                        child: const Icon(FLucideIcons.chevronLeft, size: 13),
+                        child: const Icon(LucideIcons.chevronLeft, size: 13),
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -661,15 +665,15 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                       AppIconButton(
                         key: Key('shell.questionCard.next.${card.questionId}'),
                         semanticLabel: '下一题',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: (_submitting || _index >= questions.length - 1)
                             ? null
                             : () => setState(() {
                                 _error = null;
                                 _index += 1;
                               }),
-                        child: const Icon(FLucideIcons.chevronRight, size: 13),
+                        child: const Icon(LucideIcons.chevronRight, size: 13),
                       ),
                     ],
                   ),
@@ -679,11 +683,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                 AppIconButton(
                   key: Key('shell.questionCard.dismiss.${card.questionId}'),
                   semanticLabel: '关闭这个提问',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: _submitting ? null : _dismiss,
                   child: Icon(
-                    FLucideIcons.x,
+                    LucideIcons.x,
                     size: 13.5,
                     color: tokens.textTertiary,
                   ),
@@ -834,7 +838,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         _buildSourceChip(
           context: context,
           chipKey: Key('shell.questionCard.openPlan.${card.questionId}'),
-          icon: FLucideIcons.listChecks,
+          icon: LucideIcons.listChecks,
           label: planLabel,
           tooltip: planLabel,
           onTap: () {
@@ -855,7 +859,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           chipKey: Key(
             'shell.questionCard.openTicket.${card.questionId}.$rawOwnTicketId',
           ),
-          icon: FLucideIcons.squareArrowOutUpRight,
+          icon: LucideIcons.squareArrowOutUpRight,
           label: rawOwnTicketId,
           tooltip: tooltip,
           onTap: () => _openTicket(context, rawOwnTicketId),
@@ -875,7 +879,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             chipKey: Key(
               'shell.questionCard.relatedTicket.${card.questionId}.$tid',
             ),
-            icon: FLucideIcons.fileText,
+            icon: LucideIcons.fileText,
             label: tid,
             tooltip: tooltip,
             onTap: () => _openTicket(context, tid),
@@ -905,7 +909,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(
-            FLucideIcons.squareTerminal,
+            LucideIcons.squareTerminal,
             size: 13,
             color: tokens.textTertiary,
           ),
@@ -926,7 +930,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             const SizedBox(width: 6),
             EditorialGhostAction(
               key: Key('shell.questionCard.quote.${card.questionId}'),
-              icon: FLucideIcons.quote,
+              icon: LucideIcons.quote,
               label: '引用',
               tooltip: '引用到输入框',
               onTap: () => quoteScope.handleQuote(_quoteSummary(card)),
@@ -936,7 +940,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           if (card.isSnoozed)
             EditorialGhostAction(
               key: Key('shell.questionCard.unsnooze.${card.questionId}'),
-              icon: FLucideIcons.bellRing,
+              icon: LucideIcons.bellRing,
               label: '恢复提醒',
               foregroundColor: tokens.textPrimary,
               onTap: _submitting ? null : () => _setSnooze(null),
@@ -1116,7 +1120,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
               SizedBox(
                 width: 17,
                 child: Icon(
-                  FLucideIcons.pencil,
+                  LucideIcons.pencil,
                   size: 14.5,
                   color: tokens.textTertiary,
                 ),
@@ -1129,16 +1133,14 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                   ),
                   child: Semantics(
                     label: q.prompt,
-                    child: FTextField(
+                    child: SaTextField(
                       key: ValueKey('q-field-${card.questionId}-${q.id}'),
-                      control: FTextFieldControl.managed(
-                        controller: controller,
-                      ),
+                      controller: controller,
                       enabled: !_submitting,
                       textInputAction: isSingleOneTap
                           ? TextInputAction.done
                           : TextInputAction.next,
-                      onSubmit: isSingleOneTap
+                      onSubmitted: isSingleOneTap
                           ? (_) => _submitSingleFreeText(q)
                           : (_) {
                               if (safeIdx < questions.length - 1) {
@@ -1159,15 +1161,15 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                 AppIconButton(
                   key: Key('shell.questionCard.send.${card.questionId}'),
                   semanticLabel: '发送回答',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress:
                       (_submitting ||
                           (controller.text.trim().isEmpty &&
                               selectedKeys.isEmpty))
                       ? null
                       : () => _submitSingleFreeText(q),
-                  child: const Icon(FLucideIcons.send, size: 13),
+                  child: const Icon(LucideIcons.send, size: 13),
                 ),
               ],
             ],
@@ -1178,11 +1180,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           Row(
             children: [
               if (questions.length > 1) ...[
-                FButton(
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                SaButton.custom(
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: (_submitting || safeIdx <= 0)
+                  onPressed: (_submitting || safeIdx <= 0)
                       ? null
                       : () => setState(() {
                           _error = null;
@@ -1192,11 +1194,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                 ),
                 const SizedBox(width: 6),
                 if (safeIdx < questions.length - 1)
-                  FButton(
-                    variant: FButtonVariant.secondary,
-                    size: FButtonSizeVariant.xs,
+                  SaButton.custom(
+                    variant: SaButtonVariant.secondary,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _submitting
+                    onPressed: _submitting
                         ? null
                         : () => setState(() {
                             _error = null;
@@ -1246,12 +1248,12 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                     ),
                   ),
                 ),
-              FButton(
+              SaButton.custom(
                 key: Key('shell.questionCard.submit.${card.questionId}'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: (_submitting || !allAnswered)
+                onPressed: (_submitting || !allAnswered)
                     ? null
                     : _submitAllDrafts,
                 child: Text(_submitting ? '提交中…' : '提交回答'),
@@ -1356,8 +1358,8 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                     children: [
                       Icon(
                         _rememberEnabled
-                            ? FLucideIcons.bookmarkCheck
-                            : FLucideIcons.bookmark,
+                            ? LucideIcons.bookmarkCheck
+                            : LucideIcons.bookmark,
                         size: 12.5,
                         color: _rememberEnabled
                             ? tokens.textPrimary
@@ -1395,11 +1397,9 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
               padding: const EdgeInsets.only(top: 6),
               child: Semantics(
                 label: '记忆偏好键名（可选）',
-                child: FTextField(
+                child: SaTextField(
                   key: Key('shell.questionCard.rememberKey.${card.questionId}'),
-                  control: FTextFieldControl.managed(
-                    controller: _rememberKeyCtrl,
-                  ),
+                  controller: _rememberKeyCtrl,
                   enabled: !_submitting,
                   hint: questionPreferenceKeyHint,
                 ),
@@ -1565,10 +1565,10 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         variant: isElevated
             ? EditorialCardVariant.elevated
             : EditorialCardVariant.soft,
-        radius: 16.0,
+        radius: SaTokens.radiusDefault,
         padding: isElevated
-            ? const EdgeInsets.fromLTRB(20, 18, 20, 15)
-            : const EdgeInsets.fromLTRB(18, 16, 18, 14),
+            ? const EdgeInsets.fromLTRB(16, 14, 16, 14)
+            : const EdgeInsets.fromLTRB(16, 14, 16, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

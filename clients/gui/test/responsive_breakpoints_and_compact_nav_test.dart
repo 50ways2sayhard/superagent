@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -411,11 +411,11 @@ void main() {
           final navFinder = find.byKey(const Key('shell.bottomNavigationBar'));
           expect(navFinder, findsOneWidget);
 
-          final bar = tester.widget<FBottomNavigationBar>(navFinder);
-          expect(bar.children.length, 5);
+          final bar = tester.widget<SaBottomNavBar>(navFinder);
+          expect(bar.items.length, 5);
           expect(bar.index, 0);
 
-          for (final label in ['对话', '工作', '定时任务', '记忆', '更多']) {
+          for (final label in ['主会话', '任务', '定时任务', '记忆', '更多']) {
             expect(
               find.descendant(of: navFinder, matching: find.text(label)),
               findsOneWidget,
@@ -438,25 +438,25 @@ void main() {
 
           // Direct navigation for Work (1), Cron (2), Decisions (3).
           await tester.tap(
-            find.descendant(of: navFinder, matching: find.text('工作')),
+            find.descendant(of: navFinder, matching: find.text('任务')),
           );
           await tester.pumpAndSettle();
           expect(ctx.layoutCubit.state.section, NavSection.work);
-          expect(tester.widget<FBottomNavigationBar>(navFinder).index, 1);
+          expect(tester.widget<SaBottomNavBar>(navFinder).index, 1);
 
           await tester.tap(
             find.descendant(of: navFinder, matching: find.text('定时任务')),
           );
           await tester.pumpAndSettle();
           expect(ctx.layoutCubit.state.section, NavSection.cron);
-          expect(tester.widget<FBottomNavigationBar>(navFinder).index, 2);
+          expect(tester.widget<SaBottomNavBar>(navFinder).index, 2);
 
           await tester.tap(
             find.descendant(of: navFinder, matching: find.text('记忆')),
           );
           await tester.pumpAndSettle();
           expect(ctx.layoutCubit.state.section, NavSection.decisions);
-          expect(tester.widget<FBottomNavigationBar>(navFinder).index, 3);
+          expect(tester.widget<SaBottomNavBar>(navFinder).index, 3);
 
           // Tapping 更多 opens the mobile drawer.
           await tester.tap(
@@ -469,7 +469,7 @@ void main() {
           await tester.tap(find.byKey(const Key('shell.nav.observability')));
           await tester.pumpAndSettle();
           expect(ctx.layoutCubit.state.section, NavSection.observability);
-          expect(tester.widget<FBottomNavigationBar>(navFinder).index, 4);
+          expect(tester.widget<SaBottomNavBar>(navFinder).index, 4);
 
           // Tapping 更多 while already on index 4 STILL opens the mobile drawer.
           await tester.tap(
@@ -482,13 +482,13 @@ void main() {
           await tester.tap(find.byKey(const Key('shell.openSettingsButton')));
           await tester.pumpAndSettle();
           expect(ctx.layoutCubit.state.section.isSettings, isTrue);
-          expect(tester.widget<FBottomNavigationBar>(navFinder).index, 4);
+          expect(tester.widget<SaBottomNavBar>(navFinder).index, 4);
 
           // Verify every single NavSection maps to a valid 0..4 index.
           for (final section in NavSection.values) {
             ctx.layoutCubit.selectSection(section);
             await tester.pump();
-            final idx = tester.widget<FBottomNavigationBar>(navFinder).index;
+            final idx = tester.widget<SaBottomNavBar>(navFinder).index;
             expect(idx, inInclusiveRange(0, 4));
             if (section == NavSection.observability || section.isSettings) {
               expect(idx, 4);
@@ -513,8 +513,8 @@ void main() {
         expect(find.byKey(const Key('shell.compactLayout')), findsOneWidget);
         final navFinder = find.byKey(const Key('shell.bottomNavigationBar'));
         expect(navFinder, findsOneWidget);
-        final bar = tester.widget<FBottomNavigationBar>(navFinder);
-        expect(bar.children.length, 5);
+        final bar = tester.widget<SaBottomNavBar>(navFinder);
+        expect(bar.items.length, 5);
         expect(tester.takeException(), isNull);
       },
     );

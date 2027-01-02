@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -25,6 +27,8 @@ import '../../conversation/ui/lazy_conversation_list.dart';
 import 'live_working_reply_card.dart';
 import 'router_history_card.dart';
 import 'router_timeline_builder.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Default Router Stage: talk directly to the SuperAgent Router, which dispatches and tracks tickets automatically.
 class RouterConversationView extends StatefulWidget {
@@ -567,7 +571,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Icon(
-                  FLucideIcons.circleCheck,
+                  LucideIcons.circleCheck,
                   size: 28,
                   color: context.visualTokens.textTertiary,
                 ),
@@ -588,12 +592,12 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.routerAttentionEmpty.showAll'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => context
+                  onPressed: () => context
                       .read<ShellLayoutCubit?>()
                       ?.setMainSessionNeedsAttentionOnly(false),
                   child: const Text('查看全部对话'),
@@ -869,7 +873,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                 child: Row(
                   children: [
                     Icon(
-                      FLucideIcons.layers,
+                      LucideIcons.layers,
                       size: 13,
                       color: tokens.textTertiary,
                     ),
@@ -902,8 +906,8 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                         const SizedBox(width: 3),
                         Icon(
                           isExpanded
-                              ? FLucideIcons.chevronUp
-                              : FLucideIcons.chevronDown,
+                              ? LucideIcons.chevronUp
+                              : LucideIcons.chevronDown,
                           size: 13,
                           color: theme.colors.primary,
                         ),
@@ -952,7 +956,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      FLucideIcons.chevronUp,
+                      LucideIcons.chevronUp,
                       size: 13,
                       color: tokens.textSecondary,
                     ),
@@ -1333,14 +1337,14 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                       trailing: modelReady
                           ? _ReadinessStatusBadge(label: '已完成', ready: true)
                           : isAdmin
-                          ? FButton(
+                          ? SaButton.custom(
                               key: const Key(
                                 'shell.readiness.step.model.toggle',
                               ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => setState(
+                              onPressed: () => setState(
                                 () => _modelStepExpanded = !_modelStepExpanded,
                               ),
                               child: Text(_modelStepExpanded ? '收起' : '配置模型'),
@@ -1388,14 +1392,14 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                       trailing: projectsReady
                           ? _ReadinessStatusBadge(label: '已完成', ready: true)
                           : isAdmin
-                          ? FButton(
+                          ? SaButton.custom(
                               key: const Key(
                                 'shell.readiness.step.projects.action',
                               ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => context
+                              onPressed: () => context
                                   .read<ShellLayoutCubit>()
                                   .openSettings(NavSection.projects),
                               child: const Text('新建项目'),
@@ -1421,14 +1425,14 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                       trailing: executorsReady
                           ? _ReadinessStatusBadge(label: '已完成', ready: true)
                           : isAdmin
-                          ? FButton(
+                          ? SaButton.custom(
                               key: const Key(
                                 'shell.readiness.step.executors.action',
                               ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => context
+                              onPressed: () => context
                                   .read<ShellLayoutCubit>()
                                   .openSettings(NavSection.executors),
                               child: Text(
@@ -1488,11 +1492,7 @@ class _ReadinessStepRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (completed)
-            Icon(
-              FLucideIcons.circleCheck,
-              size: 20,
-              color: tokens.statusSuccess,
-            )
+            Icon(LucideIcons.circleCheck, size: 20, color: tokens.statusSuccess)
           else
             Container(
               width: 20,
@@ -1557,11 +1557,10 @@ class _ReadinessStepRow extends StatelessWidget {
             FocusableInteractiveControl(
               onTap: onTap,
               semanticLabel: title,
-              builder: (context, hovered, focused) => AnimatedContainer(
-                duration: FocusableInteractiveControl.transitionDuration(
-                  context,
-                ),
-                color: hovered ? tokens.hover : Colors.transparent,
+              builder: (context, hovered, focused) => SaAnimatedSurface(
+                baseColor: tokens.card,
+                color: hovered ? tokens.hover : null,
+                borderWidth: 0,
                 child: header,
               ),
             )

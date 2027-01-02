@@ -20,6 +20,8 @@ interface PackageLock {
 }
 
 interface Pubspec {
+  name?: string
+  workspace?: unknown
   dependencies?: Record<string, unknown>
   dev_dependencies?: Record<string, unknown>
 }
@@ -478,7 +480,27 @@ function validateDependabotConfig(dependabotContent: string): void {
   }
 }
 
-function validateFlutterLockfile(pubspecContent: string, lockfileContent: string): void {
+function readWorkspaceMemberNames(guiDir: string, pubspecContent: string): Set<string> {
+  const pubspec = parseYaml(pubspecContent) as Pubspec | null
+  const members = new Set<string>()
+  if (!Array.isArray(pubspec?.workspace)) return members
+  for (const relPath of pubspec.workspace) {
+    if (typeof relPath !== 'string' || !relPath.trim()) continue
+    const memberPubspecPath = resolve(guiDir, relPath, 'pubspec.yaml')
+    if (!existsSync(memberPubspecPath)) continue
+    const member = parseYaml(readFileSync(memberPubspecPath, 'utf8')) as Pubspec | null
+    if (typeof member?.name === 'string' && member.name.trim()) {
+      members.add(member.name.trim())
+    }
+  }
+  return members
+}
+
+function validateFlutterLockfile(
+  pubspecContent: string,
+  lockfileContent: string,
+  workspaceMembers: ReadonlySet<string> = new Set(),
+): void {
   const pubspec = parseYaml(pubspecContent) as Pubspec | null
   const lockfile = parseYaml(lockfileContent) as PubspecLock | null
 
@@ -495,7 +517,9 @@ function validateFlutterLockfile(pubspecContent: string, lockfileContent: string
   for (const section of PUBSPEC_DEPENDENCY_SECTIONS) {
     const declared = pubspec?.[section]
     if (!declared || typeof declared !== 'object') continue
-    const missing = Object.keys(declared).filter((name) => !Object.hasOwn(lockedPackages, name))
+    const missing = Object.keys(declared).filter(
+      (name) => !Object.hasOwn(lockedPackages, name) && !workspaceMembers.has(name),
+    )
     assert.deepEqual(
       missing,
       [],
@@ -539,10 +563,12 @@ test('package-lock.json root entry stays in sync with package.json', () => {
 })
 
 test('clients/gui/pubspec.lock covers pubspec.yaml dependencies and pins hosted packages to https://pub.dev', () => {
-  const pubspecContent = readFileSync(resolve(ROOT, 'clients/gui/pubspec.yaml'), 'utf8')
-  const lockfileContent = readFileSync(resolve(ROOT, 'clients/gui/pubspec.lock'), 'utf8')
+  const guiDir = resolve(ROOT, 'clients/gui')
+  const pubspecContent = readFileSync(resolve(guiDir, 'pubspec.yaml'), 'utf8')
+  const lockfileContent = readFileSync(resolve(guiDir, 'pubspec.lock'), 'utf8')
+  const workspaceMembers = readWorkspaceMemberNames(guiDir, pubspecContent)
 
-  validateFlutterLockfile(pubspecContent, lockfileContent)
+  validateFlutterLockfile(pubspecContent, lockfileContent, workspaceMembers)
 })
 
 test('validateFlutterLockfile fails with an actionable error when a hosted entry uses a non-pub.dev URL', () => {

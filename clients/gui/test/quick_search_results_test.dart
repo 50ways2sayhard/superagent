@@ -620,11 +620,11 @@ void main() {
         reason: 'Unrelated TicketDetailBloc/PlansBloc emissions must not recompute search',
       );
 
-      // 6. Changing boardViewMode DOES recompute and updates the applyToWork label.
-      layoutCubit.setBoardViewMode('artifacts');
+      // 6. Switching to Artifacts DOES recompute and updates the applyToWork label.
+      layoutCubit.selectSection(NavSection.artifacts);
       await tester.pumpAndSettle();
       expect(debugQuickSearchBuildCount, 1);
-      expect(find.text('在「产物库」中筛选「oauth」'), findsOneWidget);
+      expect(find.text('在「产物」中筛选「oauth」'), findsOneWidget);
 
       // 7. Narrowing the query DOES recompute and resets selection to 0:
       //    once immediately for local matches, and once more when the debounced
