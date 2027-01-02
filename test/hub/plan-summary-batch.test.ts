@@ -14,6 +14,11 @@ import {
   type PlanSummaryView,
 } from '../../src/hub/orchestration/plans/plans.ts'
 import { listPlanSummaryRows } from '../../src/hub/repos/plans.ts'
+import { listDeliverableCountReportRowsForTickets } from '../../src/hub/repos/assignments.ts'
+import {
+  countPlanExecutionArtifactsFromBatch,
+  extractDeliverableCountItemsByTicket,
+} from '../../src/hub/inspect/views.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import type { ProjectConfig, RoleConfig } from '../../src/config/defaults.ts'
 
@@ -599,6 +604,21 @@ test('listPlans does not project body_markdown, completion_summary, or plan_arti
     if (/FROM\s+plan_artifact\b/i.test(sql)) {
       assert.ok(!/\bbody\b/i.test(sql), `plan_artifact.body should not be queried: ${sql}`)
     }
+    if (/FROM\s+report\b/i.test(sql)) {
+      assert.ok(!/,\s*r\.data\s*(,|\bFROM\b)/i.test(sql), `bare r.data column selected: ${sql}`)
+      assert.ok(
+        !/,\s*t\.placement\s*(,|\bFROM\b)/i.test(sql),
+        `bare t.placement column selected: ${sql}`,
+      )
+      assert.ok(
+        !/,\s*t\.mandate\s*(,|\bFROM\b)/i.test(sql),
+        `bare t.mandate column selected: ${sql}`,
+      )
+      assert.ok(
+        !/SELECT\s+id,\s*status,\s*data\s+FROM\s+report\b/i.test(sql),
+        `unexpected full-body fallback query when no metadata collisions exist: ${sql}`,
+      )
+    }
   }
 
   // Assert constant O(1) query counts between 10 and 100 plans
@@ -621,5 +641,204 @@ test('listPlans does not project body_markdown, completion_summary, or plan_arti
     smallRun.sqls.length,
     largeRun.sqls.length,
     `total listPlans query count must be constant between 10 (${smallRun.sqls.length}) and 100 (${largeRun.sqls.length}) plans`,
+  )
+})
+
+test('listDeliverableCountReportRowsForTickets omits deliverable.body and summary strings and projects scalar hasRole/longLived flags', () => {
+  const db = openStore(':memory:')
+  const planId = insertPlan(db, { slug: 'compact-projection' })
+
+  const secretBody = 'UNIQUE_DELIVERABLE_BODY_SENTINEL_' + 'b'.repeat(4096)
+  const secretSummary = 'UNIQUE_SUMMARY_SENTINEL_' + 's'.repeat(4096)
+
+  insertTicket(db, { id: 'T-ROLE-LL', planId, role: 'coder', longLived: true })
+  insertAssignment(db, { id: 'A-1', ticketId: 'T-ROLE-LL' })
+  insertReport(db, {
+    ticketId: 'T-ROLE-LL',
+    assignmentId: 'A-1',
+    origin: 'role',
+    data: {
+      summary: secretSummary,
+      files: ['src/a.ts'],
+      deliverable: {
+        kind: 'document',
+        title: 'Spec',
+        body: secretBody,
+        links: ['https://example.com/spec'],
+      },
+    },
+    at: 20_000,
+  })
+
+  // Malformed placement/mandate JSON and empty role should safely evaluate to false
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, created_at)
+     VALUES (?, ?, ?, ?, '[]', NULL, NULL, ?, ?, ?)`,
+  ).run('T-MALFORMED', 'T-MALFORMED', '{not-json', '{"source":"cli"}', '{bad-json', planId, 15_000)
+  insertAssignment(db, { id: 'A-2', ticketId: 'T-MALFORMED' })
+  insertReport(db, {
+    ticketId: 'T-MALFORMED',
+    assignmentId: 'A-2',
+    data: {
+      summary: secretSummary,
+      deliverable: { kind: 'report', title: 'Whitespace Body', body: '   \n\t  ' },
+    },
+    at: 21_000,
+  })
+
+  const rows = listDeliverableCountReportRowsForTickets(db, ['T-ROLE-LL', 'T-MALFORMED'])
+  assert.equal(rows.length, 2)
+
+  const byTicket = new Map(rows.map((r) => [r.ticketId, r]))
+  const roleLlRow = byTicket.get('T-ROLE-LL')
+  const malformedRow = byTicket.get('T-MALFORMED')
+  assert.ok(roleLlRow)
+  assert.ok(malformedRow)
+
+  assert.equal(roleLlRow.hasRole, true)
+  assert.equal(roleLlRow.longLived, true)
+  assert.equal(malformedRow.hasRole, false)
+  assert.equal(malformedRow.longLived, false)
+
+  for (const row of rows) {
+    assert.ok(!row.data.includes(secretBody), 'deliverable.body must be omitted from compact row')
+    assert.ok(!row.data.includes(secretSummary), 'summary must be omitted from compact row')
+    assert.equal('placement' in row, false, 'raw placement blob must not be returned')
+    assert.equal('mandate' in row, false, 'raw mandate blob must not be returned')
+  }
+
+  const parsedRoleLl = JSON.parse(roleLlRow.data) as {
+    summary?: unknown
+    hasSummary?: boolean
+    deliverable?: { body?: unknown; hasBody?: boolean; title?: string; kind?: string }
+  }
+  assert.equal(parsedRoleLl.summary, undefined)
+  assert.equal(parsedRoleLl.hasSummary, true)
+  assert.equal(parsedRoleLl.deliverable?.body, undefined)
+  assert.equal(parsedRoleLl.deliverable?.hasBody, true)
+  assert.equal(parsedRoleLl.deliverable?.title, 'Spec')
+  assert.equal(parsedRoleLl.deliverable?.kind, 'document')
+
+  const parsedMalformed = JSON.parse(malformedRow.data) as {
+    deliverable?: { body?: unknown; hasBody?: boolean }
+  }
+  assert.equal(parsedMalformed.deliverable?.body, undefined)
+  assert.equal(parsedMalformed.deliverable?.hasBody, false)
+})
+
+test('listPlans and countPlanExecutionArtifactsFromBatch lazily resolve colliding non-PR deliverable bodies on long-lived tickets and skip body fetches when no collision exists', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const ctx = { db, now: () => now }
+
+  // Plan A: long-lived ticket with colliding metadata:
+  // - 2 reports with identical trimmed body -> deduped to 1
+  // - 1 report with same title/links/files but different body -> kept (total 2 for this title)
+  // - 1 report with same title but whitespace-only body (hasBody: false) -> distinct (total 3)
+  // - 1 report with unique title + body -> never fetched in collision lookup (total 4)
+  const planColliding = insertPlan(db, {
+    slug: 'colliding-long-lived',
+    bodyMarkdown: '',
+    status: PLAN_STATUS_CODE.executing,
+    updatedAt: 50_000,
+  })
+  insertTicket(db, { id: 'T-LL-COL', planId: planColliding, longLived: true })
+  for (let i = 1; i <= 5; i++) {
+    insertAssignment(db, { id: `A-COL-${i}`, ticketId: 'T-LL-COL', createdAt: 10_000 + i })
+  }
+  const rSame1 = insertReport(db, {
+    ticketId: 'T-LL-COL',
+    assignmentId: 'A-COL-1',
+    data: { deliverable: { kind: 'document', title: 'Weekly Update', body: '  Body Alpha  ' } },
+    at: 20_001,
+  })
+  const rSame2 = insertReport(db, {
+    ticketId: 'T-LL-COL',
+    assignmentId: 'A-COL-2',
+    data: { deliverable: { kind: 'document', title: 'Weekly Update', body: 'Body Alpha' } },
+    at: 20_002,
+  })
+  const rDiff = insertReport(db, {
+    ticketId: 'T-LL-COL',
+    assignmentId: 'A-COL-3',
+    data: { deliverable: { kind: 'document', title: 'Weekly Update', body: 'Body Beta' } },
+    at: 20_003,
+  })
+  insertReport(db, {
+    ticketId: 'T-LL-COL',
+    assignmentId: 'A-COL-4',
+    data: { deliverable: { kind: 'document', title: 'Weekly Update', body: '   \n  ' } },
+    at: 20_004,
+  })
+  insertReport(db, {
+    ticketId: 'T-LL-COL',
+    assignmentId: 'A-COL-5',
+    data: { deliverable: { kind: 'document', title: 'Unique Report', body: 'Unique Body' } },
+    at: 20_005,
+  })
+
+  const collidingRun = captureSql(db, () => listPlans(ctx))
+  assert.equal(collidingRun.result.length, 1)
+  const detail = getPlanDetail(ctx, planColliding)
+  assert.ok(detail)
+  assert.equal(collidingRun.result[0].artifactCount, detail.artifacts.length)
+  assert.equal(collidingRun.result[0].artifactCount, 4)
+
+  // Exactly one targeted fallback batch query for the 3 colliding report IDs
+  const fallbackSqls = collidingRun.sqls.filter((s) =>
+    /SELECT\s+id,\s*status,\s*data\s+FROM\s+report\s+WHERE\s+id\s+IN\s*\(/i.test(s),
+  )
+  assert.equal(fallbackSqls.length, 1, 'expected exactly one batched collision body lookup')
+  // Verify the placeholder count matches only the 3 colliding report IDs (rSame1, rSame2, rDiff)
+  const inMatch = fallbackSqls[0].match(/WHERE\s+id\s+IN\s*\(([^)]+)\)/i)
+  assert.ok(inMatch)
+  assert.equal(
+    inMatch[1].split(',').length,
+    3,
+    `expected 3 colliding IDs (${rSame1}, ${rSame2}, ${rDiff})`,
+  )
+
+  // Also verify direct countPlanExecutionArtifactsFromBatch({ db }) resolves collisions when
+  // extractDeliverableCountItemsByTicket was called without db
+  const compactRows = listDeliverableCountReportRowsForTickets(db, ['T-LL-COL'])
+  const unresolvedByTicket = extractDeliverableCountItemsByTicket(compactRows)
+  const directCountRun = captureSql(db, () =>
+    countPlanExecutionArtifactsFromBatch([], ['T-LL-COL'], unresolvedByTicket, { db }),
+  )
+  assert.equal(directCountRun.result, 4)
+  assert.equal(
+    directCountRun.sqls.filter((s) =>
+      /SELECT\s+id,\s*status,\s*data\s+FROM\s+report\s+WHERE\s+id\s+IN\s*\(/i.test(s),
+    ).length,
+    1,
+  )
+
+  // Plan B (separate DB): long-lived ticket with distinct titles and bodies -> zero fallback queries
+  const dbNoCol = openStore(':memory:')
+  const pNoCol = insertPlan(dbNoCol, { slug: 'non-colliding-long-lived', bodyMarkdown: '' })
+  insertTicket(dbNoCol, { id: 'T-LL-NOCOL', planId: pNoCol, longLived: true })
+  insertAssignment(dbNoCol, { id: 'A-NC-1', ticketId: 'T-LL-NOCOL' })
+  insertAssignment(dbNoCol, { id: 'A-NC-2', ticketId: 'T-LL-NOCOL' })
+  insertReport(dbNoCol, {
+    ticketId: 'T-LL-NOCOL',
+    assignmentId: 'A-NC-1',
+    data: { deliverable: { kind: 'document', title: 'Part 1', body: 'x'.repeat(10_000) } },
+    at: 20_001,
+  })
+  insertReport(dbNoCol, {
+    ticketId: 'T-LL-NOCOL',
+    assignmentId: 'A-NC-2',
+    data: { deliverable: { kind: 'document', title: 'Part 2', body: 'y'.repeat(10_000) } },
+    at: 20_002,
+  })
+
+  const noColRun = captureSql(dbNoCol, () => listPlans({ db: dbNoCol, now: () => now }))
+  assert.equal(noColRun.result[0].artifactCount, 2)
+  assert.equal(
+    noColRun.sqls.filter((s) =>
+      /SELECT\s+id,\s*status,\s*data\s+FROM\s+report\s+WHERE\s+id\s+IN\s*\(/i.test(s),
+    ).length,
+    0,
+    'must not fetch full report bodies when no metadata collisions exist',
   )
 })

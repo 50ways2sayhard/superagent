@@ -1738,8 +1738,8 @@ export interface DeliverableCountReportRow {
   origin: string | null
   data: string
   at: number
-  placement: string | null
-  mandate: string
+  hasRole: boolean
+  longLived: boolean
 }
 
 type RawDeliverableCountRow = {
@@ -1749,9 +1749,31 @@ type RawDeliverableCountRow = {
   origin: string | null
   data: string
   at: number
-  placement: string | null
-  mandate: string
+  has_role: number
+  long_lived: number
 }
+
+const TICKET_HAS_ROLE_SQL = `CASE
+  WHEN t.placement IS NOT NULL
+    AND json_valid(t.placement)
+    AND json_type(t.placement) = 'object'
+    AND json_type(t.placement, '$.role') = 'text'
+    AND json_extract(t.placement, '$.role') != ''
+  THEN 1
+  ELSE 0
+END AS has_role`
+
+const TICKET_LONG_LIVED_SQL = `CASE
+  WHEN json_valid(t.mandate)
+    AND json_type(t.mandate) = 'object'
+    AND (
+      json_type(t.mandate, '$.longLived') = 'true'
+      OR (json_type(t.mandate, '$.longLived') IN ('integer', 'real') AND json_extract(t.mandate, '$.longLived') != 0)
+      OR (json_type(t.mandate, '$.longLived') = 'text' AND json_extract(t.mandate, '$.longLived') != '')
+    )
+  THEN 1
+  ELSE 0
+END AS long_lived`
 
 export function listDeliverableCountReportRowsForTickets(
   db: Db,
@@ -1765,7 +1787,7 @@ export function listDeliverableCountReportRowsForTickets(
     const placeholders = chunk.map(() => '?').join(', ')
     const rows = db
       .prepare(
-        `SELECT r.id, r.ticket_id, r.assignment_id, r.origin, r.data, r.at, t.placement, t.mandate
+        `SELECT r.id, r.ticket_id, r.assignment_id, r.origin, ${COMPACT_REPORT_DATA_SQL}, r.at, ${TICKET_HAS_ROLE_SQL}, ${TICKET_LONG_LIVED_SQL}
            FROM report r
            JOIN ticket t ON t.id = r.ticket_id
            LEFT JOIN assignment a ON a.id = r.assignment_id
@@ -1785,8 +1807,8 @@ export function listDeliverableCountReportRowsForTickets(
         origin: r.origin,
         data: r.data,
         at: r.at,
-        placement: r.placement,
-        mandate: r.mandate,
+        hasRole: Boolean(r.has_role),
+        longLived: Boolean(r.long_lived),
       })
     }
   }

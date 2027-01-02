@@ -3261,6 +3261,7 @@ function buildPlanSummary(
           preload.curatedByPlan.get(row.id) ?? [],
           execTicketIds,
           preload.ticketDeliverableItems,
+          { db: c.db },
         )
       : collectPlanExecutionArtifacts(c, row, execTicketIds).length)
   const artifactCount = (hasSummary ? 1 : 0) + (row.hasBodyMarkdown ? 1 : 0) + ticketArtifactCount
@@ -3382,6 +3383,7 @@ export function listPlans(
     allExecTicketIds.length > 0
       ? extractDeliverableCountItemsByTicket(
           listDeliverableCountReportRowsForTickets(c.db, allExecTicketIds),
+          { db: c.db },
         )
       : new Map<string, DeliverableCountItem[]>()
   const preload: PlanSummaryPreload = {
