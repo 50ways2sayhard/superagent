@@ -20,6 +20,7 @@ class ExternalIssuesState extends Equatable {
   final bool fromCache;
   final int cachedAt;
   final String? error;
+  final String? detailError;
   final bool hasLoadedOnce;
 
   const ExternalIssuesState({
@@ -35,8 +36,14 @@ class ExternalIssuesState extends Equatable {
     this.fromCache = false,
     this.cachedAt = 0,
     this.error,
+    this.detailError,
     this.hasLoadedOnce = false,
   });
+
+  bool get hasActiveFilters =>
+      searchQuery.trim().isNotEmpty ||
+      sourceFilter != 'all' ||
+      (projectFilter != null && projectFilter!.trim().isNotEmpty);
 
   ExternalIssueItem? get selectedIssue {
     if (selectedIssueDetail != null &&
@@ -68,6 +75,8 @@ class ExternalIssuesState extends Equatable {
     int? cachedAt,
     String? error,
     bool clearError = false,
+    String? detailError,
+    bool clearDetailError = false,
     bool? hasLoadedOnce,
   }) {
     return ExternalIssuesState(
@@ -89,6 +98,7 @@ class ExternalIssuesState extends Equatable {
       fromCache: fromCache ?? this.fromCache,
       cachedAt: cachedAt ?? this.cachedAt,
       error: clearError ? null : (error ?? this.error),
+      detailError: clearDetailError ? null : (detailError ?? this.detailError),
       hasLoadedOnce: hasLoadedOnce ?? this.hasLoadedOnce,
     );
   }
@@ -107,6 +117,7 @@ class ExternalIssuesState extends Equatable {
     fromCache,
     cachedAt,
     error,
+    detailError,
     hasLoadedOnce,
   ];
 }
@@ -122,10 +133,50 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
   TicketRepository? get _repo =>
       connection.currentSession.repositories?.tickets;
 
+  static String _formatError(Object error, {String? fallbackPrefix}) {
+    final formatted = formatHubError(error, fallbackPrefix: fallbackPrefix);
+    return formatted.replaceFirst(
+      RegExp(
+        r'(^|：)(Exception|StateError|FormatException|ArgumentError|SuperAgentApiException\(\d+\)):\s*',
+      ),
+      r'$1',
+    );
+  }
+
+  static ExternalIssueItem _mergeRefreshedDetail(
+    ExternalIssueItem existing,
+    ExternalIssueItem refreshed,
+  ) {
+    final updatedAtChanged =
+        refreshed.updatedAt != null &&
+        existing.updatedAt != null &&
+        refreshed.updatedAt != existing.updatedAt;
+    final mergedBody = updatedAtChanged || refreshed.body.trim().isNotEmpty
+        ? refreshed.body
+        : existing.body;
+    return ExternalIssueItem(
+      provider: refreshed.provider,
+      identifier: refreshed.identifier,
+      title: refreshed.title,
+      body: mergedBody,
+      url: refreshed.url,
+      state: refreshed.state,
+      labels: refreshed.labels,
+      priority: refreshed.priority ?? existing.priority,
+      teamKey: refreshed.teamKey ?? existing.teamKey,
+      teamName: refreshed.teamName ?? existing.teamName,
+      repo: refreshed.repo ?? existing.repo,
+      author: refreshed.author ?? existing.author,
+      assignee: refreshed.assignee ?? existing.assignee,
+      updatedAt: refreshed.updatedAt ?? existing.updatedAt,
+      linkedTickets: refreshed.linkedTickets,
+    );
+  }
+
   Future<void> loadIssues({bool refresh = false}) async {
     final repo = _repo;
     if (repo == null) {
-      emit(state.copyWith(loading: false, error: 'Not connected to Hub'));
+      emit(state.copyWith(loading: false, error: '尚未连接到 Hub，请检查连接后重试'));
       return;
     }
     final epoch = ++_loadEpoch;
@@ -141,14 +192,25 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
       );
       if (isClosed || epoch != _loadEpoch) return;
       final existingKey = state.selectedIssueKey;
-      final stillPresent =
-          existingKey != null &&
-          res.issues.any((i) => i.uniqueKey == existingKey);
+      ExternalIssueItem? refreshedSelected;
+      if (existingKey != null) {
+        for (final item in res.issues) {
+          if (item.uniqueKey == existingKey) {
+            refreshedSelected = item;
+            break;
+          }
+        }
+      }
+      final stillPresent = refreshedSelected != null;
       final nextSelectedKey = stillPresent
           ? existingKey
           : (res.issues.isNotEmpty ? res.issues.first.uniqueKey : null);
-      final nextSelectedDetail = stillPresent
-          ? state.selectedIssueDetail
+      final existingDetail = state.selectedIssueDetail;
+      final nextSelectedDetail =
+          stillPresent &&
+              existingDetail != null &&
+              existingDetail.uniqueKey == existingKey
+          ? _mergeRefreshedDetail(existingDetail, refreshedSelected)
           : null;
       emit(
         state.copyWith(
@@ -162,6 +224,7 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
           clearSelectedIssueDetail: nextSelectedDetail == null,
           loading: false,
           clearError: true,
+          clearDetailError: !stillPresent,
           hasLoadedOnce: true,
         ),
       );
@@ -170,7 +233,7 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
       emit(
         state.copyWith(
           loading: false,
-          error: e.toString(),
+          error: _formatError(e, fallbackPrefix: '加载外部 Issue 失败'),
           hasLoadedOnce: true,
         ),
       );
@@ -204,6 +267,17 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
     await loadIssues();
   }
 
+  Future<void> clearFilters() async {
+    emit(
+      state.copyWith(
+        sourceFilter: 'all',
+        searchQuery: '',
+        clearProjectFilter: true,
+      ),
+    );
+    await loadIssues();
+  }
+
   Future<void> selectIssue(
     ExternalIssueItem issue, {
     bool fetchDetail = false,
@@ -212,13 +286,19 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
       state.copyWith(
         selectedIssueKey: issue.uniqueKey,
         selectedIssueDetail: issue,
+        clearDetailError: true,
       ),
     );
     if (!fetchDetail) return;
     final repo = _repo;
-    if (repo == null) return;
+    if (repo == null) {
+      emit(
+        state.copyWith(loadingDetail: false, detailError: '尚未连接到 Hub，请检查连接后重试'),
+      );
+      return;
+    }
     final epoch = ++_detailEpoch;
-    emit(state.copyWith(loadingDetail: true));
+    emit(state.copyWith(loadingDetail: true, clearDetailError: true));
     try {
       final ref = issue.isGithub && issue.repo != null
           ? '${issue.repo}${issue.identifier}'
@@ -230,11 +310,24 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
       );
       if (isClosed || epoch != _detailEpoch) return;
       if (state.selectedIssueKey == issue.uniqueKey) {
-        emit(state.copyWith(selectedIssueDetail: detail, loadingDetail: false));
+        emit(
+          state.copyWith(
+            selectedIssueDetail: detail,
+            loadingDetail: false,
+            clearDetailError: true,
+          ),
+        );
       }
-    } catch (_) {
-      if (!isClosed && epoch == _detailEpoch) {
-        emit(state.copyWith(loadingDetail: false));
+    } catch (e) {
+      if (!isClosed &&
+          epoch == _detailEpoch &&
+          state.selectedIssueKey == issue.uniqueKey) {
+        emit(
+          state.copyWith(
+            loadingDetail: false,
+            detailError: _formatError(e, fallbackPrefix: '加载 Issue 详情失败'),
+          ),
+        );
       }
     }
   }

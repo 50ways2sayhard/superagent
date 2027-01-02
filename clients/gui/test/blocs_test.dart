@@ -2657,6 +2657,13 @@ void main() {
             token: 'tok',
           ),
         );
+        await _until(gov, (s) => s.hasLoaded);
+        gov.add(
+          const GovernanceSlicesActivated({
+            GovernanceSlice.integrations,
+            GovernanceSlice.watches,
+          }),
+        );
         await _until(gov, (s) => s.integrations.length == 1);
         expect(gov.state.integrations.single.id, 'gitlab-mock');
         expect(gov.state.watches.single.id, 'wch_1');

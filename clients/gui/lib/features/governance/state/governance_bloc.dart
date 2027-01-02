@@ -11,6 +11,33 @@ import '../../../data/repositories/workspace_fs_repository.dart';
 import '../../../data/sync/connection_session_port.dart';
 import '../../../data/sync/hub_sync_coordinator.dart';
 
+/// Deferred governance slices hydrated on demand when their consumer views
+/// activate, rather than eagerly on every Hub connect.
+enum GovernanceSlice { hooks, hookRuns, cron, watches, integrations }
+
+/// Extracts plugin display metadata from full [IntegrationView] records so
+/// `SourceDisplayScope` stays consistent across slim summary and full loads.
+List<GovernancePluginSourceDisplayView> extractPluginSourceDisplays(
+  List<IntegrationView> integrations,
+) {
+  final bySource = <String, GovernancePluginSourceDisplayView>{};
+  for (final intg in integrations) {
+    if (!intg.isPlugin) continue;
+    final src = intg.pluginSourceName?.toLowerCase();
+    if (src == null || src.isEmpty) continue;
+    final display = intg.effectiveDisplay;
+    bySource[src] = GovernancePluginSourceDisplayView(
+      source: src,
+      label: display?.label ?? intg.name,
+      avatar: display?.avatar,
+      accentColorHex: display?.accentColor,
+      humanChannel: intg.status.pluginMeta?.humanChannel,
+      integrationId: intg.id,
+    );
+  }
+  return bySource.values.toList(growable: false);
+}
+
 /// Roles, projects, and worker profiles of the connected Hub.
 class GovernanceState extends Equatable {
   final List<RoleView> roles;
@@ -34,6 +61,10 @@ class GovernanceState extends Equatable {
   final bool integrationsConfigurable;
   final List<ExternalWatchView> watches;
   final List<ScheduledWakeupView> wakeups;
+  final int? summaryCronCount;
+  final int? summaryPendingWakeupCount;
+  final int? summaryActiveWatchCount;
+  final List<GovernancePluginSourceDisplayView>? summaryPluginSources;
   final Set<String> cancellingWatchKeys;
   final String? testingIntegrationId;
   final IntegrationTestResultView? lastIntegrationTestResult;
@@ -81,6 +112,10 @@ class GovernanceState extends Equatable {
     this.integrationsConfigurable = false,
     this.watches = const [],
     this.wakeups = const [],
+    this.summaryCronCount,
+    this.summaryPendingWakeupCount,
+    this.summaryActiveWatchCount,
+    this.summaryPluginSources,
     this.cancellingWatchKeys = const {},
     this.testingIntegrationId,
     this.lastIntegrationTestResult,
@@ -147,6 +182,26 @@ class GovernanceState extends Equatable {
 
   /// Backward-compatible read-only view of [integrationsSlice].
   List<IntegrationView> get integrations => integrationsSlice.data;
+
+  /// Cron job count backed by the slim connect summary until full cron jobs
+  /// load, and kept synchronized with full loads and mutations thereafter.
+  int get effectiveCronCount => summaryCronCount ?? cronJobs.length;
+
+  /// Pending scheduled wakeup count backed by the slim connect summary.
+  int get effectivePendingWakeupCount =>
+      summaryPendingWakeupCount ??
+      wakeups.where((w) => w.status == 'pending').length;
+
+  /// Active external watch count backed by the slim connect summary.
+  int get effectiveActiveWatchCount =>
+      summaryActiveWatchCount ??
+      watches.where((w) => w.status == 'active').length;
+
+  /// Combined badge count for the left sidebar Cron item and Cron header.
+  int get cronActiveCount =>
+      effectiveCronCount +
+      effectivePendingWakeupCount +
+      effectiveActiveWatchCount;
 
   /// Looks up the configured avatar string (emoji or image URL) for [roleName].
   String? avatarForRole(String? roleName) {
@@ -245,6 +300,10 @@ class GovernanceState extends Equatable {
     bool? integrationsConfigurable,
     List<ExternalWatchView>? watches,
     List<ScheduledWakeupView>? wakeups,
+    int? summaryCronCount,
+    int? summaryPendingWakeupCount,
+    int? summaryActiveWatchCount,
+    List<GovernancePluginSourceDisplayView>? summaryPluginSources,
     Set<String>? cancellingWatchKeys,
     String? testingIntegrationId,
     bool clearTestingIntegrationId = false,
@@ -277,6 +336,36 @@ class GovernanceState extends Equatable {
     bool clearPendingForceDeleteRole = false,
     List<String>? lastClearedProjectOwners,
   }) {
+    final nextCronCount =
+        summaryCronCount ??
+        (cronJobs != null
+            ? cronJobs.length
+            : (cronJobsSlice != null &&
+                      !cronJobsSlice.isLoading &&
+                      cronJobsSlice.hasLoaded &&
+                      !cronJobsSlice.hasError
+                  ? cronJobsSlice.data.length
+                  : this.summaryCronCount));
+    final nextPendingWakeupCount =
+        summaryPendingWakeupCount ??
+        (wakeups != null
+            ? wakeups.where((w) => w.status == 'pending').length
+            : this.summaryPendingWakeupCount);
+    final nextActiveWatchCount =
+        summaryActiveWatchCount ??
+        (watches != null
+            ? watches.where((w) => w.status == 'active').length
+            : this.summaryActiveWatchCount);
+    final nextPluginSources =
+        summaryPluginSources ??
+        (integrations != null
+            ? extractPluginSourceDisplays(integrations)
+            : (integrationsSlice != null &&
+                      !integrationsSlice.isLoading &&
+                      integrationsSlice.hasLoaded &&
+                      !integrationsSlice.hasError
+                  ? extractPluginSourceDisplays(integrationsSlice.data)
+                  : this.summaryPluginSources));
     return GovernanceState(
       roles: roles ?? this.roles,
       defaultRole: clearDefaultRole ? null : (defaultRole ?? this.defaultRole),
@@ -314,6 +403,10 @@ class GovernanceState extends Equatable {
           integrationsConfigurable ?? this.integrationsConfigurable,
       watches: watches ?? this.watches,
       wakeups: wakeups ?? this.wakeups,
+      summaryCronCount: nextCronCount,
+      summaryPendingWakeupCount: nextPendingWakeupCount,
+      summaryActiveWatchCount: nextActiveWatchCount,
+      summaryPluginSources: nextPluginSources,
       cancellingWatchKeys: cancellingWatchKeys ?? this.cancellingWatchKeys,
       testingIntegrationId: clearTestingIntegrationId
           ? null
@@ -378,6 +471,10 @@ class GovernanceState extends Equatable {
     integrationsConfigurable,
     watches,
     wakeups,
+    summaryCronCount,
+    summaryPendingWakeupCount,
+    summaryActiveWatchCount,
+    summaryPluginSources,
     cancellingWatchKeys,
     testingIntegrationId,
     lastIntegrationTestResult,
@@ -700,6 +797,27 @@ final class GovernanceRuntimesProbeRequested extends GovernanceEvent {
   List<Object?> get props => [silent];
 }
 
+/// Notifies [GovernanceBloc] that a view consuming [slices] has mounted and
+/// needs those deferred slices hydrated if not yet loaded or marked stale.
+final class GovernanceSlicesActivated extends GovernanceEvent {
+  final Set<GovernanceSlice> slices;
+
+  const GovernanceSlicesActivated(this.slices);
+
+  @override
+  List<Object?> get props => [slices];
+}
+
+/// Notifies [GovernanceBloc] that a view consuming [slices] has unmounted.
+final class GovernanceSlicesDeactivated extends GovernanceEvent {
+  final Set<GovernanceSlice> slices;
+
+  const GovernanceSlicesDeactivated(this.slices);
+
+  @override
+  List<Object?> get props => [slices];
+}
+
 /// The connection finished a connect/refresh; reload everything.
 final class _GovernanceSynced extends GovernanceEvent {
   const _GovernanceSynced();
@@ -750,9 +868,21 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   final Duration remoteChangeDebounce;
   late final HubSyncCoordinator _sync;
   final Set<String> _pendingRemoteKinds = <String>{};
+  final Map<GovernanceSlice, int> _activeSliceCounts = <GovernanceSlice, int>{};
+  final Set<GovernanceSlice> _loadedSlices = <GovernanceSlice>{};
+  final Set<GovernanceSlice> _staleSlices = <GovernanceSlice>{};
+  bool _summarySupported = true;
   Timer? _remoteChangeDebounceTimer;
   bool _remoteReloadActive = false;
   int _hookTestSeq = 0;
+
+  bool _isSliceActive(GovernanceSlice slice) =>
+      (_activeSliceCounts[slice] ?? 0) > 0;
+
+  Set<GovernanceSlice> get _activeSlices => {
+    for (final slice in GovernanceSlice.values)
+      if (_isSliceActive(slice)) slice,
+  };
 
   GovernanceBloc({
     required ConnectionSessionPort connection,
@@ -762,6 +892,8 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     on<_GovernanceSynced>(_onSynced);
     on<_GovernanceRemoteChanged>(_onRemoteChanged);
     on<_GovernanceReset>(_onReset);
+    on<GovernanceSlicesActivated>(_onSlicesActivated);
+    on<GovernanceSlicesDeactivated>(_onSlicesDeactivated);
     on<GovernanceRoleSaved>(_onRoleSaved);
     on<GovernanceRoleDeleted>(_onRoleDeleted);
     on<GovernanceSaveErrorCleared>(
@@ -1154,8 +1286,50 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     _cancelPendingRemoteChanges();
     final active = _client;
     if (active == null) return;
-    await _loadAll(active, emit, showLoading: true);
+    _summarySupported = true;
+    await _syncGovernance(active, emit, showLoading: true);
   }
+
+  Future<void> _onSlicesActivated(
+    GovernanceSlicesActivated event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    for (final slice in event.slices) {
+      _activeSliceCounts[slice] = (_activeSliceCounts[slice] ?? 0) + 1;
+    }
+    final active = _client;
+    if (active == null) return;
+    final toFetch = <GovernanceSlice>{
+      for (final slice in event.slices)
+        if (!_loadedSlices.contains(slice) ||
+            _staleSlices.contains(slice) ||
+            _sliceHasError(slice))
+          slice,
+    };
+    if (toFetch.isEmpty) return;
+    await _fetchDeferredSlices(active, emit, toFetch, showSliceLoading: true);
+  }
+
+  void _onSlicesDeactivated(
+    GovernanceSlicesDeactivated event,
+    Emitter<GovernanceState> emit,
+  ) {
+    for (final slice in event.slices) {
+      final current = _activeSliceCounts[slice] ?? 0;
+      if (current <= 1) {
+        _activeSliceCounts.remove(slice);
+      } else {
+        _activeSliceCounts[slice] = current - 1;
+      }
+    }
+  }
+
+  bool _sliceHasError(GovernanceSlice slice) => switch (slice) {
+    GovernanceSlice.cron => state.cronJobsSlice.hasError,
+    GovernanceSlice.hooks => state.hooksSlice.hasError,
+    GovernanceSlice.integrations => state.integrationsSlice.hasError,
+    GovernanceSlice.hookRuns || GovernanceSlice.watches => false,
+  };
 
   /// Reloads only the governance slices affected by server-pushed
   /// invalidations. Mutations are committed before their change event is
@@ -1190,6 +1364,9 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
 
   void _onReset(_GovernanceReset event, Emitter<GovernanceState> emit) {
     _cancelPendingRemoteChanges();
+    _loadedSlices.clear();
+    _staleSlices.clear();
+    _summarySupported = true;
     emit(const GovernanceState());
   }
 
@@ -1209,17 +1386,41 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     var needSkills = false;
     var needIntegrations = false;
     var needWatches = false;
+    var needSummary = false;
+    var fallbackCron = false;
+    var fallbackWatches = false;
+    var fallbackIntegrations = false;
 
     for (final kind in kinds) {
       switch (kind) {
         case 'hook_run':
-          needHookRuns = true;
+          if (_isSliceActive(GovernanceSlice.hookRuns)) {
+            needHookRuns = true;
+          } else {
+            _staleSlices.add(GovernanceSlice.hookRuns);
+          }
         case 'watches':
-          needWatches = true;
+          if (_isSliceActive(GovernanceSlice.watches)) {
+            needWatches = true;
+          } else {
+            _staleSlices.add(GovernanceSlice.watches);
+            needSummary = true;
+            fallbackWatches = true;
+          }
         case 'cron':
-          needCron = true;
+          if (_isSliceActive(GovernanceSlice.cron)) {
+            needCron = true;
+          } else {
+            _staleSlices.add(GovernanceSlice.cron);
+            needSummary = true;
+            fallbackCron = true;
+          }
         case 'hooks':
-          needHooks = true;
+          if (_isSliceActive(GovernanceSlice.hooks)) {
+            needHooks = true;
+          } else {
+            _staleSlices.add(GovernanceSlice.hooks);
+          }
         case 'skills':
           needSkills = true;
         case 'projects':
@@ -1232,12 +1433,31 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           needRoles = true;
           needProjects = true;
         case 'integrations':
-          needIntegrations = true;
-          needWatches = true;
+          if (_isSliceActive(GovernanceSlice.integrations)) {
+            needIntegrations = true;
+          } else {
+            _staleSlices.add(GovernanceSlice.integrations);
+            needSummary = true;
+            fallbackIntegrations = true;
+          }
+          if (_isSliceActive(GovernanceSlice.watches)) {
+            needWatches = true;
+          } else {
+            _staleSlices.add(GovernanceSlice.watches);
+            needSummary = true;
+            fallbackWatches = true;
+          }
         default:
-          await _loadAll(active, emit, showLoading: false);
+          await _syncGovernance(active, emit, showLoading: false);
           return;
       }
+    }
+
+    if (needSummary && !_summarySupported) {
+      needSummary = false;
+      if (fallbackCron) needCron = true;
+      if (fallbackWatches) needWatches = true;
+      if (fallbackIntegrations) needIntegrations = true;
     }
 
     ({
@@ -1292,6 +1512,11 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       String? error,
     })?
     watchesRes;
+    ({
+      ({GovernanceSummaryView? summary, bool unsupported})? data,
+      String? error,
+    })?
+    summaryRes;
 
     final tasks = <Future<void>>[
       if (needRoles)
@@ -1339,10 +1564,63 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           () => _fetchWatchesSafe(active),
           '加载监听与唤醒失败',
         ).then((v) => watchesRes = v),
+      if (needSummary)
+        _fetchIsolated(
+          () => _fetchSummarySafe(active),
+          '加载治理摘要失败',
+        ).then((v) => summaryRes = v),
     ];
+    if (tasks.isEmpty) return;
     await Future.wait(tasks);
     if (isClosed || _client != active) return;
 
+    if (summaryRes?.data?.unsupported == true) {
+      _summarySupported = false;
+      final legacyTasks = <Future<void>>[
+        if (fallbackCron && cronRes == null)
+          _fetchIsolated(
+            () => _fetchCronJobsSafe(active),
+            '加载定时任务失败',
+          ).then((v) => cronRes = v),
+        if (fallbackIntegrations && integrationsRes == null)
+          _fetchIsolated(
+            () => _fetchIntegrationsSafe(active),
+            '加载外部接入失败',
+          ).then((v) => integrationsRes = v),
+        if (fallbackWatches && watchesRes == null)
+          _fetchIsolated(
+            () => _fetchWatchesSafe(active),
+            '加载监听与唤醒失败',
+          ).then((v) => watchesRes = v),
+      ];
+      if (legacyTasks.isNotEmpty) {
+        await Future.wait(legacyTasks);
+        if (isClosed || _client != active) return;
+      }
+    }
+
+    if (cronRes != null && cronRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.cron);
+      _staleSlices.remove(GovernanceSlice.cron);
+    }
+    if (hooksRes != null && hooksRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.hooks);
+      _staleSlices.remove(GovernanceSlice.hooks);
+    }
+    if (hookRunsRes != null && hookRunsRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.hookRuns);
+      _staleSlices.remove(GovernanceSlice.hookRuns);
+    }
+    if (integrationsRes != null && integrationsRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.integrations);
+      _staleSlices.remove(GovernanceSlice.integrations);
+    }
+    if (watchesRes != null && watchesRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.watches);
+      _staleSlices.remove(GovernanceSlice.watches);
+    }
+
+    final summary = summaryRes?.data?.summary;
     emit(
       state.copyWith(
         profiles: rolesRes?.data?.profiles,
@@ -1364,7 +1642,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
             ? null
             : _resolveSlice(state.hooksSlice, hooksRes!, (v) => v.hooks),
         hooksConfigurable: hooksRes?.data?.configurable,
-        hooksSupported: hooksRes?.data?.supported,
+        hooksSupported: hooksRes?.data?.supported ?? summary?.hooksSupported,
         hookRuns: hookRunsRes?.data,
         integrationsSlice: integrationsRes == null
             ? null
@@ -1378,6 +1656,22 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         integrationsConfigurable: integrationsRes?.data?.configurable,
         watches: watchesRes?.data?.watches,
         wakeups: watchesRes?.data?.wakeups,
+        summaryCronCount: cronRes?.data != null
+            ? cronRes!.data!.jobs.length
+            : summary?.cronCount,
+        summaryPendingWakeupCount: watchesRes?.data != null
+            ? watchesRes!.data!.wakeups
+                  .where((w) => w.status == 'pending')
+                  .length
+            : summary?.pendingWakeupCount,
+        summaryActiveWatchCount: watchesRes?.data != null
+            ? watchesRes!.data!.watches
+                  .where((w) => w.status == 'active')
+                  .length
+            : summary?.activeWatchCount,
+        summaryPluginSources: integrationsRes?.data != null
+            ? extractPluginSourceDisplays(integrationsRes!.data!.integrations)
+            : summary?.pluginSources,
         skills: skillsRes?.data?.skills,
         skillsReloadable: skillsRes?.data?.reloadable,
         hasLoaded: true,
@@ -1392,7 +1686,8 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         hookRunsRes?.error ??
         skillsRes?.error ??
         integrationsRes?.error ??
-        watchesRes?.error;
+        watchesRes?.error ??
+        summaryRes?.error;
     if (firstError != null) {
       _connection.reportError(firstError);
     }
@@ -1423,93 +1718,423 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     return current.loaded(select(result.data as R));
   }
 
-  Future<void> _loadAll(
+  Future<({GovernanceSummaryView? summary, bool unsupported})>
+  _fetchSummarySafe(GovernanceRepository client) async {
+    try {
+      return (summary: await client.governanceSummary(), unsupported: false);
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        return (summary: null, unsupported: true);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _fetchDeferredSlices(
+    GovernanceRepository active,
+    Emitter<GovernanceState> emit,
+    Set<GovernanceSlice> slices, {
+    required bool showSliceLoading,
+  }) async {
+    if (slices.isEmpty) return;
+    final loadCron = slices.contains(GovernanceSlice.cron);
+    final loadHooks = slices.contains(GovernanceSlice.hooks);
+    final loadHookRuns = slices.contains(GovernanceSlice.hookRuns);
+    final loadIntegrations = slices.contains(GovernanceSlice.integrations);
+    final loadWatches = slices.contains(GovernanceSlice.watches);
+
+    if (showSliceLoading && (loadCron || loadHooks || loadIntegrations)) {
+      emit(
+        state.copyWith(
+          cronJobsSlice: loadCron ? state.cronJobsSlice.loading() : null,
+          hooksSlice: loadHooks ? state.hooksSlice.loading() : null,
+          integrationsSlice: loadIntegrations
+              ? state.integrationsSlice.loading()
+              : null,
+        ),
+      );
+    }
+
+    ({({List<CronJobView> jobs, bool configurable})? data, String? error})?
+    cronRes;
+    ({
+      ({List<HookConfigView> hooks, bool configurable, bool supported})? data,
+      String? error,
+    })?
+    hooksRes;
+    ({List<HookRunView>? data, String? error})? hookRunsRes;
+    ({
+      ({
+        List<IntegrationView> integrations,
+        List<IntegrationDriverView> drivers,
+        List<InstalledPluginView> plugins,
+        bool configurable,
+      })?
+      data,
+      String? error,
+    })?
+    integrationsRes;
+    ({
+      ({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})?
+      data,
+      String? error,
+    })?
+    watchesRes;
+
+    final tasks = <Future<void>>[
+      if (loadCron)
+        _fetchIsolated(
+          () => _fetchCronJobsSafe(active),
+          '加载定时任务失败',
+        ).then((v) => cronRes = v),
+      if (loadHooks)
+        _fetchIsolated(
+          () => _fetchHooksSafe(active),
+          '加载$hookTabLabel失败',
+        ).then((v) => hooksRes = v),
+      if (loadHookRuns)
+        _fetchIsolated(
+          () => _fetchHookRunsSafe(active),
+          '加载 Hook 执行记录失败',
+        ).then((v) => hookRunsRes = v),
+      if (loadIntegrations)
+        _fetchIsolated(
+          () => _fetchIntegrationsSafe(active),
+          '加载外部接入失败',
+        ).then((v) => integrationsRes = v),
+      if (loadWatches)
+        _fetchIsolated(
+          () => _fetchWatchesSafe(active),
+          '加载监听与唤醒失败',
+        ).then((v) => watchesRes = v),
+    ];
+    await Future.wait(tasks);
+    if (isClosed || _client != active) return;
+
+    if (cronRes != null && cronRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.cron);
+      _staleSlices.remove(GovernanceSlice.cron);
+    }
+    if (hooksRes != null && hooksRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.hooks);
+      _staleSlices.remove(GovernanceSlice.hooks);
+    }
+    if (hookRunsRes != null && hookRunsRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.hookRuns);
+      _staleSlices.remove(GovernanceSlice.hookRuns);
+    }
+    if (integrationsRes != null && integrationsRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.integrations);
+      _staleSlices.remove(GovernanceSlice.integrations);
+    }
+    if (watchesRes != null && watchesRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.watches);
+      _staleSlices.remove(GovernanceSlice.watches);
+    }
+
+    emit(
+      state.copyWith(
+        cronJobsSlice: cronRes == null
+            ? null
+            : _resolveSlice(state.cronJobsSlice, cronRes!, (v) => v.jobs),
+        cronConfigurable: cronRes?.data?.configurable,
+        hooksSlice: hooksRes == null
+            ? null
+            : _resolveSlice(state.hooksSlice, hooksRes!, (v) => v.hooks),
+        hooksConfigurable: hooksRes?.data?.configurable,
+        hooksSupported: hooksRes?.data?.supported,
+        hookRuns: hookRunsRes?.data,
+        integrationsSlice: integrationsRes == null
+            ? null
+            : _resolveSlice(
+                state.integrationsSlice,
+                integrationsRes!,
+                (v) => v.integrations,
+              ),
+        integrationDrivers: integrationsRes?.data?.drivers,
+        installedPlugins: integrationsRes?.data?.plugins,
+        integrationsConfigurable: integrationsRes?.data?.configurable,
+        watches: watchesRes?.data?.watches,
+        wakeups: watchesRes?.data?.wakeups,
+      ),
+    );
+    final firstError =
+        cronRes?.error ??
+        hooksRes?.error ??
+        hookRunsRes?.error ??
+        integrationsRes?.error ??
+        watchesRes?.error;
+    if (firstError != null) {
+      _connection.reportError(firstError);
+    }
+  }
+
+  Future<void> _syncGovernance(
     GovernanceRepository active,
     Emitter<GovernanceState> emit, {
     required bool showLoading,
   }) async {
+    final activeSlices = _activeSlices;
+    final loadCron =
+        activeSlices.contains(GovernanceSlice.cron) || !_summarySupported;
+    final loadHooks = activeSlices.contains(GovernanceSlice.hooks);
+    final loadHookRuns = activeSlices.contains(GovernanceSlice.hookRuns);
+    final loadIntegrations =
+        activeSlices.contains(GovernanceSlice.integrations) ||
+        !_summarySupported;
+    final loadWatches =
+        activeSlices.contains(GovernanceSlice.watches) || !_summarySupported;
+    final loadSummary = _summarySupported;
+
+    _staleSlices.addAll(GovernanceSlice.values);
+
     if (showLoading) {
       emit(
         state.copyWith(
           isLoading: true,
-          cronJobsSlice: state.cronJobsSlice.loading(),
-          hooksSlice: state.hooksSlice.loading(),
-          integrationsSlice: state.integrationsSlice.loading(),
+          cronJobsSlice: loadCron
+              ? state.cronJobsSlice.loading()
+              : (state._explicitCronJobsSlice ??
+                    const AsyncDataSlice<List<CronJobView>>(data: [])),
+          hooksSlice: loadHooks
+              ? state.hooksSlice.loading()
+              : (state._explicitHooksSlice ??
+                    const AsyncDataSlice<List<HookConfigView>>(data: [])),
+          integrationsSlice: loadIntegrations
+              ? state.integrationsSlice.loading()
+              : (state._explicitIntegrationsSlice ??
+                    const AsyncDataSlice<List<IntegrationView>>(data: [])),
         ),
       );
     }
-    final (
-      rolesRes,
-      projectsRes,
-      mainRes,
-      cronRes,
-      skillsRes,
-      integrationsRes,
-      watchesRes,
-      hooksRes,
-      hookRunsRes,
-    ) = await (
-      _fetchIsolated(() => _fetchRolesSafe(active), '加载角色失败'),
-      _fetchIsolated(() => _fetchProjectsSafe(active), '加载项目失败'),
-      _fetchIsolated(() => _fetchMainSessionSafe(active), '加载主会话配置失败'),
-      _fetchIsolated(() => _fetchCronJobsSafe(active), '加载定时任务失败'),
-      _fetchIsolated(() => _fetchSkillsSafe(active), '加载技能失败'),
-      _fetchIsolated(() => _fetchIntegrationsSafe(active), '加载外部接入失败'),
-      _fetchIsolated(() => _fetchWatchesSafe(active), '加载监听与唤醒失败'),
-      _fetchIsolated(() => _fetchHooksSafe(active), '加载$hookTabLabel失败'),
-      _fetchIsolated(() => _fetchHookRunsSafe(active), '加载 Hook 执行记录失败'),
-    ).wait;
+
+    ({
+      ({
+        List<RoleView> roles,
+        String? defaultRole,
+        List<FleetProfileView> profiles,
+        ModelCatalogView? models,
+      })?
+      data,
+      String? error,
+    })?
+    rolesRes;
+    ({List<ProjectView>? data, String? error})? projectsRes;
+    ({
+      ({
+        MainSessionModelView? model,
+        bool configurable,
+        ModelCatalogView? models,
+      })?
+      data,
+      String? error,
+    })?
+    mainRes;
+    ({
+      ({List<LocalSkillSummaryView> skills, bool reloadable})? data,
+      String? error,
+    })?
+    skillsRes;
+    ({
+      ({GovernanceSummaryView? summary, bool unsupported})? data,
+      String? error,
+    })?
+    summaryRes;
+    ({({List<CronJobView> jobs, bool configurable})? data, String? error})?
+    cronRes;
+    ({
+      ({List<HookConfigView> hooks, bool configurable, bool supported})? data,
+      String? error,
+    })?
+    hooksRes;
+    ({List<HookRunView>? data, String? error})? hookRunsRes;
+    ({
+      ({
+        List<IntegrationView> integrations,
+        List<IntegrationDriverView> drivers,
+        List<InstalledPluginView> plugins,
+        bool configurable,
+      })?
+      data,
+      String? error,
+    })?
+    integrationsRes;
+    ({
+      ({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})?
+      data,
+      String? error,
+    })?
+    watchesRes;
+
+    final tasks = <Future<void>>[
+      _fetchIsolated(
+        () => _fetchRolesSafe(active),
+        '加载角色失败',
+      ).then((v) => rolesRes = v),
+      _fetchIsolated(
+        () => _fetchProjectsSafe(active),
+        '加载项目失败',
+      ).then((v) => projectsRes = v),
+      _fetchIsolated(
+        () => _fetchMainSessionSafe(active),
+        '加载主会话配置失败',
+      ).then((v) => mainRes = v),
+      _fetchIsolated(
+        () => _fetchSkillsSafe(active),
+        '加载技能失败',
+      ).then((v) => skillsRes = v),
+      if (loadSummary)
+        _fetchIsolated(
+          () => _fetchSummarySafe(active),
+          '加载治理摘要失败',
+        ).then((v) => summaryRes = v),
+      if (loadCron)
+        _fetchIsolated(
+          () => _fetchCronJobsSafe(active),
+          '加载定时任务失败',
+        ).then((v) => cronRes = v),
+      if (loadHooks)
+        _fetchIsolated(
+          () => _fetchHooksSafe(active),
+          '加载$hookTabLabel失败',
+        ).then((v) => hooksRes = v),
+      if (loadHookRuns)
+        _fetchIsolated(
+          () => _fetchHookRunsSafe(active),
+          '加载 Hook 执行记录失败',
+        ).then((v) => hookRunsRes = v),
+      if (loadIntegrations)
+        _fetchIsolated(
+          () => _fetchIntegrationsSafe(active),
+          '加载外部接入失败',
+        ).then((v) => integrationsRes = v),
+      if (loadWatches)
+        _fetchIsolated(
+          () => _fetchWatchesSafe(active),
+          '加载监听与唤醒失败',
+        ).then((v) => watchesRes = v),
+    ];
+    await Future.wait(tasks);
     if (isClosed || _client != active) return;
 
+    if (summaryRes?.data?.unsupported == true) {
+      _summarySupported = false;
+      final legacyTasks = <Future<void>>[
+        if (cronRes == null)
+          _fetchIsolated(
+            () => _fetchCronJobsSafe(active),
+            '加载定时任务失败',
+          ).then((v) => cronRes = v),
+        if (integrationsRes == null)
+          _fetchIsolated(
+            () => _fetchIntegrationsSafe(active),
+            '加载外部接入失败',
+          ).then((v) => integrationsRes = v),
+        if (watchesRes == null)
+          _fetchIsolated(
+            () => _fetchWatchesSafe(active),
+            '加载监听与唤醒失败',
+          ).then((v) => watchesRes = v),
+      ];
+      if (legacyTasks.isNotEmpty) {
+        await Future.wait(legacyTasks);
+        if (isClosed || _client != active) return;
+      }
+    }
+
+    if (cronRes != null && cronRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.cron);
+      _staleSlices.remove(GovernanceSlice.cron);
+    }
+    if (hooksRes != null && hooksRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.hooks);
+      _staleSlices.remove(GovernanceSlice.hooks);
+    }
+    if (hookRunsRes != null && hookRunsRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.hookRuns);
+      _staleSlices.remove(GovernanceSlice.hookRuns);
+    }
+    if (integrationsRes != null && integrationsRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.integrations);
+      _staleSlices.remove(GovernanceSlice.integrations);
+    }
+    if (watchesRes != null && watchesRes!.error == null) {
+      _loadedSlices.add(GovernanceSlice.watches);
+      _staleSlices.remove(GovernanceSlice.watches);
+    }
+
+    final summary = summaryRes?.data?.summary;
     emit(
       state.copyWith(
-        profiles: rolesRes.data?.profiles,
-        roles: rolesRes.data?.roles,
-        defaultRole: rolesRes.data?.defaultRole,
+        profiles: rolesRes?.data?.profiles,
+        roles: rolesRes?.data?.roles,
+        defaultRole: rolesRes?.data?.defaultRole,
         clearDefaultRole:
-            rolesRes.data != null && rolesRes.data!.defaultRole == null,
-        modelCatalog: rolesRes.data?.models ?? mainRes.data?.models,
-        mainSessionModel: mainRes.data?.model,
+            rolesRes?.data != null && rolesRes!.data!.defaultRole == null,
+        modelCatalog: rolesRes?.data?.models ?? mainRes?.data?.models,
+        mainSessionModel: mainRes?.data?.model,
         clearMainSessionModel:
-            mainRes.data != null && mainRes.data!.model == null,
-        mainSessionConfigurable: mainRes.data?.configurable,
-        projects: projectsRes.data,
-        cronJobsSlice: _resolveSlice(
-          state.cronJobsSlice,
-          cronRes,
-          (v) => v.jobs,
-        ),
-        cronConfigurable: cronRes.data?.configurable,
-        hooksSlice: _resolveSlice(state.hooksSlice, hooksRes, (v) => v.hooks),
-        hooksConfigurable: hooksRes.data?.configurable,
-        hooksSupported: hooksRes.data?.supported,
-        hookRuns: hookRunsRes.data,
-        integrationsSlice: _resolveSlice(
-          state.integrationsSlice,
-          integrationsRes,
-          (v) => v.integrations,
-        ),
-        integrationDrivers: integrationsRes.data?.drivers,
-        installedPlugins: integrationsRes.data?.plugins,
-        integrationsConfigurable: integrationsRes.data?.configurable,
-        watches: watchesRes.data?.watches,
-        wakeups: watchesRes.data?.wakeups,
-        skills: skillsRes.data?.skills,
-        skillsReloadable: skillsRes.data?.reloadable,
+            mainRes?.data != null && mainRes!.data!.model == null,
+        mainSessionConfigurable: mainRes?.data?.configurable,
+        projects: projectsRes?.data,
+        cronJobsSlice: cronRes != null
+            ? _resolveSlice(state.cronJobsSlice, cronRes!, (v) => v.jobs)
+            : (state._explicitCronJobsSlice ??
+                  const AsyncDataSlice<List<CronJobView>>(data: [])),
+        cronConfigurable: cronRes?.data?.configurable,
+        hooksSlice: hooksRes != null
+            ? _resolveSlice(state.hooksSlice, hooksRes!, (v) => v.hooks)
+            : (state._explicitHooksSlice ??
+                  const AsyncDataSlice<List<HookConfigView>>(data: [])),
+        hooksConfigurable: hooksRes?.data?.configurable,
+        hooksSupported: hooksRes?.data?.supported ?? summary?.hooksSupported,
+        hookRuns: hookRunsRes?.data,
+        integrationsSlice: integrationsRes != null
+            ? _resolveSlice(
+                state.integrationsSlice,
+                integrationsRes!,
+                (v) => v.integrations,
+              )
+            : (state._explicitIntegrationsSlice ??
+                  const AsyncDataSlice<List<IntegrationView>>(data: [])),
+        integrationDrivers: integrationsRes?.data?.drivers,
+        installedPlugins: integrationsRes?.data?.plugins,
+        integrationsConfigurable: integrationsRes?.data?.configurable,
+        watches: watchesRes?.data?.watches,
+        wakeups: watchesRes?.data?.wakeups,
+        summaryCronCount: cronRes?.data != null
+            ? cronRes!.data!.jobs.length
+            : summary?.cronCount,
+        summaryPendingWakeupCount: watchesRes?.data != null
+            ? watchesRes!.data!.wakeups
+                  .where((w) => w.status == 'pending')
+                  .length
+            : summary?.pendingWakeupCount,
+        summaryActiveWatchCount: watchesRes?.data != null
+            ? watchesRes!.data!.watches
+                  .where((w) => w.status == 'active')
+                  .length
+            : summary?.activeWatchCount,
+        summaryPluginSources: integrationsRes?.data != null
+            ? extractPluginSourceDisplays(integrationsRes!.data!.integrations)
+            : summary?.pluginSources,
+        skills: skillsRes?.data?.skills,
+        skillsReloadable: skillsRes?.data?.reloadable,
         isLoading: false,
         hasLoaded: true,
       ),
     );
     final firstError =
-        rolesRes.error ??
-        projectsRes.error ??
-        mainRes.error ??
-        hooksRes.error ??
-        integrationsRes.error ??
-        cronRes.error ??
-        skillsRes.error ??
-        watchesRes.error ??
-        hookRunsRes.error;
+        rolesRes?.error ??
+        projectsRes?.error ??
+        mainRes?.error ??
+        hooksRes?.error ??
+        integrationsRes?.error ??
+        cronRes?.error ??
+        skillsRes?.error ??
+        watchesRes?.error ??
+        hookRunsRes?.error ??
+        summaryRes?.error;
     if (firstError != null) {
       _connection.reportError(firstError);
     }
@@ -2057,6 +2682,14 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       _fetchIsolated(() => _fetchHookRunsSafe(active), '加载 Hook 执行记录失败'),
     ).wait;
     if (isClosed || _client != active) return;
+    if (hooksRes.error == null) {
+      _loadedSlices.add(GovernanceSlice.hooks);
+      _staleSlices.remove(GovernanceSlice.hooks);
+    }
+    if (hookRunsRes.error == null) {
+      _loadedSlices.add(GovernanceSlice.hookRuns);
+      _staleSlices.remove(GovernanceSlice.hookRuns);
+    }
     emit(
       state.copyWith(
         hooksSlice: _resolveSlice(state.hooksSlice, hooksRes, (v) => v.hooks),
@@ -2083,6 +2716,10 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       '加载定时任务失败',
     );
     if (isClosed || _client != active) return;
+    if (cronRes.error == null) {
+      _loadedSlices.add(GovernanceSlice.cron);
+      _staleSlices.remove(GovernanceSlice.cron);
+    }
     emit(
       state.copyWith(
         cronJobsSlice: _resolveSlice(
@@ -2678,6 +3315,14 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       _fetchIsolated(() => _fetchWatchesSafe(active), '加载监听与唤醒失败'),
     ).wait;
     if (isClosed || _client != active) return;
+    if (listRes.error == null) {
+      _loadedSlices.add(GovernanceSlice.integrations);
+      _staleSlices.remove(GovernanceSlice.integrations);
+    }
+    if (watchesRes.error == null) {
+      _loadedSlices.add(GovernanceSlice.watches);
+      _staleSlices.remove(GovernanceSlice.watches);
+    }
     emit(
       state.copyWith(
         integrationsSlice: _resolveSlice(
@@ -2706,6 +3351,9 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     if (active == null) return;
     try {
       final watchesRes = await _fetchWatchesSafe(active);
+      if (isClosed || _client != active) return;
+      _loadedSlices.add(GovernanceSlice.watches);
+      _staleSlices.remove(GovernanceSlice.watches);
       emit(
         state.copyWith(
           watches: watchesRes.watches,

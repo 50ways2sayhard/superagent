@@ -22,10 +22,11 @@ import {
   detectLaunchServers,
   readLaunchConfig,
   validateLaunchConfig,
+  validateReadyPath,
   writeLaunchConfig,
 } from '../../src/config/launch.ts'
 import { isAllowedConfiguredPreviewUrl, isLoopbackUrl } from '../../src/protocol/preview.ts'
-import { DevServerSupervisor } from '../../src/adapters/preview/supervisor.ts'
+import { DevServerSupervisor, probeHttpReady } from '../../src/adapters/preview/supervisor.ts'
 import {
   createChromePreviewVerifier,
   findChromeBinary,
@@ -153,6 +154,288 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(dupName.ok, false)
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('validateLaunchConfig rejects non-path readyPath values and accepts valid relative paths', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-launch-ready-'))
+  try {
+    const makeConfig = (readyPath?: unknown) => ({
+      version: 1,
+      autoVerify: false,
+      servers: [
+        {
+          name: 'web',
+          framework: 'node',
+          command: 'npm run dev',
+          cwd: '.',
+          port: 3000,
+          url: 'http://localhost:3000',
+          ...(readyPath !== undefined ? { readyPath } : {}),
+        },
+      ],
+    })
+
+    const rejectedStrings = [
+      '//127.0.0.2/health',
+      '/\\127.0.0.2/health',
+      '\\\\127.0.0.2/health',
+      '\\example.invalid',
+      '  //127.0.0.2/health  ',
+      '///127.0.0.2/health',
+      '//@127.0.0.2/health',
+      'http://evil.com/health',
+      'https://localhost:3000/health',
+      'HTTP://127.0.0.2/health',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      '  http://evil.com/health  ',
+      '/health\r\nX-Injected: 1',
+      '/health\x00',
+      '\n/health',
+    ]
+    for (const readyPath of rejectedStrings) {
+      const res = await validateLaunchConfig(makeConfig(readyPath), dir)
+      assert.equal(res.ok, false, `expected readyPath ${JSON.stringify(readyPath)} to be rejected`)
+    }
+
+    const rejectedNonStrings: unknown[] = [123, null, true, ['/health'], { path: '/health' }]
+    for (const readyPath of rejectedNonStrings) {
+      const res = await validateLaunchConfig(makeConfig(readyPath), dir)
+      assert.equal(
+        res.ok,
+        false,
+        `expected non-string readyPath ${JSON.stringify(readyPath)} to be rejected`,
+      )
+    }
+
+    // Pure URL/validation checks for 127.0.0.2 without binding a socket on 127.0.0.2
+    assert.equal(validateReadyPath('/', 'http://127.0.0.2:3000').ok, false)
+    assert.equal(validateReadyPath('//127.0.0.2/health', 'http://127.0.0.1:3000').ok, false)
+    assert.equal(validateReadyPath('/\\127.0.0.2/health', 'http://127.0.0.1:3000').ok, false)
+    assert.equal(validateReadyPath('http://127.0.0.2/health', 'http://127.0.0.1:3000').ok, false)
+
+    const accepted: Array<[string | undefined, string]> = [
+      [undefined, '/'],
+      ['/', '/'],
+      ['/health', '/health'],
+      ['health', '/health'],
+      ['  /health  ', '/health'],
+      ['/api/ready?check=1', '/api/ready?check=1'],
+      ['/app#section', '/app#section'],
+    ]
+    for (const [input, expected] of accepted) {
+      const res = await validateLaunchConfig(makeConfig(input), dir)
+      assert.equal(res.ok, true, `expected readyPath ${JSON.stringify(input)} to be accepted`)
+      if (res.ok) {
+        assert.equal(res.config.servers[0]?.readyPath, expected)
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('probeHttpReady, startServer, and preview/save-config never probe non-loopback or cross-origin hosts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ssrf-'))
+  let otherOriginHits = 0
+  let devHits = 0
+
+  const listenOnLoopback = (srv: ReturnType<typeof createServer>) =>
+    new Promise<number>((resolvePort, reject) => {
+      const onError = (err: Error) => reject(err)
+      srv.once('error', onError)
+      srv.listen(0, '127.0.0.1', () => {
+        srv.off('error', onError)
+        const addr = srv.address()
+        resolvePort(typeof addr === 'object' && addr ? addr.port : 0)
+      })
+    })
+
+  const otherOriginServer = createServer((_req, res) => {
+    otherOriginHits++
+    res.writeHead(200)
+    res.end('other')
+  })
+  const devServer = createServer((_req, res) => {
+    devHits++
+    res.writeHead(200)
+    res.end('dev')
+  })
+
+  const otherPort = await listenOnLoopback(otherOriginServer)
+  const devPort = await listenOnLoopback(devServer)
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 1000 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [{ id: 'demo', name: 'demo', kind: 'local', path: dir }],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const apiServer = createServer(clientApi)
+  const apiPort = await listenOnLoopback(apiServer)
+
+  try {
+    // 1. Direct probeHttpReady checks: never send fetch to different-origin or non-loopback hosts
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, `//127.0.0.1:${otherPort}/ssrf`, devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(
+        `http://127.0.0.1:${devPort}`,
+        `/\\127.0.0.1:${otherPort}/ssrf`,
+        devPort,
+      ),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(
+        `http://127.0.0.1:${devPort}`,
+        `http://127.0.0.1:${otherPort}/ssrf`,
+        devPort,
+      ),
+      false,
+    )
+
+    // Origin mismatch between localhost and 127.0.0.1 (even on the same port)
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, `//127.0.0.1:${devPort}/health`, devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(
+        `http://localhost:${devPort}`,
+        `http://127.0.0.1:${devPort}/health`,
+        devPort,
+      ),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, `//localhost:${devPort}/health`, devPort),
+      false,
+    )
+
+    // Defense-in-depth rejection of //, \, and ASCII control chars even on same host/port
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, `//127.0.0.1:${devPort}/health`, devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health\\sub', devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health\r\nX-Injected: 1', devPort),
+      false,
+    )
+    assert.equal(await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health\x00', devPort), false)
+
+    // Pure URL/validation rejection for non-loopback 127.0.0.2 (no bind required)
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, '//127.0.0.2:9/ssrf', devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, '/\\127.0.0.2:9/ssrf', devPort),
+      false,
+    )
+    assert.equal(
+      await probeHttpReady(`http://localhost:${devPort}`, 'http://127.0.0.2:9/ssrf', devPort),
+      false,
+    )
+    assert.equal(await probeHttpReady('http://127.0.0.2:9', '/', devPort), false)
+
+    assert.equal(otherOriginHits, 0)
+    assert.equal(devHits, 0)
+
+    // Valid same-origin path succeeds against the configured loopback dev server
+    assert.equal(await probeHttpReady(`http://127.0.0.1:${devPort}`, '/health', devPort), true)
+    assert.equal(devHits, 1)
+
+    // 2. HTTP API preview/save-config rejects protocol-relative readyPath with 400
+    const saveRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/preview/save-config`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        project: 'demo',
+        confirmed: true,
+        config: {
+          version: 1,
+          autoVerify: false,
+          servers: [
+            {
+              name: 'web',
+              framework: 'node',
+              command: 'node -e "setTimeout(()=>{}, 5000)"',
+              cwd: '.',
+              port: devPort,
+              url: `http://localhost:${devPort}`,
+              readyPath: `//127.0.0.1:${otherPort}/ssrf-canary`,
+              readyTimeoutMs: 4000,
+            },
+          ],
+        },
+      }),
+    })
+    assert.equal(saveRes.status, 400)
+    assert.equal(otherOriginHits, 0)
+
+    // 3. Hand-edited launch.json with malicious readyPath is rejected by startServer without probing
+    mkdirSync(join(dir, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(dir, '.superagent', 'launch.json'),
+      JSON.stringify({
+        version: 1,
+        autoVerify: false,
+        servers: [
+          {
+            name: 'web',
+            framework: 'node',
+            command: 'node -e "setTimeout(()=>{}, 5000)"',
+            cwd: '.',
+            port: devPort,
+            url: `http://localhost:${devPort}`,
+            readyPath: `//127.0.0.1:${otherPort}/ssrf-canary`,
+            readyTimeoutMs: 2000,
+          },
+        ],
+      }),
+      'utf8',
+    )
+    const startRes = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(startRes.ok, false)
+    assert.equal(otherOriginHits, 0)
+  } finally {
+    otherOriginServer.closeAllConnections()
+    devServer.closeAllConnections()
+    apiServer.closeAllConnections()
+    await Promise.all([
+      new Promise<void>((r) => otherOriginServer.close(() => r())),
+      new Promise<void>((r) => devServer.close(() => r())),
+      new Promise<void>((r) => apiServer.close(() => r())),
+    ])
+    await supervisor.close()
+    await hub.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })
@@ -2501,4 +2784,442 @@ test('detectLaunchServers scans depth-2 monorepo dirs (apps/*, packages/*, servi
     rmSync(root, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
   }
+})
+
+test('DevServerSupervisor.getLogs returns last emitted seq (or afterSeq when empty) without dropping lines across sequential polls', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-cursor-'))
+  const port = await getFreePort()
+  const serverScript = join(dir, 'cursor-server.mjs')
+  writeFileSync(
+    serverScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  const u = new URL(req.url || '/', 'http://127.0.0.1');
+  if (u.pathname === '/emit') {
+    const msg = u.searchParams.get('msg') || 'ping';
+    process.stdout.write(msg + '\\n');
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ready');
+});
+srv.listen(port, '127.0.0.1');
+`,
+  )
+
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 1000 })
+  try {
+    await supervisor.saveConfig(
+      dir,
+      {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          {
+            name: 'web',
+            framework: 'node',
+            command: `node ${JSON.stringify(serverScript)}`,
+            cwd: '.',
+            port,
+            url: `http://127.0.0.1:${port}`,
+            readyPath: '/',
+            readyTimeoutMs: 5000,
+          },
+        ],
+      },
+      { approveCommands: true },
+    )
+
+    const started = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(started.ok, true)
+
+    // Initial poll returns last emitted entry's seq (not next unused seq).
+    const poll1 = supervisor.getLogs(dir, { server: 'web', afterSeq: 0 })
+    assert.ok(poll1.entries.length > 0)
+    const cursor1 = poll1.nextSeq
+    assert.equal(cursor1, poll1.entries[poll1.entries.length - 1]!.seq)
+
+    // Empty poll and filtered empty poll return afterSeq unchanged.
+    const emptyPoll = supervisor.getLogs(dir, { server: 'web', afterSeq: cursor1 })
+    assert.equal(emptyPoll.entries.length, 0)
+    assert.equal(emptyPoll.nextSeq, cursor1)
+
+    const otherServerPoll = supervisor.getLogs(dir, { server: 'other', afterSeq: cursor1 })
+    assert.equal(otherServerPoll.entries.length, 0)
+    assert.equal(otherServerPoll.nextSeq, cursor1)
+
+    // Helper to poll sequentially until expected line arrives.
+    const pollForLines = async (afterSeq: number, expectedCount: number) => {
+      const deadline = Date.now() + 3000
+      while (Date.now() < deadline) {
+        const res = supervisor.getLogs(dir, { server: 'web', afterSeq })
+        if (res.entries.length >= expectedCount) return res
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      return supervisor.getLogs(dir, { server: 'web', afterSeq })
+    }
+
+    // Emit first line after poll1: must NOT be dropped by cursor1.
+    await fetch(`http://127.0.0.1:${port}/emit?msg=first-after-poll1`)
+    const poll2 = await pollForLines(cursor1, 1)
+    assert.deepEqual(
+      poll2.entries.map((e) => e.line),
+      ['first-after-poll1'],
+    )
+    assert.equal(poll2.nextSeq, poll2.entries[0]!.seq)
+    const cursor2 = poll2.nextSeq
+
+    // Emit two more lines after poll2: first line must again NOT be dropped.
+    await fetch(`http://127.0.0.1:${port}/emit?msg=first-after-poll2`)
+    await fetch(`http://127.0.0.1:${port}/emit?msg=second-after-poll2`)
+    const poll3 = await pollForLines(cursor2, 2)
+    assert.deepEqual(
+      poll3.entries.map((e) => e.line),
+      ['first-after-poll2', 'second-after-poll2'],
+    )
+    assert.equal(poll3.nextSeq, poll3.entries[poll3.entries.length - 1]!.seq)
+  } finally {
+    await supervisor.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('DevServerSupervisor.saveConfig stops removed or changed servers while keeping unchanged servers running', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-reconcile-'))
+  const portKeep = await getFreePort()
+  const portChange = await getFreePort()
+  const portRemove = await getFreePort()
+  const serverScript = join(dir, 'simple-server.mjs')
+  writeFileSync(
+    serverScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT);
+const tag = process.env.TAG || 'v1';
+const srv = createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end(tag);
+});
+srv.listen(port, '127.0.0.1');
+`,
+  )
+
+  const makeServerCfg = (name: string, port: number, env?: Record<string, string>) => ({
+    name,
+    framework: 'node' as const,
+    command: `node ${JSON.stringify(serverScript)}`,
+    cwd: '.',
+    port,
+    url: `http://127.0.0.1:${port}`,
+    ...(env ? { env } : {}),
+    readyPath: '/',
+    readyTimeoutMs: 5000,
+  })
+
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 1000 })
+  try {
+    await supervisor.saveConfig(
+      dir,
+      {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          makeServerCfg('keep', portKeep, { TAG: 'keep-v1' }),
+          makeServerCfg('change', portChange, { TAG: 'change-v1' }),
+          makeServerCfg('remove', portRemove, { TAG: 'remove-v1' }),
+        ],
+      },
+      { approveCommands: true },
+    )
+
+    const sKeep = await supervisor.startServer(dir, 'keep', { approve: true })
+    const sChange = await supervisor.startServer(dir, 'change', { approve: true })
+    const sRemove = await supervisor.startServer(dir, 'remove', { approve: true })
+    assert.equal(sKeep.ok, true)
+    assert.equal(sChange.ok, true)
+    assert.equal(sRemove.ok, true)
+    if (!sKeep.ok || !sChange.ok || !sRemove.ok) return
+
+    const keepPidBefore = sKeep.server.pid
+    assert.ok(typeof keepPidBefore === 'number' && keepPidBefore > 0)
+
+    // Invalid config save must throw BEFORE stopping any running server.
+    await assert.rejects(
+      supervisor.saveConfig(dir, {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          {
+            ...makeServerCfg('keep', portKeep),
+            url: 'https://evil.example.com',
+          },
+        ],
+      }),
+    )
+    assert.equal((await fetch(`http://127.0.0.1:${portKeep}`)).status, 200)
+    assert.equal((await fetch(`http://127.0.0.1:${portChange}`)).status, 200)
+    assert.equal((await fetch(`http://127.0.0.1:${portRemove}`)).status, 200)
+
+    // Valid config save: keep 'keep' unchanged, change 'change' env, remove 'remove'.
+    const snap = await supervisor.saveConfig(
+      dir,
+      {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          makeServerCfg('keep', portKeep, { TAG: 'keep-v1' }),
+          makeServerCfg('change', portChange, { TAG: 'change-v2' }),
+        ],
+      },
+      { approveCommands: true },
+    )
+
+    assert.deepEqual(
+      snap.servers.map((s) => s.name),
+      ['keep', 'change'],
+    )
+
+    // Unchanged server stays running with same PID and still serves traffic.
+    const keepAfter = snap.servers.find((s) => s.name === 'keep')!
+    assert.equal(keepAfter.status, 'running')
+    assert.equal(keepAfter.pid, keepPidBefore)
+    assert.equal(await (await fetch(`http://127.0.0.1:${portKeep}`)).text(), 'keep-v1')
+
+    // Changed server was stopped.
+    const changeAfter = snap.servers.find((s) => s.name === 'change')!
+    assert.equal(changeAfter.status, 'stopped')
+    assert.equal(changeAfter.pid, undefined)
+    await assert.rejects(fetch(`http://127.0.0.1:${portChange}`))
+
+    // Removed server was stopped and deleted from ws.servers.
+    await assert.rejects(fetch(`http://127.0.0.1:${portRemove}`))
+    const stopRemoved = await supervisor.stopServer(dir, 'remove')
+    assert.equal(stopRemoved.ok, false)
+    if (!stopRemoved.ok) {
+      assert.equal(stopRemoved.status, 404)
+      assert.equal(stopRemoved.code, 'NOT_FOUND')
+    }
+  } finally {
+    await supervisor.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('DevServerSupervisor tracks pendingStops for close() and gates concurrent startServer/saveConfig/stopServer while stopping', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-stop-race-'))
+  const port1 = await getFreePort()
+  const port2 = await getFreePort()
+  const slowServerScript = join(dir, 'slow-stop-server.mjs')
+  // Traps SIGTERM and delays exit by 300ms so we can reliably exercise concurrent calls mid-stop.
+  writeFileSync(
+    slowServerScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT);
+const tag = process.env.TAG || 'v1';
+const srv = createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end(tag + ':' + process.pid);
+});
+process.on('SIGTERM', () => {
+  setTimeout(() => {
+    srv.close(() => process.exit(0));
+  }, 300);
+});
+srv.listen(port, '127.0.0.1');
+`,
+  )
+
+  const makeCfg = (name: string, port: number, tag: string) => ({
+    name,
+    framework: 'node' as const,
+    command: `node ${JSON.stringify(slowServerScript)}`,
+    cwd: '.',
+    port,
+    url: `http://127.0.0.1:${port}`,
+    env: { TAG: tag },
+    readyPath: '/',
+    readyTimeoutMs: 5000,
+  })
+
+  // Case 1: Concurrent saveConfig (remove -> re-add) + startServer + stopServer during in-flight stop.
+  const supervisor1 = new DevServerSupervisor({ stopGraceMs: 1500 })
+  try {
+    await supervisor1.saveConfig(
+      dir,
+      { version: 1, autoVerify: false, servers: [makeCfg('web', port1, 'v1')] },
+      { approveCommands: true },
+    )
+    const initial = await supervisor1.startServer(dir, 'web', { approve: true })
+    assert.equal(initial.ok, true)
+    if (!initial.ok) return
+    const firstPid = initial.server.pid
+    assert.ok(typeof firstPid === 'number' && firstPid > 0)
+
+    // Remove 'web' via saveConfig (begins 300ms stop).
+    const removePromise = supervisor1.saveConfig(
+      dir,
+      { version: 1, autoVerify: false, servers: [] },
+      { approveCommands: true },
+    )
+
+    // Wait briefly so writeLaunchConfig finishes and terminateProcessGroup is in flight.
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(await isPortOpen(port1), true)
+
+    // Re-add 'web' on the same port while the old process is still stopping.
+    const readdPromise = supervisor1.saveConfig(
+      dir,
+      { version: 1, autoVerify: false, servers: [makeCfg('web', port1, 'v2')] },
+      { approveCommands: true },
+    )
+    // Concurrently call startServer while the old process is still stopping.
+    await new Promise((r) => setTimeout(r, 30))
+    const restartPromise = supervisor1.startServer(dir, 'web', { approve: true })
+
+    const [, readdSnap, restarted] = await Promise.all([
+      removePromise,
+      readdPromise,
+      restartPromise,
+    ])
+
+    // Both saves waited for the old process group to exit, and startServer spawned a fresh process
+    // (NOT falsely returning the dying firstPid).
+    assert.equal(readdSnap.servers.length, 1)
+    assert.equal(restarted.ok, true)
+    if (!restarted.ok) return
+    assert.equal(restarted.server.status, 'running')
+    assert.notEqual(restarted.server.pid, firstPid)
+    const body = await (await fetch(`http://127.0.0.1:${port1}`)).text()
+    assert.ok(body.startsWith('v2:'), `expected v2 response, got ${body}`)
+
+    // Concurrent stopServer calls deduplicate onto a single stopPromise and wait until port is free.
+    const [stopA, stopB] = await Promise.all([
+      supervisor1.stopServer(dir, 'web'),
+      supervisor1.stopServer(dir, 'web'),
+    ])
+    assert.equal(stopA.ok, true)
+    assert.equal(stopB.ok, true)
+    assert.equal(await isPortOpen(port1), false)
+  } finally {
+    await supervisor1.close()
+  }
+
+  // Case 2: supervisor.close() called while saveConfig is stopping a removed server must await it.
+  const supervisor2 = new DevServerSupervisor({ stopGraceMs: 1500 })
+  try {
+    await supervisor2.saveConfig(
+      dir,
+      { version: 1, autoVerify: false, servers: [makeCfg('ephemeral', port2, 'c1')] },
+      { approveCommands: true },
+    )
+    const started = await supervisor2.startServer(dir, 'ephemeral', { approve: true })
+    assert.equal(started.ok, true)
+    assert.equal(await isPortOpen(port2), true)
+
+    const removePromise = supervisor2.saveConfig(
+      dir,
+      { version: 1, autoVerify: false, servers: [] },
+      { approveCommands: true },
+    )
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(await isPortOpen(port2), true)
+
+    // close() must wait for the in-flight stop started by saveConfig before returning.
+    await supervisor2.close()
+    assert.equal(await isPortOpen(port2), false)
+    await removePromise
+  } finally {
+    await supervisor2.close()
+  }
+
+  // Case 3: Parent exits immediately on SIGTERM while a grandchild holds the port for 250ms
+  // (rt.child === null while rt.stopPromise is still pending). startServer must still wait.
+  if (process.platform !== 'win32') {
+    const port3 = await getFreePort()
+    const grandchildScript = join(dir, 'grandchild-server.mjs')
+    writeFileSync(
+      grandchildScript,
+      `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT);
+const tag = process.env.TAG || 'gc1';
+const srv = createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end(tag + ':' + process.pid);
+});
+process.on('SIGTERM', () => {
+  setTimeout(() => {
+    srv.close(() => process.exit(0));
+  }, 250);
+});
+srv.listen(port, '127.0.0.1');
+`,
+    )
+    const parentScript = join(dir, 'parent-launcher.mjs')
+    writeFileSync(
+      parentScript,
+      `
+import { spawn } from 'node:child_process';
+spawn(process.execPath, [${JSON.stringify(grandchildScript)}], {
+  env: process.env,
+  stdio: 'inherit',
+});
+process.on('SIGTERM', () => {
+  process.exit(0);
+});
+setInterval(() => {}, 10000);
+`,
+    )
+    const supervisor3 = new DevServerSupervisor({ stopGraceMs: 1500 })
+    try {
+      const makeGcCfg = (tag: string) => ({
+        name: 'gc',
+        framework: 'node' as const,
+        command: `node ${JSON.stringify(parentScript)}`,
+        cwd: '.',
+        port: port3,
+        url: `http://127.0.0.1:${port3}`,
+        env: { TAG: tag },
+        readyPath: '/',
+        readyTimeoutMs: 5000,
+      })
+      await supervisor3.saveConfig(
+        dir,
+        { version: 1, autoVerify: false, servers: [makeGcCfg('gc1')] },
+        { approveCommands: true },
+      )
+      const s1 = await supervisor3.startServer(dir, 'gc', { approve: true })
+      assert.equal(s1.ok, true)
+      if (!s1.ok) return
+      const body1 = await (await fetch(`http://127.0.0.1:${port3}`)).text()
+      assert.ok(body1.startsWith('gc1:'))
+
+      // Save changed config: parent exits immediately (rt.child -> null), grandchild lingers 250ms.
+      const saveP = supervisor3.saveConfig(
+        dir,
+        { version: 1, autoVerify: false, servers: [makeGcCfg('gc2')] },
+        { approveCommands: true },
+      )
+      await new Promise((r) => setTimeout(r, 80))
+      // Grandchild still holds port3 while stopPromise is in flight.
+      assert.equal(await isPortOpen(port3), true)
+
+      const s2 = await supervisor3.startServer(dir, 'gc', { approve: true })
+      await saveP
+      assert.equal(s2.ok, true)
+      if (!s2.ok) return
+      assert.equal(s2.server.status, 'running')
+      const body2 = await (await fetch(`http://127.0.0.1:${port3}`)).text()
+      assert.ok(body2.startsWith('gc2:'), `expected gc2 response, got ${body2}`)
+    } finally {
+      await supervisor3.close()
+    }
+  }
+
+  rmSync(dir, { recursive: true, force: true })
 })

@@ -359,6 +359,83 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
     );
   }
 
+  final Map<String, PrReviewThreadsView> prReviewThreadsByPath = {};
+  Future<PrReviewThreadsView> Function({required String path, int? prNumber})?
+  onPrReviewThreads;
+  Future<PrReviewReplyResultView> Function({
+    required String path,
+    required String threadId,
+    required String body,
+  })?
+  onPrReviewReply;
+  Future<PrReviewResolveResultView> Function({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  })?
+  onPrReviewResolve;
+
+  @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) async {
+    if (nextError != null) throw nextError!;
+    if (onPrReviewThreads != null) {
+      return onPrReviewThreads!(path: path, prNumber: prNumber);
+    }
+    return prReviewThreadsByPath[path] ??
+        PrReviewThreadsView(
+          isGitRepo: true,
+          repoRoot: path,
+          prNumber: prNumber ?? prStatuses[path]?.pr?.number,
+          threads: const [],
+        );
+  }
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) async {
+    if (nextError != null) throw nextError!;
+    if (onPrReviewReply != null) {
+      return onPrReviewReply!(path: path, threadId: threadId, body: body);
+    }
+    return PrReviewReplyResultView(
+      repoRoot: path,
+      threadId: threadId,
+      comment: PrReviewCommentView(
+        id: 'PRRC_fake_reply',
+        author: 'alice',
+        body: body,
+        createdAt: '2026-04-12T12:00:00Z',
+      ),
+    );
+  }
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) async {
+    if (nextError != null) throw nextError!;
+    if (onPrReviewResolve != null) {
+      return onPrReviewResolve!(
+        path: path,
+        threadId: threadId,
+        resolved: resolved,
+      );
+    }
+    return PrReviewResolveResultView(
+      repoRoot: path,
+      threadId: threadId,
+      isResolved: resolved,
+    );
+  }
+
   GithubRepoListView githubReposResult = const GithubRepoListView(
     ghAvailable: true,
     ghAuthenticated: true,

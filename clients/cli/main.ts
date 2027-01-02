@@ -57,6 +57,12 @@ import { cron } from './commands/cron.ts'
 import { hooks } from './commands/hooks.ts'
 import { login, logout, pause, resume, user, whoami } from './commands/admin.ts'
 import { daemon } from './commands/daemon.ts'
+import {
+  askDesktopHandoff,
+  openInDesktop,
+  planDesktopHandoff,
+  ticketDesktopHandoff,
+} from './commands/desktop.ts'
 import { init } from './commands/init.ts'
 import { setup } from './commands/setup.ts'
 
@@ -233,6 +239,10 @@ async function main([cmd, ...rest]: string[], o: Opts): Promise<number> {
     return mcp(o)
   }
   if (cmd === 'plugin') return plugin(o, rest)
+  if (cmd === 'open') return openInDesktop(o, rest)
+  if (cmd === 'ask' && o.desktop) return askDesktopHandoff(o, rest)
+  if (cmd === 'ticket' && (rest[0] === 'open' || o.desktop)) return ticketDesktopHandoff(o, rest)
+  if (cmd === 'plan' && (rest[0] === 'open' || o.desktop)) return planDesktopHandoff(o, rest)
   if ((cmd === 'doctor' || cmd === 'debug') && o.offline) {
     quietSqliteWarning()
     const { createOfflineDebugClient } = await import('./commands/serve.ts')
