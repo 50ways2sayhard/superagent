@@ -6,18 +6,19 @@ import '../../state/governance_bloc.dart';
 /// Activates [requiredGovernanceSlices] on the nearest ancestor
 /// [GovernanceBloc] for the lifetime of this [State], safely transferring
 /// reference counts when the ancestor [GovernanceBloc] instance is replaced or
-/// removed.
+/// removed — without rebuilding on [GovernanceState] emissions.
 mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   /// Deferred [GovernanceSlice]s required while this widget is mounted.
   Set<GovernanceSlice> get requiredGovernanceSlices;
 
+  /// Builds the widget subtree after synchronizing [requiredGovernanceSlices]
+  /// with the nearest ancestor [GovernanceBloc].
+  Widget buildWithGovernanceSlices(BuildContext context);
+
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation({required bool listen}) {
-    final nextBloc = listen
-        ? context.watch<GovernanceBloc?>()
-        : context.read<GovernanceBloc?>();
+  void _syncGovernanceSliceActivation(GovernanceBloc? nextBloc) {
     final nextSlices = Set<GovernanceSlice>.unmodifiable(
       requiredGovernanceSlices,
     );
@@ -45,15 +46,12 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncGovernanceSliceActivation(listen: true);
-  }
-
-  @override
-  void didUpdateWidget(covariant T oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncGovernanceSliceActivation(listen: false);
+  Widget build(BuildContext context) {
+    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
+      (bloc) => bloc,
+    );
+    _syncGovernanceSliceActivation(nextBloc);
+    return buildWithGovernanceSlices(context);
   }
 
   @override
