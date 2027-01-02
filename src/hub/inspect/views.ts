@@ -1029,7 +1029,7 @@ export function externalIssueLinkedTickets(
   const scopedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
   if (scopedInitiator !== undefined && !scopedInitiator) return []
 
-  const rawRows = listNonArchivedExternalIssueTicketRows(c.db)
+  const rawRows = listNonArchivedExternalIssueTicketRows(c.db, scopedInitiator)
   if (rawRows.length === 0) return []
 
   const matched: { row: ExternalIssueTicketRow; externalIssue: ExternalIssueRef }[] = []

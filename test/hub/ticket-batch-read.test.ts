@@ -16,7 +16,10 @@ import {
   getLatestStartedAssignee,
   listLatestStartedAssigneesByTicket,
 } from '../../src/hub/repos/journal.ts'
-import { listTicketInspectRowsByLifecycle } from '../../src/hub/repos/tickets.ts'
+import {
+  listNonArchivedExternalIssueTicketRows,
+  listTicketInspectRowsByLifecycle,
+} from '../../src/hub/repos/tickets.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
 import { conversationRoutes } from '../../src/api/routes/conversation.ts'
@@ -1936,6 +1939,25 @@ test('externalIssueLinkedTickets() matches inspect.tickets({ includeArchived: fa
     assert.deepStrictEqual(blankInit.result, [])
     assert.equal(blankInit.queries, 0)
 
+    // SQL-level initiator pushdown in listNonArchivedExternalIssueTicketRows excludes other users' rows
+    const aliceRows = countPrepares(db, () =>
+      listNonArchivedExternalIssueTicketRows(db, '  alice  '),
+    )
+    assert.equal(aliceRows.queries, 1)
+    assert.match(aliceRows.sqls[0], /\$\.initiator/)
+    assert.deepStrictEqual(
+      aliceRows.result.map((r) => r.id),
+      ['T-LIVE-RUN', 'T-LIVE-ROLE', 'T-BAD-EXT'],
+    )
+    const bobRows = listNonArchivedExternalIssueTicketRows(db, 'bob')
+    assert.deepStrictEqual(
+      bobRows.map((r) => r.id),
+      ['T-ENDED-BOB', 'T-DEP-BLOCKED'],
+    )
+    const blankRepoRun = countPrepares(db, () => listNonArchivedExternalIssueTicketRows(db, '   '))
+    assert.deepStrictEqual(blankRepoRun.result, [])
+    assert.equal(blankRepoRun.queries, 0)
+
     // When all matched linked tickets are ended, phase preload queries are skipped completely
     const endedOnlyDb = openStore(':memory:')
     try {
@@ -2079,11 +2101,12 @@ test('buildLinkedTicketsIndex() runs 1 query for 0 linked tickets and <10 querie
     )
     assert.equal(adminRun.result.byUrl.size, 25)
 
-    // Non-admin scoping preserves initiator isolation
+    // Non-admin scoping pushes initiator filter into SQL and preserves isolation
     const nonAdminRun = countPrepares(linkedDb, () =>
       buildLinkedTicketsIndex(deps, { login: 'alice', admin: false }),
     )
     assert.ok(nonAdminRun.queries < 10)
+    assert.match(nonAdminRun.sqls[0], /\$\.initiator/)
     const expectedAlice = insp
       .tickets({ includeArchived: false, initiator: 'alice' })
       .filter((t) => Boolean(t.externalIssue))
@@ -2099,6 +2122,15 @@ test('buildLinkedTicketsIndex() runs 1 query for 0 linked tickets and <10 querie
         },
       ])
     }
+
+    // Non-admin user with 0 linked tickets short-circuits in 1 SQLite query despite other users' linked rows
+    const unmatchedUserRun = countPrepares(linkedDb, () =>
+      buildLinkedTicketsIndex(deps, { login: 'charlie', admin: false }),
+    )
+    assert.equal(unmatchedUserRun.queries, 1)
+    assert.match(unmatchedUserRun.sqls[0], /\$\.initiator/)
+    assert.equal(unmatchedUserRun.result.byKey.size, 0)
+    assert.equal(unmatchedUserRun.result.byUrl.size, 0)
   } finally {
     linkedDb.close()
   }
