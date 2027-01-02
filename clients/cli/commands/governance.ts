@@ -1,7 +1,6 @@
 // Governance workflows: plan, question, and proposal resource commands.
-import { createInterface } from 'node:readline/promises'
 import { type Client, UsageError } from '../client.ts'
-import { PromptInterruptedError, confirmAction } from '../confirm.ts'
+import { PromptInterruptedError, confirmAction, withInteractivePrompt } from '../confirm.ts'
 import {
   formatTimestamp,
   line,
@@ -543,72 +542,42 @@ export async function promptQuestionAnswers(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stderr,
 ): Promise<QuestionAnswer[]> {
-  const rl = createInterface({ input, output })
-  const ac = new AbortController()
-  let interrupted = false
-  let closed = false
-  const onInterrupt = () => {
-    if (interrupted) return
-    interrupted = true
-    ac.abort()
-  }
-  const onClose = () => {
-    closed = true
-    if (!ac.signal.aborted) ac.abort()
-  }
-  rl.on('SIGINT', onInterrupt)
-  rl.on('close', onClose)
-  process.on('SIGINT', onInterrupt)
-  process.on('SIGTERM', onInterrupt)
-  try {
-    if (card.title) output.write(`${card.title}\n`)
-    if (card.context) output.write(`${card.context}\n`)
-    const answers: QuestionAnswer[] = []
-    for (const item of card.questions) {
-      output.write(`\n[${item.id}] ${item.prompt}\n`)
-      if (item.options?.length) {
-        item.options.forEach((opt, i) => {
-          const label = opt.label && opt.label !== opt.key ? opt.label : opt.key
-          const desc = opt.description ? ` — ${opt.description}` : ''
-          output.write(`  ${i + 1}) [${opt.key}] ${label}${desc}\n`)
-        })
-      }
-      const promptHint = item.options?.length
-        ? item.multiSelect
-          ? 'Select option key(s)/number(s) comma-separated, or enter text: '
-          : 'Select option key/number, or enter text: '
-        : 'Answer: '
-      while (true) {
-        let raw: string
-        try {
-          raw = await rl.question(promptHint, { signal: ac.signal })
-        } catch (err) {
-          if (interrupted || closed || (err instanceof Error && err.name === 'AbortError')) {
-            output.write('\n')
-            throw new PromptInterruptedError(closed && !interrupted ? 'cancelled' : 'interrupted')
-          }
-          if ((err as NodeJS.ErrnoException)?.code === 'ERR_USE_AFTER_CLOSE') {
-            output.write('\n')
+  return withInteractivePrompt(
+    async (ask) => {
+      if (card.title) output.write(`${card.title}\n`)
+      if (card.context) output.write(`${card.context}\n`)
+      const answers: QuestionAnswer[] = []
+      for (const item of card.questions) {
+        output.write(`\n[${item.id}] ${item.prompt}\n`)
+        if (item.options?.length) {
+          item.options.forEach((opt, i) => {
+            const label = opt.label && opt.label !== opt.key ? opt.label : opt.key
+            const desc = opt.description ? ` — ${opt.description}` : ''
+            output.write(`  ${i + 1}) [${opt.key}] ${label}${desc}\n`)
+          })
+        }
+        const promptHint = item.options?.length
+          ? item.multiSelect
+            ? 'Select option key(s)/number(s) comma-separated, or enter text: '
+            : 'Select option key/number, or enter text: '
+          : 'Answer: '
+        while (true) {
+          const raw = await ask(promptHint)
+          if (raw === null) {
             throw new PromptInterruptedError('cancelled')
           }
-          throw err
+          if (!raw.trim()) {
+            output.write('Please enter an answer (or press Ctrl+C to cancel).\n')
+            continue
+          }
+          answers.push(resolveInteractiveAnswer(item, raw))
+          break
         }
-        if (!raw.trim()) {
-          output.write('Please enter an answer (or press Ctrl+C to cancel).\n')
-          continue
-        }
-        answers.push(resolveInteractiveAnswer(item, raw))
-        break
       }
-    }
-    return answers
-  } finally {
-    rl.off('SIGINT', onInterrupt)
-    rl.off('close', onClose)
-    process.off('SIGINT', onInterrupt)
-    process.off('SIGTERM', onInterrupt)
-    rl.close()
-  }
+      return answers
+    },
+    { input, output },
+  )
 }
 
 async function findPendingQuestionForAnswer(
