@@ -3211,9 +3211,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final pollActivityAfter = firstRunningId != null
             ? (firstRunningId - 1).clamp(0, firstRunningId)
             : (state.activity.isEmpty ? 0 : state.activity.last.id);
-        final hasQueuedInputs = state.inputs.any(
-          (i) => i.assignmentId == null && i.id.startsWith('input:'),
-        );
+        final hasQueuedInputs =
+            (state.ticket?.phase.isWorking ?? false) &&
+            state.inputs.any(
+              (i) => i.assignmentId == null && i.id.startsWith('input:'),
+            );
         final needsFullInputs =
             hasQueuedInputs ||
             (state.inputs.isEmpty && !_inputsCursors.containsKey(ticketId));
