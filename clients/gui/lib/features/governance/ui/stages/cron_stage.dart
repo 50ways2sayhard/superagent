@@ -9,7 +9,6 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_tooltip.dart';
-import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/list_page_scaffold.dart';
@@ -22,141 +21,14 @@ import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
 import '../cron/cron_job_detail_view.dart';
 import '../cron/cron_watches_tab.dart';
+import '../shared/governance_list_chrome.dart';
 import '../shared/governance_slice_activation_mixin.dart';
+import '../shared/governance_stage_feedback.dart';
 import '../shared/plan_selector_field.dart';
 
 /// Top-level sub-tabs within [CronStage] (Option A: separate recurring Cron jobs
 /// from transient runtime wakeups and active external watches).
 enum CronStageTab { jobs, watches }
-
-/// Toast severity emitted by [CronStageFeedbackTracker.reconcile].
-enum CronStageToastKind { info, error }
-
-/// Value object describing a confirmed toast produced during cron reconciliation.
-class CronStageToast {
-  final CronStageToastKind kind;
-  final String message;
-
-  const CronStageToast.info(this.message) : kind = CronStageToastKind.info;
-
-  const CronStageToast.error(this.message) : kind = CronStageToastKind.error;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is CronStageToast && kind == other.kind && message == other.message;
-
-  @override
-  int get hashCode => Object.hash(kind, message);
-
-  @override
-  String toString() => 'CronStageToast($kind, $message)';
-}
-
-/// Pure-Dart helper reconciling [GovernanceState.saveSuccessNonce] and
-/// [GovernanceState.saveErrorNonce] for cron and runtime watch/wakeup mutations.
-class CronStageFeedbackTracker {
-  int _lastSeenSaveSuccessNonce;
-  int _lastSeenSaveErrorNonce;
-  int _pendingDisableAllRemaining = 0;
-
-  CronStageFeedbackTracker({int saveSuccessNonce = 0, int saveErrorNonce = 0})
-    : _lastSeenSaveSuccessNonce = saveSuccessNonce,
-      _lastSeenSaveErrorNonce = saveErrorNonce;
-
-  factory CronStageFeedbackTracker.fromState(GovernanceState gov) {
-    return CronStageFeedbackTracker(
-      saveSuccessNonce: gov.saveSuccessNonce,
-      saveErrorNonce: gov.saveErrorNonce,
-    );
-  }
-
-  /// Tracks a batch disable-all action so one summary toast fires after all saves.
-  void trackDisableAll(int count) {
-    if (count > 0) {
-      _pendingDisableAllRemaining = count;
-    }
-  }
-
-  static bool isCronAction(String? action) =>
-      action == 'cron.save' ||
-      action == 'cron.delete' ||
-      action == 'cron.run' ||
-      action == 'watch.cancel' ||
-      action == 'wakeup.cancel';
-
-  List<CronStageToast> reconcile(
-    GovernanceState next, {
-    VoidCallback? onCronSaveSuccess,
-    VoidCallback? onCronSaveError,
-    VoidCallback? onCronDeleteSuccess,
-  }) {
-    final toasts = <CronStageToast>[];
-
-    if (next.saveErrorNonce != _lastSeenSaveErrorNonce) {
-      _lastSeenSaveErrorNonce = next.saveErrorNonce;
-      if (isCronAction(next.lastSaveAction)) {
-        if (next.lastSaveAction == 'cron.save') {
-          _pendingDisableAllRemaining = 0;
-          onCronSaveError?.call();
-        }
-        if (next.saveError != null) {
-          toasts.add(CronStageToast.error(next.saveError!));
-        }
-      }
-    }
-
-    if (next.saveSuccessNonce != _lastSeenSaveSuccessNonce) {
-      final delta = next.saveSuccessNonce - _lastSeenSaveSuccessNonce;
-      _lastSeenSaveSuccessNonce = next.saveSuccessNonce;
-      final action = next.lastSaveAction;
-      final target = next.lastSaveTargetId;
-      switch (action) {
-        case 'cron.save':
-          if (_pendingDisableAllRemaining > 0) {
-            final step = delta > 0 ? delta : 1;
-            _pendingDisableAllRemaining = (_pendingDisableAllRemaining - step)
-                .clamp(0, 1 << 30);
-            if (_pendingDisableAllRemaining == 0) {
-              toasts.add(const CronStageToast.info('已停用全部定时任务'));
-            }
-          } else {
-            onCronSaveSuccess?.call();
-            toasts.add(
-              CronStageToast.info(
-                target != null && target.isNotEmpty
-                    ? '已保存定时任务：$target'
-                    : '已保存定时任务',
-              ),
-            );
-          }
-        case 'cron.delete':
-          onCronDeleteSuccess?.call();
-          toasts.add(
-            CronStageToast.info(
-              target != null && target.isNotEmpty
-                  ? '已删除定时任务：$target'
-                  : '已删除定时任务',
-            ),
-          );
-        case 'cron.run':
-          toasts.add(
-            CronStageToast.info(
-              target != null && target.isNotEmpty
-                  ? '已触发定时任务：$target'
-                  : '已触发定时任务',
-            ),
-          );
-        case 'watch.cancel':
-          toasts.add(const CronStageToast.info('已取消外部监听'));
-        case 'wakeup.cancel':
-          toasts.add(const CronStageToast.info('已取消定时复查'));
-      }
-    }
-
-    return toasts;
-  }
-}
 
 /// Paseo-inspired Automation stage featuring two segmented tabs:
 /// - `周期任务` (`CronJobView` grouped list + drill-down `CronJobDetailView`)
@@ -192,7 +64,7 @@ class _CronStageState extends State<CronStage>
   String? _pendingRenameTarget;
   String? _pendingFormSaveTargetId;
   bool _creatingNew = false;
-  late final CronStageFeedbackTracker _feedbackTracker;
+  late final GovernanceStageFeedbackTracker _feedbackTracker;
 
   @override
   Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
@@ -201,17 +73,17 @@ class _CronStageState extends State<CronStage>
   void initState() {
     super.initState();
     _activeTab = widget.initialTab;
-    _feedbackTracker = CronStageFeedbackTracker.fromState(widget.gov);
+    _feedbackTracker = GovernanceStageFeedbackTracker.fromState(widget.gov);
   }
 
   void _reconcileGovernance(GovernanceState next) {
-    final toasts = _feedbackTracker.reconcile(
+    final toasts = _feedbackTracker.reconcileCron(
       next,
       onCronSaveSuccess: () => _handleCronSaveSuccess(next),
       onCronSaveError: () => _handleCronSaveError(next),
       onCronDeleteSuccess: _handleCronDeleteSuccess,
     );
-    _dispatchToasts(toasts);
+    dispatchGovernanceStageToasts(context, toasts, isMounted: () => mounted);
   }
 
   @override
@@ -270,21 +142,6 @@ class _CronStageState extends State<CronStage>
       });
     } else {
       _selectedJobName = null;
-    }
-  }
-
-  void _dispatchToasts(List<CronStageToast> toasts) {
-    for (final toast in toasts) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final scope = ActionToastScope.maybeOf(context);
-        switch (toast.kind) {
-          case CronStageToastKind.error:
-            scope?.showError(toast.message);
-          case CronStageToastKind.info:
-            scope?.showInfo(toast.message);
-        }
-      });
     }
   }
 
@@ -427,8 +284,7 @@ class _CronStageState extends State<CronStage>
       }
     }
     if (_creatingNew || selectedJob != null) {
-      final detailError =
-          CronStageFeedbackTracker.isCronAction(gov.lastSaveAction)
+      final detailError = GovernanceStageFeedbackTracker.isCronError(gov)
           ? gov.saveError
           : null;
       return _maybeListenGovernance(
@@ -810,23 +666,16 @@ class _CronStageState extends State<CronStage>
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (CronStageFeedbackTracker.isCronAction(
-                          gov.lastSaveAction,
-                        ) &&
-                        gov.saveError != null) ...[
-                      InlineErrorBanner(
-                        key: const Key('shell.cron.saveErrorBanner'),
-                        message: gov.saveError!,
-                        dismissKey: const Key(
-                          'shell.cron.saveErrorBanner.dismiss',
-                        ),
-                        onDismiss: () => context.read<GovernanceBloc>().add(
-                          const GovernanceSaveErrorCleared(),
-                        ),
+                    GovernanceScopedErrorBanner(
+                      message: GovernanceStageFeedbackTracker.isCronError(gov)
+                          ? gov.saveError
+                          : null,
+                      bannerKey: const Key('shell.cron.saveErrorBanner'),
+                      dismissKey: const Key(
+                        'shell.cron.saveErrorBanner.dismiss',
                       ),
-                      const SizedBox(height: 12),
-                    ],
-                    AsyncSliceSection<List<CronJobView>>(
+                    ),
+                    GovernanceAsyncGroupedList<List<CronJobView>, CronJobView>(
                       slice: gov.cronJobsSlice,
                       isEmpty: (items) => items.isEmpty,
                       errorTitle: '加载定时任务失败',
@@ -845,81 +694,48 @@ class _CronStageState extends State<CronStage>
                             ? '点击右上角「新建任务」配置周期调度。'
                             : '暂未配置周期调度，请联系管理员新建。',
                       ),
-                      contentBuilder: (_, _) => filteredJobs.isEmpty
-                          ? ListPageEmptyState(
-                              key: const Key('shell.cron.emptyFiltered'),
-                              title: '未找到匹配的定时任务',
-                              action: SaButton.custom(
-                                key: const Key('shell.cron.clearFilters'),
-                                variant: SaButtonVariant.outline,
-                                size: SaButtonSize.xs,
-                                mainAxisSize: MainAxisSize.min,
-                                onPressed: () =>
-                                    setState(() => _searchQuery = ''),
-                                child: const Text('清除筛选'),
-                              ),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                for (final job in filteredJobs)
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      border: Border(
-                                        bottom: BorderSide(
-                                          color: sa.outlineVariant,
-                                        ),
-                                      ),
-                                    ),
-                                    child: _CronJobRow(
-                                      job: job,
-                                      plans: plans,
-                                      isAdmin: isAdmin,
-                                      isBusy: gov.isSaving,
-                                      isRunning: gov.runningCronJobs.contains(
-                                        job.job,
-                                      ),
-                                      reducedMotion: reducedMotion,
-                                      colScheduleWidth: colScheduleWidth,
-                                      colTargetWidth: colTargetWidth,
-                                      colLastRunWidth: colLastRunWidth,
-                                      colActionsWidth: colActionsWidth,
-                                      colGap: colGap,
-                                      showSchedule:
-                                          layout.showHeaderAndPrimaryCol,
-                                      showTarget: layout.showSecondaryCol,
-                                      showLastRun: layout.showMetaCols,
-                                      onTap: () => _openJobDetail(job),
-                                      onRunNow: () =>
-                                          _confirmRunJobNow(job.job),
-                                      onToggle: (next) =>
-                                          context.read<GovernanceBloc>().add(
-                                            GovernanceCronJobSaved(
-                                              job: job.copyWith(enabled: next),
-                                            ),
-                                          ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                    ),
-                  ] else ...[
-                    if (CronStageFeedbackTracker.isCronAction(
-                          gov.lastSaveAction,
-                        ) &&
-                        gov.saveError != null) ...[
-                      InlineErrorBanner(
-                        key: const Key('shell.cron.watches.saveErrorBanner'),
-                        message: gov.saveError!,
-                        dismissKey: const Key(
-                          'shell.cron.watches.saveErrorBanner.dismiss',
-                        ),
-                        onDismiss: () => context.read<GovernanceBloc>().add(
-                          const GovernanceSaveErrorCleared(),
+                      filteredItems: filteredJobs,
+                      emptyFilteredMessage: '未找到匹配的定时任务',
+                      emptyFilteredKey: const Key('shell.cron.emptyFiltered'),
+                      onClearFilters: () => setState(() => _searchQuery = ''),
+                      clearFiltersKey: const Key('shell.cron.clearFilters'),
+                      includeTopBorder: false,
+                      itemBuilder: (_, job) => _CronJobRow(
+                        job: job,
+                        plans: plans,
+                        isAdmin: isAdmin,
+                        isBusy: gov.isSaving,
+                        isRunning: gov.runningCronJobs.contains(job.job),
+                        reducedMotion: reducedMotion,
+                        colScheduleWidth: colScheduleWidth,
+                        colTargetWidth: colTargetWidth,
+                        colLastRunWidth: colLastRunWidth,
+                        colActionsWidth: colActionsWidth,
+                        colGap: colGap,
+                        showSchedule: layout.showHeaderAndPrimaryCol,
+                        showTarget: layout.showSecondaryCol,
+                        showLastRun: layout.showMetaCols,
+                        onTap: () => _openJobDetail(job),
+                        onRunNow: () => _confirmRunJobNow(job.job),
+                        onToggle: (next) => context.read<GovernanceBloc>().add(
+                          GovernanceCronJobSaved(
+                            job: job.copyWith(enabled: next),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 12),
-                    ],
+                    ),
+                  ] else ...[
+                    GovernanceScopedErrorBanner(
+                      message: GovernanceStageFeedbackTracker.isCronError(gov)
+                          ? gov.saveError
+                          : null,
+                      bannerKey: const Key(
+                        'shell.cron.watches.saveErrorBanner',
+                      ),
+                      dismissKey: const Key(
+                        'shell.cron.watches.saveErrorBanner.dismiss',
+                      ),
+                    ),
                     CronWatchesTab(
                       wakeups: gov.wakeups,
                       watches: gov.watches,

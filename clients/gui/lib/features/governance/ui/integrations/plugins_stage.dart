@@ -7,17 +7,16 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
-import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
+import '../shared/governance_list_chrome.dart';
 import '../shared/governance_slice_activation_mixin.dart';
-import 'integration_stage_feedback.dart';
+import '../shared/governance_stage_feedback.dart';
 import 'plugin_auth_dialog.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import 'plugin_detail_view.dart';
@@ -59,7 +58,7 @@ class _PluginsStageState extends State<PluginsStage>
   String _searchQuery = '';
   String? _selectedPluginId;
   bool _enableAfterSave = false;
-  late final IntegrationStageFeedbackTracker _feedback;
+  late final GovernanceStageFeedbackTracker _feedback;
 
   @override
   Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
@@ -69,11 +68,11 @@ class _PluginsStageState extends State<PluginsStage>
   @override
   void initState() {
     super.initState();
-    _feedback = IntegrationStageFeedbackTracker.fromState(widget.gov);
+    _feedback = GovernanceStageFeedbackTracker.fromState(widget.gov);
   }
 
   void _reconcileGovernance(GovernanceState next) {
-    final toasts = _feedback.reconcile(
+    final toasts = _feedback.reconcileIntegration(
       next,
       matchesScope: _isPluginItem,
       disableAllToast: '已停用全部插件',
@@ -83,7 +82,7 @@ class _PluginsStageState extends State<PluginsStage>
         }
       },
     );
-    dispatchIntegrationStageToasts(context, toasts, isMounted: () => mounted);
+    dispatchGovernanceStageToasts(context, toasts, isMounted: () => mounted);
   }
 
   @override
@@ -484,7 +483,6 @@ class _PluginsStageState extends State<PluginsStage>
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;
     final gov = widget.gov;
@@ -518,7 +516,10 @@ class _PluginsStageState extends State<PluginsStage>
                 gov.lastSaveTargetId == null &&
                 cfg == null);
         final detailSaveError =
-            IntegrationStageFeedbackTracker.isScopedError(gov, _isPluginItem) &&
+            GovernanceStageFeedbackTracker.isScopedIntegrationError(
+                  gov,
+                  _isPluginItem,
+                ) &&
                 matchesSelectedTarget
             ? gov.saveError
             : null;
@@ -707,62 +708,38 @@ class _PluginsStageState extends State<PluginsStage>
           ],
 
           // Toolbar: quiet count summary + GitHub-style search box
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                countLabel,
-                style: theme.typography.body.xs.copyWith(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: context.saTokens.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 380),
-                    child: StructuredSearchBar(
-                      query: _searchQuery,
-                      schema: kPluginSearchSchema,
-                      facets: buildPluginSearchFacets(searchItems),
-                      fieldKey: const Key('shell.plugins.search'),
-                      clearButtonKey: const Key('shell.plugins.search.clear'),
-                      filterToggleKey: const Key('shell.plugins.filterToggle'),
-                      suggestionsKey: const Key('shell.plugins.suggestions'),
-                      activeFiltersKey: const Key(
-                        'shell.plugins.activeFilters',
-                      ),
-                      suggestionKeyPrefix: 'shell.plugins.suggestion',
-                      chipKeyPrefix: 'shell.plugins.chip',
-                      hint: '搜索插件，或输入 status: is:…',
-                      onQueryChanged: (q) => setState(() => _searchQuery = q),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          GovernanceListToolbar(
+            countLabel: countLabel,
+            searchBar: StructuredSearchBar(
+              query: _searchQuery,
+              schema: kPluginSearchSchema,
+              facets: buildPluginSearchFacets(searchItems),
+              fieldKey: const Key('shell.plugins.search'),
+              clearButtonKey: const Key('shell.plugins.search.clear'),
+              filterToggleKey: const Key('shell.plugins.filterToggle'),
+              suggestionsKey: const Key('shell.plugins.suggestions'),
+              activeFiltersKey: const Key('shell.plugins.activeFilters'),
+              suggestionKeyPrefix: 'shell.plugins.suggestion',
+              chipKeyPrefix: 'shell.plugins.chip',
+              hint: '搜索插件，或输入 status: is:…',
+              onQueryChanged: (q) => setState(() => _searchQuery = q),
+            ),
           ),
           const SizedBox(height: 16),
 
-          if (IntegrationStageFeedbackTracker.isScopedError(
-            gov,
-            _isPluginItem,
-          )) ...[
-            InlineErrorBanner(
-              key: const Key('shell.plugins.saveErrorBanner'),
-              message: gov.saveError!,
-              dismissKey: const Key('shell.plugins.saveErrorBanner.dismiss'),
-              onDismiss: () => context.read<GovernanceBloc>().add(
-                const GovernanceSaveErrorCleared(),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
+          GovernanceScopedErrorBanner(
+            message:
+                GovernanceStageFeedbackTracker.isScopedIntegrationError(
+                  gov,
+                  _isPluginItem,
+                )
+                ? gov.saveError
+                : null,
+            bannerKey: const Key('shell.plugins.saveErrorBanner'),
+            dismissKey: const Key('shell.plugins.saveErrorBanner.dismiss'),
+          ),
 
-          AsyncSliceSection<List<IntegrationView>>(
+          GovernanceAsyncGroupedList<List<IntegrationView>, PluginListEntry>(
             slice: gov.integrationsSlice,
             isEmpty: (_) => entries.isEmpty,
             errorTitle: '加载插件列表失败',
@@ -782,59 +759,26 @@ class _PluginsStageState extends State<PluginsStage>
               adminDescription: '点击右上角「从来源安装」安装插件。',
               readOnlyDescription: '暂未安装插件，请联系管理员从来源安装。',
             ),
-            contentBuilder: (_, _) => filtered.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 28),
-                    child: Center(
-                      child: SearchResultStatus(
-                        message: '未找到匹配的插件',
-                        style: theme.typography.body.xs.copyWith(
-                          color: context.saTokens.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  )
-                : DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: BorderSide(color: context.saTokens.outlineVariant),
-                        bottom: BorderSide(
-                          color: context.saTokens.outlineVariant,
-                        ),
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < filtered.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              color: context.saTokens.outlineVariant,
-                            ),
-                          _PluginRow(
-                            entry: filtered[i],
-                            statusHint: _statusHint(filtered[i], tokens),
-                            isAdmin: isAdmin,
-                            isBusy: gov.isSaving,
-                            onTap: () {
-                              if (gov.saveError != null) {
-                                context.read<GovernanceBloc>().add(
-                                  const GovernanceSaveErrorCleared(),
-                                );
-                              }
-                              setState(() {
-                                _selectedPluginId = filtered[i].id;
-                                _enableAfterSave = false;
-                              });
-                            },
-                            onToggle: (v) =>
-                                _handleToggle(context, filtered[i], v),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+            filteredItems: filtered,
+            emptyFilteredMessage: '未找到匹配的插件',
+            itemBuilder: (_, entry) => _PluginRow(
+              entry: entry,
+              statusHint: _statusHint(entry, tokens),
+              isAdmin: isAdmin,
+              isBusy: gov.isSaving,
+              onTap: () {
+                if (gov.saveError != null) {
+                  context.read<GovernanceBloc>().add(
+                    const GovernanceSaveErrorCleared(),
+                  );
+                }
+                setState(() {
+                  _selectedPluginId = entry.id;
+                  _enableAfterSave = false;
+                });
+              },
+              onToggle: (v) => _handleToggle(context, entry, v),
+            ),
           ),
 
           if (pluginWatches.isNotEmpty) ...[
