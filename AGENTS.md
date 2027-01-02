@@ -158,7 +158,7 @@ npm run verify
 # 2. 推导版本与提交元数据（示例标签 v0.6.0）
 RELEASE_TAG="v0.6.0"
 BUILD_NAME="0.6.0"
-BUILD_NUMBER="6000"
+BUILD_NUMBER="6000.1.0"
 COMMIT_SHA="$(git rev-parse HEAD)"
 
 # 3. 本地构建 macOS / Web Release（按需在对应平台执行）
