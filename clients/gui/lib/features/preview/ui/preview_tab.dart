@@ -116,6 +116,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
   static final Expando<Object> _activeMountToken = Expando<Object>(
     'previewTabActiveMount',
   );
+  static final Expando<int> _lastAppliedOpenSeq = Expando<int>(
+    'previewTabAppliedOpenSeq',
+  );
 
   late final TextEditingController _urlController;
   late final ScrollController _horizontalScrollController;
@@ -124,6 +127,23 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
   PreviewWebViewController? _webViewController;
   bool _controlsOpen = false;
 
+  void _syncWorkspaceOnBind(PreviewCubit cubit) {
+    final lastAppliedOpenSeq = _lastAppliedOpenSeq[cubit];
+    final workspaceChanged =
+        cubit.state.projectName != widget.projectName ||
+        cubit.state.rootPath != widget.rootPath;
+    final openSeqAdvanced =
+        lastAppliedOpenSeq != null && widget.openSeq > lastAppliedOpenSeq;
+    if (workspaceChanged || openSeqAdvanced) {
+      cubit.updateWorkspace(
+        projectName: widget.projectName,
+        rootPath: widget.rootPath,
+        targetUrl: widget.initialUrl,
+      );
+    }
+    _lastAppliedOpenSeq[cubit] = widget.openSeq;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -131,6 +151,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     _cubit = cubit;
     _activeMountToken[cubit] = _mountToken;
     cubit.setTabActive(widget.isActive);
+    _syncWorkspaceOnBind(cubit);
     final currentUrl = cubit.state.currentUrl;
     _urlController = TextEditingController(
       text: currentUrl.isNotEmpty ? currentUrl : (widget.initialUrl ?? ''),
@@ -151,17 +172,27 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       _cubit = cubit;
       _activeMountToken[cubit] = _mountToken;
       cubit.setTabActive(widget.isActive);
-    } else if (widget.isActive != oldWidget.isActive) {
-      cubit.setTabActive(widget.isActive);
-    }
-    if (widget.rootPath != oldWidget.rootPath ||
-        widget.projectName != oldWidget.projectName ||
-        widget.openSeq != oldWidget.openSeq) {
-      cubit.updateWorkspace(
-        projectName: widget.projectName,
-        rootPath: widget.rootPath,
-        targetUrl: widget.initialUrl,
-      );
+      _syncWorkspaceOnBind(cubit);
+      final nextUrl = cubit.state.currentUrl.isNotEmpty
+          ? cubit.state.currentUrl
+          : (widget.initialUrl ?? '');
+      if (_urlController.text != nextUrl) {
+        _urlController.text = nextUrl;
+      }
+    } else {
+      if (widget.isActive != oldWidget.isActive) {
+        cubit.setTabActive(widget.isActive);
+      }
+      if (widget.rootPath != oldWidget.rootPath ||
+          widget.projectName != oldWidget.projectName ||
+          widget.openSeq != oldWidget.openSeq) {
+        cubit.updateWorkspace(
+          projectName: widget.projectName,
+          rootPath: widget.rootPath,
+          targetUrl: widget.initialUrl,
+        );
+        _lastAppliedOpenSeq[cubit] = widget.openSeq;
+      }
     }
   }
 

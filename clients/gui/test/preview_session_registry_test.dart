@@ -181,6 +181,37 @@ void main() {
       expect(registry.activeCount, 0);
     });
 
+    test('dispose closes all tracked cubits and clears the registry', () async {
+      final (:conn, transport: _) = await _makeConnectedBloc();
+      addTearDown(conn.close);
+
+      final registry = PreviewSessionRegistry(
+        connection: conn,
+        logPollFallbackInterval: const Duration(hours: 1),
+      );
+
+      final c1 = registry.cubitFor(
+        tabId: 'preview-1',
+        projectName: 'demo',
+        rootPath: '/tmp/demo',
+      );
+      final c2 = registry.cubitFor(
+        tabId: 'preview-2',
+        projectName: 'other',
+        rootPath: '/tmp/other',
+      );
+      expect(registry.activeCount, 2);
+
+      registry.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(c1.isClosed, isTrue);
+      expect(c2.isClosed, isTrue);
+      expect(registry.activeCount, 0);
+      expect(registry.containsTab('preview-1'), isFalse);
+      expect(registry.containsTab('preview-2'), isFalse);
+    });
+
     test(
       'RightDockCubit onTabClosed and onReset close and remove PreviewCubit',
       () async {
@@ -235,6 +266,87 @@ void main() {
         expect(cubit2.isClosed, isTrue);
       },
     );
+
+    test('hub switch through connecting resets RightDockCubit and disposes PreviewCubit', () async {
+      final transportA = FakeTransport(
+        user: const HubUser(login: 'alice', admin: true),
+        initialProjects: const [
+          ProjectView(
+            id: 'proj-1',
+            name: 'demo',
+            kind: 'local',
+            path: '/tmp/demo',
+          ),
+        ],
+      );
+      final transportB = FakeTransport(
+        user: const HubUser(login: 'alice', admin: true),
+        initialProjects: const [
+          ProjectView(
+            id: 'proj-2',
+            name: 'remote-demo',
+            kind: 'local',
+            path: '/tmp/remote-demo',
+          ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required String baseUrl, required String token}) =>
+            baseUrl.contains('8899') ? transportB : transportA,
+      );
+      addTearDown(conn.close);
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      final registry = PreviewSessionRegistry(
+        connection: conn,
+        logPollFallbackInterval: const Duration(hours: 1),
+      );
+      addTearDown(registry.dispose);
+
+      final dock = RightDockCubit(
+        connection: conn,
+        onTabClosed: (tab) => registry.disposeTabById(tab.id),
+        onReset: (tabs) =>
+            registry.disposeAllByIds(tabs.map((t) => t.id).toList()),
+      );
+      addTearDown(dock.close);
+
+      final tab = dock.openPreviewTab(
+        rootPath: '/tmp/demo',
+        projectName: 'demo',
+      )!;
+      final cubit = registry.cubitFor(
+        tabId: tab.id,
+        rootPath: tab.rootPath,
+        projectName: tab.projectName,
+      );
+      expect(registry.containsTab(tab.id), isTrue);
+
+      // Switch to a different Hub: ConnectionBloc transitions through
+      // connecting -> connected, triggering RightDockCubit.onReset.
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:8899',
+          token: 'alice-token-2',
+        ),
+      );
+      await conn.stream.firstWhere(
+        (s) => s.isConnected && s.hubUrl == 'http://127.0.0.1:8899',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(dock.state.tabs, isEmpty);
+      expect(registry.containsTab(tab.id), isFalse);
+      expect(registry.activeCount, 0);
+      expect(cubit.isClosed, isTrue);
+    });
   });
 
   group('Right Dock Preview entry points & session persistence', () {
@@ -569,6 +681,139 @@ void main() {
           findsOneWidget,
         );
         expect(env.previewRegistry.activeCount, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'remounting after dock collapse applies openPreviewTab URL and workspace updates without overwriting normal collapse/reopen URL',
+      (tester) async {
+        final env = await _pumpConnectedShell(
+          tester,
+          projects: const [
+            ProjectView(
+              id: 'proj-1',
+              name: 'demo',
+              kind: 'local',
+              path: '/tmp/demo',
+            ),
+            ProjectView(
+              id: 'proj-2',
+              name: 'other',
+              kind: 'local',
+              path: '/tmp/other',
+            ),
+          ],
+          previewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/tmp/demo',
+            configPath: '/tmp/demo/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+            servers: [
+              PreviewServerStateView(
+                name: 'web',
+                command: 'npm run dev',
+                cwd: '/tmp/demo',
+                port: 5173,
+                url: 'http://localhost:5173',
+                status: 'running',
+              ),
+            ],
+          ),
+        );
+
+        env.layout.openInspector(sizeClass: WindowSizeClass.expanded);
+        env.layout.toggleRightInspectorWide();
+        await _settleDockAnimation(tester);
+        await tester.tap(
+          find.byKey(const Key('shell.rightDock.launch.preview')),
+        );
+        await _pumpFrames(tester);
+
+        final previewElement = tester.element(
+          find.byKey(const Key('preview.tab.root')),
+        );
+        final cubit = previewElement.read<PreviewCubit>();
+        final dock = previewElement.read<RightDockCubit>();
+        final tabId = dock.state.activeTabId;
+
+        cubit.navigateToUrl('http://localhost:5173/dashboard');
+        await _pumpFrames(tester);
+        expect(cubit.state.currentUrl, 'http://localhost:5173/dashboard');
+
+        // Collapse the Right Dock so PreviewTab unmounts.
+        env.layout.toggleRightInspector(sizeClass: WindowSizeClass.expanded);
+        await _settleDockAnimation(tester);
+        expect(find.byType(PreviewTab), findsNothing);
+
+        // Update the collapsed Preview tab via openPreviewTab with a new URL.
+        dock.openPreviewTab(
+          rootPath: '/tmp/demo',
+          projectName: 'demo',
+          url: 'http://localhost:5173/settings',
+        );
+        await tester.pump();
+
+        // Reopen Right Dock: remounted PreviewTab must apply the new URL.
+        env.layout.openInspector(sizeClass: WindowSizeClass.expanded);
+        await _settleDockAnimation(tester);
+        expect(find.byType(PreviewTab), findsOneWidget);
+
+        final remountedCubit = tester
+            .element(find.byKey(const Key('preview.tab.root')))
+            .read<PreviewCubit>();
+        expect(identical(remountedCubit, cubit), isTrue);
+        expect(
+          remountedCubit.state.currentUrl,
+          'http://localhost:5173/settings',
+        );
+        final urlEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('preview.toolbar.urlField')),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(urlEditable.controller.text, 'http://localhost:5173/settings');
+
+        // Navigate manually, then collapse and reopen WITHOUT openPreviewTab:
+        // must preserve the user's manual URL instead of re-applying /settings.
+        remountedCubit.navigateToUrl('http://localhost:5173/profile');
+        await _pumpFrames(tester);
+        env.layout.toggleRightInspector(sizeClass: WindowSizeClass.expanded);
+        await _settleDockAnimation(tester);
+        expect(find.byType(PreviewTab), findsNothing);
+
+        env.layout.openInspector(sizeClass: WindowSizeClass.expanded);
+        await _settleDockAnimation(tester);
+        expect(
+          remountedCubit.state.currentUrl,
+          'http://localhost:5173/profile',
+        );
+        final preservedUrlEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('preview.toolbar.urlField')),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(
+          preservedUrlEditable.controller.text,
+          'http://localhost:5173/profile',
+        );
+
+        // Collapse again and update workspace metadata while collapsed.
+        env.layout.toggleRightInspector(sizeClass: WindowSizeClass.expanded);
+        await _settleDockAnimation(tester);
+        expect(find.byType(PreviewTab), findsNothing);
+
+        dock.updateTab(tabId, rootPath: '/tmp/other', projectName: 'other');
+        await tester.pump();
+
+        env.layout.openInspector(sizeClass: WindowSizeClass.expanded);
+        await _settleDockAnimation(tester);
+        expect(remountedCubit.state.rootPath, '/tmp/other');
+        expect(remountedCubit.state.projectName, 'other');
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
