@@ -28,6 +28,7 @@ class PrReviewDrawer extends StatelessWidget {
   final Map<String, String> threadErrors;
   final bool canMutate;
   final bool autoFixEnabled;
+  final bool truncated;
   final bool fullWidth;
   final ValueChanged<PrReviewFilter> onSelectFilter;
   final ValueChanged<PrReviewThreadView> onJumpToThread;
@@ -52,6 +53,7 @@ class PrReviewDrawer extends StatelessWidget {
     this.threadErrors = const {},
     this.canMutate = false,
     this.autoFixEnabled = false,
+    this.truncated = false,
     this.fullWidth = false,
     required this.onSelectFilter,
     required this.onJumpToThread,
@@ -168,6 +170,24 @@ class PrReviewDrawer extends StatelessWidget {
               ),
             ),
           ),
+          if (truncated)
+            Container(
+              key: const Key('shell.gitDiff.prReviewDrawerTruncated'),
+              margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: tokens.statusWarningSurface,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                border: Border.all(color: tokens.statusWarningBorder),
+              ),
+              child: Text(
+                '部分评审线程或评论已截断，请在 GitHub 查看完整内容',
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.statusWarning,
+                ),
+              ),
+            ),
           if (errorText != null && errorText!.trim().isNotEmpty)
             Container(
               key: const Key('shell.gitDiff.prReviewDrawerError'),

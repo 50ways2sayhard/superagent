@@ -26,6 +26,7 @@ export type FsBrowseErrorCode =
   | 'UNFINISHED_TODOS'
   | 'GH_UNAUTHENTICATED'
   | 'GH_INSUFFICIENT_SCOPE'
+  | 'THREAD_REPO_MISMATCH'
 
 export interface FsBrowseError {
   status: number

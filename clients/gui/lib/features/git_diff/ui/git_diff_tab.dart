@@ -11,6 +11,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/config/app_defaults.dart';
 import '../../../core/models/fs_models.dart';
 import '../../../core/models/governance_models.dart';
 import '../../../core/models/hook_models.dart';
@@ -72,6 +73,8 @@ class GitDiffTab extends StatefulWidget {
   final bool Function(String message, {DiffPromptKind kind})? onSendReviewBatch;
   final Future<bool> Function(Uri uri)? onLaunchUrl;
   final ExternalEditorPort externalEditor;
+  final Duration? autoFixPollInterval;
+  final AutoFixDispatchStore? autoFixStore;
   @visibleForTesting
   final DiffLineHighlighter? highlightLine;
   @visibleForTesting
@@ -87,6 +90,8 @@ class GitDiffTab extends StatefulWidget {
     this.onSendReviewBatch,
     this.onLaunchUrl,
     this.externalEditor = const PlatformExternalEditorPort(),
+    this.autoFixPollInterval,
+    this.autoFixStore,
     @visibleForTesting this.highlightLine,
     @visibleForTesting this.onDiffLineBuilt,
   });
@@ -387,11 +392,32 @@ class _GitDiffTabState extends State<GitDiffTab> {
       .where((p) => p.isLocal && (p.path?.trim().isNotEmpty ?? false))
       .toList();
 
+  Duration? _resolveProductionAutoFixPollInterval() {
+    bool hasPollInterval<T>(Duration? Function(T bloc) getter) {
+      try {
+        final bloc = context.read<T?>();
+        return bloc != null && getter(bloc) != null;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (hasPollInterval<TicketDetailBloc>((b) => b.pollInterval) ||
+        hasPollInterval<PlansBloc>((b) => b.pollInterval)) {
+      return AppDefaults.defaultAutoFixPollInterval;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
     _cubit = GitDiffCubit(
       sessionPort: context.read<ConnectionBloc>(),
+      autoFixPollInterval:
+          widget.autoFixPollInterval ?? _resolveProductionAutoFixPollInterval(),
+      autoFixStore:
+          widget.autoFixStore ?? SharedPreferencesAutoFixDispatchStore(),
       onAutoFixDispatch: _handleAutoFixDispatch,
     );
     unawaited(_initializeAndFocusIfNeeded());
@@ -415,6 +441,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       thread,
       repoPath: state.activeEntry?.effectiveRepoPath,
       prNumber: state.prStatus?.pr?.number ?? state.reviewThreads?.prNumber,
+      prUrl: state.prStatus?.pr?.url ?? state.reviewThreads?.prUrl,
     );
     if (prompt.isEmpty) return;
     final sender = widget.onSendReviewBatch;
@@ -438,6 +465,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       unresolved,
       repoPath: state.activeEntry?.effectiveRepoPath,
       prNumber: state.prStatus?.pr?.number ?? state.reviewThreads?.prNumber,
+      prUrl: state.prStatus?.pr?.url ?? state.reviewThreads?.prUrl,
     );
     if (prompt.isEmpty) return;
     widget.onSendReviewBatch?.call(prompt, kind: DiffPromptKind.reviewBatch);
@@ -1459,12 +1487,17 @@ class _GitDiffTabState extends State<GitDiffTab> {
                                 reviewDrawerOpen: state.reviewDrawerOpen,
                                 onToggleReviewDrawer: () =>
                                     _cubit.toggleReviewDrawer(),
-                                onFixReviews: widget.onSendReviewBatch != null
+                                onFixReviews:
+                                    isAdmin &&
+                                        !activeEntry.isCrossBranchReadOnly &&
+                                        widget.onSendReviewBatch != null
                                     ? () => _handleFixReviews(state)
                                     : null,
                                 autoFixEnabled: state.autoFixEnabled,
                                 onToggleAutoFix:
-                                    widget.onSendReviewBatch != null
+                                    isAdmin &&
+                                        !activeEntry.isCrossBranchReadOnly &&
+                                        widget.onSendReviewBatch != null
                                     ? (enabled) =>
                                           _cubit.setAutoFixEnabled(enabled)
                                     : null,
@@ -2062,6 +2095,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       threadErrors: state.threadErrors,
       canMutate: effectiveCanMutate,
       autoFixEnabled: state.autoFixEnabled,
+      truncated: state.reviewThreads?.truncated ?? false,
       fullWidth: !isWide,
       onSelectFilter: _cubit.setReviewFilter,
       onJumpToThread: (thread) =>

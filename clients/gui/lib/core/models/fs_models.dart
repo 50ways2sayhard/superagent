@@ -1042,6 +1042,7 @@ class PrReviewThreadView extends Equatable {
   final bool isResolved;
   final bool isOutdated;
   final String? resolvedBy;
+  final bool commentsTruncated;
   final List<PrReviewCommentView> comments;
 
   const PrReviewThreadView({
@@ -1053,6 +1054,7 @@ class PrReviewThreadView extends Equatable {
     this.isResolved = false,
     this.isOutdated = false,
     this.resolvedBy,
+    this.commentsTruncated = false,
     this.comments = const [],
   });
 
@@ -1069,6 +1071,7 @@ class PrReviewThreadView extends Equatable {
     bool? isOutdated,
     String? resolvedBy,
     bool clearResolvedBy = false,
+    bool? commentsTruncated,
     List<PrReviewCommentView>? comments,
   }) {
     return PrReviewThreadView(
@@ -1080,6 +1083,7 @@ class PrReviewThreadView extends Equatable {
       isResolved: isResolved ?? this.isResolved,
       isOutdated: isOutdated ?? this.isOutdated,
       resolvedBy: clearResolvedBy ? null : (resolvedBy ?? this.resolvedBy),
+      commentsTruncated: commentsTruncated ?? this.commentsTruncated,
       comments: comments ?? this.comments,
     );
   }
@@ -1099,6 +1103,7 @@ class PrReviewThreadView extends Equatable {
       resolvedBy: rawResolvedBy == null || rawResolvedBy.isEmpty
           ? null
           : rawResolvedBy,
+      commentsTruncated: json['commentsTruncated'] as bool? ?? false,
       comments: rawComments
           .whereType<Map<String, dynamic>>()
           .map(PrReviewCommentView.fromJson)
@@ -1116,6 +1121,7 @@ class PrReviewThreadView extends Equatable {
     isResolved,
     isOutdated,
     resolvedBy,
+    commentsTruncated,
     comments,
   ];
 }
@@ -1130,6 +1136,7 @@ class PrReviewThreadsView extends Equatable {
   final String? ghNotice;
   final int? prNumber;
   final String? prUrl;
+  final bool truncated;
   final List<PrReviewThreadView> threads;
   final int unresolvedCount;
   final int outdatedCount;
@@ -1144,6 +1151,7 @@ class PrReviewThreadsView extends Equatable {
     this.ghNotice,
     this.prNumber,
     this.prUrl,
+    this.truncated = false,
     this.threads = const [],
     this.unresolvedCount = 0,
     this.outdatedCount = 0,
@@ -1168,6 +1176,7 @@ class PrReviewThreadsView extends Equatable {
       ghNotice: rawNotice == null || rawNotice.isEmpty ? null : rawNotice,
       prNumber: (json['prNumber'] as num?)?.toInt(),
       prUrl: rawPrUrl == null || rawPrUrl.isEmpty ? null : rawPrUrl,
+      truncated: json['truncated'] as bool? ?? false,
       threads: threads,
       unresolvedCount:
           (json['unresolvedCount'] as num?)?.toInt() ??
@@ -1191,6 +1200,7 @@ class PrReviewThreadsView extends Equatable {
     ghNotice,
     prNumber,
     prUrl,
+    truncated,
     threads,
     unresolvedCount,
     outdatedCount,

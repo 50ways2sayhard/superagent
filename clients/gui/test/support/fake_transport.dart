@@ -2050,6 +2050,7 @@ class FakeTransport implements SuperAgentTransport {
     final comment = PrReviewCommentView(
       id: 'fake_reply_${++_fakeReviewReplySeq}',
       author: 'alice',
+      authorAssociation: 'OWNER',
       body: body,
       createdAt: '2026-12-31T00:00:00Z',
     );

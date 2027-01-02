@@ -173,7 +173,10 @@ class GitPrActionBar extends StatelessWidget {
           enabled: !mutationBusy,
           onSelected: onFixChecks,
         ),
-      if (pr != null && unresolvedReviewCount > 0 && onFixReviews != null)
+      if (effectiveCanMutate &&
+          pr != null &&
+          unresolvedReviewCount > 0 &&
+          onFixReviews != null)
         SaMenuItem(
           key: const Key('shell.gitDiff.fixReviewsButton'),
           icon: const Icon(LucideIcons.wandSparkles, size: 14),
@@ -406,7 +409,9 @@ class GitPrActionBar extends StatelessWidget {
                                 : sa.onSurface,
                           ),
                         ),
-                      if (onToggleAutoFix != null && pr.isOpen)
+                      if (effectiveCanMutate &&
+                          onToggleAutoFix != null &&
+                          pr.isOpen)
                         FocusableInteractiveControl(
                           key: const Key('shell.gitDiff.autoFixToggle'),
                           semanticLabel: autoFixEnabled

@@ -116,6 +116,7 @@ export interface PrReviewThread {
   isResolved: boolean
   isOutdated: boolean
   resolvedBy?: string
+  commentsTruncated?: boolean
   comments: PrReviewComment[]
 }
 
@@ -128,6 +129,7 @@ export interface PrReviewThreadsResult {
   ghNotice?: string
   prNumber: number | null
   prUrl?: string
+  truncated?: boolean
   threads: PrReviewThread[]
   unresolvedCount: number
   outdatedCount: number
@@ -1202,6 +1204,9 @@ const PR_REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $prNumbe
             login
           }
           comments(first: 50) {
+            pageInfo {
+              hasNextPage
+            }
             nodes {
               id
               databaseId
@@ -1258,6 +1263,106 @@ const UNRESOLVE_PR_REVIEW_THREAD_MUTATION = `mutation($threadId: ID!) {
   }
 }`
 
+const PR_REVIEW_THREAD_OWNERSHIP_QUERY = `query($threadId: ID!) {
+  node(id: $threadId) {
+    ... on PullRequestReviewThread {
+      id
+      pullRequest {
+        number
+        repository {
+          nameWithOwner
+        }
+      }
+    }
+  }
+}`
+
+function parseGithubRemoteOwnerRepo(remoteUrl: string): string | null {
+  const trimmed = remoteUrl.trim()
+  if (!trimmed) return null
+  const httpsMatch = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(trimmed)
+  if (httpsMatch) return `${httpsMatch[1]}/${httpsMatch[2]}`
+  const sshMatch = /^(?:ssh:\/\/)?git@[^:/]+[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(trimmed)
+  if (sshMatch) return `${sshMatch[1]}/${sshMatch[2]}`
+  return null
+}
+
+async function verifyPrReviewThreadOwnership(
+  run: ExecCommandFn,
+  repoRoot: string,
+  threadId: string,
+  expectedPrNumber?: number,
+): Promise<FsBrowseError | null> {
+  const remoteRes = await defaultExecCommand('git', repoRoot, ['remote', 'get-url', 'origin'])
+  const expectedOwnerRepo =
+    remoteRes.exitCode === 0 ? parseGithubRemoteOwnerRepo(remoteRes.stdout) : null
+  if (!expectedOwnerRepo && expectedPrNumber === undefined) {
+    return null
+  }
+  const checkRes = await run(
+    'gh',
+    repoRoot,
+    [
+      'api',
+      'graphql',
+      '-f',
+      `query=${PR_REVIEW_THREAD_OWNERSHIP_QUERY}`,
+      '-f',
+      `threadId=${threadId}`,
+    ],
+    NETWORK_TIMEOUT_MS,
+  )
+  if (checkRes.enoent) {
+    return {
+      status: 400,
+      error: 'GitHub CLI (gh) is not installed. Install it and run `gh auth login`.',
+    }
+  }
+  if (checkRes.timedOut) return { status: 504, error: 'gh api graphql timed out' }
+  if (checkRes.exitCode !== 0) {
+    return classifyPrReviewMutationError(
+      checkRes.stderr.trim() || checkRes.stdout.trim(),
+      'Failed to verify PR review thread ownership',
+    )
+  }
+  let parsed: {
+    data?: {
+      node?: {
+        id?: string
+        pullRequest?: {
+          number?: number
+          repository?: { nameWithOwner?: string } | null
+        } | null
+      } | null
+    }
+    errors?: unknown[]
+  }
+  try {
+    parsed = JSON.parse(checkRes.stdout) as typeof parsed
+  } catch {
+    return { status: 502, error: 'Failed to parse GitHub GraphQL thread ownership response' }
+  }
+  const gqlError = extractGraphqlErrorMessage(parsed)
+  if (gqlError) {
+    return classifyPrReviewMutationError(gqlError, 'Failed to verify PR review thread ownership')
+  }
+  const pr = parsed.data?.node?.pullRequest
+  const actualOwnerRepo = pr?.repository?.nameWithOwner?.trim() ?? ''
+  const actualPrNumber = typeof pr?.number === 'number' ? pr.number : null
+  if (
+    !pr ||
+    (expectedOwnerRepo && actualOwnerRepo.toLowerCase() !== expectedOwnerRepo.toLowerCase()) ||
+    (expectedPrNumber !== undefined && actualPrNumber !== expectedPrNumber)
+  ) {
+    return {
+      status: 403,
+      code: 'THREAD_REPO_MISMATCH',
+      error: 'Review thread does not belong to the target repository or pull request',
+    }
+  }
+  return null
+}
+
 function isValidGraphqlNodeId(value: string): boolean {
   const trimmed = value.trim()
   if (!trimmed || trimmed.length > MAX_GRAPHQL_ID_LENGTH || trimmed.startsWith('-')) return false
@@ -1313,7 +1418,10 @@ interface RawGraphqlReviewThread {
   isResolved?: boolean
   isOutdated?: boolean
   resolvedBy?: { login?: string } | null
-  comments?: { nodes?: (RawGraphqlReviewComment | null)[] | null } | null
+  comments?: {
+    pageInfo?: { hasNextPage?: boolean } | null
+    nodes?: (RawGraphqlReviewComment | null)[] | null
+  } | null
 }
 
 function normalizePrReviewComment(raw: RawGraphqlReviewComment | null): PrReviewComment | null {
@@ -1367,6 +1475,7 @@ function normalizePrReviewThread(raw: RawGraphqlReviewThread | null): PrReviewTh
     typeof raw.resolvedBy?.login === 'string' && raw.resolvedBy.login.trim()
       ? raw.resolvedBy.login.trim()
       : undefined
+  const commentsTruncated = raw.comments?.pageInfo?.hasNextPage === true
   return {
     id: raw.id.trim(),
     path: typeof raw.path === 'string' ? raw.path.trim() : '',
@@ -1376,6 +1485,7 @@ function normalizePrReviewThread(raw: RawGraphqlReviewThread | null): PrReviewTh
     isResolved: raw.isResolved === true,
     isOutdated: raw.isOutdated === true,
     ...(resolvedBy ? { resolvedBy } : {}),
+    ...(commentsTruncated ? { commentsTruncated: true } : {}),
     comments,
   }
 }
@@ -1397,18 +1507,18 @@ function extractGraphqlErrorMessage(parsed: unknown): string | null {
 
 function classifyPrReviewMutationError(rawError: string, fallback: string): FsBrowseError {
   const cleaned = sanitizeGhNotice(rawError) || fallback
-  if (isGhUnauthenticatedError(rawError)) {
-    return {
-      status: 401,
-      code: 'GH_UNAUTHENTICATED',
-      error: 'GitHub CLI (gh) is not authenticated. Run `gh auth login` to perform PR actions.',
-    }
-  }
   if (isGhInsufficientScopeError(rawError)) {
     return {
       status: 403,
       code: 'GH_INSUFFICIENT_SCOPE',
       error: `GitHub token lacks required write permissions: ${cleaned}`,
+    }
+  }
+  if (isGhUnauthenticatedError(rawError)) {
+    return {
+      status: 401,
+      code: 'GH_UNAUTHENTICATED',
+      error: 'GitHub CLI (gh) is not authenticated. Run `gh auth login` to perform PR actions.',
     }
   }
   return { status: 400, error: cleaned }
@@ -1427,7 +1537,8 @@ export async function listPrReviewThreads(input: {
   }
   const accessRes = await resolveDirectoryAccess(input)
   if ('error' in accessRes) return accessRes
-  const { realDir } = accessRes
+  const { realDir, owning } = accessRes
+  const allowHostPaths = input.allowHostPaths ?? true
 
   const repoRoot = await detectRepoRoot(realDir)
   if (!repoRoot) {
@@ -1443,6 +1554,9 @@ export async function listPrReviewThreads(input: {
       outdatedCount: 0,
       resolvedCount: 0,
     }
+  }
+  if (!allowHostPaths && (!owning || !isPathInside(repoRoot, owning.dir))) {
+    return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
   }
   const branch = await detectBranch(repoRoot)
 
@@ -1555,6 +1669,7 @@ export async function listPrReviewThreads(input: {
 
   const threads: PrReviewThread[] = []
   let afterCursor: string | null = null
+  let threadsTruncated = false
   for (let page = 0; page < MAX_REVIEW_THREAD_PAGES; page++) {
     const gqlArgs = [
       'api',
@@ -1689,13 +1804,19 @@ export async function listPrReviewThreads(input: {
         ? reviewThreads.pageInfo.endCursor.trim()
         : null
     if (!hasNext || !endCursor) break
+    if (page === MAX_REVIEW_THREAD_PAGES - 1) {
+      threadsTruncated = true
+      break
+    }
     afterCursor = endCursor
   }
 
   let unresolvedCount = 0
   let outdatedCount = 0
   let resolvedCount = 0
+  let anyCommentsTruncated = false
   for (const thread of threads) {
+    if (thread.commentsTruncated) anyCommentsTruncated = true
     if (thread.isResolved) {
       resolvedCount++
     } else if (thread.isOutdated) {
@@ -1704,6 +1825,7 @@ export async function listPrReviewThreads(input: {
       unresolvedCount++
     }
   }
+  const truncated = threadsTruncated || anyCommentsTruncated
 
   return {
     isGitRepo: true,
@@ -1713,6 +1835,7 @@ export async function listPrReviewThreads(input: {
     ghAuthenticated: true,
     prNumber,
     prUrl,
+    ...(truncated ? { truncated: true } : {}),
     threads,
     unresolvedCount,
     outdatedCount,
@@ -1724,6 +1847,7 @@ export async function replyToPrReviewThread(input: {
   path?: string
   threadId?: string
   body?: string
+  prNumber?: number
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
   exec?: ExecCommandFn
@@ -1732,6 +1856,9 @@ export async function replyToPrReviewThread(input: {
   const threadId = input.threadId?.trim() ?? ''
   if (!isValidGraphqlNodeId(threadId)) {
     return { status: 400, error: 'valid threadId is required' }
+  }
+  if (input.prNumber !== undefined && (!Number.isInteger(input.prNumber) || input.prNumber <= 0)) {
+    return { status: 400, error: 'invalid prNumber' }
   }
   const body = input.body?.trim() ?? ''
   if (!body) {
@@ -1743,6 +1870,14 @@ export async function replyToPrReviewThread(input: {
 
   const ctx = await resolveRepoContext(input)
   if ('error' in ctx) return ctx
+
+  const ownershipErr = await verifyPrReviewThreadOwnership(
+    run,
+    ctx.repoRoot,
+    threadId,
+    input.prNumber,
+  )
+  if (ownershipErr) return ownershipErr
 
   const res = await run(
     'gh',
@@ -1806,6 +1941,7 @@ export async function setPrReviewThreadResolved(input: {
   path?: string
   threadId?: string
   resolved?: boolean
+  prNumber?: number
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
   exec?: ExecCommandFn
@@ -1815,12 +1951,23 @@ export async function setPrReviewThreadResolved(input: {
   if (!isValidGraphqlNodeId(threadId)) {
     return { status: 400, error: 'valid threadId is required' }
   }
+  if (input.prNumber !== undefined && (!Number.isInteger(input.prNumber) || input.prNumber <= 0)) {
+    return { status: 400, error: 'invalid prNumber' }
+  }
   if (typeof input.resolved !== 'boolean') {
     return { status: 400, error: 'resolved must be a boolean' }
   }
 
   const ctx = await resolveRepoContext(input)
   if ('error' in ctx) return ctx
+
+  const ownershipErr = await verifyPrReviewThreadOwnership(
+    run,
+    ctx.repoRoot,
+    threadId,
+    input.prNumber,
+  )
+  if (ownershipErr) return ownershipErr
 
   const mutation = input.resolved
     ? RESOLVE_PR_REVIEW_THREAD_MUTATION

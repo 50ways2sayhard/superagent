@@ -6,8 +6,21 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../data/repositories/workspace_fs_repository.dart';
 import '../../../data/sync/connection_session_port.dart';
+import 'auto_fix_dispatch_store.dart';
 import 'diff_parser.dart';
 import 'review_comment.dart';
+
+export 'auto_fix_dispatch_store.dart';
+
+/// GitHub `authorAssociation` values trusted to trigger automated PR Auto-fix
+/// without manual per-thread confirmation. Public/external reviewers (`NONE`,
+/// `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, etc.) are excluded to prevent
+/// indirect prompt injection.
+const Set<String> kTrustedAutoFixAuthorAssociations = {
+  'OWNER',
+  'MEMBER',
+  'COLLABORATOR',
+};
 
 enum GitDiffScope {
   working('working', '工作区变更'),
@@ -819,16 +832,24 @@ const int _kMaxParallelStatusLoads = 4;
 /// comments, guarded git write actions, and `gh` PR status/actions for a
 /// Right Dock Git Diff tab.
 class GitDiffCubit extends Cubit<GitDiffState> {
+  static const int defaultAutoFixMaxDispatchesPerPr = 5;
+  static const Duration defaultAutoFixCooldown = Duration(seconds: 60);
+
   final ConnectionSessionPort sessionPort;
   final WorkspaceFsRepository? fsRepository;
   final Duration? autoFixPollInterval;
+  final AutoFixDispatchStore _autoFixStore;
+  final DateTime Function() _clock;
+  final int autoFixMaxDispatchesPerPr;
+  final Duration autoFixCooldown;
   AutoFixDispatchCallback? _autoFixDispatcher;
   Timer? _autoFixTimer;
   final Map<String, int> _statusReqIds = {};
   final Map<String, int> _prReqIds = {};
   final Map<String, int> _reviewThreadsReqIds = {};
   final Map<String, int> _refsReqIds = {};
-  final Map<String, String> _autoFixDispatchedTimestamps = {};
+  final Map<String, AutoFixDispatchRecord> _autoFixRecordsByPr = {};
+  final Set<String> _hydratedAutoFixPrKeys = {};
   final Map<(String, GitDiffScope), List<ReviewCommentDraft>> _draftBuckets =
       {};
   int _diffRequestId = 0;
@@ -840,8 +861,14 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     required this.sessionPort,
     this.fsRepository,
     this.autoFixPollInterval,
+    AutoFixDispatchStore? autoFixStore,
+    DateTime Function()? clock,
+    this.autoFixMaxDispatchesPerPr = defaultAutoFixMaxDispatchesPerPr,
+    this.autoFixCooldown = defaultAutoFixCooldown,
     AutoFixDispatchCallback? onAutoFixDispatch,
-  }) : _autoFixDispatcher = onAutoFixDispatch,
+  }) : _autoFixStore = autoFixStore ?? MemoryAutoFixDispatchStore(),
+       _clock = clock ?? DateTime.now,
+       _autoFixDispatcher = onAutoFixDispatch,
        super(const GitDiffState._({}, {}, 0, 0, {}, {}));
 
   void setAutoFixDispatcher(AutoFixDispatchCallback? callback) {
@@ -1681,6 +1708,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       ghNotice: base.ghNotice,
       prNumber: base.prNumber,
       prUrl: base.prUrl,
+      truncated: base.truncated,
       threads: List<PrReviewThreadView>.unmodifiable(threads),
       unresolvedCount: unresolved,
       outdatedCount: outdated,
@@ -1722,7 +1750,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       if (updated != null &&
           updated.autoFixEnabled &&
           updated.id == state.activeEntry?.id) {
-        _dispatchAutoFixForNewThreads(updated, result);
+        await _dispatchAutoFixForNewThreads(updated, result);
       }
     } catch (e) {
       if (isClosed || _reviewThreadsReqIds[entry.id] != reqId) return;
@@ -1847,7 +1875,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           if (t.id == threadId)
             t.copyWith(
               isResolved: resolvedState,
-              comments: [...targetThread.comments, confirmedComment],
+              comments: [
+                for (final c in t.comments)
+                  if (c.id != optimisticComment.id &&
+                      c.id != confirmedComment.id)
+                    c,
+                confirmedComment,
+              ],
             )
           else
             t,
@@ -1874,27 +1908,42 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         e,
         fallbackPrefix: confirmedComment != null ? '已回复但解决评审失败' : '回复评审失败',
       );
-      if (confirmedComment != null) {
-        // Reply succeeded on GitHub; keep confirmed reply and roll back only resolved flag.
-        final partialThreads = [
-          for (final t in snapshot.threads)
-            if (t.id == threadId)
-              t.copyWith(
-                isResolved: targetThread.isResolved,
-                comments: [...targetThread.comments, confirmedComment],
-              )
-            else
-              t,
-        ];
-        _updateEntry(
-          active.id,
-          (e) => e.copyWith(
-            reviewThreads: _withUpdatedThreads(snapshot, partialThreads),
-          ),
-        );
-      } else {
-        _updateEntry(active.id, (e) => e.copyWith(reviewThreads: snapshot));
-      }
+      final latestEntry = state.entryById(active.id);
+      final latestView = latestEntry?.reviewThreads ?? snapshot;
+      final rolledBackThreads = [
+        for (final t in latestView.threads)
+          if (t.id == threadId)
+            confirmedComment != null
+                ? t.copyWith(
+                    isResolved: targetThread.isResolved,
+                    resolvedBy: targetThread.resolvedBy,
+                    clearResolvedBy: targetThread.resolvedBy == null,
+                    comments: [
+                      for (final c in t.comments)
+                        if (c.id != optimisticComment.id &&
+                            c.id != confirmedComment.id)
+                          c,
+                      confirmedComment,
+                    ],
+                  )
+                : t.copyWith(
+                    isResolved: targetThread.isResolved,
+                    resolvedBy: targetThread.resolvedBy,
+                    clearResolvedBy: targetThread.resolvedBy == null,
+                    comments: [
+                      for (final c in t.comments)
+                        if (c.id != optimisticComment.id) c,
+                    ],
+                  )
+          else
+            t,
+      ];
+      _updateEntry(
+        active.id,
+        (e) => e.copyWith(
+          reviewThreads: _withUpdatedThreads(latestView, rolledBackThreads),
+        ),
+      );
       final donePending = Set<String>.from(state.pendingThreadIds)
         ..remove(threadId);
       final updatedErrors = Map<String, String>.from(state.threadErrors)
@@ -1932,8 +1981,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     if (threadIdx < 0) return false;
 
     final snapshot = currentView;
+    final targetThread = currentView.threads[threadIdx];
     final optimisticThreads = List<PrReviewThreadView>.of(currentView.threads);
-    optimisticThreads[threadIdx] = optimisticThreads[threadIdx].copyWith(
+    optimisticThreads[threadIdx] = targetThread.copyWith(
       isResolved: resolved,
       clearResolvedBy: !resolved,
     );
@@ -1997,7 +2047,25 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         e,
         fallbackPrefix: resolved ? '解决评审失败' : '重新打开评审失败',
       );
-      _updateEntry(active.id, (e) => e.copyWith(reviewThreads: snapshot));
+      final latestEntry = state.entryById(active.id);
+      final latestView = latestEntry?.reviewThreads ?? snapshot;
+      final rolledBackThreads = [
+        for (final t in latestView.threads)
+          if (t.id == threadId)
+            t.copyWith(
+              isResolved: targetThread.isResolved,
+              resolvedBy: targetThread.resolvedBy,
+              clearResolvedBy: targetThread.resolvedBy == null,
+            )
+          else
+            t,
+      ];
+      _updateEntry(
+        active.id,
+        (e) => e.copyWith(
+          reviewThreads: _withUpdatedThreads(latestView, rolledBackThreads),
+        ),
+      );
       final donePending = Set<String>.from(state.pendingThreadIds)
         ..remove(threadId);
       final updatedErrors = Map<String, String>.from(state.threadErrors)
@@ -2014,11 +2082,59 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     }
   }
 
+  String _autoFixPrKey(String repoPath, int? prNumber) =>
+      '${repoPath.trim()}#${prNumber ?? 0}';
+
+  String _commentWatermark(PrReviewCommentView comment) {
+    final ts = (comment.updatedAt?.trim().isNotEmpty == true)
+        ? comment.updatedAt!.trim()
+        : comment.createdAt.trim();
+    return '${comment.id}:$ts';
+  }
+
+  bool _isTrustedAutoFixComment(PrReviewCommentView comment) {
+    if (comment.isBot) return false;
+    final assoc = comment.authorAssociation?.trim().toUpperCase();
+    if (assoc == null || assoc.isEmpty) return false;
+    return kTrustedAutoFixAuthorAssociations.contains(assoc);
+  }
+
+  Future<AutoFixDispatchRecord> _loadAutoFixRecord(String prKey) async {
+    if (!_hydratedAutoFixPrKeys.contains(prKey)) {
+      final loaded = await _autoFixStore.load(prKey);
+      _hydratedAutoFixPrKeys.add(prKey);
+      final existing = _autoFixRecordsByPr[prKey];
+      if (existing == null) {
+        _autoFixRecordsByPr[prKey] = loaded;
+      } else {
+        final mergedWatermarks = <String, String>{
+          ...loaded.threadWatermarks,
+          ...existing.threadWatermarks,
+        };
+        final mergedCount = existing.dispatchCount > loaded.dispatchCount
+            ? existing.dispatchCount
+            : loaded.dispatchCount;
+        final mergedLast =
+            existing.lastDispatchAt != null && loaded.lastDispatchAt != null
+            ? (existing.lastDispatchAt!.isAfter(loaded.lastDispatchAt!)
+                  ? existing.lastDispatchAt
+                  : loaded.lastDispatchAt)
+            : (existing.lastDispatchAt ?? loaded.lastDispatchAt);
+        _autoFixRecordsByPr[prKey] = AutoFixDispatchRecord(
+          threadWatermarks: mergedWatermarks,
+          dispatchCount: mergedCount,
+          lastDispatchAt: mergedLast,
+        );
+      }
+    }
+    return _autoFixRecordsByPr[prKey] ?? const AutoFixDispatchRecord();
+  }
+
   void setAutoFixEnabled(bool enabled) {
     final active = state.activeEntry;
     if (active == null) return;
     final prNumber = active.prStatus?.pr?.number;
-    if (enabled && prNumber == null) {
+    if (enabled && (prNumber == null || active.isCrossBranchReadOnly)) {
       return;
     }
     _updateEntry(
@@ -2034,60 +2150,125 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       final updated = state.entryById(active.id);
       final currentThreads = updated?.reviewThreads;
       if (updated != null && currentThreads != null) {
-        _dispatchAutoFixForNewThreads(updated, currentThreads);
+        unawaited(_dispatchAutoFixForNewThreads(updated, currentThreads));
       }
     }
   }
 
   Future<void> pollAutoFixNow() async {
     final active = state.activeEntry;
-    if (isClosed || active == null || !active.autoFixEnabled) return;
+    if (isClosed ||
+        active == null ||
+        !active.autoFixEnabled ||
+        active.isCrossBranchReadOnly) {
+      return;
+    }
     await loadPrReviewThreads(
       targetId: active.id,
       prNumber: active.autoFixPrNumber ?? active.prStatus?.pr?.number,
     );
   }
 
-  void _dispatchAutoFixForNewThreads(
+  Future<void> _dispatchAutoFixForNewThreads(
     GitDiffTargetEntry entry,
     PrReviewThreadsView view,
-  ) {
-    if (!entry.autoFixEnabled) return;
+  ) async {
+    if (isClosed || !entry.autoFixEnabled || entry.isCrossBranchReadOnly) {
+      return;
+    }
+    final prNumber = view.prNumber ?? entry.prStatus?.pr?.number;
+    final prKey = _autoFixPrKey(entry.effectiveRepoPath, prNumber);
+    final record = await _loadAutoFixRecord(prKey);
+    if (isClosed) return;
+    final currentEntry = state.entryById(entry.id);
+    if (currentEntry == null ||
+        !currentEntry.autoFixEnabled ||
+        currentEntry.isCrossBranchReadOnly) {
+      return;
+    }
+
+    // Sync already-persisted dispatched thread IDs into state so reopened tabs
+    // reflect previously handled threads accurately.
+    if (record.threadWatermarks.isNotEmpty) {
+      final hydratedIds = <String>{
+        ...state.autoFixDispatchedThreadIds,
+        for (final t in view.threads)
+          if (t.comments.isNotEmpty &&
+              record.threadWatermarks[t.id] ==
+                  _commentWatermark(t.comments.last))
+            t.id,
+      };
+      if (hydratedIds.length != state.autoFixDispatchedThreadIds.length) {
+        emit(state.copyWith(autoFixDispatchedThreadIds: hydratedIds));
+      }
+    }
+
     final eligible = <PrReviewThreadView>[];
     for (final thread in view.threads) {
       if (!thread.isUnresolvedActive) continue;
       if (thread.comments.isEmpty) continue;
       final latest = thread.comments.last;
-      if (latest.isBot) continue;
-      if (state.autoFixDispatchedThreadIds.contains(thread.id)) continue;
-      final prevTs = _autoFixDispatchedTimestamps[thread.id];
-      if (prevTs != null && prevTs == latest.createdAt) continue;
+      if (!_isTrustedAutoFixComment(latest)) continue;
+      final watermark = _commentWatermark(latest);
+      if (record.threadWatermarks[thread.id] == watermark) continue;
       eligible.add(thread);
     }
     if (eligible.isEmpty) return;
 
+    // Hard per-PR dispatch cap / circuit breaker.
+    if (record.dispatchCount >= autoFixMaxDispatchesPerPr) {
+      _updateEntry(
+        currentEntry.id,
+        (e) => e.copyWith(autoFixEnabled: false, clearAutoFixPrNumber: true),
+      );
+      _syncAutoFixTimer();
+      emit(
+        state.copyWith(
+          mutationNotice:
+              '已达到当前 PR 的 Auto-fix 派发上限 ($autoFixMaxDispatchesPerPr 次)，已自动暂停',
+        ),
+      );
+      return;
+    }
+
+    // Cooldown / rate-limit between consecutive dispatches for the same PR.
+    final now = _clock().toUtc();
+    if (record.lastDispatchAt != null &&
+        autoFixCooldown > Duration.zero &&
+        now.difference(record.lastDispatchAt!) < autoFixCooldown) {
+      return;
+    }
+
+    final nextWatermarks = Map<String, String>.from(record.threadWatermarks);
     final nextDispatched = Set<String>.from(state.autoFixDispatchedThreadIds);
     for (final thread in eligible) {
       nextDispatched.add(thread.id);
-      final latestTs = thread.comments.last.createdAt;
-      if (latestTs.isNotEmpty) {
-        _autoFixDispatchedTimestamps[thread.id] = latestTs;
-      }
+      nextWatermarks[thread.id] = _commentWatermark(thread.comments.last);
     }
+    final nextRecord = AutoFixDispatchRecord(
+      threadWatermarks: Map<String, String>.unmodifiable(nextWatermarks),
+      dispatchCount: record.dispatchCount + 1,
+      lastDispatchAt: now,
+    );
+    _autoFixRecordsByPr[prKey] = nextRecord;
+    await _autoFixStore.save(prKey, nextRecord);
+    if (isClosed) return;
+
     emit(state.copyWith(autoFixDispatchedThreadIds: nextDispatched));
 
     final prompt = formatPrReviewBatchPrompt(
       eligible,
-      repoPath: entry.effectiveRepoPath,
-      prNumber: view.prNumber ?? entry.prStatus?.pr?.number,
+      repoPath: currentEntry.effectiveRepoPath,
+      prNumber: prNumber,
+      prUrl: view.prUrl ?? currentEntry.prStatus?.pr?.url,
       autoFix: true,
     );
     if (prompt.isNotEmpty) {
       _autoFixDispatcher?.call(
         eligible,
         prompt: prompt,
-        prNumber: view.prNumber ?? entry.prStatus?.pr?.number,
-        repoPath: entry.effectiveRepoPath,
+        prNumber: prNumber,
+        repoPath: currentEntry.effectiveRepoPath,
       );
     }
   }

@@ -1318,6 +1318,41 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
   assert.equal(scopeErr.status, 403)
   assert.equal(scopeErr.code, 'GH_INSUFFICIENT_SCOPE')
 
+  // `missing required scopes` must classify as 403 GH_INSUFFICIENT_SCOPE, not 401 GH_UNAUTHENTICATED
+  const missingScopeReplyErr = await replyToPrReviewThread({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    body: 'Thanks!',
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: '',
+      stderr: 'Your authentication token is missing required scopes [repo]',
+      exitCode: 1,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in missingScopeReplyErr)
+  assert.equal(missingScopeReplyErr.status, 403)
+  assert.equal(missingScopeReplyErr.code, 'GH_INSUFFICIENT_SCOPE')
+
+  const missingScopeResolveErr = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    resolved: true,
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: '',
+      stderr: 'missing required scopes: write:discussion',
+      exitCode: 1,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in missingScopeResolveErr)
+  assert.equal(missingScopeResolveErr.status, 403)
+  assert.equal(missingScopeResolveErr.code, 'GH_INSUFFICIENT_SCOPE')
+
   // Verify route admin gating & readonly_debug exclusion
   assert.equal(workspaceRoutes['fs/pr-review-threads']?.admin, undefined)
   assert.equal(workspaceRoutes['fs/pr-review-reply']?.admin, true)
@@ -1325,4 +1360,203 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
   assert.equal(READONLY_DEBUG_ALLOWED_ROUTES.has('fs/pr-review-threads'), false)
   assert.equal(READONLY_DEBUG_ALLOWED_ROUTES.has('fs/pr-review-reply'), false)
   assert.equal(READONLY_DEBUG_ALLOWED_ROUTES.has('fs/pr-review-resolve'), false)
+})
+
+test('listPrReviewThreads enforces project repo boundary and surfaces truncation flags', async (t) => {
+  const parentRepo = makeTempDir(t, 'sa-git-pr-parent-')
+  initRepo(parentRepo)
+  const subProject = join(parentRepo, 'packages', 'subapp')
+  mkdirSync(subProject, { recursive: true })
+
+  // Non-admin user whose registered project is a subdirectory of a parent git repo
+  // must be rejected with 403 CUSTOM_PATH_FORBIDDEN.
+  const boundaryRes = await listPrReviewThreads({
+    path: subProject,
+    projects: [{ name: 'subapp', kind: 'local', path: subProject }],
+    allowHostPaths: false,
+    exec: async () => {
+      throw new Error('gh should not be invoked when repo boundary check fails')
+    },
+  })
+  assert.ok('error' in boundaryRes)
+  assert.equal(boundaryRes.status, 403)
+  assert.equal(boundaryRes.code, 'CUSTOM_PATH_FORBIDDEN')
+
+  // Truncated comments and 5-page cap surface truncated=true
+  let gqlCalls = 0
+  const truncRes = await listPrReviewThreads({
+    path: parentRepo,
+    allowHostPaths: true,
+    exec: async (_bin, _cwd, args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 99,
+            url: 'https://github.com/acme/repo/pull/99',
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      gqlCalls++
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 99,
+                url: 'https://github.com/acme/repo/pull/99',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: true, endCursor: `CUR_${gqlCalls}` },
+                  nodes: [
+                    {
+                      id: `PRRT_${gqlCalls}`,
+                      path: 'src/a.ts',
+                      line: gqlCalls,
+                      isResolved: false,
+                      isOutdated: false,
+                      comments: {
+                        pageInfo: { hasNextPage: gqlCalls === 1 },
+                        nodes: [
+                          {
+                            id: `C_${gqlCalls}`,
+                            body: 'Needs fix',
+                            createdAt: '2026-12-30T10:00:00Z',
+                            author: { __typename: 'User', login: 'alice' },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok(!('error' in truncRes))
+  assert.equal(gqlCalls, 5)
+  assert.equal(truncRes.truncated, true)
+  assert.equal(truncRes.threads[0]?.commentsTruncated, true)
+  assert.equal(truncRes.threads[1]?.commentsTruncated, undefined)
+})
+
+test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo and PR ownership', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-pr-ownership-')
+  initRepo(repoDir)
+  git(repoDir, ['remote', 'add', 'origin', 'https://github.com/acme/superagent.git'])
+
+  // Mismatched repository is rejected with 403 THREAD_REPO_MISMATCH
+  const mismatchRepo = await replyToPrReviewThread({
+    path: repoDir,
+    threadId: 'PRRT_other_repo',
+    body: 'Hello',
+    prNumber: 12,
+    allowHostPaths: true,
+    exec: async (_bin, _cwd, args) => {
+      const query = args.find((a) => a.startsWith('query=')) ?? ''
+      assert.match(query, /PullRequestReviewThread/)
+      return {
+        stdout: JSON.stringify({
+          data: {
+            node: {
+              id: 'PRRT_other_repo',
+              pullRequest: {
+                number: 12,
+                repository: { nameWithOwner: 'evil/other-repo' },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok('error' in mismatchRepo)
+  assert.equal(mismatchRepo.status, 403)
+  assert.equal(mismatchRepo.code, 'THREAD_REPO_MISMATCH')
+
+  // Mismatched PR number is rejected with 403 THREAD_REPO_MISMATCH
+  const mismatchPr = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_other_pr',
+    resolved: true,
+    prNumber: 12,
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: JSON.stringify({
+        data: {
+          node: {
+            id: 'PRRT_other_pr',
+            pullRequest: {
+              number: 999,
+              repository: { nameWithOwner: 'acme/superagent' },
+            },
+          },
+        },
+      }),
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in mismatchPr)
+  assert.equal(mismatchPr.status, 403)
+  assert.equal(mismatchPr.code, 'THREAD_REPO_MISMATCH')
+
+  // Matching repository and PR number proceeds to mutation
+  let callIdx = 0
+  const matched = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_ok',
+    resolved: true,
+    prNumber: 12,
+    allowHostPaths: true,
+    exec: async () => {
+      callIdx++
+      if (callIdx === 1) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              node: {
+                id: 'PRRT_ok',
+                pullRequest: {
+                  number: 12,
+                  repository: { nameWithOwner: 'acme/superagent' },
+                },
+              },
+            },
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: { resolveReviewThread: { thread: { id: 'PRRT_ok', isResolved: true } } },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok(!('error' in matched))
+  assert.equal(matched.isResolved, true)
+  assert.equal(callIdx, 2)
 })
