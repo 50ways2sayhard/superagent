@@ -138,7 +138,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 推送符合严格 SemVer 的版本标签（`v*.*.*`）会自动触发发布流水线；手动触发 `workflow_dispatch` 会执行完整干跑校验与打包并在 `package-checksums` 上传产物后结束、跳过 `publish`（默认只读 `contents: read`，仅标签触发的 `publish` 作业持有 `contents: write`、`id-token: write` 与 `attestations: write`）：
 
 1. **`verify`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`，从 `.fvmrc` 动态读取并输出 `flutter_version`，运行 `npm ci` → `npm run gui:pub-get -- --enforce-lockfile` → `npm run verify`。
-2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：复用 `verify` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version`（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号），先执行 `flutter pub get --enforce-lockfile` 锁定依赖，注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
+2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：复用 `verify` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version`（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号及 Release 校验门禁），先执行 `flutter pub get --enforce-lockfile` 锁定依赖；其中 `build-macos` 会先执行 `flutter build macos --debug --no-pub` 并在 `clients/gui/macos` 运行原生 `xcodebuild test`（`RunnerTests`），再以 `--no-pub` 构建 macOS Release（`build-web` 同样以 `--no-pub` 构建 Web Release），注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）、`plutil -lint "$APP_BUNDLE/Contents/Info.plist"` 与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
 3. **`package-checksums`**（`ubuntu-latest`，继承只读 `contents: read`）：在标签触发与 `workflow_dispatch` 干跑中均运行，汇总产物生成并自检 `SHA256SUMS.txt`，上传 `release-checksums-<tag>` 产物。
 4. **`publish`**（`ubuntu-latest`，仅在 `should_publish == 'true'` 的标签触发时运行，独占 `contents: write`、`id-token: write` 与 `attestations: write`）：重新下载产物与 `SHA256SUMS.txt` 并再次执行 `sha256sum -c SHA256SUMS.txt` 校验，随后调用 `actions/attest-build-provenance` 生成 SLSA 构建溯源证明并发布 GitHub Release（附带自动生成的发布说明）。
 
@@ -154,11 +154,13 @@ BUILD_NAME="0.6.0"
 BUILD_NUMBER="6000.1.0"
 COMMIT_SHA="$(git rev-parse HEAD)"
 
-# 3. 本地构建 macOS / Web Release（按需在对应平台执行）
-node scripts/run-flutter.mjs build macos --release \
+# 3. 本地运行 macOS Debug 构建与原生 RunnerTests，并构建 macOS / Web Release（按需在对应平台执行）
+node scripts/run-flutter.mjs build macos --debug --no-pub
+(cd clients/gui/macos && xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO)
+node scripts/run-flutter.mjs build macos --release --no-pub \
   --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
   --dart-define="SA_COMMIT=$COMMIT_SHA" --dart-define="SA_DIRTY=clean"
-node scripts/run-flutter.mjs build web --release \
+node scripts/run-flutter.mjs build web --release --no-pub \
   --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
   --dart-define="SA_COMMIT=$COMMIT_SHA" --dart-define="SA_DIRTY=clean"
 
