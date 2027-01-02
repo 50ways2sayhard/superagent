@@ -1,6 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -31,11 +31,9 @@ Widget _wrapForui(Widget child) {
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
-      child: FToaster(
-        child: ActionToastHost(child: Scaffold(body: child)),
-      ),
+      child: ActionToastHost(child: Scaffold(body: child)),
     ),
   );
 }
@@ -605,8 +603,7 @@ void main() {
           find.byKey(const Key('shell.cron.wakeup.openOwner.wu-plan')),
         );
         await tester.pumpAndSettle();
-        expect(layout.state.section, NavSection.work);
-        expect(layout.state.boardViewMode, 'plans');
+        expect(layout.state.section, NavSection.plans);
         expect(plans.state.selectedPlanId, 20);
 
         // Jump to Ticket owner.

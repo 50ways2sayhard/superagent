@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/features/terminal/adapter/terminal_adapter.dart';
 
 /// In-memory terminal emulator adapter for widget tests: records written
@@ -38,7 +38,7 @@ class FakeTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
   void clear() => written.clear();
   @override
   void applyStyle({
-    required FThemeData theme,
+    required AppThemeData theme,
     String? monoFontFamily,
     required double monoFontSize,
   }) {}

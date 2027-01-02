@@ -3,7 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -178,7 +179,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(extensions: const [AppVisualTokens.light]),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: ActionToastHost(
               child: GovernanceEditorGuardScope(
@@ -301,7 +302,7 @@ void main() {
         );
         final repoCheckFinder = find.descendant(
           of: repoRowFinder,
-          matching: find.byIcon(FLucideIcons.check),
+          matching: find.byIcon(LucideIcons.check),
         );
         await tester.tap(repoRowFinder);
         await tester.pumpAndSettle();

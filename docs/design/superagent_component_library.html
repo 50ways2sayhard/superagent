@@ -1,0 +1,2070 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SuperAgent — HTML Demo 控件库 (Component Library)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    /* ==========================================================================
+       1. Design Tokens — docs/superagent_design_system.md & superagent_motion.md
+       ========================================================================== */
+    :root {
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --space-xs: 4px;
+      --space-sm: 8px;
+      --space-md: 12px;
+      --space-lg: 16px;
+      --space-xl: 24px;
+      --space-2xl: 32px;
+      --space-section: 48px;
+
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-default: 8px;
+      --radius-md: 10px;
+      --radius-lg: 12px;
+      --radius-xl: 16px;
+      --radius-full: 9999px;
+
+      --ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
+      --ease-out-cubic: cubic-bezier(0.33, 1, 0.68, 1);
+      --ease-linear: linear;
+
+      --dur-sidebar-shell: 580ms;
+      --dur-compact-drawer: 580ms;
+      --dur-workspace-panel: 420ms;
+      --dur-disclosure: 240ms;
+      --dur-nav-row: 140ms;
+      --dur-resize-handle: 120ms;
+      --dur-reduced: 150ms;
+      --dur-status-ripple: 1600ms;
+
+      --color-info: #2563EB;
+
+      /* Light Polarity */
+      --color-primary: #18181B;
+      --color-on-primary: #FFFFFF;
+      --color-primary-container: #F4F4F5;
+      --color-on-primary-container: #18181B;
+      --color-secondary: #006C49;
+      --color-on-secondary: #FFFFFF;
+      --color-secondary-container: #DCFCE7;
+      --color-on-secondary-container: #005236;
+      --color-tertiary: #B45309;
+      --color-on-tertiary: #FFFFFF;
+      --color-tertiary-container: #FEF3C7;
+      --color-on-tertiary-container: #6E3900;
+      --color-error: #DC2626;
+      --color-on-error: #FFFFFF;
+      --color-error-container: #FEE2E2;
+      --color-on-error-container: #991B1B;
+      --color-background: #F9F9F8;
+      --color-on-background: #18181B;
+      --color-surface: #FFFFFF;
+      --color-surface-dim: #F4F4F5;
+      --color-surface-bright: #FFFFFF;
+      --color-surface-container-lowest: #FFFFFF;
+      --color-surface-container-low: #F9F9F8;
+      --color-surface-container: #F4F4F5;
+      --color-surface-container-high: #ECECEF;
+      --color-surface-container-highest: #E4E4E7;
+      --color-on-surface: #18181B;
+      --color-on-surface-variant: #52525B;
+      --color-outline: #71717A;
+      --color-outline-variant: #E4E4E7;
+
+      /* Derived translucent & polarity helpers */
+      --border-control: rgba(24, 24, 27, 0.20);
+      --hover-overlay: rgba(24, 24, 27, 0.05);
+      --bg-badge-success: #DCFCE7;
+      --fg-badge-success: #005236;
+      --bg-badge-warning: #FEF3C7;
+      --fg-badge-warning: #6E3900;
+      --bg-badge-error: #FEE2E2;
+      --fg-badge-error: #991B1B;
+      --bg-callout-secondary: rgba(220, 252, 231, 0.40);
+      --bg-callout-tertiary: rgba(254, 243, 199, 0.40);
+      --bg-callout-error: rgba(254, 226, 226, 0.45);
+      --bg-callout-info: rgba(244, 244, 245, 0.70);
+      --color-info-accent: #2563EB;
+      --color-link: #2563EB;
+      --color-link-decoration: none;
+      --color-table-stripe: #F9F9F8;
+      --color-code-bg: #F9F9F8;
+      --color-scrim: rgba(0, 0, 0, 0.40);
+      --shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.16);
+    }
+
+    html[data-theme="dark"] {
+      --color-primary: #FFFFFF;
+      --color-on-primary: #0D0D0D;
+      --color-primary-container: #27272A;
+      --color-on-primary-container: #FAFAFA;
+      --color-secondary: #4EDEA3;
+      --color-on-secondary: #003824;
+      --color-secondary-container: #064E3B;
+      --color-on-secondary-container: #6EE7B7;
+      --color-tertiary: #FFB77D;
+      --color-on-tertiary: #4D2600;
+      --color-tertiary-container: #451A03;
+      --color-on-tertiary-container: #FCD34D;
+      --color-error: #FFB4AB;
+      --color-on-error: #690005;
+      --color-error-container: #7F1D1D;
+      --color-on-error-container: #FECACA;
+      --color-background: #0D0D0D;
+      --color-on-background: #FAFAFA;
+      --color-surface: #141416;
+      --color-surface-dim: #0D0D0D;
+      --color-surface-bright: #27272A;
+      --color-surface-container-lowest: #0A0A0B;
+      --color-surface-container-low: #141416;
+      --color-surface-container: #1C1C1F;
+      --color-surface-container-high: #242428;
+      --color-surface-container-highest: #2E2E33;
+      --color-on-surface: #FAFAFA;
+      --color-on-surface-variant: #A1A1AA;
+      --color-outline: #71717A;
+      --color-outline-variant: #27272A;
+
+      --border-control: rgba(250, 250, 250, 0.20);
+      --hover-overlay: rgba(250, 250, 250, 0.08);
+      /* Dark translucent 50% badge washes + semantic text */
+      --bg-badge-success: rgba(6, 78, 59, 0.50);
+      --fg-badge-success: #6EE7B7;
+      --bg-badge-warning: rgba(69, 26, 3, 0.50);
+      --fg-badge-warning: #FFB77D;
+      --bg-badge-error: rgba(127, 29, 29, 0.50);
+      --fg-badge-error: #FFB4AB;
+      /* Dark translucent 30% callout washes */
+      --bg-callout-secondary: rgba(6, 78, 59, 0.30);
+      --bg-callout-tertiary: rgba(69, 26, 3, 0.30);
+      --bg-callout-error: rgba(127, 29, 29, 0.30);
+      --bg-callout-info: rgba(28, 28, 31, 0.65);
+      /* High-contrast white for links & [!NOTE] titles in dark mode */
+      --color-info-accent: #FFFFFF;
+      --color-link: #FFFFFF;
+      --color-link-decoration: underline;
+      --color-table-stripe: #1C1C1F;
+      --color-code-bg: #0A0A0B;
+      --color-scrim: rgba(0, 0, 0, 0.52);
+      --shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.55);
+    }
+
+    /* ==========================================================================
+       2. Reset & Shell Layout
+       ========================================================================== */
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--color-background);
+      color: var(--color-on-surface);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 20px;
+      -webkit-font-smoothing: antialiased;
+      scroll-behavior: smooth;
+    }
+    button, input, textarea, select {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+    button {
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--color-primary);
+      outline-offset: 2px;
+    }
+    a { color: inherit; text-decoration: none; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .muted { color: var(--color-on-surface-variant); }
+    .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .icon {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+    .icon-sm { width: 14px; height: 14px; }
+    .icon-xs { width: 12px; height: 12px; }
+    .icon-lg { width: 18px; height: 18px; }
+
+    /* Shell */
+    .lib-shell {
+      display: flex;
+      min-height: 100vh;
+    }
+    .lib-sidebar {
+      width: 228px;
+      flex: none;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--color-surface-container-low);
+      border-right: 1px solid var(--color-outline-variant);
+      padding: var(--space-lg) var(--space-sm);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-lg);
+    }
+    .lib-brand {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      padding: 0 var(--space-sm) var(--space-md);
+      border-bottom: 1px solid var(--color-outline-variant);
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: var(--radius-sm);
+      background: var(--color-primary);
+      color: var(--color-on-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      flex: none;
+    }
+    .nav-group-label {
+      padding: 0 var(--space-sm);
+      margin-bottom: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--color-on-surface-variant);
+    }
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px var(--space-sm);
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--color-on-surface-variant);
+      transition:
+        background-color var(--dur-nav-row) var(--ease-linear),
+        color var(--dur-nav-row) var(--ease-linear);
+    }
+    .nav-link:hover {
+      background: var(--color-surface-container);
+      color: var(--color-on-surface);
+    }
+    .nav-link.is-active {
+      background: var(--color-surface-container-high);
+      color: var(--color-on-surface);
+    }
+    .nav-idx {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-outline);
+    }
+
+    .lib-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .lib-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      height: 52px;
+      padding: 0 var(--space-xl);
+      border-bottom: 1px solid var(--color-outline-variant);
+      background: var(--color-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+    }
+    .lib-topbar-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .lib-topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+    .lib-content {
+      width: 100%;
+      max-width: 980px;
+      margin: 0 auto;
+      padding: var(--space-2xl) var(--space-xl) 80px;
+      display: flex;
+      flex-direction: column;
+      gap: 44px;
+    }
+
+    .hero {
+      padding-bottom: var(--space-lg);
+      border-bottom: 1px solid var(--color-outline-variant);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      line-height: 30px;
+      letter-spacing: -0.015em;
+    }
+    .hero p {
+      margin: 0;
+      color: var(--color-on-surface-variant);
+      max-width: 720px;
+    }
+    .hero-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-sm);
+      margin-top: 6px;
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+      scroll-margin-top: 72px;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-md);
+      flex-wrap: wrap;
+    }
+    .section-title {
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 20px;
+      margin: 0;
+      color: var(--color-on-surface);
+    }
+    .section-meta {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--color-on-surface-variant);
+    }
+    .section-group-header {
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--color-outline-variant);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-md);
+      margin-bottom: -12px;
+    }
+    .section-group-header h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 24px;
+      letter-spacing: -0.01em;
+    }
+
+    .panel {
+      border: 1px solid var(--color-outline-variant);
+      border-radius: var(--radius-default);
+      background: var(--color-surface-container-low);
+      padding: var(--space-lg);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+    }
+    .panel-surface {
+      background: var(--color-surface);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-lg);
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-lg);
+    }
+    .grid-5 {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: var(--space-md);
+    }
+
+    /* ==========================================================================
+       3. Canonical Controls (from superagent_1 / superagent_2 / superagent_3)
+       ========================================================================== */
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 var(--space-md);
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      transition:
+        background-color var(--dur-nav-row) var(--ease-linear),
+        border-color var(--dur-nav-row) var(--ease-linear),
+        color var(--dur-nav-row) var(--ease-linear),
+        opacity var(--dur-nav-row) var(--ease-linear);
+    }
+    .btn-sm {
+      height: 32px;
+      padding: 0 12px;
+      font-size: 12px;
+    }
+    .btn-primary {
+      background: var(--color-primary);
+      color: var(--color-on-primary);
+    }
+    .btn-primary:hover { opacity: 0.90; }
+    .btn-secondary {
+      background: transparent;
+      color: var(--color-on-surface);
+      border-color: var(--border-control);
+      min-width: 76px;
+    }
+    .btn-secondary:hover { background: var(--hover-overlay); }
+    .btn-ghost {
+      background: transparent;
+      color: var(--color-on-surface-variant);
+    }
+    .btn-ghost:hover {
+      background: var(--hover-overlay);
+      color: var(--color-on-surface);
+    }
+    .btn-destructive {
+      background: var(--color-error);
+      color: var(--color-on-error);
+    }
+    .btn-destructive:hover { opacity: 0.90; }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+    .btn-icon {
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border-radius: var(--radius-sm);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-on-surface-variant);
+      transition:
+        background-color var(--dur-nav-row) var(--ease-linear),
+        color var(--dur-nav-row) var(--ease-linear);
+    }
+    .btn-icon:hover {
+      background: var(--color-surface-container);
+      color: var(--color-on-surface);
+    }
+    .btn-icon-bordered {
+      border: 1px solid var(--color-outline-variant);
+      background: var(--color-surface);
+    }
+    .btn-icon-sm {
+      width: 32px;
+      height: 32px;
+    }
+
+    /* Badges & Quiet Type Tags */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: var(--radius-xs);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 14px;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      flex: none;
+    }
+    .badge-numeric {
+      min-width: 24px;
+      justify-content: center;
+      padding: 3px 8px;
+      border-radius: var(--radius-full);
+      background: var(--color-surface-container);
+      border: 1px solid var(--color-outline-variant);
+      color: var(--color-on-surface);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 14px;
+    }
+    .badge-success {
+      background: var(--bg-badge-success);
+      color: var(--fg-badge-success);
+    }
+    .badge-warning {
+      background: var(--bg-badge-warning);
+      color: var(--fg-badge-warning);
+    }
+    .badge-error {
+      background: var(--bg-badge-error);
+      color: var(--fg-badge-error);
+    }
+    .tag-hairline {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--color-outline-variant);
+      color: var(--color-on-surface-variant);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 16px;
+      white-space: nowrap;
+      flex: none;
+    }
+    .tag-muted {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: var(--radius-xs);
+      background: var(--color-surface-container);
+      color: var(--color-on-surface-variant);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 16px;
+      white-space: nowrap;
+      flex: none;
+    }
+
+    /* Status Dot + Ripple (1600ms ease-out-cubic) */
+    .status-dot {
+      position: relative;
+      display: inline-flex;
+      width: 10px;
+      height: 10px;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+    .status-dot::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: var(--radius-full);
+      background: var(--dot-bg, var(--color-outline));
+    }
+    .status-dot.is-running {
+      --dot-bg: var(--color-secondary);
+    }
+    .status-dot.is-running::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: var(--radius-full);
+      background: var(--color-secondary);
+      opacity: 0;
+      animation: statusRipple var(--dur-status-ripple) var(--ease-out-cubic) infinite;
+    }
+    .status-dot.is-verified { --dot-bg: var(--color-secondary); }
+    .status-dot.is-pending { --dot-bg: var(--color-tertiary); }
+    .status-dot.is-blocked { --dot-bg: var(--color-error); }
+    .status-dot.is-idle {
+      --dot-bg: var(--color-outline);
+      opacity: 0.60;
+    }
+
+    @keyframes statusRipple {
+      0% { transform: scale(0.9); opacity: 0.65; }
+      70% { transform: scale(2.2); opacity: 0; }
+      100% { transform: scale(2.2); opacity: 0; }
+    }
+
+    /* Inputs & Search */
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-on-surface);
+    }
+    .field-hint {
+      font-size: 12px;
+      color: var(--color-on-surface-variant);
+    }
+    .field-hint.is-error { color: var(--color-error); }
+    .field-hint.is-ok { color: var(--color-secondary); }
+    .input {
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--color-surface);
+      border: 1px solid var(--color-outline-variant);
+      color: var(--color-on-surface);
+      font-size: 13px;
+      line-height: 20px;
+      transition: border-color var(--dur-nav-row) var(--ease-linear), box-shadow var(--dur-nav-row) var(--ease-linear);
+    }
+    .input::placeholder { color: var(--color-outline); }
+    .input:focus {
+      outline: none;
+      border-color: var(--color-primary);
+      box-shadow: 0 0 0 1px var(--color-primary);
+    }
+    .input.is-error {
+      border-color: var(--color-error);
+    }
+    .input.is-error:focus {
+      border-color: var(--color-error);
+      box-shadow: 0 0 0 1px var(--color-error);
+    }
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .search-box .icon {
+      position: absolute;
+      left: 12px;
+      color: var(--color-outline);
+      pointer-events: none;
+    }
+    .search-box .input {
+      padding-left: 36px;
+    }
+
+    /* Composer (Basic + Scoped) */
+    .composer {
+      border-radius: var(--radius-default);
+      border: 1px solid var(--color-outline-variant);
+      background: var(--color-surface);
+      overflow: hidden;
+      transition: border-color var(--dur-nav-row) var(--ease-linear), box-shadow var(--dur-nav-row) var(--ease-linear);
+    }
+    .composer:focus-within {
+      border-color: var(--color-primary);
+      box-shadow: 0 0 0 1px var(--color-primary);
+    }
+    .composer-scope {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 12px;
+      background: var(--color-surface-container-low);
+      border-bottom: 1px solid var(--color-outline-variant);
+      flex-wrap: wrap;
+    }
+    .scope-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 24px;
+      padding: 0 4px 0 8px;
+      border-radius: var(--radius-full);
+      background: var(--color-surface-container);
+      border: 1px solid var(--color-outline-variant);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-on-surface);
+    }
+    .scope-chip button {
+      width: 16px;
+      height: 16px;
+      border-radius: var(--radius-full);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-on-surface-variant);
+    }
+    .scope-chip button:hover {
+      background: var(--hover-overlay);
+      color: var(--color-on-surface);
+    }
+    .composer textarea {
+      width: 100%;
+      resize: none;
+      border: 0;
+      background: transparent;
+      padding: 12px 12px 8px;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--color-on-surface);
+      outline: none;
+    }
+    .composer textarea::placeholder { color: var(--color-outline); }
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 8px 8px;
+    }
+
+    /* Cards */
+    .card {
+      border: 1px solid var(--color-outline-variant);
+      border-radius: var(--radius-default);
+      background: var(--color-surface);
+      padding: var(--space-lg);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+    }
+    .card-low { background: var(--color-surface-container-low); }
+    .card-interactive {
+      transition: background-color var(--dur-nav-row) var(--ease-linear), border-color var(--dur-nav-row) var(--ease-linear);
+    }
+    .card-interactive:hover {
+      background: var(--color-surface-container-low);
+      border-color: var(--color-outline);
+    }
+    .inline-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 2px 6px;
+      border-radius: var(--radius-xs);
+      background: var(--color-surface-container);
+      border: 1px solid var(--color-outline-variant);
+      color: var(--color-on-surface-variant);
+    }
+
+    /* Callouts / Translucent Semantic Washes */
+    .callout {
+      border: 1px solid var(--color-outline-variant);
+      border-left-width: 4px;
+      border-radius: var(--radius-default);
+      padding: var(--space-md);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+      transition: background-color var(--dur-nav-row) var(--ease-linear), border-color var(--dur-nav-row) var(--ease-linear);
+    }
+    .callout-tertiary {
+      border-left-color: var(--color-tertiary);
+      background: var(--bg-callout-tertiary);
+    }
+    .callout-error {
+      border-left-color: var(--color-error);
+      background: var(--bg-callout-error);
+    }
+    .callout-secondary {
+      border-left-color: var(--color-secondary);
+      background: var(--bg-callout-secondary);
+    }
+    .callout-info {
+      border-left-color: var(--color-info-accent);
+      background: var(--bg-callout-info);
+    }
+    .callout-body {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .callout-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .callout-tertiary .callout-head { color: var(--color-tertiary); }
+    .callout-error .callout-head { color: var(--color-error); }
+    .callout-secondary .callout-head { color: var(--color-secondary); }
+    .callout-info .callout-head { color: var(--color-info-accent); }
+    .callout-text {
+      margin: 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--color-on-surface);
+    }
+    .callout-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: none;
+    }
+
+    /* Parallel Dispatch Hairline Strip */
+    .dispatch-strip {
+      border: 1px solid var(--color-outline-variant);
+      border-radius: var(--radius-default);
+      background: var(--color-surface);
+      overflow: hidden;
+    }
+    .dispatch-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--color-surface-container-low);
+      border-bottom: 1px solid var(--color-outline-variant);
+      font-size: 12px;
+      color: var(--color-on-surface-variant);
+      flex-wrap: wrap;
+    }
+    .dispatch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 12px;
+      transition: background-color var(--dur-nav-row) var(--ease-linear);
+    }
+    .dispatch-row + .dispatch-row {
+      border-top: 1px solid var(--color-outline-variant);
+    }
+    .dispatch-row:hover {
+      background: var(--hover-overlay);
+    }
+    .dispatch-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dispatch-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: none;
+    }
+
+    /* Disclosure (240ms cubic-bezier(0.32, 0.72, 0, 1)) */
+    .disclosure-box {
+      border: 1px solid var(--color-outline-variant);
+      border-radius: var(--radius-default);
+      background: var(--color-surface);
+      overflow: hidden;
+    }
+    .disclosure-trigger {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 12px;
+      text-align: left;
+      transition: background-color var(--dur-nav-row) var(--ease-linear);
+    }
+    .disclosure-trigger:hover {
+      background: var(--color-surface-container-low);
+    }
+    .disclosure-chevron {
+      transition: transform var(--dur-disclosure) var(--ease-panel);
+      color: var(--color-on-surface-variant);
+    }
+    .disclosure[data-open="true"] .disclosure-chevron {
+      transform: rotate(90deg);
+    }
+    .disclosure-panel {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows var(--dur-disclosure) var(--ease-panel);
+    }
+    .disclosure[data-open="true"] .disclosure-panel {
+      grid-template-rows: 1fr;
+    }
+    .disclosure-inner {
+      overflow: hidden;
+    }
+    .disclosure-log {
+      padding: 10px 16px;
+      background: var(--color-surface-container-low);
+      border-top: 1px solid var(--color-outline-variant);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--color-on-surface-variant);
+    }
+
+    /* Segmented & Dock Tabs */
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: var(--radius-sm);
+      background: var(--color-surface-container);
+      border: 1px solid var(--color-outline-variant);
+      gap: 2px;
+    }
+    .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-xs);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-on-surface-variant);
+      white-space: nowrap;
+      transition:
+        background-color var(--dur-nav-row) var(--ease-linear),
+        color var(--dur-nav-row) var(--ease-linear);
+    }
+    .seg-btn:hover { color: var(--color-on-surface); }
+    .seg-btn.is-active {
+      background: var(--color-surface-bright);
+      color: var(--color-on-surface);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    html[data-theme="light"] .seg-btn.is-active {
+      background: var(--color-surface);
+      box-shadow: 0 0 0 1px var(--color-outline-variant);
+    }
+
+    /* Artifact List (Pinned Card + Hairline Rows) */
+    .artifact-pinned {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-default);
+      border: 1px solid var(--color-outline-variant);
+      background: var(--color-surface);
+    }
+    .artifact-list {
+      border-top: 1px solid var(--color-outline-variant);
+      display: flex;
+      flex-direction: column;
+    }
+    .artifact-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 4px;
+      border-bottom: 1px solid var(--color-outline-variant);
+      transition: background-color var(--dur-nav-row) var(--ease-linear);
+    }
+    .artifact-row:hover {
+      background: var(--hover-overlay);
+    }
+    .artifact-row.is-hidden { display: none; }
+    .artifact-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .artifact-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--color-on-surface);
+    }
+    .artifact-pinned .artifact-name { font-weight: 600; }
+    .artifact-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-on-surface-variant);
+    }
+
+    /* Token Swatches */
+    .swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: var(--space-sm);
+    }
+    .swatch {
+      border: 1px solid var(--color-outline-variant);
+      border-radius: var(--radius-sm);
+      background: var(--color-surface);
+      padding: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      transition: border-color var(--dur-nav-row) var(--ease-linear);
+    }
+    .swatch:hover { border-color: var(--color-outline); }
+    .swatch-chip {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--color-outline-variant);
+      flex: none;
+    }
+    .swatch-name {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--color-on-surface);
+      line-height: 15px;
+    }
+    .swatch-val {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-on-surface-variant);
+    }
+
+    /* Radius & Motion Lab */
+    .radius-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-md);
+    }
+    .radius-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-on-surface-variant);
+    }
+    .radius-box {
+      width: 52px;
+      height: 36px;
+      border: 1px solid var(--color-outline);
+      background: var(--color-surface);
+    }
+    .motion-track-row {
+      display: grid;
+      grid-template-columns: 168px 1fr 124px;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+    }
+    .motion-track {
+      height: 8px;
+      border-radius: var(--radius-full);
+      background: var(--color-surface-container-high);
+      position: relative;
+      overflow: hidden;
+    }
+    .motion-puck {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 26%;
+      border-radius: var(--radius-full);
+      background: var(--color-primary);
+      transform: translateX(0);
+    }
+    .motion-lab.is-playing .motion-puck-sidebar {
+      transition: transform var(--dur-sidebar-shell) var(--ease-panel);
+      transform: translateX(284%);
+    }
+    .motion-lab.is-playing .motion-puck-panel {
+      transition: transform var(--dur-workspace-panel) var(--ease-panel);
+      transform: translateX(284%);
+    }
+    .motion-lab.is-playing .motion-puck-disclosure {
+      transition: transform var(--dur-disclosure) var(--ease-panel);
+      transform: translateX(284%);
+    }
+    .motion-lab.is-playing .motion-puck-row {
+      transition: transform var(--dur-nav-row) var(--ease-linear);
+      transform: translateX(284%);
+    }
+
+    /* GFM Table & Code Block */
+    .md-h2 {
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 26px;
+      letter-spacing: -0.01em;
+      margin: 0;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--color-outline-variant);
+    }
+    .md-link {
+      color: var(--color-link);
+      text-decoration: var(--color-link-decoration);
+    }
+    .md-table-wrap {
+      border: 1px solid var(--color-outline-variant);
+      border-radius: var(--radius-sm);
+      overflow-x: auto;
+    }
+    .md-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .md-table th, .md-table td {
+      padding: 8px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--color-outline-variant);
+    }
+    .md-table tr:last-child td { border-bottom: 0; }
+    .md-table th {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-on-surface-variant);
+      background: var(--color-surface-container-low);
+    }
+    .md-table tbody tr:nth-child(odd) { background: var(--color-surface); }
+    .md-table tbody tr:nth-child(even) { background: var(--color-table-stripe); }
+    .code-block {
+      border: 1px solid var(--color-outline-variant);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: var(--color-code-bg);
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--color-outline-variant);
+      background: var(--color-surface-container);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-on-surface-variant);
+    }
+    .code-block pre {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--color-on-surface);
+    }
+
+    /* Hairline row helper */
+    .hairline-rows {
+      border-top: 1px solid var(--color-outline-variant);
+      border-bottom: 1px solid var(--color-outline-variant);
+    }
+    .hairline-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 2px;
+      font-size: 12.5px;
+    }
+    .hairline-row + .hairline-row {
+      border-top: 1px solid var(--color-outline-variant);
+    }
+
+    /* Toast */
+    .toast-region {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast {
+      padding: 9px 14px;
+      border-radius: var(--radius-default);
+      background: var(--color-surface);
+      border: 1px solid var(--color-outline-variant);
+      box-shadow: var(--shadow-float);
+      font-size: 12.5px;
+      color: var(--color-on-surface);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity var(--dur-disclosure) var(--ease-panel), transform var(--dur-disclosure) var(--ease-panel);
+    }
+    .toast.is-show { opacity: 1; transform: translateY(0); }
+
+    /* Reduced Motion (150ms linear opacity fade + instant geometric snap) */
+    html[data-reduced-motion="true"] .disclosure-panel,
+    html[data-reduced-motion="true"] .disclosure-chevron,
+    html[data-reduced-motion="true"] .motion-puck {
+      transition-duration: 0ms !important;
+    }
+    html[data-reduced-motion="true"] .status-dot.is-running::after {
+      animation: none !important;
+      opacity: 0;
+    }
+    html[data-reduced-motion="true"] .toast {
+      transition: opacity var(--dur-reduced) var(--ease-linear) !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html:not([data-reduced-motion="false"]) .disclosure-panel,
+      html:not([data-reduced-motion="false"]) .disclosure-chevron,
+      html:not([data-reduced-motion="false"]) .motion-puck {
+        transition-duration: 0ms !important;
+      }
+      html:not([data-reduced-motion="false"]) .status-dot.is-running::after {
+        animation: none !important;
+        opacity: 0;
+      }
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .lib-shell { flex-direction: column; }
+      .lib-sidebar {
+        position: static;
+        width: 100%;
+        height: auto;
+        border-right: 0;
+        border-bottom: 1px solid var(--color-outline-variant);
+        padding: var(--space-md);
+      }
+      .nav-list {
+        flex-direction: row;
+        flex-wrap: wrap;
+      }
+      .nav-group-label, .lib-brand { display: none; }
+      .lib-content { padding: var(--space-xl) var(--space-lg) 64px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .callout { flex-direction: column; align-items: flex-start; }
+      .motion-track-row { grid-template-columns: 140px 1fr; }
+      .motion-track-row > :last-child { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="lib-shell">
+    <!-- Left Library Index -->
+    <aside class="lib-sidebar" aria-label="控件库目录">
+      <div class="lib-brand">
+        <span class="brand-mark">SA</span>
+        <div style="min-width:0;">
+          <div style="font-weight:600;font-size:13.5px;line-height:17px;">Component Library</div>
+          <div class="mono muted" style="font-size:11px;">v0.6 · tokens &amp; UI</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Tokens</div>
+        <nav class="nav-list">
+          <a class="nav-link is-active" href="#sec-tokens"><span>色彩与半透明令牌</span><span class="nav-idx">T1</span></a>
+          <a class="nav-link" href="#sec-motion"><span>圆角与动效曲线</span><span class="nav-idx">T2</span></a>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Base · superagent_2</div>
+        <nav class="nav-list">
+          <a class="nav-link" href="#sec-buttons"><span>按钮 Button</span><span class="nav-idx">01</span></a>
+          <a class="nav-link" href="#sec-badges"><span>状态徽章与指示点</span><span class="nav-idx">02</span></a>
+          <a class="nav-link" href="#sec-inputs"><span>输入框与搜索栏</span><span class="nav-idx">03</span></a>
+          <a class="nav-link" href="#sec-cards"><span>排版层级与卡片</span><span class="nav-idx">04</span></a>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Atoms · superagent_3</div>
+        <nav class="nav-list">
+          <a class="nav-link" href="#sec-dots"><span>状态指示点 Status Dot</span><span class="nav-idx">05</span></a>
+          <a class="nav-link" href="#sec-tags"><span>轻量类型标签</span><span class="nav-idx">06</span></a>
+          <a class="nav-link" href="#sec-callouts"><span>半透明语义提示条</span><span class="nav-idx">07</span></a>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Core · superagent_1</div>
+        <nav class="nav-list">
+          <a class="nav-link" href="#sec-dispatch"><span>并行分发条与门禁卡</span><span class="nav-idx">08</span></a>
+          <a class="nav-link" href="#sec-disclosure"><span>工具调用披露条</span><span class="nav-idx">09</span></a>
+          <a class="nav-link" href="#sec-tabs"><span>分段切换与右栏 Tab</span><span class="nav-idx">10</span></a>
+          <a class="nav-link" href="#sec-artifacts"><span>右栏产物列表</span><span class="nav-idx">11</span></a>
+          <a class="nav-link" href="#sec-scoped-composer"><span>作用域隔离输入框</span><span class="nav-idx">12</span></a>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Specimen</div>
+        <nav class="nav-list">
+          <a class="nav-link" href="#sec-markdown"><span>GFM Markdown 排版</span><span class="nav-idx">M1</span></a>
+        </nav>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="lib-main">
+      <header class="lib-topbar">
+        <div class="lib-topbar-title">SuperAgent · HTML Demo 控件库</div>
+        <div class="lib-topbar-actions">
+          <button class="btn btn-ghost btn-sm" id="btn-motion-toggle">
+            <span class="status-dot is-verified" id="motion-dot"></span>
+            <span id="motion-label">Motion: Full</span>
+          </button>
+          <button class="btn btn-secondary btn-sm" id="btn-theme-toggle">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>
+            <span id="theme-label">切换浅色预览</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="lib-content">
+        <section class="hero">
+          <h1>SuperAgent 控件库总览</h1>
+          <p>
+            汇总 <code>docs/superagent_design_system.md</code>、<code>docs/superagent_motion.md</code> 以及 <code>docs/design/superagent_1~3</code> 全部控件设计，采用纯原生 CSS Custom Properties 实现（无外部 CDN 依赖），支持明暗双模式、减弱动态效果与全部基础交互校验。
+          </p>
+          <div class="hero-links">
+            <a class="btn btn-secondary btn-sm" href="superagent_demo.html">打开工作台 Demo →</a>
+            <a class="btn btn-secondary btn-sm" href="superagent_responsive_reference.html">多屏幕响应式参考 →</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOKENS ==================== -->
+        <div class="section-group-header">
+          <h2>设计令牌（Design Tokens）</h2>
+          <span class="section-meta">Light &amp; Dark Dual Polarity</span>
+        </div>
+
+        <section class="section" id="sec-tokens">
+          <div class="section-head">
+            <h3 class="section-title">T1 · 色彩与半透明令牌（点击复制）</h3>
+            <span class="section-meta">Dark Callout 30% · Dark Badge 50% · Light Callout 40%</span>
+          </div>
+          <div class="swatch-grid" id="swatch-grid"></div>
+        </section>
+
+        <section class="section" id="sec-motion">
+          <div class="section-head">
+            <h3 class="section-title">T2 · 圆角体系与动效曲线</h3>
+            <span class="section-meta">cubic-bezier(0.32, 0.72, 0, 1) · linear</span>
+          </div>
+          <div class="panel">
+            <div class="radius-row">
+              <div class="radius-item"><div class="radius-box" style="border-radius:4px;"></div><span>xs · 4px</span></div>
+              <div class="radius-item"><div class="radius-box" style="border-radius:6px;"></div><span>sm · 6px</span></div>
+              <div class="radius-item"><div class="radius-box" style="border-radius:8px;"></div><span>DEFAULT · 8px</span></div>
+              <div class="radius-item"><div class="radius-box" style="border-radius:10px;"></div><span>md · 10px</span></div>
+              <div class="radius-item"><div class="radius-box" style="border-radius:12px;"></div><span>lg · 12px</span></div>
+              <div class="radius-item"><div class="radius-box" style="border-radius:16px;"></div><span>xl · 16px</span></div>
+              <div class="radius-item"><div class="radius-box" style="border-radius:9999px;"></div><span>full · pill</span></div>
+            </div>
+            <div style="border-top:1px solid var(--color-outline-variant);padding-top:16px;display:flex;flex-direction:column;gap:12px;" class="motion-lab" id="motion-lab">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                <span class="muted" style="font-size:12px;">点击重放对比主侧栏、邻近工作区、折叠条与高频导航行节奏差：</span>
+                <button class="btn btn-secondary btn-sm" id="btn-replay-motion">重放动效</button>
+              </div>
+              <div class="motion-track-row"><span class="mono">sidebar-shell · 580ms</span><div class="motion-track"><div class="motion-puck motion-puck-sidebar"></div></div><span class="mono muted" style="text-align:right;">ease-panel</span></div>
+              <div class="motion-track-row"><span class="mono">workspace-panel · 420ms</span><div class="motion-track"><div class="motion-puck motion-puck-panel"></div></div><span class="mono muted" style="text-align:right;">ease-panel</span></div>
+              <div class="motion-track-row"><span class="mono">disclosure · 240ms</span><div class="motion-track"><div class="motion-puck motion-puck-disclosure"></div></div><span class="mono muted" style="text-align:right;">ease-panel</span></div>
+              <div class="motion-track-row"><span class="mono">nav-row · 140ms</span><div class="motion-track"><div class="motion-puck motion-puck-row"></div></div><span class="mono muted" style="text-align:right;">linear</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== BASE (superagent_2) ==================== -->
+        <div class="section-group-header">
+          <h2>基础底座控件（Base）</h2>
+          <span class="section-meta">docs/design/superagent_2</span>
+        </div>
+
+        <section class="section" id="sec-buttons">
+          <div class="section-head">
+            <h3 class="section-title">01 · 按钮（Button）</h3>
+            <span class="section-meta">Primary · Secondary · Ghost · Destructive · Disabled · Icon</span>
+          </div>
+          <div class="panel" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:16px;">
+            <div class="field"><span class="field-hint">主操作 Primary</span><button class="btn btn-primary" data-toast="点击了主操作：确认并执行">确认并执行</button></div>
+            <div class="field"><span class="field-hint">次级描边 Secondary</span><button class="btn btn-secondary" data-toast="点击了次级操作：取消">取消</button></div>
+            <div class="field"><span class="field-hint">幽灵态 Ghost</span><button class="btn btn-ghost" data-toast="点击了幽灵操作：跳过此步">跳过此步</button></div>
+            <div class="field"><span class="field-hint">危险操作 Destructive</span><button class="btn btn-destructive" data-toast="点击了危险操作：删除钩子">删除钩子</button></div>
+            <div class="field"><span class="field-hint">禁用态 Disabled (45%)</span><button class="btn btn-primary" disabled>合并 PR</button></div>
+            <div class="field"><span class="field-hint">带图标 With Icon</span><button class="btn btn-primary" data-toast="新建会话"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>新建会话</span></button></div>
+            <div class="field">
+              <span class="field-hint">纯图标 Icon</span>
+              <div style="display:flex;gap:6px;">
+                <button class="btn-icon btn-icon-bordered" aria-label="调整参数" data-toast="调整参数"><svg class="icon icon-lg" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg></button>
+                <button class="btn-icon" aria-label="关闭弹窗" data-toast="关闭"><svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="sec-badges">
+          <div class="section-head">
+            <h3 class="section-title">02 · 状态徽章与指示点（Badge &amp; Dot）</h3>
+            <span class="section-meta">Numeric · Success · Warning · Error</span>
+          </div>
+          <div class="panel" style="flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
+              <span class="badge-numeric">3</span>
+              <span class="badge badge-success">已验证</span>
+              <span class="badge badge-warning">待确认 · 需人工拍板</span>
+              <span class="badge badge-error">端口冲突</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;padding-left:16px;border-left:1px solid var(--color-outline-variant);">
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;" class="muted"><span class="status-dot is-running"></span>运行中</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;" class="muted"><span class="status-dot is-pending"></span>待决策</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;" class="muted"><span class="status-dot is-blocked"></span>阻塞</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="sec-inputs">
+          <div class="section-head">
+            <h3 class="section-title">03 · 输入框与搜索栏（Input Field &amp; Composer）</h3>
+            <span class="section-meta">Default · Live Validation · Search · Composer</span>
+          </div>
+          <div class="panel">
+            <div class="grid-3">
+              <label class="field">
+                <span class="field-label">工作目录</span>
+                <input class="input" type="text" placeholder="project/superagent" />
+                <span class="field-hint">相对于当前工作区根目录。</span>
+              </label>
+              <label class="field">
+                <span class="field-label">守护进程端口（实时校验）</span>
+                <input class="input mono is-error" id="lib-port-input" type="text" value="70000" aria-invalid="true" />
+                <span class="field-hint is-error" id="lib-port-hint">请输入 1 至 65535 之间的有效端口。</span>
+              </label>
+              <label class="field">
+                <span class="field-label">搜索产物</span>
+                <div class="search-box">
+                  <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <input class="input" type="search" placeholder="SQLite lock timeout" />
+                </div>
+                <span class="field-hint">支持按文件名或任务编号过滤。</span>
+              </label>
+            </div>
+
+            <div style="border-top:1px solid var(--color-outline-variant);padding-top:14px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span class="field-label">底部多行输入框（Composer）</span>
+                <span class="mono muted" style="font-size:11.5px;">Enter 换行 · ⌘↵ 发送</span>
+              </div>
+              <div class="composer">
+                <textarea rows="2" placeholder="分配并行任务，或输入 / 呼出命令、@ 指定执行代理…"></textarea>
+                <div class="composer-bar">
+                  <div style="display:flex;align-items:center;gap:4px;">
+                    <button class="btn-icon btn-icon-sm" aria-label="添加附件" data-toast="添加上下文附件"><svg class="icon" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+                    <button class="btn-icon btn-icon-sm" aria-label="提及执行代理" data-toast="提及 @执行代理"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg></button>
+                    <span class="mono muted" style="font-size:11.5px;margin-left:4px;">多行自适应 · 底部常驻</span>
+                  </div>
+                  <button class="btn btn-primary btn-sm" data-toast="已发送至主会话">
+                    <span>发送</span>
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="sec-cards">
+          <div class="section-head">
+            <h3 class="section-title">04 · 排版层级与容器卡片（Typography &amp; Card）</h3>
+            <span class="section-meta">Inter + JetBrains Mono · 1px Border</span>
+          </div>
+          <div class="card">
+            <div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--color-outline-variant);">
+              <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;">
+                <span style="font-size:24px;font-weight:600;letter-spacing:-0.015em;line-height:30px;">SuperAgent 主会话中枢</span>
+                <span class="muted" style="font-size:16px;font-weight:600;letter-spacing:-0.01em;">并行派发与门禁校验</span>
+              </div>
+              <code class="inline-code">src/routes/error-map.ts (+14 -4)</code>
+            </div>
+            <p style="margin:0;font-size:13px;">正文使用 Inter 保持高密度信息下的清晰可读性；辅助说明（<span class="muted" style="font-size:12px;">默认只读，敏感密钥导入后自动脱敏</span>）与等宽路径形成明确对比。</p>
+          </div>
+          <div class="grid-2">
+            <article class="card">
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                <span style="font-size:12px;font-weight:500;color:var(--color-tertiary);">待确认操作</span>
+                <h4 style="margin:0;font-size:14px;font-weight:600;">更新 Worker 并发上限</h4>
+              </div>
+              <div style="padding:10px 12px;border-radius:6px;background:var(--color-surface-container);border:1px solid var(--color-outline-variant);" class="mono">max_workers: 4 -&gt; 8</div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-primary btn-sm" data-toast="已应用 max_workers: 8">确认并应用</button>
+                <button class="btn btn-secondary btn-sm" data-toast="已取消修改">取消</button>
+              </div>
+            </article>
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <a class="card card-interactive" href="#sec-cards" style="padding:14px 16px;gap:4px;" data-toast="打开文档总结">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-size:14px;font-weight:600;">SQLite WAL 模式迁移总结</span>
+                  <svg class="icon icon-sm muted" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg>
+                </div>
+                <span class="mono muted" style="font-size:12px;">docs/summaries/wal-migration-summary.md</span>
+                <span class="muted" style="font-size:12px;">SA-1038 · 更新于昨日 16:40</span>
+              </a>
+              <article class="card card-low" style="padding:14px 16px;gap:4px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-size:14px;font-weight:600;">会话流内边距巡检</span>
+                  <span class="muted" style="font-size:12px;">#gui-shell</span>
+                </div>
+                <p style="margin:0;font-size:12px;" class="muted">校验桌面端 768px 阅读列对齐与垂直节奏，确保长对话流不产生视觉拥挤。</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== ATOMS (superagent_3) ==================== -->
+        <div class="section-group-header">
+          <h2>业务原子控件（Atoms）</h2>
+          <span class="section-meta">docs/design/superagent_3</span>
+        </div>
+
+        <section class="section" id="sec-dots">
+          <div class="section-head">
+            <h3 class="section-title">05 · 状态指示点（Status Dot）</h3>
+            <span class="section-meta">Running · Verified · Pending · Blocked · Idle</span>
+          </div>
+          <div class="panel">
+            <div class="grid-5">
+              <div class="card" style="padding:12px;gap:4px;"><div style="display:flex;align-items:center;gap:8px;"><span class="status-dot is-running"></span><span style="font-weight:500;">运行中</span></div><span class="mono muted" style="font-size:11.5px;">脉冲扩散态</span></div>
+              <div class="card" style="padding:12px;gap:4px;"><div style="display:flex;align-items:center;gap:8px;"><span class="status-dot is-verified"></span><span style="font-weight:500;">已验证</span></div><span class="mono muted" style="font-size:11.5px;">结果可查收</span></div>
+              <div class="card" style="padding:12px;gap:4px;"><div style="display:flex;align-items:center;gap:8px;"><span class="status-dot is-pending"></span><span style="font-weight:500;">待你决定</span></div><span class="mono muted" style="font-size:11.5px;">人工门禁</span></div>
+              <div class="card" style="padding:12px;gap:4px;"><div style="display:flex;align-items:center;gap:8px;"><span class="status-dot is-blocked"></span><span style="font-weight:500;">异常阻塞</span></div><span class="mono muted" style="font-size:11.5px;">校验失败</span></div>
+              <div class="card" style="padding:12px;gap:4px;"><div style="display:flex;align-items:center;gap:8px;"><span class="status-dot is-idle"></span><span style="font-weight:500;">静默待命</span></div><span class="mono muted" style="font-size:11.5px;">等待前置</span></div>
+            </div>
+            <div class="card" style="padding:9px 12px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <span class="status-dot is-running"></span>
+                <span class="mono muted" style="font-size:12px;">#138</span>
+                <span class="truncate" style="font-size:12.5px;">交叉审查中 · GFM 表格暗色斑马纹对齐校验</span>
+              </div>
+              <span class="mono muted" style="font-size:12px;flex:none;">PLAN-040</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="sec-tags">
+          <div class="section-head">
+            <h3 class="section-title">06 · 轻量类型标签（Quiet Type Tag）</h3>
+            <span class="section-meta">Hairline · Muted · Semantic Guardrail</span>
+          </div>
+          <div class="panel">
+            <div class="grid-2">
+              <div class="card" style="padding:14px;gap:14px;">
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <span class="muted" style="font-size:12px;">极细描边型（用于产物类型 / 列表分类，零彩色填充）</span>
+                  <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                    <span class="tag-hairline">方案</span>
+                    <span class="tag-hairline">变更</span>
+                    <span class="tag-hairline">验证</span>
+                    <span class="tag-hairline">规范</span>
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--color-outline-variant);">
+                  <span class="muted" style="font-size:12px;">浅底中性型（用于只读属性 / 编号标记）</span>
+                  <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                    <span class="tag-muted">只读</span>
+                    <span class="tag-muted">已归档</span>
+                    <span class="tag-muted mono">PLAN-040</span>
+                  </div>
+                </div>
+              </div>
+              <div class="card" style="padding:14px;gap:10px;">
+                <span class="muted" style="font-size:12px;">列表降噪效果（仅关键待决策项保留彩色徽章）</span>
+                <div class="hairline-rows">
+                  <div class="hairline-row"><span class="truncate">重连退避与抖动实现方案</span><span class="tag-hairline">方案</span></div>
+                  <div class="hairline-row"><span class="truncate">error-map.ts 路由边界改动</span><span class="tag-hairline">变更</span></div>
+                  <div class="hairline-row"><span class="truncate">GitHub Review 写入权限范围</span><span class="badge badge-warning">待确认</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="sec-callouts">
+          <div class="section-head">
+            <h3 class="section-title">07 · 半透明语义提示条（Translucent Callout）</h3>
+            <span class="section-meta">Dark 30% · Light 40% Translucent Wash · on-surface Body</span>
+          </div>
+          <div class="panel">
+            <div class="callout callout-tertiary" id="demo-gate">
+              <div class="callout-body">
+                <div class="callout-head" id="demo-gate-head">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="m14 13-7.5 7.5c-.83.83-2.17.83-3 0 0 0 0 0 0 0a2.12 2.12 0 0 1 0-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></svg>
+                  <span id="demo-gate-title">审批门禁 · pending_review → executing</span>
+                </div>
+                <p class="callout-text" id="demo-gate-desc">计划修订四已通过边界检查，批准后将派发 2 个只读验证子工单。</p>
+              </div>
+              <div class="callout-actions">
+                <button class="btn btn-secondary btn-sm" id="btn-demo-reject">驳回修订</button>
+                <button class="btn btn-primary btn-sm" id="btn-demo-approve">批准并执行</button>
+              </div>
+            </div>
+
+            <div class="callout callout-error">
+              <div class="callout-body">
+                <div class="callout-head">
+                  <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                  <span>门禁拦截 · 2 项类型校验未通过</span>
+                </div>
+                <p class="callout-text">检测到 <code class="mono">error-map.ts</code> 缺少超时分支映射，已暂停自动合并并等待修复。</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" data-toast="打开类型校验报错详情">查看报错</button>
+            </div>
+
+            <div class="grid-2">
+              <div class="callout callout-secondary" style="align-items:flex-start;">
+                <div class="callout-body">
+                  <div class="callout-head">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4"/><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span>交叉审查已通过</span>
+                  </div>
+                  <p class="callout-text">3 个并行子任务已完成差异比对与单元测试，结果已汇总至主会话。</p>
+                </div>
+              </div>
+              <div class="callout callout-info" style="align-items:flex-start;">
+                <div class="callout-body">
+                  <div class="callout-head">
+                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <span>只读沙箱已启用（Dark 标题 #FFFFFF）</span>
+                  </div>
+                  <p class="callout-text">当前诊断工单仅允许读取工作区文件，任何写入操作都会触发人工审批门禁。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== CORE COMPOSITES (superagent_1) ==================== -->
+        <div class="section-group-header">
+          <h2>核心业务控件（Core Composites）</h2>
+          <span class="section-meta">docs/design/superagent_1</span>
+        </div>
+
+        <section class="section" id="sec-dispatch">
+          <div class="section-head">
+            <h3 class="section-title">08 · 并行任务分发条（Parallel Dispatch Strip）</h3>
+            <span class="section-meta">Main Session · Signal-first</span>
+          </div>
+          <div class="dispatch-strip">
+            <div class="dispatch-head">
+              <span style="font-weight:500;">主会话并行派发</span>
+              <span class="mono">1 已验证 · 1 运行中 · 1 待你决定</span>
+            </div>
+            <div class="dispatch-row">
+              <div class="dispatch-left">
+                <span class="status-dot is-verified"></span>
+                <span class="mono muted" style="font-size:12px;">#142</span>
+                <span class="truncate">SSE reconnect backoff &amp; jitter</span>
+              </div>
+              <div class="dispatch-right">
+                <span class="badge badge-success">已验证</span>
+                <span class="mono" style="font-size:12px;color:var(--color-secondary);">+14 -4</span>
+              </div>
+            </div>
+            <div class="dispatch-row">
+              <div class="dispatch-left">
+                <span class="status-dot is-running"></span>
+                <span class="mono muted" style="font-size:12px;">#138</span>
+                <span class="truncate">Dark-mode GFM table zebra parity</span>
+              </div>
+              <div class="dispatch-right">
+                <span class="mono muted" style="font-size:12px;">交叉审查 · PLAN-040</span>
+              </div>
+            </div>
+            <div class="dispatch-row">
+              <div class="dispatch-left">
+                <span class="status-dot is-pending"></span>
+                <span class="mono muted" style="font-size:12px;">#141</span>
+                <span class="truncate">Approve github:post_review scope</span>
+              </div>
+              <div class="dispatch-right">
+                <span class="badge badge-warning">待你决定</span>
+                <span class="mono muted" style="font-size:12px;">PLAN-041</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="grid-2">
+          <div style="display:flex;flex-direction:column;gap:24px;">
+            <section class="section" id="sec-disclosure">
+              <div class="section-head">
+                <h3 class="section-title">09 · 折叠式工具调用披露条</h3>
+                <span class="section-meta">240ms ease-panel</span>
+              </div>
+              <div class="disclosure-box">
+                <div class="disclosure" id="lib-tool-disc" data-open="true">
+                  <button class="disclosure-trigger" id="btn-lib-tool-disc" aria-expanded="true">
+                    <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+                      <svg class="disclosure-chevron icon" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                      <span class="status-dot is-verified" style="width:7px;height:7px;"></span>
+                      <span style="font-size:12.5px;font-weight:500;">调用了 4 个工具</span>
+                    </span>
+                    <span class="mono muted" style="font-size:12px;">3 ok · 1 gate</span>
+                  </button>
+                  <div class="disclosure-panel">
+                    <div class="disclosure-inner">
+                      <div class="disclosure-log">
+                        <div>plan_read · plansession-draft.md (ok · 12ms)</div>
+                        <div>dispatch_task · dry_run=false (blocked · gate)</div>
+                        <div>plan_update · rev=4, table(9) (ok · 28ms)</div>
+                        <div>sa_debug_state · T-8789d8ab (readonly · 9ms)</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="section" id="sec-tabs">
+              <div class="section-head">
+                <h3 class="section-title">10 · 分段切换 &amp; 右栏收敛 Tab</h3>
+                <span class="section-meta">140ms linear</span>
+              </div>
+              <div class="panel" style="gap:14px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <div class="segmented" data-seg>
+                    <button class="seg-btn is-active">执行</button>
+                    <button class="seg-btn">蓝图</button>
+                  </div>
+                  <span class="badge badge-warning">待确认</span>
+                </div>
+                <div style="border-top:1px solid var(--color-outline-variant);padding-top:14px;">
+                  <div class="segmented" data-seg>
+                    <button class="seg-btn is-active">
+                      <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                      <span>计划产出</span>
+                      <span class="mono muted" style="font-size:11px;">10</span>
+                    </button>
+                    <button class="seg-btn">
+                      <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                      <span>上下文</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section class="section" id="sec-artifacts">
+            <div class="section-head">
+              <h3 class="section-title">11 · 右栏产物列表（置顶主卡 + 发丝线行）</h3>
+              <span class="section-meta">10 items toggle</span>
+            </div>
+            <div class="panel" style="gap:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span class="muted" style="font-size:12px;font-weight:500;">核心产物 (10)</span>
+                <button class="btn btn-ghost btn-sm" id="btn-lib-expand-artifacts" style="height:26px;padding:0 8px;">展开全部 10 项</button>
+              </div>
+              <div class="artifact-pinned">
+                <div class="artifact-left">
+                  <svg class="icon icon-sm muted" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  <div style="min-width:0;">
+                    <div class="artifact-name truncate">测试直连 PlanSession 起草与门禁验证矩阵</div>
+                    <div class="artifact-meta truncate">Coder · 修订四 · 12-10 01:15</div>
+                  </div>
+                </div>
+                <span class="tag-hairline">蓝图 ›</span>
+              </div>
+              <div class="artifact-list" id="lib-artifact-list"></div>
+            </div>
+          </section>
+        </div>
+
+        <section class="section" id="sec-scoped-composer">
+          <div class="section-head">
+            <h3 class="section-title">12 · 作用域隔离输入框（Scoped Composer）</h3>
+            <span class="section-meta">Enter 换行 · ⌘↵ 发送</span>
+          </div>
+          <div class="composer">
+            <div class="composer-scope">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="scope-chip" id="lib-scope-chip">
+                  <span>@plan:plansession</span>
+                  <button type="button" id="btn-clear-scope" aria-label="清除作用域"><svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+                </span>
+                <span class="tag-muted mono" style="font-size:11.5px;">superagent</span>
+              </div>
+              <span class="muted" style="font-size:12px;" id="lib-scope-hint">仅发送至本计划频道</span>
+            </div>
+            <textarea id="lib-scoped-input" rows="2" placeholder="在 @plan:plansession 中追问、补充说明或反馈修改…"></textarea>
+            <div class="composer-bar">
+              <div style="display:flex;align-items:center;gap:4px;">
+                <button class="btn-icon btn-icon-sm" aria-label="添加上下文附件" data-toast="添加附件"><svg class="icon" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+                <button class="btn-icon btn-icon-sm" aria-label="提及执行代理" data-toast="提及 @Coder"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg></button>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-lib-scoped-send">
+                <span>发送</span>
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== MARKDOWN SPECIMEN ==================== -->
+        <div class="section-group-header">
+          <h2>GFM Markdown 排版标本</h2>
+          <span class="section-meta">Dual-Mode Contrast Verified</span>
+        </div>
+
+        <section class="section" id="sec-markdown">
+          <div class="card" style="gap:16px;">
+            <h2 class="md-h2">验证点矩阵与门禁返回</h2>
+            <p style="margin:0;font-size:13.5px;">
+              行内代码如 <code class="inline-code">dispatch_task</code> 采用等宽字体与细线边框；链接在浅色模式使用钴蓝，在深色模式使用 <a class="md-link" href="#sec-markdown">白色下划线高对比链接</a> 以满足 WCAG AA（&gt;= 4.5:1）。
+            </p>
+            <div class="md-table-wrap">
+              <table class="md-table">
+                <thead><tr><th>编号</th><th>验证项</th><th>状态</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">06</td><td>Artifact 版本快照写入与侧栏回显</td><td><span class="badge badge-success">已验证</span></td></tr>
+                  <tr><td class="mono">07</td><td>计划频道消息隔离（不污染主会话流）</td><td><span class="badge badge-success">已验证</span></td></tr>
+                  <tr><td class="mono">08</td><td><code class="inline-code">pending_review</code> 下 <code class="inline-code">dispatch_task</code> 门禁拦截</td><td><span class="badge badge-success">已验证</span></td></tr>
+                  <tr><td class="mono">09</td><td>人工审批后派发只读子工单并回收报告</td><td><span class="badge badge-warning">待验证</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="code-block">
+              <div class="code-head">
+                <span>text · approval-gate response</span>
+                <button class="btn btn-ghost btn-sm" style="height:22px;padding:0 8px;font-size:11.5px;" id="btn-copy-gate">Copy</button>
+              </div>
+              <pre id="gate-code">cannot dispatch_task while plan is in pending_review status; human approval is required first</pre>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      const $ = (s, r = document) => r.querySelector(s);
+      const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+      function toast(msg) {
+        const el = document.createElement("div");
+        el.className = "toast";
+        el.innerHTML = `<span class="status-dot is-verified"></span><span></span>`;
+        el.lastChild.textContent = msg;
+        $("#toast-region").appendChild(el);
+        requestAnimationFrame(() => el.classList.add("is-show"));
+        setTimeout(() => {
+          el.classList.remove("is-show");
+          setTimeout(() => el.remove(), 260);
+        }, 2200);
+      }
+
+      // Theme & Reduced Motion
+      function setTheme(theme) {
+        document.documentElement.setAttribute("data-theme", theme);
+        $("#theme-label").textContent = theme === "dark" ? "切换浅色预览" : "切换深色预览";
+      }
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("theme") === "light") setTheme("light");
+      $("#btn-theme-toggle").addEventListener("click", () => {
+        setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+      });
+
+      let reduced = false;
+      function setReduced(v) {
+        reduced = v;
+        document.documentElement.setAttribute("data-reduced-motion", String(v));
+        $("#motion-label").textContent = v ? "Motion: Reduced" : "Motion: Full";
+        $("#motion-dot").className = v ? "status-dot is-pending" : "status-dot is-verified";
+      }
+      $("#btn-motion-toggle").addEventListener("click", () => {
+        setReduced(!reduced);
+        toast(reduced ? "已开启减弱动态效果（150ms 线性淡入淡出）" : "已恢复完整动效");
+      });
+
+      // Swatches
+      const tokens = [
+        ["primary", "var(--color-primary)", "主墨色 / CTA"],
+        ["secondary", "var(--color-secondary)", "成功 / 运行中"],
+        ["tertiary", "var(--color-tertiary)", "警告 / 待决策"],
+        ["error", "var(--color-error)", "错误 / 阻塞"],
+        ["info", "var(--color-info)", "信息 / 链接"],
+        ["background", "var(--color-background)", "工作台底色"],
+        ["surface", "var(--color-surface)", "内容主表面"],
+        ["container", "var(--color-surface-container)", "次级容器 / 斑马纹"],
+        ["outline-variant", "var(--color-outline-variant)", "1px 发丝线"],
+        ["callout-warn", "var(--bg-callout-tertiary)", "Light 40% / Dark 30%"],
+        ["callout-err", "var(--bg-callout-error)", "Light 45% / Dark 30%"],
+        ["badge-warn", "var(--bg-badge-warning)", "Dark 50% 容器"]
+      ];
+      $("#swatch-grid").innerHTML = tokens.map(([name, val, note]) => `
+        <button class="swatch" data-copy-token="${val}">
+          <span class="swatch-chip" style="background:${val};"></span>
+          <div style="min-width:0;">
+            <div class="swatch-name mono truncate">${name}</div>
+            <div class="swatch-val truncate">${note}</div>
+          </div>
+        </button>
+      `).join("");
+      $$("[data-copy-token]").forEach(b => {
+        b.addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(b.dataset.copyToken); } catch {}
+          toast(`已复制 ${b.dataset.copyToken}`);
+        });
+      });
+
+      // Motion Replay
+      $("#btn-replay-motion").addEventListener("click", () => {
+        const lab = $("#motion-lab");
+        lab.classList.remove("is-playing");
+        void lab.offsetWidth;
+        lab.classList.add("is-playing");
+        setTimeout(() => lab.classList.remove("is-playing"), 900);
+      });
+
+      // Port live validation
+      const portInput = $("#lib-port-input");
+      const portHint = $("#lib-port-hint");
+      portInput.addEventListener("input", () => {
+        const n = Number(portInput.value.trim());
+        const ok = Number.isInteger(n) && n >= 1 && n <= 65535;
+        portInput.classList.toggle("is-error", !ok);
+        portInput.setAttribute("aria-invalid", String(!ok));
+        portHint.className = ok ? "field-hint is-ok" : "field-hint is-error";
+        portHint.textContent = ok ? "端口格式有效，可用于本地守护进程。" : "请输入 1 至 65535 之间的有效端口。";
+      });
+
+      // Approval Gate toggle
+      const gate = $("#demo-gate");
+      const gateTitle = $("#demo-gate-title");
+      const gateDesc = $("#demo-gate-desc");
+      const btnApprove = $("#btn-demo-approve");
+      const btnReject = $("#btn-demo-reject");
+      let approved = false;
+      btnApprove.addEventListener("click", () => {
+        approved = !approved;
+        if (approved) {
+          gate.className = "callout callout-secondary";
+          gateTitle.textContent = "已批准执行 · executing";
+          gateDesc.textContent = "已派发 2 个只读验证子工单，预计 15s 内返回结果。";
+          btnApprove.textContent = "重置门禁";
+          btnReject.style.display = "none";
+        } else {
+          gate.className = "callout callout-tertiary";
+          gateTitle.textContent = "审批门禁 · pending_review → executing";
+          gateDesc.textContent = "计划修订四已通过边界检查，批准后将派发 2 个只读验证子工单。";
+          btnApprove.textContent = "批准并执行";
+          btnReject.style.display = "inline-flex";
+        }
+      });
+      btnReject.addEventListener("click", () => {
+        gateTitle.textContent = "已退回修订 · draft";
+        gateDesc.textContent = "已要求规划代理补充回滚方案后再提交审批。";
+      });
+
+      // Disclosure
+      $("#btn-lib-tool-disc").addEventListener("click", () => {
+        const box = $("#lib-tool-disc");
+        const next = box.dataset.open !== "true";
+        box.dataset.open = String(next);
+        $("#btn-lib-tool-disc").setAttribute("aria-expanded", String(next));
+      });
+
+      // Segmented Tabs
+      $$("[data-seg]").forEach(group => {
+        const btns = $$(".seg-btn", group);
+        btns.forEach(b => b.addEventListener("click", () => {
+          btns.forEach(x => x.classList.toggle("is-active", x === b));
+        }));
+      });
+
+      // Artifacts (9 hairline rows + 1 pinned = 10 items)
+      const artifacts = [
+        ["dispatch_task.patch", "Coder · +69 -8 · 12-10 01:12", "Diff", "tag-hairline"],
+        ["verification-matrix-rev4.md", "Reviewer · 8/9 passed · 12-10 01:14", "报告", "tag-hairline"],
+        ["pending_review 状态机边界检查", "Reviewer · 1 条待确认 · 12-10 01:11", "待确认", "badge badge-warning"],
+        ["gate-response-08.log", "Runner · exit 1 (expected) · 12-10 01:09", "日志", "tag-hairline"],
+        ["plan-session-schema.json", "Coder · 14.2 KB · 12-10 00:58", "Schema", "tag-hairline"],
+        ["PlanSession 直连路由调研笔记", "Researcher · 3 min read · 12-10 00:46", "调研", "tag-hairline"],
+        ["rollback-plan-session.md", "Coder · 2 steps · 12-10 00:42", "预案", "tag-hairline"],
+        ["debug-bundle-T-8789d8ab.json", "sa_debug · readonly · 12-10 00:39", "Bundle", "tag-hairline"],
+        ["reconnect-jitter-benchmark.csv", "Researcher · p99 142ms · 12-10 00:31", "数据", "tag-hairline"]
+      ];
+      let artExpanded = false;
+      function renderArtifacts() {
+        $("#lib-artifact-list").innerHTML = artifacts.map(([name, meta, tag, cls], idx) => `
+          <div class="artifact-row ${!artExpanded && idx >= 3 ? "is-hidden" : ""}">
+            <div class="artifact-left">
+              <svg class="icon icon-sm muted" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>
+              <div style="min-width:0;">
+                <div class="artifact-name truncate">${name}</div>
+                <div class="artifact-meta truncate">${meta}</div>
+              </div>
+            </div>
+            <span class="${cls}" style="font-size:11px;">${tag}</span>
+          </div>
+        `).join("");
+        $("#btn-lib-expand-artifacts").textContent = artExpanded ? "收起为前 4 项" : "展开全部 10 项";
+      }
+      renderArtifacts();
+      $("#btn-lib-expand-artifacts").addEventListener("click", () => {
+        artExpanded = !artExpanded;
+        renderArtifacts();
+      });
+
+      // Scoped Composer chip clear/restore
+      let scopeActive = true;
+      $("#btn-clear-scope").addEventListener("click", () => {
+        scopeActive = false;
+        $("#lib-scope-chip").style.display = "none";
+        $("#lib-scope-hint").textContent = "未限定频道（将发送至主会话）";
+        toast("已清除作用域 @plan:plansession");
+      });
+      $("#btn-lib-scoped-send").addEventListener("click", () => {
+        const val = $("#lib-scoped-input").value.trim();
+        toast(val ? `已发送至${scopeActive ? " @plan:plansession" : "主会话"}` : "请输入内容后发送");
+        $("#lib-scoped-input").value = "";
+      });
+
+      // Copy code & declarative toasts
+      $("#btn-copy-gate").addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText($("#gate-code").textContent); } catch {}
+        toast("已复制门禁返回原文");
+      });
+      $$("[data-toast]").forEach(el => {
+        el.addEventListener("click", e => {
+          if (el.tagName === "A") e.preventDefault();
+          toast(el.dataset.toast);
+        });
+      });
+
+      // Active sidebar link on scroll
+      const navLinks = $$(".lib-sidebar .nav-link");
+      navLinks.forEach(a => a.addEventListener("click", () => {
+        navLinks.forEach(x => x.classList.toggle("is-active", x === a));
+      }));
+    })();
+  </script>
+</body>
+</html>

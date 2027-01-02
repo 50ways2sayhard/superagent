@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/search/structured_search_query.dart';
@@ -64,20 +66,20 @@ class ArtifactSearchBar extends StatelessWidget {
 
     final icon = switch (item.qualifierKey) {
       'type' => switch (item.insertText) {
-        'pr' => FLucideIcons.gitPullRequest,
-        'file' => FLucideIcons.fileCode,
-        'summary' => FLucideIcons.sparkles,
-        'link' => FLucideIcons.externalLink,
-        _ => FLucideIcons.fileText,
+        'pr' => LucideIcons.gitPullRequest,
+        'file' => LucideIcons.fileCode,
+        'summary' => LucideIcons.sparkles,
+        'link' => LucideIcons.externalLink,
+        _ => LucideIcons.fileText,
       },
       'is' || 'has' => switch (item.insertText.replaceFirst('is:', '')) {
-        'curated' => FLucideIcons.sparkles,
-        'pr' => FLucideIcons.gitPullRequest,
-        'file' => FLucideIcons.fileCode,
-        'link' => FLucideIcons.externalLink,
-        'plan' => FLucideIcons.listChecks,
-        'ticket' => FLucideIcons.ticket,
-        _ => FLucideIcons.circleDot,
+        'curated' => LucideIcons.sparkles,
+        'pr' => LucideIcons.gitPullRequest,
+        'file' => LucideIcons.fileCode,
+        'link' => LucideIcons.externalLink,
+        'plan' => LucideIcons.listChecks,
+        'ticket' => LucideIcons.ticket,
+        _ => LucideIcons.circleDot,
       },
       _ => defaultStructuredQualifierIcon(item.qualifierKey),
     };

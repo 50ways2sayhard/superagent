@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
@@ -185,7 +185,7 @@ void main() {
   group('WCAG 2.2 AA contrast — FSwitchStyle', () {
     test('track and thumb colors meet >= 3.0:1 non-text contrast', () {
       final themes =
-          <({String name, FThemeData theme, AppVisualTokens tokens})>[
+          <({String name, AppThemeData theme, AppVisualTokens tokens})>[
             (
               name: 'light',
               theme: systemCjkLightDesktopTheme,
@@ -199,11 +199,11 @@ void main() {
           ];
 
       for (final entry in themes) {
-        final style = entry.theme.switchStyle;
-        final offTrack = style.trackColor.resolve(const {});
-        final onTrack = style.trackColor.resolve({FSwitchVariant.selected});
-        final offThumb = style.thumbColor.resolve(const {});
-        final onThumb = style.thumbColor.resolve({FSwitchVariant.selected});
+        final style = entry.theme.switchColors;
+        final offTrack = style.offTrack;
+        final onTrack = style.onTrack;
+        final offThumb = style.thumbColor;
+        final onThumb = style.thumbColor;
 
         final surfaces = <(String, Color)>[
           ('canvas', entry.tokens.canvas),
@@ -400,7 +400,7 @@ void main() {
     testWidgets('SourceAvatarBadge resolves brightness-specific accent color', (
       tester,
     ) async {
-      for (final entry in <(Brightness, FThemeData, AppVisualTokens)>[
+      for (final entry in <(Brightness, AppThemeData, AppVisualTokens)>[
         (Brightness.light, systemCjkLightDesktopTheme, AppVisualTokens.light),
         (Brightness.dark, systemCjkDarkDesktopTheme, AppVisualTokens.dark),
       ]) {
@@ -408,7 +408,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(brightness: brightness, extensions: [tokens]),
-            home: FTheme(
+            home: AppTheme(
               data: fTheme,
               child: const Scaffold(
                 body: SourceAvatarBadge(source: 'gitlab', avatar: 'GL'),

@@ -1,6 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -300,7 +300,7 @@ void main() {
           ],
           child: MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: const Scaffold(
                 body: Column(
@@ -394,7 +394,7 @@ void main() {
           ],
           child: MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Column(

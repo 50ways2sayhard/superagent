@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -97,10 +97,10 @@ void main() {
           findsOneWidget,
         );
 
-        // Project scope selector lives in the top shell header (sidebar no longer duplicates it).
+        // Top project scope pill and sidebar switcher were removed in favor of search qualifiers.
         expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.sidebar.projectSwitcher')),
@@ -199,7 +199,7 @@ void main() {
         expect(find.text('在 acme/app 中推进任务'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('shell.sidebar.projectSwitcher')),
@@ -333,7 +333,7 @@ void main() {
         );
         expect(
           find.byKey(const Key('shell.header.projectScopeSelector')),
-          findsOneWidget,
+          findsNothing,
         );
 
         // While main session is degraded, non-workbench view shows only
@@ -581,7 +581,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: Scaffold(
@@ -731,7 +731,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: BlocProvider<GovernanceBloc>.value(
@@ -819,7 +819,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: Scaffold(
@@ -960,7 +960,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: MultiBlocProvider(
@@ -1033,7 +1033,7 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: MultiBlocProvider(

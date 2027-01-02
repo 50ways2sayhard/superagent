@@ -9,7 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart'
     show RenderBox, Selectable, SelectionRegistrar, SelectionStatus;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
-import 'package:forui/forui.dart';
+
+import '../../core/theme/app_theme.dart';
 
 import 'quote_intent_scope.dart';
 import '../theme/app_visual_tokens.dart';

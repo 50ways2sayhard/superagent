@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -41,7 +41,7 @@ Widget _wrapThemed(Widget child, {bool dark = false}) {
       brightness: dark ? Brightness.dark : Brightness.light,
       extensions: [tokens],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
       child: Scaffold(
         body: SingleChildScrollView(
@@ -568,6 +568,8 @@ Trailing note.
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         final aiButton = find.byKey(const Key('shell.gitDiff.aiReviewButton'));
         expect(aiButton, findsOneWidget);
         expect(find.text('AI 评审'), findsOneWidget);
@@ -888,11 +890,15 @@ Trailing note.
         expect(highlightedBox, isNotEmpty);
 
         // Tap AI 评审 twice while REVIEW.md read is in flight: re-entrancy guard blocks second tap.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         final aiButton = find.byKey(const Key('shell.gitDiff.aiReviewButton'));
         expect(aiButton, findsOneWidget);
         await tester.tap(aiButton);
         await tester.pump();
-        await tester.tap(aiButton);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.aiReviewButton')));
         await tester.pump();
         expect(readFileCalls, 1);
 
@@ -1266,7 +1272,7 @@ Trailing note.
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: const LobeShellView(),
               ),
@@ -1288,6 +1294,8 @@ Trailing note.
         await tester.tap(find.byKey(const Key('shell.rightDock.launch.diff')));
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         final aiButton = find.byKey(const Key('shell.gitDiff.aiReviewButton'));
         expect(aiButton, findsOneWidget);
         await tester.tap(aiButton);

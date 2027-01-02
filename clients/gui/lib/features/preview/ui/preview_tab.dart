@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 
-import 'package:forui/forui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
@@ -193,7 +195,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 _webViewController?.goBack();
               }
             : null,
-        child: const Icon(FLucideIcons.arrowLeft, size: 13),
+        child: const Icon(LucideIcons.arrowLeft, size: 13),
       ),
       AppIconButton.compact(
         key: const Key('preview.toolbar.forward'),
@@ -205,7 +207,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 _webViewController?.goForward();
               }
             : null,
-        child: const Icon(FLucideIcons.arrowRight, size: 13),
+        child: const Icon(LucideIcons.arrowRight, size: 13),
       ),
       AppIconButton.compact(
         key: const Key('preview.toolbar.reload'),
@@ -215,7 +217,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
           cubit.reload();
           _webViewController?.reload();
         },
-        child: const Icon(FLucideIcons.rotateCw, size: 13),
+        child: const Icon(LucideIcons.rotateCw, size: 13),
       ),
     ];
   }
@@ -225,18 +227,20 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       child: Semantics(
         label: '预览地址',
         textField: true,
-        child: FTextField(
+        child: SaTextField(
           key: const Key('preview.toolbar.urlField'),
-          size: compact ? FTextFieldSizeVariant.sm : FTextFieldSizeVariant.md,
-          control: FTextFieldControl.managed(controller: _urlController),
+          controller: _urlController,
           hint: 'http://localhost:3000',
-          onSubmit: (value) => cubit.navigateToUrl(value),
+          contentPadding: compact
+              ? const EdgeInsets.symmetric(horizontal: 8, vertical: 5)
+              : const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          onSubmitted: (value) => cubit.navigateToUrl(value),
         ),
       ),
     );
   }
 
-  Widget _buildManualLoopbackBadge(AppVisualTokens tokens, FThemeData theme) {
+  Widget _buildManualLoopbackBadge(AppVisualTokens tokens, AppThemeData theme) {
     return Container(
       key: const Key('preview.toolbar.manualLoopbackBadge'),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -289,9 +293,9 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 ),
                 child: Icon(
                   switch (preset) {
-                    PreviewViewportPreset.desktop => FLucideIcons.monitor,
-                    PreviewViewportPreset.tablet => FLucideIcons.tablet,
-                    PreviewViewportPreset.mobile => FLucideIcons.smartphone,
+                    PreviewViewportPreset.desktop => LucideIcons.monitor,
+                    PreviewViewportPreset.tablet => LucideIcons.tablet,
+                    PreviewViewportPreset.mobile => LucideIcons.smartphone,
                   },
                   size: 13,
                   color: state.viewport == preset
@@ -309,7 +313,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     PreviewCubit cubit,
     PreviewState state,
     AppVisualTokens tokens,
-    FThemeData theme, {
+    AppThemeData theme, {
     required bool isAdmin,
     required bool canConfigure,
     required bool autoVerifyBusy,
@@ -330,12 +334,12 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
               child: FittedBox(
                 fit: BoxFit.contain,
                 alignment: Alignment.centerLeft,
-                child: FSwitch(
+                child: SaSwitch(
                   key: const Key('preview.toolbar.autoVerifySwitch'),
-                  semanticsLabel: previewAutoVerifyLabel,
+                  semanticLabel: previewAutoVerifyLabel,
                   value: state.autoVerify,
                   enabled: canToggleAutoVerify,
-                  onChange: (value) => cubit.setAutoVerify(value),
+                  onChanged: (value) => cubit.setAutoVerify(value),
                 ),
               ),
             ),
@@ -377,7 +381,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  FLucideIcons.circleCheck,
+                  LucideIcons.circleCheck,
                   size: 12,
                   color: tokens.statusSuccess,
                 ),
@@ -426,8 +430,12 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       tooltip: verifyBusy ? '正在截图验证…' : '立即截图验证',
       onPress: (!canConfigure || verifyBusy) ? null : () => cubit.verifyNow(),
       child: verifyBusy
-          ? const SizedBox(width: 12, height: 12, child: FCircularProgress())
-          : const Icon(FLucideIcons.camera, size: 13),
+          ? const SizedBox(
+              width: 12,
+              height: 12,
+              child: FittedBox(child: SaSpinner(size: SaSpinnerSize.sm)),
+            )
+          : const Icon(LucideIcons.camera, size: 13),
     );
   }
 
@@ -485,7 +493,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
         clipBehavior: Clip.none,
         children: [
           Icon(
-            FLucideIcons.slidersHorizontal,
+            LucideIcons.slidersHorizontal,
             size: 13,
             color: _controlsOpen ? tokens.textPrimary : tokens.textSecondary,
           ),
@@ -514,7 +522,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     PreviewCubit cubit,
     PreviewState state,
     AppVisualTokens tokens,
-    FThemeData theme, {
+    AppThemeData theme, {
     required bool isNarrow,
     required bool isAdmin,
     required bool canConfigure,
@@ -686,7 +694,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
         borderRadius: AppVisualTokens.radiusSm,
         child: Row(
           children: [
-            Icon(FLucideIcons.circleAlert, size: 16, color: tokens.dangerText),
+            Icon(LucideIcons.circleAlert, size: 16, color: tokens.dangerText),
             const SizedBox(width: 8),
             Expanded(
               child: LiveStatusRegion(
@@ -703,11 +711,11 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
             ),
             if (failure.retryable) ...[
               const SizedBox(width: 8),
-              FButton(
+              SaButton.custom(
                 key: const Key('preview.errorBanner.retry'),
-                size: FButtonSizeVariant.xs,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => cubit.retryLastFailure(),
+                onPressed: () => cubit.retryLastFailure(),
                 child: const Text('重试'),
               ),
             ],
@@ -717,7 +725,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
               semanticLabel: '关闭错误提示',
               tooltip: '关闭',
               onPress: cubit.dismissFailure,
-              child: Icon(FLucideIcons.x, size: 13, color: tokens.dangerText),
+              child: Icon(LucideIcons.x, size: 13, color: tokens.dangerText),
             ),
           ],
         ),
@@ -747,7 +755,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 border: Border.all(color: tokens.borderSubtle),
               ),
               child: Icon(
-                FLucideIcons.folderSearch,
+                LucideIcons.folderSearch,
                 size: 20,
                 color: tokens.textSecondary,
               ),
@@ -853,7 +861,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                   ),
                   const SizedBox(width: 4),
                   Icon(
-                    FLucideIcons.arrowLeftRight,
+                    LucideIcons.arrowLeftRight,
                     size: 12,
                     color: tokens.textTertiary,
                   ),
@@ -983,7 +991,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 child: Row(
                   children: [
                     Icon(
-                      FLucideIcons.sparkles,
+                      LucideIcons.sparkles,
                       size: 14,
                       color: tokens.statusInfo,
                     ),
@@ -998,11 +1006,11 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                     ),
                     if (isAdmin) ...[
                       const SizedBox(width: 10),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('preview.emptyConfig.detectButton'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: detectBusy ? null : _handleDetectServers,
+                        onPressed: detectBusy ? null : _handleDetectServers,
                         child: Text(detectBusy ? '检测中…' : '检测开发服务'),
                       ),
                     ],

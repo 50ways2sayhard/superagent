@@ -1,6 +1,9 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/widgets/app_icon_button.dart';
@@ -9,6 +12,10 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import 'governance_unsaved_guard.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
 
 /// Callback passed to governance editor dialog builders to arm the dialog's
 /// save listener for a specific BLoC action and optional target ID. Returns
@@ -45,23 +52,21 @@ Future<void> showGovernanceEditorDialog(
   final govBloc = context.read<GovernanceBloc>();
   govBloc.add(const GovernanceSaveErrorCleared());
 
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (dialogCtx, style, animation) => MultiBlocProvider(
+    builder: (dialogCtx) => MultiBlocProvider(
       providers: [
         BlocProvider.value(value: connBloc),
         BlocProvider.value(value: govBloc),
       ],
-      child: FDialog(
-        style: style,
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: minWidth,
           maxWidth: maxWidth,
         ),
-        builder: (_, _) => _GovernanceEditorDialogShell(
+        child: _GovernanceEditorDialogShell(
           dialogKey: dialogKey,
           title: title,
           closeButtonKey: closeButtonKey,
@@ -277,10 +282,10 @@ class _GovernanceEditorDialogShellState
                           AppIconButton(
                             key: widget.closeButtonKey,
                             semanticLabel: '关闭编辑器',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: isBusy ? null : _close,
-                            child: const Icon(FLucideIcons.x, size: 15),
+                            child: const Icon(LucideIcons.x, size: 15),
                           ),
                         ],
                       ),

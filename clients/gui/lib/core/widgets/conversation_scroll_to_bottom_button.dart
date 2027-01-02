@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'focusable_interactive_control.dart';
@@ -63,15 +63,11 @@ class ConversationScrollToBottomButton extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 5),
-                  Icon(
-                    FLucideIcons.arrowDown,
-                    size: 14,
-                    color: tokens.actionFg,
-                  ),
+                  Icon(LucideIcons.arrowDown, size: 14, color: tokens.actionFg),
                 ],
               )
             : Icon(
-                FLucideIcons.arrowDown,
+                LucideIcons.arrowDown,
                 size: 16,
                 color: unread ? tokens.actionFg : tokens.textSecondary,
               ),

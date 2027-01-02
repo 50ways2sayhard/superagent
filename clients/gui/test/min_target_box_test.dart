@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/composer_reply_target.dart';
@@ -58,6 +59,8 @@ import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart'
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 const String _kTinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
@@ -66,7 +69,7 @@ Widget _wrapTestApp(Widget child) {
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: Center(child: child)),
     ),
@@ -386,14 +389,14 @@ void main() {
               children: [
                 EditorialGhostAction(
                   key: const Key('ghost.default'),
-                  icon: FLucideIcons.quote,
+                  icon: LucideIcons.quote,
                   label: '引用',
                   onTap: () {},
                 ),
                 const SizedBox(width: 4),
                 EditorialGhostAction(
                   key: const Key('ghost.compact'),
-                  icon: FLucideIcons.quote,
+                  icon: LucideIcons.quote,
                   label: '引用',
                   compact: true,
                   onTap: () {},
@@ -401,7 +404,7 @@ void main() {
                 const SizedBox(width: 4),
                 EditorialGhostAction(
                   key: const Key('ghost.iconOnly'),
-                  icon: FLucideIcons.x,
+                  icon: LucideIcons.x,
                   label: '',
                   compact: true,
                   onTap: () {},
@@ -529,7 +532,7 @@ void main() {
 
       final removeIcons = find.descendant(
         of: find.byType(ComposerContextChips),
-        matching: find.byIcon(FLucideIcons.x),
+        matching: find.byIcon(LucideIcons.x),
       );
       expect(removeIcons, findsNWidgets(2));
 
@@ -674,23 +677,21 @@ void main() {
           selectedProjectScope: 'demo',
         );
 
-        // 1. Left sidebar controls: expandToggle + _SwitcherClearButton.
+        // 1. Left sidebar controls: expandToggle.
         _expectMinTarget(
           tester,
           find.byKey(const Key('shell.nav.plans.expandToggle')),
           'shell.nav.plans.expandToggle',
         );
-        _expectMinTarget(
-          tester,
+        expect(
           find.byKey(const Key('shell.header.projectScope.clear')),
-          'shell.header.projectScope.clear',
+          findsNothing,
         );
 
-        // 2. Composer controls: clearScopePill + composerImageRemove.
-        _expectMinTarget(
-          tester,
+        // 2. Composer controls: clearScopePill removed; verify composerImageRemove.
+        expect(
           find.byKey(const Key('shell.composer.clearScopePill')),
-          'shell.composer.clearScopePill',
+          findsNothing,
         );
 
         await tester.tap(find.byKey(const Key('shell.composerField')));
@@ -1105,8 +1106,8 @@ void main() {
         await tester.pumpWidget(
           _wrapTestApp(
             Builder(
-              builder: (context) => FButton(
-                onPress: () {
+              builder: (context) => SaButton.custom(
+                onPressed: () {
                   showDirectoryPickerDialog(
                     context: context,
                     initialPath: '/Users/alice/workspace/superagent',
@@ -1584,9 +1585,10 @@ void main() {
         ctx.layout.setConversationMinimapEnabled(true);
         await tester.pumpAndSettle();
 
-        // 1. Center stage header controls: hiddenProjectAttentionBadge, filterAll, filterNeedsAttention, quietModeToggle.
-        final hiddenBadge = find.byKey(
-          const Key('shell.header.hiddenProjectAttentionBadge'),
+        // 1. Center stage header controls: filterAll, filterNeedsAttention, quietModeToggle.
+        expect(
+          find.byKey(const Key('shell.header.hiddenProjectAttentionBadge')),
+          findsNothing,
         );
         final filterAll = find.byKey(const Key('shell.header.filterAll'));
         final filterNeeds = find.byKey(
@@ -1595,7 +1597,6 @@ void main() {
         final quietToggle = find.byKey(
           const Key('shell.header.quietModeToggle'),
         );
-        _expectMinTarget(tester, hiddenBadge, 'hiddenProjectAttentionBadge');
         _expectMinTarget(tester, filterAll, 'filterAll');
         _expectMinTarget(tester, filterNeeds, 'filterNeedsAttention');
         _expectMinTarget(tester, quietToggle, 'quietModeToggle');
@@ -1627,20 +1628,14 @@ void main() {
           );
         }
 
-        // 2. Composer projectScopePill + clearScopePill non-overlap, and composerReplyQuote.
-        final scopePill = find.byKey(
-          const Key('shell.composer.projectScopePill'),
+        // 2. Composer projectScopePill + clearScopePill removed.
+        expect(
+          find.byKey(const Key('shell.composer.projectScopePill')),
+          findsNothing,
         );
-        final clearScopePill = find.byKey(
-          const Key('shell.composer.clearScopePill'),
-        );
-        _expectMinTarget(tester, scopePill, 'projectScopePill');
-        _expectMinTarget(tester, clearScopePill, 'clearScopePill');
-        _expectNonOverlapping(
-          tester.getRect(scopePill),
-          tester.getRect(clearScopePill),
-          'projectScopePill',
-          'clearScopePill',
+        expect(
+          find.byKey(const Key('shell.composer.clearScopePill')),
+          findsNothing,
         );
 
         final composer = tester.widget<WorkbenchComposer>(
@@ -2045,6 +2040,12 @@ index 1111111..2222222 100644
         await tester.pumpAndSettle();
 
         // Toolbar & file header controls.
+        final toolbarOverflow = find.byKey(
+          const Key('shell.gitDiff.toolbarOverflow'),
+        );
+        _expectMinTarget(tester, toolbarOverflow, 'gitDiff.toolbarOverflow');
+        await tester.tap(toolbarOverflow);
+        await tester.pumpAndSettle();
         final modeUnified = find.byKey(const Key('shell.gitDiff.mode.unified'));
         final modeSplit = find.byKey(const Key('shell.gitDiff.mode.split'));
         _expectMinTarget(tester, modeUnified, 'gitDiff.mode.unified');
@@ -2055,6 +2056,8 @@ index 1111111..2222222 100644
           'gitDiff.mode.unified',
           'gitDiff.mode.split',
         );
+        await tester.tap(toolbarOverflow);
+        await tester.pumpAndSettle();
         _expectMinTarget(
           tester,
           find.byKey(const Key('shell.gitDiff.repoSelector')),
@@ -2109,6 +2112,8 @@ index 1111111..2222222 100644
         );
 
         // Switch to Split mode and verify split gutter button >= 24x24px.
+        await tester.tap(toolbarOverflow);
+        await tester.pumpAndSettle();
         await tester.tap(modeSplit);
         await tester.pumpAndSettle();
         final splitAddBtn = find.byKey(
@@ -2307,9 +2312,9 @@ index 1111111..2222222 100644
         await tester.pumpWidget(
           _wrapTestApp(
             Builder(
-              builder: (context) => FButton(
+              builder: (context) => SaButton.custom(
                 key: const Key('test.openConfirm'),
-                onPress: () => showConfirmActionDialog(
+                onPressed: () => showConfirmActionDialog(
                   context,
                   title: '删除项目？',
                   description: '删除后将移除配置。',
@@ -2324,7 +2329,7 @@ index 1111111..2222222 100644
         await tester.tap(find.byKey(const Key('test.openConfirm')));
         await tester.pumpAndSettle();
 
-        final dialogRect = tester.getRect(find.byType(FDialog));
+        final dialogRect = tester.getRect(find.byType(SaDialog));
         final titleRect = tester.getRect(find.text('删除项目？'));
         final confirmRect = tester.getRect(
           find.byKey(const Key('shell.confirmDialog.confirm')),

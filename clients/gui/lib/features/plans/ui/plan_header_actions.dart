@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/widgets/action_feedback.dart';
@@ -136,12 +137,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
           if (isPendingReapproval && !plan.hasUnexpandedSteps)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.approveReapproval'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => context.read<PlansBloc>().add(
                         PlanExecuted(plan.id, mode: 'auto'),
@@ -154,12 +155,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
               plan.status != PlanStatus.archived)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.approveExecute'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => context.read<PlansBloc>().add(
                         PlanExecuted(plan.id, mode: 'auto'),
@@ -174,12 +175,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
           else if (plan.status == PlanStatus.pendingAcceptance)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.acceptButton'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => confirmAndAcceptPlan(context, plan),
                 child: const Text('验收通过'),
@@ -190,12 +191,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
               plan.status != PlanStatus.archived)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FButton(
+              child: SaButton.custom(
                 key: const Key('plans.detail.startBacklog'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.primary,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: mutating
+                onPressed: mutating
                     ? null
                     : () => context.read<PlansBloc>().add(
                         PlanBacklogStarted(plan.id),
@@ -203,111 +204,97 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                 child: const Text('启动待执行任务'),
               ),
             ),
-          FPopoverMenu(
-            menuAnchor: Alignment.bottomRight,
-            childAnchor: Alignment.topRight,
-            spacing: const FPortalSpacing(6),
-            menuBuilder: (menuContext, controller, _) {
-              FItem menuItem(
+          SaMenu(
+            alignEnd: true,
+            popupGap: 6,
+            entriesBuilder: (_) {
+              SaMenuItem menuItem(
                 _PlanHeaderMenuAction action,
                 IconData icon,
                 String label, {
                 Key? key,
                 bool destructive = false,
                 bool enabled = true,
-              }) => FItem(
+              }) => SaMenuItem(
                 key: key,
-                variant: destructive
-                    ? FItemVariant.destructive
-                    : FItemVariant.primary,
+                label: label,
+                destructive: destructive,
                 enabled: enabled,
-                prefix: Icon(icon, size: 15),
-                title: Text(label),
-                onPress: enabled
-                    ? () {
-                        controller.hide();
-                        _handleMenuAction(actionContext, action);
-                      }
-                    : null,
+                icon: Icon(icon, size: 15),
+                onSelected: () {
+                  if (enabled) _handleMenuAction(actionContext, action);
+                },
               );
 
-              return [
-                FItemGroup(
-                  divider: FItemDivider.none,
-                  children: [
-                    menuItem(
-                      _PlanHeaderMenuAction.cite,
-                      FLucideIcons.atSign,
-                      '在主会话中引用',
-                      key: const Key('plans.detail.citeButton'),
-                      enabled: widget.onCitePlanInMainSession != null,
-                    ),
-                    menuItem(
-                      _PlanHeaderMenuAction.edit,
-                      FLucideIcons.pencil,
-                      '编辑',
-                      key: const Key('plans.detail.editButton'),
-                      enabled: !mutating,
-                    ),
-                    menuItem(
-                      _PlanHeaderMenuAction.export,
-                      FLucideIcons.download,
-                      '导出 Markdown',
-                      key: const Key('plans.detail.exportButton'),
-                      enabled: !mutating,
-                    ),
-                  ],
+              return <SaMenuEntry>[
+                menuItem(
+                  _PlanHeaderMenuAction.cite,
+                  LucideIcons.atSign,
+                  '在主会话中引用',
+                  key: const Key('plans.detail.citeButton'),
+                  enabled: widget.onCitePlanInMainSession != null,
                 ),
-                if (hasLifecycleMenuItem)
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      if (plan.status.isActive)
-                        menuItem(
-                          _PlanHeaderMenuAction.cancel,
-                          FLucideIcons.circleX,
-                          '取消',
-                          key: const Key('plans.detail.cancelButton'),
-                          destructive: true,
-                          enabled: !mutating,
-                        ),
-                      if (plan.status == PlanStatus.archived)
-                        menuItem(
-                          _PlanHeaderMenuAction.unarchive,
-                          FLucideIcons.archiveRestore,
-                          '取消归档',
-                          key: const Key('plans.detail.unarchiveButton'),
-                          enabled: !mutating,
-                        )
-                      else if (plan.status == PlanStatus.completed ||
-                          plan.status == PlanStatus.cancelled)
-                        menuItem(
-                          _PlanHeaderMenuAction.archive,
-                          FLucideIcons.archive,
-                          '归档',
-                          key: const Key('plans.detail.archiveButton'),
-                          enabled: !mutating,
-                        ),
-                      if (canDelete)
-                        menuItem(
-                          _PlanHeaderMenuAction.delete,
-                          FLucideIcons.trash2,
-                          '删除计划',
-                          key: const Key('plans.detail.deleteButton'),
-                          destructive: true,
-                          enabled: !mutating,
-                        ),
-                    ],
-                  ),
+                menuItem(
+                  _PlanHeaderMenuAction.edit,
+                  LucideIcons.pencil,
+                  '编辑',
+                  key: const Key('plans.detail.editButton'),
+                  enabled: !mutating,
+                ),
+                menuItem(
+                  _PlanHeaderMenuAction.export,
+                  LucideIcons.download,
+                  '导出 Markdown',
+                  key: const Key('plans.detail.exportButton'),
+                  enabled: !mutating,
+                ),
+                if (hasLifecycleMenuItem) ...<SaMenuEntry>[
+                  const SaMenuDivider(),
+                  if (plan.status.isActive)
+                    menuItem(
+                      _PlanHeaderMenuAction.cancel,
+                      LucideIcons.circleX,
+                      '取消',
+                      key: const Key('plans.detail.cancelButton'),
+                      destructive: true,
+                      enabled: !mutating,
+                    ),
+                  if (plan.status == PlanStatus.archived)
+                    menuItem(
+                      _PlanHeaderMenuAction.unarchive,
+                      LucideIcons.archiveRestore,
+                      '取消归档',
+                      key: const Key('plans.detail.unarchiveButton'),
+                      enabled: !mutating,
+                    )
+                  else if (plan.status == PlanStatus.completed ||
+                      plan.status == PlanStatus.cancelled)
+                    menuItem(
+                      _PlanHeaderMenuAction.archive,
+                      LucideIcons.archive,
+                      '归档',
+                      key: const Key('plans.detail.archiveButton'),
+                      enabled: !mutating,
+                    ),
+                  if (canDelete)
+                    menuItem(
+                      _PlanHeaderMenuAction.delete,
+                      LucideIcons.trash2,
+                      '删除计划',
+                      key: const Key('plans.detail.deleteButton'),
+                      destructive: true,
+                      enabled: !mutating,
+                    ),
+                ],
               ];
             },
-            builder: (context, controller, _) => AppIconButton(
+            triggerBuilder: (context, _, toggle) => AppIconButton(
               key: const Key('plans.detail.moreMenu'),
               semanticLabel: '更多操作',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
-              onPress: controller.toggle,
-              child: const Icon(FLucideIcons.ellipsis, size: 15),
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
+              onPress: toggle,
+              child: const Icon(LucideIcons.ellipsis, size: 15),
             ),
           ),
         ],
