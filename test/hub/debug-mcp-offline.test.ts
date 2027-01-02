@@ -775,13 +775,17 @@ test('offline doctor fails explicitly when --dir does not exist or has neither h
     const doc = (await client.call('debug/doctor')) as {
       ok: boolean
       code: number
-      checks: { id: string; severity: string; summary: string }[]
+      checks: { id: string; severity: string; summary: string; hint?: string }[]
     }
     assert.equal(doc.ok, false)
     assert.equal(doc.code, 1)
     const hubCfg = doc.checks.find((c) => c.id === 'hub_config')
     assert.equal(hubCfg?.severity, 'fail')
     assert.match(hubCfg?.summary ?? '', /hub\.yaml not found/)
+    assert.ok(
+      hubCfg?.hint?.includes(`superagent init --dir "${emptyDir}"`),
+      `expected hint to suggest superagent init --dir, got: ${hubCfg?.hint}`,
+    )
     assert.equal(existsSync(join(emptyDir, 'hub.db')), false)
   } finally {
     client.close()

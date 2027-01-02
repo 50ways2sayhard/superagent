@@ -215,11 +215,12 @@ export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): Offlin
               })
             }
           } else if (explicitDir && !dbExists) {
+            const quotedDir = explicitDir.replace(/(["\\$`])/g, '\\$1')
             extraChecks.push({
               id: 'hub_config',
               severity: 'fail',
               summary: `hub.yaml not found in ${explicitDir} (and hub.db is missing)`,
-              hint: `Pass an initialized --dir <hub-dir> or run \`superagent init\` in "${explicitDir}".`,
+              hint: `Pass an initialized --dir <hub-dir> or run \`superagent init --dir "${quotedDir}"\`.`,
               details: { path: hubCfgPath },
             })
           }
