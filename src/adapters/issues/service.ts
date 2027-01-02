@@ -141,7 +141,7 @@ function isGhUnauthenticatedError(stderr: string): boolean {
   )
 }
 
-function resolveProjectGithubRepo(project: ProjectConfig): string | undefined {
+export function resolveProjectGithubRepo(project: ProjectConfig): string | undefined {
   if (project.githubRepo) return normalizeGithubRepoSlug(project.githubRepo)
   if (project.kind === 'git' && project.gitUrl && /github\.com/i.test(project.gitUrl)) {
     return normalizeGithubRepoSlug(gitRepoSlug(project.gitUrl))

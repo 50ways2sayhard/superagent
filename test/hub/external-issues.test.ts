@@ -845,3 +845,67 @@ test('GitHub non-fatal timeout and parse errors preserve partial results and det
   assert.equal(res.providers[0].authenticated, true)
   assert.equal(res.providers[0].notice, 'Failed to parse GitHub issues response for acme/charlie.')
 })
+
+test('/api/v1/projects exposes optional resolvedGithubRepo from gitUrl without persisting it', async (t) => {
+  const localDir = tempDir('ext-issues-proj-api-')
+  const projectsPath = join(localDir, 'projects.yaml')
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [
+        {
+          id: 'prj_git000000001',
+          name: 'git-inferred',
+          kind: 'git',
+          gitUrl: 'https://github.com/acme/inferred-repo.git',
+        },
+        {
+          id: 'prj_exp000000002',
+          name: 'explicit-gh',
+          kind: 'local',
+          path: localDir,
+          githubRepo: 'https://github.com/acme/explicit-repo.git',
+        },
+        {
+          id: 'prj_loc000000003',
+          name: 'local-only',
+          kind: 'local',
+          path: localDir,
+        },
+      ],
+    },
+  })
+
+  const res = await h.call('/api/v1/projects', {})
+  assert.equal(res.status, 200)
+  const byName = new Map<string, Record<string, unknown>>(
+    (res.body.projects as Record<string, unknown>[]).map((p) => [String(p.name), p]),
+  )
+
+  const inferred = byName.get('git-inferred')
+  assert.ok(inferred)
+  assert.equal(inferred.githubRepo, undefined)
+  assert.equal(inferred.resolvedGithubRepo, 'acme/inferred-repo')
+
+  const explicit = byName.get('explicit-gh')
+  assert.ok(explicit)
+  assert.equal(explicit.githubRepo, 'acme/explicit-repo')
+  assert.equal(explicit.resolvedGithubRepo, 'acme/explicit-repo')
+
+  const localOnly = byName.get('local-only')
+  assert.ok(localOnly)
+  assert.equal(localOnly.resolvedGithubRepo, undefined)
+
+  // Saving projects must never persist inferred resolvedGithubRepo into projects.yaml.
+  saveProjects(projectsPath, [
+    {
+      id: 'prj_git000000001',
+      name: 'git-inferred',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/inferred-repo.git',
+    },
+  ])
+  const reloaded = loadProjects(projectsPath)
+  assert.equal(reloaded.length, 1)
+  assert.equal(reloaded[0].githubRepo, undefined)
+  assert.equal('resolvedGithubRepo' in reloaded[0], false)
+})

@@ -306,6 +306,7 @@ class ProjectView extends Equatable {
   final String? ownerRole;
   final String? description;
   final String? githubRepo;
+  final String? resolvedGithubRepo;
   final String? linearTeamKey;
 
   const ProjectView({
@@ -320,6 +321,7 @@ class ProjectView extends Equatable {
     this.ownerRole,
     this.description,
     this.githubRepo,
+    this.resolvedGithubRepo,
     this.linearTeamKey,
   });
 
@@ -346,6 +348,7 @@ class ProjectView extends Equatable {
       ownerRole: opt('ownerRole', 'owner_role'),
       description: opt('description'),
       githubRepo: opt('githubRepo', 'github_repo'),
+      resolvedGithubRepo: opt('resolvedGithubRepo', 'resolved_github_repo'),
       linearTeamKey: opt('linearTeamKey', 'linear_team_key'),
     );
   }
@@ -387,6 +390,7 @@ class ProjectView extends Equatable {
     ownerRole,
     description,
     githubRepo,
+    resolvedGithubRepo,
     linearTeamKey,
   ];
 }
