@@ -18,6 +18,7 @@ import '../../../core/widgets/live_status_region.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../adapter/preview_webview_adapter.dart';
 import '../state/preview_cubit.dart';
+import '../state/preview_session_registry.dart';
 import 'detect_servers_dialog.dart';
 import 'dev_servers_popover.dart';
 import 'server_logs_drawer.dart';
@@ -49,6 +50,25 @@ class PreviewTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final child = _PreviewTabView(
+      rootPath: rootPath,
+      projectName: projectName,
+      initialUrl: initialUrl,
+      openSeq: openSeq,
+      monoFontFamily: monoFontFamily,
+      monoFontSize: monoFontSize,
+      onOpenFile: onOpenFile,
+    );
+    final registry = context.read<PreviewSessionRegistry?>();
+    if (registry != null) {
+      final cubit = registry.cubitFor(
+        tabId: tabId,
+        projectName: projectName,
+        rootPath: rootPath,
+        initialUrl: initialUrl,
+      );
+      return BlocProvider<PreviewCubit>.value(value: cubit, child: child);
+    }
     return BlocProvider<PreviewCubit>(
       create: (ctx) => PreviewCubit(
         connection: ctx.read<ConnectionBloc>(),
@@ -56,15 +76,7 @@ class PreviewTab extends StatelessWidget {
         rootPath: rootPath,
         initialUrl: initialUrl,
       ),
-      child: _PreviewTabView(
-        rootPath: rootPath,
-        projectName: projectName,
-        initialUrl: initialUrl,
-        openSeq: openSeq,
-        monoFontFamily: monoFontFamily,
-        monoFontSize: monoFontSize,
-        onOpenFile: onOpenFile,
-      ),
+      child: child,
     );
   }
 }
@@ -103,7 +115,10 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
   @override
   void initState() {
     super.initState();
-    _urlController = TextEditingController(text: widget.initialUrl ?? '');
+    final currentUrl = context.read<PreviewCubit>().state.currentUrl;
+    _urlController = TextEditingController(
+      text: currentUrl.isNotEmpty ? currentUrl : (widget.initialUrl ?? ''),
+    );
     _horizontalScrollController = ScrollController();
   }
 

@@ -169,6 +169,19 @@ void main() {
       expect(dockItems.map((e) => e.command?.id).toList(), [
         QuickSearchCommandId.toggleRightDock,
       ]);
+
+      for (final keyword in const ['preview', '预览', 'browser', 'web']) {
+        final previewItems = buildQuickSearchItems(
+          query: '> $keyword',
+          tickets: tickets,
+          plans: plans,
+          deliverables: deliverables,
+          commands: commands,
+        );
+        expect(previewItems.map((e) => e.command?.id).toList(), [
+          QuickSearchCommandId.openPreviewTab,
+        ], reason: 'Expected > $keyword to match openPreviewTab');
+      }
     });
 
     test('omits newTerminalTab command when canCreateTerminal is false', () {

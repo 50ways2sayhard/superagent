@@ -26,6 +26,7 @@ import '../features/governance/state/governance_bloc.dart';
 import '../features/insights/state/insights_bloc.dart';
 import '../features/main_session/state/main_session_bloc.dart';
 import '../features/plans/state/plans_bloc.dart';
+import '../features/preview/state/preview_session_registry.dart';
 import '../features/shell/ui/lobe_shell_view.dart';
 import '../features/shell/state/right_dock_cubit.dart';
 import '../features/terminal/state/terminal_session_registry.dart';
@@ -72,6 +73,7 @@ class SuperAgentGuiApp extends StatefulWidget {
   /// Defaults to one following [connectionBloc].
   final RightDockCubit? rightDockCubit;
   final TerminalSessionRegistry? terminalSessionRegistry;
+  final PreviewSessionRegistry? previewSessionRegistry;
   final ImagePickerPort? imagePicker;
   final DesktopNotificationsPort? desktopNotifications;
 
@@ -88,6 +90,7 @@ class SuperAgentGuiApp extends StatefulWidget {
     this.plansConnectedPollInterval,
     this.rightDockCubit,
     this.terminalSessionRegistry,
+    this.previewSessionRegistry,
     this.imagePicker,
     this.desktopNotifications,
     super.key,
@@ -99,6 +102,7 @@ class SuperAgentGuiApp extends StatefulWidget {
 
 class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   TerminalSessionRegistry? _ownedTerminalRegistry;
+  PreviewSessionRegistry? _ownedPreviewRegistry;
   DesktopNotificationsPort? _ownedDesktopNotifications;
   final WindowFocusTracker _windowFocus = WindowFocusTracker();
   AppLifecycleListener? _lifecycleListener;
@@ -156,6 +160,14 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
     );
   }
 
+  PreviewSessionRegistry _resolvePreviewRegistry() {
+    final injected = widget.previewSessionRegistry;
+    if (injected != null) return injected;
+    return _ownedPreviewRegistry ??= PreviewSessionRegistry(
+      connection: widget.connectionBloc,
+    );
+  }
+
   @override
   void dispose() {
     _lifecycleListener?.dispose();
@@ -164,6 +176,8 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
     _ownedDesktopNotifications = null;
     _ownedTerminalRegistry?.dispose();
     _ownedTerminalRegistry = null;
+    _ownedPreviewRegistry?.dispose();
+    _ownedPreviewRegistry = null;
     super.dispose();
   }
 
@@ -171,6 +185,7 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   Widget build(BuildContext context) {
     final connectionBloc = widget.connectionBloc;
     final terminalRegistry = _resolveTerminalRegistry();
+    final previewRegistry = _resolvePreviewRegistry();
     final desktopNotifications = _resolveDesktopNotifications();
     return MultiBlocProvider(
       providers: [
@@ -231,6 +246,9 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
         RepositoryProvider<TerminalSessionRegistry>.value(
           value: terminalRegistry,
         ),
+        RepositoryProvider<PreviewSessionRegistry>.value(
+          value: previewRegistry,
+        ),
         RepositoryProvider<ImagePickerPort>.value(
           value: widget.imagePicker ?? const FileSelectorImagePickerPort(),
         ),
@@ -241,13 +259,20 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
         BlocProvider<RightDockCubit>(
           lazy: false,
           create: (context) {
-            final registry = context.read<TerminalSessionRegistry>();
+            final terminalRegistry = context.read<TerminalSessionRegistry>();
+            final previewRegistry = context.read<PreviewSessionRegistry>();
             return widget.rightDockCubit ??
                 RightDockCubit(
                   connection: connectionBloc,
-                  onTabClosed: (tab) => registry.disposeTabById(tab.id),
-                  onReset: (tabs) =>
-                      registry.disposeAllByIds(tabs.map((t) => t.id)),
+                  onTabClosed: (tab) {
+                    terminalRegistry.disposeTabById(tab.id);
+                    previewRegistry.disposeTabById(tab.id);
+                  },
+                  onReset: (tabs) {
+                    final ids = tabs.map((t) => t.id).toList();
+                    terminalRegistry.disposeAllByIds(ids);
+                    previewRegistry.disposeAllByIds(ids);
+                  },
                 );
           },
         ),
