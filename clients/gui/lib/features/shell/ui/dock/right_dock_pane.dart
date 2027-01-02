@@ -561,7 +561,6 @@ class _PlanDockTab extends StatelessWidget {
     }
     return PlanExecutionDrawer(
       plan: plan,
-      embeddedInDock: true,
       onOpenTicket: (ticketId) => openTicketInRightPanel(context, ticketId),
       onStartBacklogTicket: (ticket) =>
           _startBacklogTicket(context, plan, ticket),
@@ -676,7 +675,6 @@ class _TicketDockTab extends StatelessWidget {
       detail: detail,
       isAdmin: isAdmin,
       isActiveDockTab: isActive,
-      showCloseButton: false,
       onClose: () {
         context.read<RightDockCubit?>()?.closeTicketTab();
         context.read<TicketDetailBloc>().add(const TicketPanelClosed());

@@ -11,7 +11,6 @@ import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/utils/external_url.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -43,7 +42,6 @@ class TicketInspectorPane extends StatefulWidget {
   final TicketDetailState detail;
   final bool isAdmin;
   final bool isActiveDockTab;
-  final bool showCloseButton;
   final VoidCallback? onClose;
 
   const TicketInspectorPane({
@@ -55,7 +53,6 @@ class TicketInspectorPane extends StatefulWidget {
     required this.detail,
     this.isAdmin = false,
     this.isActiveDockTab = true,
-    this.showCloseButton = true,
     this.onClose,
   });
 
@@ -213,15 +210,6 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane>
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (widget.showCloseButton)
-                    AppIconButton(
-                      key: const Key('shell.ticketInspector.closeButton'),
-                      semanticLabel: '关闭工单详情',
-                      variant: SaButtonVariant.ghost,
-                      size: SaButtonSize.xs,
-                      onPress: () => _close(context),
-                      child: const Icon(LucideIcons.x, size: 15),
-                    ),
                 ],
               ),
             ),
@@ -486,15 +474,6 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane>
                         ),
                       const SizedBox(width: 4),
                     ],
-                    if (widget.showCloseButton)
-                      AppIconButton(
-                        key: const Key('shell.ticketInspector.closeButton'),
-                        semanticLabel: '关闭工单详情',
-                        variant: SaButtonVariant.ghost,
-                        size: SaButtonSize.xs,
-                        onPress: () => _close(context),
-                        child: const Icon(LucideIcons.x, size: 15),
-                      ),
                   ],
                 ),
                 const SizedBox(height: 10),
