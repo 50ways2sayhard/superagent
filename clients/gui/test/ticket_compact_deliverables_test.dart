@@ -147,8 +147,14 @@ void main() {
 
       // Refresh T-101 -> must also request includeBody: false.
       transport.deliverablesCalls.clear();
+      transport.ticketMessages['T-101'] = const [
+        TicketMessage(id: 1, body: 'refreshed', at: 1500),
+      ];
+      final refreshDone = detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && s.messages.length == 1,
+      );
       detail.add(const TicketRefreshRequested('T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await refreshDone;
 
       final refreshCalls = transport.deliverablesCalls
           .where((c) => c.ticketId == 'T-101')
@@ -236,8 +242,14 @@ void main() {
 
       // Reload T-101 with unchanged timestamp (at: 1000) -> both 101 and 201 preserved.
       transport.deliverablesCalls.clear();
+      transport.ticketMessages['T-101'] = const [
+        TicketMessage(id: 1, body: 'reloaded-unchanged', at: 1500),
+      ];
+      final reloadDone = detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && s.messages.length == 1,
+      );
       detail.add(const TicketRefreshRequested('T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await reloadDone;
 
       expect(
         transport.deliverablesCalls
@@ -254,7 +266,7 @@ void main() {
       // Requesting 101 again with expectedAt: 1000 hits cache -> zero extra RPC calls.
       transport.deliverablesCalls.clear();
       detail.add(const DeliverableBodyRequested(101, expectedAt: 1000));
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pumpEventQueue();
       expect(transport.deliverablesCalls, isEmpty);
 
       // Advance report 101's timestamp to 2000 and reload T-101 -> evicts 101, preserves 201.
