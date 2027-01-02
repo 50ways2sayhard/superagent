@@ -164,7 +164,7 @@ class _HooksStageState extends State<HooksStage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildWithGovernanceSlices(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;

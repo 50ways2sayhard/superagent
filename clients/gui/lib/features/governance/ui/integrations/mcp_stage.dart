@@ -165,7 +165,7 @@ class _McpStageState extends State<McpStage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildWithGovernanceSlices(BuildContext context) {
     final theme = context.theme;
     final isAdmin = widget.conn.user?.admin == true;
     final gov = widget.gov;
