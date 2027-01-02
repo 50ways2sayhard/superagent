@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_tooltip.dart';
@@ -13,9 +13,8 @@ class AppIconButton extends StatelessWidget {
   final bool showTooltip;
   final VoidCallback? onPress;
   final VoidCallback? onLongPress;
-  final FButtonVariant variant;
-  final FButtonSizeVariant size;
-  final FButtonStyleDelta style;
+  final SaButtonVariant variant;
+  final SaButtonSize size;
   final bool autofocus;
   final FocusNode? focusNode;
   final bool selected;
@@ -40,9 +39,8 @@ class AppIconButton extends StatelessWidget {
     required this.child,
     this.tooltip,
     this.showTooltip = true,
-    this.variant = FButtonVariant.outline,
-    this.size = FButtonSizeVariant.md,
-    this.style = const FButtonStyleDelta.context(),
+    this.variant = SaButtonVariant.outline,
+    this.size = SaButtonSize.md,
     this.onLongPress,
     this.autofocus = false,
     this.focusNode,
@@ -93,9 +91,8 @@ class AppIconButton extends StatelessWidget {
     this.showFocusRing = true,
   }) : _compact = true,
        onLongPress = null,
-       variant = FButtonVariant.ghost,
-       size = FButtonSizeVariant.xs,
-       style = const FButtonStyleDelta.context(),
+       variant = SaButtonVariant.ghost,
+       size = SaButtonSize.xs,
        assert(
          semanticLabel.trim().isNotEmpty,
          'AppIconButton requires a non-empty semanticLabel.',
@@ -131,7 +128,7 @@ class AppIconButton extends StatelessWidget {
         borderRadius: resolvedRadius,
         showFocusRing: showFocusRing,
         button: true,
-        selected: selected ? true : null,
+        selected: selected,
         expanded: expanded,
         semanticLabel: semanticLabel,
         excludeSemantics: true,
@@ -162,17 +159,25 @@ class AppIconButton extends StatelessWidget {
       return control;
     }
 
+    final (boxSize, iconSize) = switch (size) {
+      SaButtonSize.xs => (26.0, 14.0),
+      SaButtonSize.sm => (32.0, 16.0),
+      SaButtonSize.md => (36.0, 18.0),
+    };
+
     final button = _maybeWrapTooltip(
-      FButton.icon(
+      SaIconButton(
         variant: variant,
-        size: size,
-        style: style,
-        onPress: onPress,
+        size: boxSize,
+        iconSize: iconSize,
+        onPressed: onPress,
         onLongPress: onLongPress,
         autofocus: autofocus,
         focusNode: focusNode,
-        selected: selected,
-        child: ExcludeSemantics(child: child),
+        active: selected,
+        expanded: expanded,
+        semanticLabel: null,
+        icon: child,
       ),
     );
 
@@ -181,6 +186,7 @@ class AppIconButton extends StatelessWidget {
         label: semanticLabel,
         button: true,
         enabled: onPress != null,
+        selected: selected,
         expanded: expanded,
         child: button,
       ),

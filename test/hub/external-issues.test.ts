@@ -524,3 +524,324 @@ test('Hub API lists issues, links created tickets with externalIssue, and suppor
   assert.equal(askTicket.statusReason, 'backlog')
   assert.equal(ghTicket.externalIssue.provider, 'github')
 })
+
+test('GitHub issue listing runs with bounded concurrency and improves wall-clock latency', async () => {
+  const repoCount = 8
+  const delayMs = 40
+  const projects = Array.from({ length: repoCount }, (_, i) => ({
+    id: `proj-${i}`,
+    name: `proj-${i}`,
+    kind: 'local' as const,
+    path: `/tmp/proj-${i}`,
+    githubRepo: `acme/repo-${i}`,
+  }))
+
+  let inFlight = 0
+  let peakConcurrency = 0
+  const service = createExternalIssuesService({
+    cacheTtlMs: 0,
+    exec: async (_cmd, args) => {
+      inFlight += 1
+      if (inFlight > peakConcurrency) peakConcurrency = inFlight
+      try {
+        await new Promise((r) => setTimeout(r, delayMs))
+        const repo = args[args.indexOf('--repo') + 1] ?? 'acme/repo-0'
+        const idx = Number(repo.split('-').pop() ?? 0)
+        return {
+          stdout: JSON.stringify([
+            {
+              number: idx + 1,
+              title: `Issue from ${repo}`,
+              body: '',
+              url: `https://github.com/${repo}/issues/${idx + 1}`,
+              state: 'OPEN',
+              updatedAt: `2026-01-0${idx + 1}T00:00:00Z`,
+              labels: [],
+            },
+          ]),
+          stderr: '',
+          exitCode: 0,
+        }
+      } finally {
+        inFlight -= 1
+      }
+    },
+  })
+
+  const startedAt = performance.now()
+  const res = await service.list({ projects, source: 'github' })
+  const elapsedMs = performance.now() - startedAt
+
+  assert.equal(res.issues.length, repoCount)
+  assert.equal(res.providers.length, 1)
+  assert.equal(res.providers[0].provider, 'github')
+  assert.equal(res.providers[0].available, true)
+  assert.equal(res.providers[0].authenticated, true)
+  assert.equal(res.providers[0].notice, undefined)
+  assert.ok(
+    peakConcurrency > 1,
+    `expected concurrent GitHub fetches (peakConcurrency=${peakConcurrency})`,
+  )
+  assert.ok(peakConcurrency <= 4, `expected peakConcurrency <= default 4 (got ${peakConcurrency})`)
+  assert.ok(
+    elapsedMs < repoCount * delayMs,
+    `expected concurrent fetch (${Math.round(elapsedMs)}ms) to beat sequential baseline (${repoCount * delayMs}ms)`,
+  )
+})
+
+test('githubConcurrency option bounds active workers and clamps non-positive values to 1', async () => {
+  const projects = Array.from({ length: 6 }, (_, i) => ({
+    id: `p-${i}`,
+    name: `p-${i}`,
+    kind: 'local' as const,
+    path: `/tmp/p-${i}`,
+    githubRepo: `acme/bounded-${i}`,
+  }))
+
+  let inFlightCustom = 0
+  let peakCustom = 0
+  const customService = createExternalIssuesService({
+    cacheTtlMs: 0,
+    githubConcurrency: 2,
+    exec: async (_cmd, args) => {
+      inFlightCustom += 1
+      if (inFlightCustom > peakCustom) peakCustom = inFlightCustom
+      try {
+        await new Promise((r) => setTimeout(r, 25))
+        const repo = args[args.indexOf('--repo') + 1] ?? 'acme/bounded-0'
+        return {
+          stdout: JSON.stringify([
+            {
+              number: 1,
+              title: `Issue in ${repo}`,
+              body: '',
+              url: `https://github.com/${repo}/issues/1`,
+              state: 'OPEN',
+              updatedAt: '2026-01-01T00:00:00Z',
+              labels: [],
+            },
+          ]),
+          stderr: '',
+          exitCode: 0,
+        }
+      } finally {
+        inFlightCustom -= 1
+      }
+    },
+  })
+
+  const customRes = await customService.list({ projects, source: 'github' })
+  assert.equal(customRes.issues.length, 6)
+  assert.equal(peakCustom, 2)
+
+  let inFlightClamped = 0
+  let peakClamped = 0
+  const clampedService = createExternalIssuesService({
+    cacheTtlMs: 0,
+    githubConcurrency: 0,
+    exec: async () => {
+      inFlightClamped += 1
+      if (inFlightClamped > peakClamped) peakClamped = inFlightClamped
+      try {
+        await new Promise((r) => setTimeout(r, 15))
+        return { stdout: '[]', stderr: '', exitCode: 0 }
+      } finally {
+        inFlightClamped -= 1
+      }
+    },
+  })
+
+  const clampedRes = await clampedService.list({
+    projects: projects.slice(0, 3),
+    source: 'github',
+  })
+  assert.equal(clampedRes.issues.length, 0)
+  assert.equal(peakClamped, 1)
+})
+
+test('GitHub fatal enoent and unauthenticated errors skip remaining queued repositories', async () => {
+  const projects = Array.from({ length: 8 }, (_, i) => ({
+    id: `f-${i}`,
+    name: `f-${i}`,
+    kind: 'local' as const,
+    path: `/tmp/f-${i}`,
+    githubRepo: `acme/fatal-${i}`,
+  }))
+
+  const enoentCalled: string[] = []
+  const enoentService = createExternalIssuesService({
+    cacheTtlMs: 0,
+    githubConcurrency: 2,
+    exec: async (_cmd, args) => {
+      const repo = args[args.indexOf('--repo') + 1] ?? ''
+      enoentCalled.push(repo)
+      await new Promise((r) => setTimeout(r, repo.endsWith('-0') ? 5 : 25))
+      if (repo.endsWith('-0')) {
+        return { stdout: '', stderr: '', exitCode: 127, enoent: true }
+      }
+      return {
+        stdout: JSON.stringify([
+          {
+            number: 1,
+            title: 'Should be discarded',
+            body: '',
+            url: `https://github.com/${repo}/issues/1`,
+            state: 'OPEN',
+            labels: [],
+          },
+        ]),
+        stderr: '',
+        exitCode: 0,
+      }
+    },
+  })
+
+  const enoentRes = await enoentService.list({ projects, source: 'github' })
+  assert.deepEqual(enoentRes.issues, [])
+  assert.equal(enoentRes.providers[0].available, false)
+  assert.equal(enoentRes.providers[0].authenticated, false)
+  assert.match(enoentRes.providers[0].notice ?? '', /not installed/i)
+  assert.equal(
+    enoentCalled.length,
+    2,
+    `expected only initial in-flight batch to execute before skipping remaining repos (called=${enoentCalled.length})`,
+  )
+
+  const unauthCalled: string[] = []
+  const unauthService = createExternalIssuesService({
+    cacheTtlMs: 0,
+    githubConcurrency: 2,
+    exec: async (_cmd, args) => {
+      const repo = args[args.indexOf('--repo') + 1] ?? ''
+      unauthCalled.push(repo)
+      await new Promise((r) => setTimeout(r, repo.endsWith('-1') ? 5 : 25))
+      if (repo.endsWith('-1')) {
+        return {
+          stdout: '',
+          stderr: 'To get started with GitHub CLI, please run:  gh auth login',
+          exitCode: 4,
+        }
+      }
+      return {
+        stdout: JSON.stringify([
+          {
+            number: 2,
+            title: 'Should also be discarded',
+            body: '',
+            url: `https://github.com/${repo}/issues/2`,
+            state: 'OPEN',
+            labels: [],
+          },
+        ]),
+        stderr: '',
+        exitCode: 0,
+      }
+    },
+  })
+
+  const unauthRes = await unauthService.list({ projects, source: 'github' })
+  assert.deepEqual(unauthRes.issues, [])
+  assert.equal(unauthRes.providers[0].available, true)
+  assert.equal(unauthRes.providers[0].authenticated, false)
+  assert.match(unauthRes.providers[0].notice ?? '', /not authenticated/i)
+  assert.equal(
+    unauthCalled.length,
+    2,
+    `expected only initial in-flight batch to execute before skipping remaining repos (called=${unauthCalled.length})`,
+  )
+})
+
+test('GitHub non-fatal timeout and parse errors preserve partial results and deterministic repository-order notice', async () => {
+  const projects = [
+    {
+      id: 'r0',
+      name: 'r0',
+      kind: 'local' as const,
+      path: '/tmp/r0',
+      githubRepo: 'acme/alpha',
+    },
+    {
+      id: 'r1',
+      name: 'r1',
+      kind: 'local' as const,
+      path: '/tmp/r1',
+      githubRepo: 'acme/bravo',
+    },
+    {
+      id: 'r2',
+      name: 'r2',
+      kind: 'local' as const,
+      path: '/tmp/r2',
+      githubRepo: 'acme/charlie',
+    },
+    {
+      id: 'r3',
+      name: 'r3',
+      kind: 'local' as const,
+      path: '/tmp/r3',
+      githubRepo: 'acme/delta',
+    },
+  ]
+
+  const service = createExternalIssuesService({
+    cacheTtlMs: 0,
+    githubConcurrency: 4,
+    exec: async (_cmd, args) => {
+      const repo = args[args.indexOf('--repo') + 1] ?? ''
+      // Deliberately finish alpha (timeout) AFTER charlie (parse error) to verify
+      // notice reduction follows sorted repository order rather than completion order.
+      if (repo === 'acme/alpha') {
+        await new Promise((r) => setTimeout(r, 40))
+        return { stdout: '', stderr: '', exitCode: 124, timedOut: true }
+      }
+      if (repo === 'acme/bravo') {
+        await new Promise((r) => setTimeout(r, 10))
+        return {
+          stdout: JSON.stringify([
+            {
+              number: 10,
+              title: 'Bravo issue',
+              body: '',
+              url: 'https://github.com/acme/bravo/issues/10',
+              state: 'OPEN',
+              updatedAt: '2026-01-02T00:00:00Z',
+              labels: [],
+            },
+          ]),
+          stderr: '',
+          exitCode: 0,
+        }
+      }
+      if (repo === 'acme/charlie') {
+        await new Promise((r) => setTimeout(r, 5))
+        return { stdout: '{not-json', stderr: '', exitCode: 0 }
+      }
+      await new Promise((r) => setTimeout(r, 15))
+      return {
+        stdout: JSON.stringify([
+          {
+            number: 20,
+            title: 'Delta issue',
+            body: '',
+            url: 'https://github.com/acme/delta/issues/20',
+            state: 'OPEN',
+            updatedAt: '2026-01-03T00:00:00Z',
+            labels: [],
+          },
+        ]),
+        stderr: '',
+        exitCode: 0,
+      }
+    },
+  })
+
+  const res = await service.list({ projects, source: 'github' })
+  assert.equal(res.issues.length, 2)
+  assert.deepEqual(
+    res.issues.map((i) => i.repo),
+    ['acme/delta', 'acme/bravo'],
+  )
+  assert.equal(res.providers[0].available, true)
+  assert.equal(res.providers[0].authenticated, true)
+  assert.equal(res.providers[0].notice, 'Failed to parse GitHub issues response for acme/charlie.')
+})

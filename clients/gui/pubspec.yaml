@@ -21,6 +21,10 @@ version: 1.0.0+1
 environment:
   sdk: ^3.13.7
 
+workspace:
+  - packages/superagent_ui
+  - packages/superagent_ui/example
+
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
 # consider running `flutter pub upgrade --major-versions`. Alternatively,
@@ -36,7 +40,7 @@ dependencies:
     sdk: flutter
 
   cupertino_ui: ^1.1.8
-  forui: ^0.27.7
+  lucide_icons_flutter: ^4.0.5
   material_ui: ^1.11.0
   flutter_bloc: ^9.1.1
   equatable: ^3.0.0
@@ -51,6 +55,8 @@ dependencies:
   file_selector: ^1.0.3
   desktop_drop: ^0.8.4
   web: ^1.1.2
+  superagent_ui:
+    path: packages/superagent_ui
   timezone: ^0.10.1
 
 dev_dependencies:

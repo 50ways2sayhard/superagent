@@ -1,7 +1,7 @@
 // `.superagent/launch.json` schema parser, validator, writer, and zero-config
 // web framework auto-detector (Vite, Next.js, Flutter Web, Node, Astro, Nuxt, Svelte, CRA).
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, join, relative, resolve, sep } from 'node:path'
+import { access, constants, lstat, mkdir, open, readFile, realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   isLoopbackUrl,
   type DetectedLaunchServer,
@@ -30,13 +30,237 @@ export function launchConfigPathFor(workspaceRoot: string): string {
 
 function isInsideRoot(root: string, candidate: string): boolean {
   const rel = relative(root, candidate)
-  return rel === '' || (!rel.startsWith('..') && rel !== '..' && !rel.startsWith(sep))
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !isAbsolute(rel))
+  )
 }
 
-export function validateLaunchConfig(
+async function resolveRealPathOrAncestor(
+  targetPath: string,
+): Promise<{ ok: true; realPath: string } | { ok: false; error: string }> {
+  const normalized = resolve(targetPath)
+  const suffix: string[] = []
+  let current = normalized
+
+  while (true) {
+    try {
+      const realExisting = await realpath(current)
+      const realPath = suffix.length > 0 ? join(realExisting, ...suffix.reverse()) : realExisting
+      return { ok: true, realPath }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (code === 'ENOENT') {
+        try {
+          const st = await lstat(current)
+          if (st.isSymbolicLink()) {
+            return { ok: false, error: 'path traverses a broken symbolic link' }
+          }
+        } catch {
+          // current itself does not exist; walk up to parent
+        }
+      } else if (code !== 'ENOTDIR') {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+      const parent = dirname(current)
+      if (parent === current) {
+        return { ok: true, realPath: normalized }
+      }
+      suffix.push(basename(current))
+      current = parent
+    }
+  }
+}
+
+export async function resolveConfinedCwd(
+  workspaceRoot: string,
+  rawCwd: string,
+  opts?: { requireExisting?: boolean },
+): Promise<
+  { ok: true; normCwd: string; realCwd: string; realRoot: string } | { ok: false; error: string }
+> {
+  const root = resolve(workspaceRoot)
+  const resolvedCwd = resolve(root, rawCwd)
+  if (!isInsideRoot(root, resolvedCwd)) {
+    return { ok: false, error: 'escapes workspace root' }
+  }
+
+  let realRoot: string
+  if (opts?.requireExisting) {
+    try {
+      realRoot = await realpath(root)
+    } catch (err) {
+      return {
+        ok: false,
+        error: `workspace root is not accessible: ${err instanceof Error ? err.message : String(err)}`,
+      }
+    }
+  } else {
+    const resolvedRoot = await resolveRealPathOrAncestor(root)
+    if (!resolvedRoot.ok) {
+      return { ok: false, error: resolvedRoot.error }
+    }
+    realRoot = resolvedRoot.realPath
+  }
+
+  const rel = relative(root, resolvedCwd)
+  if (rel) {
+    const segments = rel.split(sep).filter(Boolean)
+    let current = root
+    for (const seg of segments) {
+      current = join(current, seg)
+      try {
+        const st = await lstat(current)
+        if (st.isSymbolicLink()) {
+          let realSeg: string
+          try {
+            realSeg = await realpath(current)
+          } catch {
+            return { ok: false, error: 'traverses a broken symbolic link' }
+          }
+          if (!isInsideRoot(realRoot, realSeg)) {
+            return { ok: false, error: 'traverses a symlink pointing outside workspace root' }
+          }
+        }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code
+        if (code === 'ENOENT') {
+          if (opts?.requireExisting) {
+            return { ok: false, error: `working directory does not exist: ${rawCwd}` }
+          }
+          break
+        }
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    }
+  }
+
+  let realCwd: string
+  if (opts?.requireExisting) {
+    try {
+      realCwd = await realpath(resolvedCwd)
+    } catch (err) {
+      return {
+        ok: false,
+        error: `working directory is not accessible: ${err instanceof Error ? err.message : String(err)}`,
+      }
+    }
+  } else {
+    const resolvedTarget = await resolveRealPathOrAncestor(resolvedCwd)
+    if (!resolvedTarget.ok) {
+      return { ok: false, error: resolvedTarget.error }
+    }
+    realCwd = resolvedTarget.realPath
+  }
+
+  if (!isInsideRoot(realRoot, realCwd)) {
+    return { ok: false, error: 'escapes workspace root' }
+  }
+
+  return { ok: true, normCwd: rel || '.', realCwd, realRoot }
+}
+
+export async function assertSafeLaunchConfigPath(
+  workspaceRoot: string,
+): Promise<
+  | { ok: true; configPath: string; dirExists: boolean; fileExists: boolean; realRoot: string }
+  | { ok: false; configPath: string; error: string }
+> {
+  const root = resolve(workspaceRoot)
+  const superagentDir = join(root, '.superagent')
+  const configPath = join(superagentDir, 'launch.json')
+
+  const resolvedRoot = await resolveRealPathOrAncestor(root)
+  if (!resolvedRoot.ok) {
+    return { ok: false, configPath, error: resolvedRoot.error }
+  }
+  const realRoot = resolvedRoot.realPath
+
+  let dirStat: Awaited<ReturnType<typeof lstat>>
+  try {
+    dirStat = await lstat(superagentDir)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { ok: true, configPath, dirExists: false, fileExists: false, realRoot }
+    }
+    return {
+      ok: false,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  if (dirStat.isSymbolicLink()) {
+    return { ok: false, configPath, error: '.superagent must not be a symbolic link' }
+  }
+  if (!dirStat.isDirectory()) {
+    return { ok: false, configPath, error: '.superagent must be a directory' }
+  }
+
+  let realDir: string
+  try {
+    realDir = await realpath(superagentDir)
+  } catch (err) {
+    return {
+      ok: false,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+  if (!isInsideRoot(realRoot, realDir)) {
+    return { ok: false, configPath, error: '.superagent escapes workspace root' }
+  }
+
+  let fileStat: Awaited<ReturnType<typeof lstat>>
+  try {
+    fileStat = await lstat(configPath)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { ok: true, configPath, dirExists: true, fileExists: false, realRoot }
+    }
+    return {
+      ok: false,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  if (fileStat.isSymbolicLink()) {
+    return { ok: false, configPath, error: '.superagent/launch.json must not be a symbolic link' }
+  }
+  if (!fileStat.isFile()) {
+    return { ok: false, configPath, error: '.superagent/launch.json must be a regular file' }
+  }
+
+  let realFile: string
+  try {
+    realFile = await realpath(configPath)
+  } catch (err) {
+    return {
+      ok: false,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+  if (!isInsideRoot(realRoot, realFile)) {
+    return { ok: false, configPath, error: '.superagent/launch.json escapes workspace root' }
+  }
+
+  return { ok: true, configPath, dirExists: true, fileExists: true, realRoot }
+}
+
+export async function validateLaunchConfig(
   raw: unknown,
   workspaceRoot: string,
-): { ok: true; config: LaunchConfigFile } | { ok: false; error: string } {
+): Promise<{ ok: true; config: LaunchConfigFile } | { ok: false; error: string }> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'launch.json must be a JSON object' }
   }
@@ -77,11 +301,11 @@ export function validateLaunchConfig(
     }
 
     const rawCwd = typeof s.cwd === 'string' && s.cwd.trim() ? s.cwd.trim() : '.'
-    const resolvedCwd = resolve(root, rawCwd)
-    if (!isInsideRoot(root, resolvedCwd)) {
-      return { ok: false, error: `servers[${i}].cwd escapes workspace root` }
+    const confinedCwd = await resolveConfinedCwd(root, rawCwd)
+    if (!confinedCwd.ok) {
+      return { ok: false, error: `servers[${i}].cwd ${confinedCwd.error}` }
     }
-    const normCwd = relative(root, resolvedCwd) || '.'
+    const normCwd = confinedCwd.normCwd
 
     const port = s.port
     if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -160,16 +384,17 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
-export function parseLaunchConfigText(
+export async function parseLaunchConfigText(
   rawText: string,
   workspaceRoot: string,
   configPath = launchConfigPathFor(workspaceRoot),
-):
+): Promise<
   | { exists: true; configPath: string; config: LaunchConfigFile }
-  | { exists: true; configPath: string; error: string } {
+  | { exists: true; configPath: string; error: string }
+> {
   try {
     const raw = JSON.parse(rawText)
-    const validated = validateLaunchConfig(raw, workspaceRoot)
+    const validated = await validateLaunchConfig(raw, workspaceRoot)
     if (!validated.ok) return { exists: true, configPath, error: validated.error }
     return { exists: true, configPath, config: validated.config }
   } catch (err) {
@@ -188,19 +413,40 @@ export async function readLaunchConfig(
   | { exists: true; configPath: string; config: LaunchConfigFile }
   | { exists: true; configPath: string; error: string }
 > {
-  const configPath = launchConfigPathFor(workspaceRoot)
+  const check = await assertSafeLaunchConfigPath(workspaceRoot)
+  if (!check.ok) {
+    return { exists: true, configPath: check.configPath, error: check.error }
+  }
+  if (!check.fileExists) {
+    return { exists: false, configPath: check.configPath }
+  }
+  const configPath = check.configPath
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
   let rawText: string
+  let fh: Awaited<ReturnType<typeof open>> | undefined
   try {
-    rawText = await readFile(configPath, 'utf8')
+    fh = await open(configPath, flags)
+    rawText = await fh.readFile('utf8')
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code
     if (code === 'ENOENT' || code === 'ENOTDIR') {
       return { exists: false, configPath }
     }
+    if (code === 'ELOOP') {
+      return {
+        exists: true,
+        configPath,
+        error: '.superagent/launch.json must not be a symbolic link',
+      }
+    }
     return {
       exists: true,
       configPath,
       error: err instanceof Error ? err.message : String(err),
+    }
+  } finally {
+    if (fh) {
+      await fh.close().catch(() => {})
     }
   }
   return parseLaunchConfigText(rawText, workspaceRoot, configPath)
@@ -212,11 +458,37 @@ export async function writeLaunchConfig(
 ): Promise<
   { ok: true; configPath: string; config: LaunchConfigFile } | { ok: false; error: string }
 > {
-  const validated = validateLaunchConfig(config, workspaceRoot)
+  const validated = await validateLaunchConfig(config, workspaceRoot)
   if (!validated.ok) return validated
-  const configPath = launchConfigPathFor(workspaceRoot)
-  await mkdir(join(resolve(workspaceRoot), '.superagent'), { recursive: true })
-  await writeFile(configPath, `${JSON.stringify(validated.config, null, 2)}\n`, 'utf8')
+  const preCheck = await assertSafeLaunchConfigPath(workspaceRoot)
+  if (!preCheck.ok) {
+    return { ok: false, error: preCheck.error }
+  }
+  if (!preCheck.dirExists) {
+    await mkdir(join(resolve(workspaceRoot), '.superagent'), { recursive: true })
+    const postCheck = await assertSafeLaunchConfigPath(workspaceRoot)
+    if (!postCheck.ok) {
+      return { ok: false, error: postCheck.error }
+    }
+  }
+  const configPath = preCheck.configPath
+  const flags =
+    constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)
+  let fh: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    fh = await open(configPath, flags, 0o644)
+    await fh.writeFile(`${JSON.stringify(validated.config, null, 2)}\n`, 'utf8')
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    if (code === 'ELOOP') {
+      return { ok: false, error: '.superagent/launch.json must not be a symbolic link' }
+    }
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  } finally {
+    if (fh) {
+      await fh.close().catch(() => {})
+    }
+  }
   return { ok: true, configPath, config: validated.config }
 }
 

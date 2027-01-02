@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -6,6 +9,8 @@ import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Shared inline loading indicator for an active hook dry-run in both
 /// `HooksStage` cards and `HookEditorDialog`.
@@ -19,7 +24,7 @@ AsyncLoadingIndicator buildHookTestingIndicator(
   return AsyncLoadingIndicator(
     key: key,
     label: '正在试运行$hookTabLabel…',
-    size: FCircularProgressSizeVariant.xs,
+    size: SaSpinnerSize.sm,
     dimension: dimension,
     showLabel: true,
     labelStyle: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
@@ -60,19 +65,19 @@ class HookTestResultPanel extends StatelessWidget {
       surfaceColor = tokens.statusSuccessSurface;
       borderColor = tokens.statusSuccessBorder;
       accentColor = tokens.statusSuccess;
-      statusIcon = FLucideIcons.circleCheck;
+      statusIcon = LucideIcons.circleCheck;
       statusTitle = '试运行通过';
     } else if (isTimedOut) {
       surfaceColor = tokens.statusWarningSurface;
       borderColor = tokens.statusWarningBorder;
       accentColor = tokens.statusWarning;
-      statusIcon = FLucideIcons.triangleAlert;
+      statusIcon = LucideIcons.triangleAlert;
       statusTitle = '试运行超时';
     } else {
       surfaceColor = tokens.dangerSurface;
       borderColor = tokens.alertBorder;
       accentColor = tokens.dangerText;
-      statusIcon = FLucideIcons.circleAlert;
+      statusIcon = LucideIcons.circleAlert;
       statusTitle = '试运行失败';
     }
 

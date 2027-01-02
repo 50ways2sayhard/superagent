@@ -7,7 +7,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -42,7 +43,7 @@ final String _kSamplePngDataUri = 'data:image/png;base64,$_kSamplePngBase64';
 
 Widget _wrapWithTheme(Widget child) {
   return MaterialApp(
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: SingleChildScrollView(child: child)),
     ),
@@ -121,7 +122,7 @@ void main() {
       try {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider<ConnectionBloc>.value(
                 value: bloc,
@@ -148,7 +149,7 @@ void main() {
         await tester.pumpWidget(
           _wrapWithTheme(
             const StageEmptyCard(
-              icon: FLucideIcons.inbox,
+              icon: LucideIcons.inbox,
               title: '暂无记录',
               description: '创建一个新条目开始使用',
             ),

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
@@ -13,6 +13,8 @@ import 'package:superagent_gui/features/governance/ui/integrations/plugin_entry_
 import 'package:superagent_gui/features/governance/ui/integrations/plugins_stage.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 Future<
   ({
@@ -43,7 +45,7 @@ _pumpIntegrationsStage(WidgetTester tester, FakeTransport fake) async {
 
   await tester.pumpWidget(
     MaterialApp(
-      home: FTheme(
+      home: AppTheme(
         data: systemCjkLightDesktopTheme,
         child: ActionToastHost(
           child: MultiBlocProvider(
@@ -271,10 +273,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('不兼容：plugin requires Hub ">=9.0.0"'), findsOneWidget);
-    final confirmBtn = tester.widget<FButton>(
+    final confirmBtn = tester.widget<SaButton>(
       find.byKey(const Key('shell.plugins.install.confirmButton')),
     );
-    expect(confirmBtn.onPress, isNull);
+    expect(confirmBtn.onPressed, isNull);
   });
 
   testWidgets(

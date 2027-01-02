@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -37,9 +37,9 @@ Widget _wrapForui(Widget child, {bool dark = false}) {
     theme: (dark ? ThemeData.dark() : ThemeData.light()).copyWith(
       extensions: [tokens],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
-      child: FToaster(child: Scaffold(body: child)),
+      child: Scaffold(body: child),
     ),
   );
 }

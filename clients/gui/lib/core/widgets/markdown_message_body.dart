@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:gpt_markdown/custom_widgets/code_field.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,10 +18,12 @@ import 'mermaid_code_block.dart';
 import 'semantic_heading.dart';
 import 'uniform_selection_area.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Builds a [GptMarkdownThemeData] aligned with SuperAgent's Forui [theme]
 /// tokens for compact, readable chat-bubble Markdown in light and dark modes.
 GptMarkdownThemeData buildMarkdownThemeData(
-  FThemeData theme, {
+  AppThemeData theme, {
   AppVisualTokens? tokens,
 }) {
   final colors = theme.colors;
@@ -312,9 +317,10 @@ class MarkdownMessageBody extends StatelessWidget {
                   label: checked ? '已完成任务' : '未完成任务',
                   excludeSemantics: true,
                   child: IgnorePointer(
-                    child: FCheckbox(
+                    child: SaCheckbox(
                       value: checked,
-                      semanticsLabel: checked ? '已完成任务' : '未完成任务',
+                      semanticLabel: checked ? '已完成任务' : '未完成任务',
+                      onChanged: null,
                     ),
                   ),
                 ),
@@ -569,7 +575,7 @@ class _BrokenImageChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(FLucideIcons.imageOff, size: 14, color: tokens.textTertiary),
+          Icon(LucideIcons.imageOff, size: 14, color: tokens.textTertiary),
           const SizedBox(width: 6),
           Text(
             label,

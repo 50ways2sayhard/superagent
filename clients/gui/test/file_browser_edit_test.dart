@@ -1,7 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/directory_picker.dart';
@@ -124,6 +125,9 @@ void main() {
     String? initialFilePath = '/repo/app/README.md',
     Duration autoSaveDebounce = const Duration(milliseconds: 50),
     String hubUrl = 'http://127.0.0.1:7788',
+    VoidCallback? onTabBuild,
+    double monoFontSize = defaultMonoFontSize,
+    TextScaler textScaler = TextScaler.noScaling,
   }) async {
     tester.view.physicalSize = viewportSize;
     tester.view.devicePixelRatio = 1.0;
@@ -151,24 +155,29 @@ void main() {
         value: bloc,
         child: MaterialApp(
           theme: buildAppMaterialTheme(fTheme),
-          home: FTheme(
-            data: fTheme,
-            child: Scaffold(
-              body: BlocBuilder<ConnectionBloc, HubConnectionState>(
-                builder: (context, conn) => FileBrowserTab(
-                  tab: RightPanelTab(
-                    id: 'files-1',
-                    kind: RightPanelTabKind.files,
-                    rootPath: projectPath,
-                    previewFilePath: initialFilePath,
+          home: MediaQuery(
+            data: MediaQueryData(size: viewportSize, textScaler: textScaler),
+            child: AppTheme(
+              data: fTheme,
+              child: Scaffold(
+                body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                  builder: (context, conn) => FileBrowserTab(
+                    tab: RightPanelTab(
+                      id: 'files-1',
+                      kind: RightPanelTabKind.files,
+                      rootPath: projectPath,
+                      previewFilePath: initialFilePath,
+                    ),
+                    isAdmin: conn.user?.admin == true,
+                    isLoopbackHub: NativeDirectoryPicker.isLoopbackHubUrl(
+                      conn.hubUrl,
+                    ),
+                    projects: gov.projects,
+                    monoFontSize: monoFontSize,
+                    externalEditor: externalEditor,
+                    autoSaveDebounceDuration: autoSaveDebounce,
+                    onTabBuild: onTabBuild,
                   ),
-                  isAdmin: conn.user?.admin == true,
-                  isLoopbackHub: NativeDirectoryPicker.isLoopbackHubUrl(
-                    conn.hubUrl,
-                  ),
-                  projects: gov.projects,
-                  externalEditor: externalEditor,
-                  autoSaveDebounceDuration: autoSaveDebounce,
                 ),
               ),
             ),
@@ -780,7 +789,7 @@ void main() {
           value: connBloc,
           child: MaterialApp(
             theme: buildAppMaterialTheme(fTheme),
-            home: FTheme(
+            home: AppTheme(
               data: fTheme,
               child: Scaffold(
                 body: BlocBuilder<ConnectionBloc, HubConnectionState>(
@@ -911,7 +920,7 @@ void main() {
     final gutterFinder = find.byKey(
       const Key('shell.fileBrowser.editorGutter'),
     );
-    final gutterScroll = tester.widget<SingleChildScrollView>(gutterFinder);
+    final gutterScroll = tester.widget<ListView>(gutterFinder);
     expect(gutterScroll.controller, isNotNull);
     expect(gutterScroll.controller!.offset, 0.0);
 
@@ -924,6 +933,335 @@ void main() {
 
     expect(gutterScroll.controller!.offset, greaterThan(0.0));
   });
+
+  testWidgets(
+    'virtualized editor gutter renders bounded line numbers and updates on newline edits',
+    (tester) async {
+      final transport = buildTransport();
+      final longText = List.generate(2500, (i) => 'line ${i + 1}').join('\n');
+      transport.filePreviews['/repo/app/README.md'] = FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: longText.length,
+        mtimeMs: 1000,
+        truncated: false,
+        content: longText,
+      );
+      final editor = _RecordingExternalEditor();
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+      );
+
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+
+      final gutterFinder = find.byKey(
+        const Key('shell.fileBrowser.editorGutter'),
+      );
+      final gutterList = tester.widget<ListView>(gutterFinder);
+      expect(gutterList.prototypeItem, isA<Text>());
+      expect(gutterList.childrenDelegate.estimatedChildCount, 2500);
+
+      // Only visible viewport + cacheExtent gutter Text widgets are built.
+      final renderedTexts = find
+          .descendant(of: gutterFinder, matching: find.byType(Text))
+          .evaluate()
+          .length;
+      expect(renderedTexts, greaterThan(0));
+      expect(renderedTexts, lessThan(100));
+      expect(
+        find.descendant(of: gutterFinder, matching: find.text('1')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: gutterFinder, matching: find.text('2500')),
+        findsNothing,
+      );
+
+      final editable = tester.state<EditableTextState>(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+      );
+
+      // Inserting a newline updates the virtualized item count to 2501.
+      final withNewline = '$longText\nextra';
+      editable.updateEditingValue(
+        TextEditingValue(
+          text: withNewline,
+          selection: TextSelection.collapsed(offset: withNewline.length),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<ListView>(gutterFinder)
+            .childrenDelegate
+            .estimatedChildCount,
+        2501,
+      );
+
+      // Removing the newline restores the item count to 2500.
+      editable.updateEditingValue(
+        TextEditingValue(
+          text: longText,
+          selection: TextSelection.collapsed(offset: longText.length),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<ListView>(gutterFinder)
+            .childrenDelegate
+            .estimatedChildCount,
+        2500,
+      );
+    },
+  );
+
+  testWidgets(
+    'subsequent dirty keystrokes do not rebuild FileBrowserTab while state transitions still rebuild',
+    (tester) async {
+      final transport = buildTransport();
+      final editor = _RecordingExternalEditor();
+      var tabBuilds = 0;
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+        onTabBuild: () => tabBuilds++,
+      );
+
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+
+      final editable = tester.state<EditableTextState>(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+      );
+      const originalText = 'line 1\nline 2\n';
+
+      // First dirty edit flips isDirty false -> true and must rebuild once.
+      tabBuilds = 0;
+      editable.updateEditingValue(
+        const TextEditingValue(
+          text: '${originalText}a',
+          selection: TextSelection.collapsed(offset: originalText.length + 1),
+        ),
+      );
+      await tester.pump();
+      expect(tabBuilds, 1);
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedBadge')),
+        findsOneWidget,
+      );
+
+      // Subsequent dirty keystrokes and cursor moves must NOT rebuild the tab.
+      tabBuilds = 0;
+      for (var i = 0; i < 5; i++) {
+        final nextText = '${originalText}a${'x' * (i + 1)}';
+        editable.updateEditingValue(
+          TextEditingValue(
+            text: nextText,
+            selection: TextSelection.collapsed(offset: nextText.length),
+          ),
+        );
+        await tester.pump();
+      }
+      // Cursor-only move.
+      editable.updateEditingValue(
+        editable.textEditingValue.copyWith(
+          selection: const TextSelection.collapsed(offset: 0),
+        ),
+      );
+      await tester.pump();
+      expect(tabBuilds, 0);
+
+      // Trigger a non-conflict save error, then verify editing clears it and rebuilds.
+      transport.onWriteFile = (path, content, expectedMtimeMs, force) async {
+        throw const SuperAgentApiException(500, 'disk full');
+      };
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.saveEdit')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('disk full'), findsOneWidget);
+
+      tabBuilds = 0;
+      editable.updateEditingValue(
+        const TextEditingValue(
+          text: '${originalText}after-error',
+          selection: TextSelection.collapsed(offset: originalText.length + 11),
+        ),
+      );
+      await tester.pump();
+      expect(tabBuilds, 1);
+      expect(find.textContaining('disk full'), findsNothing);
+
+      // Reverting text back to original flips isDirty true -> false and rebuilds.
+      tabBuilds = 0;
+      editable.updateEditingValue(
+        const TextEditingValue(
+          text: originalText,
+          selection: TextSelection.collapsed(offset: originalText.length),
+        ),
+      );
+      await tester.pump();
+      expect(tabBuilds, 1);
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedBadge')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'typing on a 2500-line file keeps gutter bounded and avoids tab rebuilds',
+    (tester) async {
+      final transport = buildTransport();
+      final longText = List.generate(
+        2500,
+        (i) => 'const line${i + 1} = "sample line content ${i + 1}";',
+      ).join('\n');
+      transport.filePreviews['/repo/app/README.md'] = FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: longText.length,
+        mtimeMs: 1000,
+        truncated: false,
+        content: longText,
+      );
+      final editor = _RecordingExternalEditor();
+      var tabBuilds = 0;
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+        onTabBuild: () => tabBuilds++,
+      );
+
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+
+      final editable = tester.state<EditableTextState>(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+      );
+
+      // Warm-up edit (clean -> dirty).
+      var current = '$longText!';
+      editable.updateEditingValue(
+        TextEditingValue(
+          text: current,
+          selection: TextSelection.collapsed(offset: current.length),
+        ),
+      );
+      await tester.pump();
+
+      tabBuilds = 0;
+      const keystrokes = 10;
+      final sw = Stopwatch()..start();
+      for (var i = 0; i < keystrokes; i++) {
+        current = '$current$i';
+        editable.updateEditingValue(
+          TextEditingValue(
+            text: current,
+            selection: TextSelection.collapsed(offset: current.length),
+          ),
+        );
+        await tester.pump();
+      }
+      sw.stop();
+
+      expect(tabBuilds, 0);
+      final gutterFinder = find.byKey(
+        const Key('shell.fileBrowser.editorGutter'),
+      );
+      final renderedGutterTexts = find
+          .descendant(of: gutterFinder, matching: find.byType(Text))
+          .evaluate()
+          .length;
+      expect(renderedGutterTexts, lessThan(100));
+      // Sanity check that 10 keystrokes finish well below the unvirtualized
+      // baseline (~2.3s+); generous threshold avoids CI flakiness.
+      expect(sw.elapsedMilliseconds, lessThan(5000));
+    },
+  );
+
+  testWidgets(
+    'editor gutter stays single-line and widens dynamically for 5+ digit line numbers, large monoFontSize, and textScaler',
+    (tester) async {
+      final transport = buildTransport();
+      final manyLines = List.generate(12000, (i) => 'l$i').join('\n');
+      transport.filePreviews['/repo/app/README.md'] = FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: manyLines.length,
+        mtimeMs: 1000,
+        truncated: false,
+        content: manyLines,
+      );
+      final editor = _RecordingExternalEditor();
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+        monoFontSize: 20.0,
+        textScaler: const TextScaler.linear(1.5),
+      );
+
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+
+      final gutterFinder = find.byKey(
+        const Key('shell.fileBrowser.editorGutter'),
+      );
+      final gutterList = tester.widget<ListView>(gutterFinder);
+      final prototypeText = gutterList.prototypeItem! as Text;
+      expect(prototypeText.maxLines, 1);
+      expect(prototypeText.softWrap, isFalse);
+
+      final renderedTexts = tester
+          .widgetList<Text>(
+            find.descendant(of: gutterFinder, matching: find.byType(Text)),
+          )
+          .toList();
+      expect(renderedTexts, isNotEmpty);
+      for (final text in renderedTexts) {
+        expect(text.maxLines, 1);
+        expect(text.softWrap, isFalse);
+      }
+
+      // With 5-digit line numbers (12000), monoFontSize=20, and textScaler=1.5,
+      // gutter width must dynamically expand well past the old 68.0 clamp.
+      final gutterSize = tester.getSize(gutterFinder);
+      expect(gutterSize.width, greaterThan(68.0));
+
+      // Scroll to the bottom so 5-digit line numbers (12000) are rendered
+      // without wrapping or clipping inside the prototypeItem line height.
+      gutterList.controller!.jumpTo(
+        gutterList.controller!.position.maxScrollExtent,
+      );
+      await tester.pump();
+
+      final lastLineFinder = find.descendant(
+        of: gutterFinder,
+        matching: find.text('12000'),
+      );
+      expect(lastLineFinder, findsOneWidget);
+      final firstLineHeight = tester
+          .getSize(
+            find
+                .descendant(of: gutterFinder, matching: find.byType(Text))
+                .first,
+          )
+          .height;
+      final lastLineSize = tester.getSize(lastLineFinder);
+      expect(lastLineSize.height, closeTo(firstLineHeight, 0.5));
+    },
+  );
 
   testWidgets(
     'auto-save toggle exposes a single accessible switch label and clickable text',
@@ -947,12 +1285,12 @@ void main() {
         final switchFinder = find.byKey(
           const Key('shell.fileBrowser.autoSaveToggle'),
         );
-        expect(tester.widget<FSwitch>(switchFinder).value, isFalse);
+        expect(tester.widget<SaSwitch>(switchFinder).value, isFalse);
 
         // Clicking the visible label still toggles the switch.
         await tester.tap(find.text('自动保存'));
         await tester.pumpAndSettle();
-        expect(tester.widget<FSwitch>(switchFinder).value, isTrue);
+        expect(tester.widget<SaSwitch>(switchFinder).value, isTrue);
       } finally {
         semantics.dispose();
       }

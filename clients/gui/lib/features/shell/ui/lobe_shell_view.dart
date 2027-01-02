@@ -5,7 +5,11 @@ import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/platform/macos_window_chrome.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -58,11 +62,14 @@ String buildShellDocumentTitle({
     final label = section.label.trim();
     return label.isEmpty ? '设置 - $appName' : '设置 · $label - $appName';
   }
-  if (section == NavSection.work) {
+  if (section == NavSection.plans) {
     final planTitle = activePlanTitle?.trim();
-    if (boardViewMode == 'plans' && planTitle != null && planTitle.isNotEmpty) {
+    if (planTitle != null && planTitle.isNotEmpty) {
       return '$planTitle · 计划 - $appName';
     }
+    return '计划 - $appName';
+  }
+  if (section == NavSection.work) {
     final ticketTitle = openTicketTitle?.trim();
     final ticketLabel = openTicketLabel?.trim();
     if (ticketTitle != null && ticketTitle.isNotEmpty) {
@@ -72,19 +79,13 @@ String buildShellDocumentTitle({
               !ticketTitle.contains(ticketLabel)
           ? '$ticketLabel $ticketTitle'
           : ticketTitle;
-      return '$prefix · 工作 - $appName';
+      return '$prefix · 任务 - $appName';
     }
     if (ticketLabel != null && ticketLabel.isNotEmpty) {
-      return '$ticketLabel · 工作 - $appName';
+      return '$ticketLabel · 任务 - $appName';
     }
-    final modeLabel = switch (boardViewMode) {
-      'plans' => '计划',
-      'artifacts' => '产物库',
-      'list' => '列表',
-      'deps' => '依赖拓扑',
-      _ => '看板',
-    };
-    return '工作 · $modeLabel - $appName';
+    final modeLabel = boardViewMode == 'list' ? '列表' : '看板';
+    return '任务 · $modeLabel - $appName';
   }
   final sectionLabel = section.label.trim();
   return sectionLabel.isEmpty ? appName : '$sectionLabel - $appName';
@@ -280,9 +281,7 @@ class _LobeShellViewState extends State<LobeShellView> {
     final diffPlanId = activeTab?.kind == RightPanelTabKind.diff
         ? activeTab?.diffPlanId
         : null;
-    final viewingPlans =
-        layoutCubit?.state.section == NavSection.work &&
-        layoutCubit?.state.boardViewMode == 'plans';
+    final viewingPlans = layoutCubit?.state.section == NavSection.plans;
     final target = resolveDiffReviewTarget(
       diffPlanId: diffPlanId,
       activePlanDetail: plansState?.detail,
@@ -428,21 +427,23 @@ class _LobeShellViewState extends State<LobeShellView> {
   ) async {
     _closeQuickSearch(restoreFocus: false);
     final cubit = context.read<ShellLayoutCubit>();
-    if (cubit.state.section != NavSection.work) {
+    if (cubit.state.section != NavSection.work &&
+        cubit.state.section != NavSection.plans &&
+        cubit.state.section != NavSection.artifacts) {
       final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
       if (!proceed || !mounted || !context.mounted) return;
     }
     final layout = cubit.state;
-    if (layout.boardViewMode == 'artifacts') {
+    if (layout.section == NavSection.artifacts) {
       context.read<TicketBoardCubit?>()?.artifactsSearchChanged(query);
       context.read<PlansBloc?>()?.add(const PlanCleared());
       context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-      cubit.openWork(mode: 'artifacts');
-    } else if (layout.boardViewMode == 'plans') {
+      cubit.selectSection(NavSection.artifacts);
+    } else if (layout.section == NavSection.plans) {
       context.read<PlansBloc?>()?.add(PlanFilterChanged(searchQuery: query));
       context.read<PlansBloc?>()?.add(const PlanCleared());
       context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-      cubit.openWork(mode: 'plans');
+      cubit.openPlans();
     } else {
       context.read<TicketBoardCubit?>()?.searchChanged(query);
       context.read<PlansBloc?>()?.add(const PlanCleared());
@@ -794,13 +795,9 @@ class _LobeShellViewState extends State<LobeShellView> {
                                       );
                                     },
                                   ),
-                                  child: FScaffold(
-                                    childPad: false,
-                                    footer: sizeClass == WindowSizeClass.compact
-                                        ? _CompactBottomNav(
-                                            section: layout.section,
-                                          )
-                                        : null,
+                                  child: Material(
+                                    type: MaterialType.canvas,
+                                    color: context.visualTokens.canvas,
                                     child: Column(
                                       children: [
                                         const _ScopedShellBannerHost(),
@@ -827,6 +824,11 @@ class _LobeShellViewState extends State<LobeShellView> {
                                             },
                                           ),
                                         ),
+                                        if (sizeClass ==
+                                            WindowSizeClass.compact)
+                                          _CompactBottomNav(
+                                            section: layout.section,
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -1657,7 +1659,7 @@ class _CompactBottomNav extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       label: '底部导航',
-      child: FBottomNavigationBar(
+      child: SaBottomNavBar(
         key: const Key('shell.bottomNavigationBar'),
         index: currentIndex,
         onChange: (idx) {
@@ -1684,12 +1686,12 @@ class _CompactBottomNav extends StatelessWidget {
             }
           }());
         },
-        children: [
-          FBottomNavigationBarItem(
+        items: [
+          SaBottomNavItem(
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
-                const Icon(FLucideIcons.bot),
+                const Icon(LucideIcons.bot),
                 if (needsPersonCount > 0)
                   Positioned(
                     right: -6,
@@ -1723,20 +1725,20 @@ class _CompactBottomNav extends StatelessWidget {
             ),
             label: Text(NavSection.workbench.label),
           ),
-          FBottomNavigationBarItem(
-            icon: const Icon(FLucideIcons.kanban),
+          SaBottomNavItem(
+            icon: const Icon(LucideIcons.kanban),
             label: Text(NavSection.work.label),
           ),
-          FBottomNavigationBarItem(
-            icon: const Icon(FLucideIcons.clock),
+          SaBottomNavItem(
+            icon: const Icon(LucideIcons.clock),
             label: Text(NavSection.cron.label),
           ),
-          FBottomNavigationBarItem(
-            icon: const Icon(FLucideIcons.brain),
+          SaBottomNavItem(
+            icon: const Icon(LucideIcons.brain),
             label: Text(NavSection.decisions.label),
           ),
-          const FBottomNavigationBarItem(
-            icon: Icon(FLucideIcons.ellipsis),
+          const SaBottomNavItem(
+            icon: Icon(LucideIcons.ellipsis),
             label: Text('更多'),
           ),
         ],
@@ -1754,8 +1756,7 @@ class _ShellDocumentTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activePlanTitle = context.select<PlansBloc?, String?>((bloc) {
-      if (layout.section != NavSection.work ||
-          layout.boardViewMode != 'plans') {
+      if (layout.section != NavSection.plans) {
         return null;
       }
       final state = bloc?.state;
@@ -1935,6 +1936,7 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
   bool _focused = false;
   bool _dragging = false;
   bool _dragUpdated = false;
+  final SaPopoverController _menuController = SaPopoverController();
 
   void _finishDrag() {
     final shouldCommit = _dragging && _dragUpdated;
@@ -1955,6 +1957,7 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
 
   @override
   void dispose() {
+    _menuController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -1994,54 +1997,36 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
       decreasedValue: '${decreasedWidth.round()}px',
       onIncrease: () => widget.onStepWidth(step),
       onDecrease: () => widget.onStepWidth(-step),
-      child: FPopoverMenu(
-        menuAnchor: widget.menuAnchor,
-        childAnchor: widget.childAnchor,
-        spacing: const FPortalSpacing(6),
-        menuBuilder: (menuContext, controller, _) => [
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              FItem(
-                key: Key('${widget.menuKeyPrefix}.narrower'),
-                enabled: canNarrow,
-                prefix: const Icon(FLucideIcons.minus, size: 14),
-                title: Text('收窄 (-${step.round()}px)'),
-                onPress: canNarrow
-                    ? () {
-                        controller.hide();
-                        widget.onStepWidth(-step);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: Key('${widget.menuKeyPrefix}.wider'),
-                enabled: canWiden,
-                prefix: const Icon(FLucideIcons.plus, size: 14),
-                title: Text('加宽 (+${step.round()}px)'),
-                onPress: canWiden
-                    ? () {
-                        controller.hide();
-                        widget.onStepWidth(step);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: Key('${widget.menuKeyPrefix}.reset'),
-                enabled: canReset,
-                prefix: const Icon(FLucideIcons.rotateCcw, size: 14),
-                title: Text('恢复默认 (${widget.defaultWidth.round()}px)'),
-                onPress: canReset
-                    ? () {
-                        controller.hide();
-                        widget.onResetWidth();
-                      }
-                    : null,
-              ),
-            ],
+      child: SaMenu(
+        controller: _menuController,
+        alignEnd:
+            widget.menuAnchor == Alignment.topRight ||
+            widget.menuAnchor == Alignment.bottomRight,
+        popupGap: 6,
+        entriesBuilder: (_) => <SaMenuEntry>[
+          SaMenuItem(
+            key: Key('${widget.menuKeyPrefix}.narrower'),
+            enabled: canNarrow,
+            icon: const Icon(LucideIcons.minus, size: 14),
+            label: '收窄 (-${step.round()}px)',
+            onSelected: () => widget.onStepWidth(-step),
+          ),
+          SaMenuItem(
+            key: Key('${widget.menuKeyPrefix}.wider'),
+            enabled: canWiden,
+            icon: const Icon(LucideIcons.plus, size: 14),
+            label: '加宽 (+${step.round()}px)',
+            onSelected: () => widget.onStepWidth(step),
+          ),
+          SaMenuItem(
+            key: Key('${widget.menuKeyPrefix}.reset'),
+            enabled: canReset,
+            icon: const Icon(LucideIcons.rotateCcw, size: 14),
+            label: '恢复默认 (${widget.defaultWidth.round()}px)',
+            onSelected: widget.onResetWidth,
           ),
         ],
-        builder: (context, controller, _) => FocusableActionDetector(
+        triggerBuilder: (context, _, toggle) => FocusableActionDetector(
           focusNode: _focusNode,
           mouseCursor: SystemMouseCursors.resizeColumn,
           onShowHoverHighlight: (v) {
@@ -2071,22 +2056,22 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
             ),
             ActivateIntent: CallbackAction<ActivateIntent>(
               onInvoke: (_) {
-                controller.toggle();
+                toggle();
                 return null;
               },
             ),
             ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
               onInvoke: (_) {
-                controller.toggle();
+                toggle();
                 return null;
               },
             ),
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: controller.toggle,
+            onTap: toggle,
             onHorizontalDragStart: (_) {
-              controller.hide();
+              _menuController.hide();
               _dragUpdated = false;
               setState(() => _dragging = true);
             },
@@ -2139,8 +2124,7 @@ class _RightDockContextSyncState extends State<_RightDockContextSync> {
 
   int? _computeActivePlanId(BuildContext context) {
     final layout = context.read<ShellLayoutCubit?>()?.state;
-    if (layout?.section != NavSection.work ||
-        layout?.boardViewMode != 'plans') {
+    if (layout?.section != NavSection.plans) {
       return null;
     }
     final plans = context.read<PlansBloc?>()?.state;
