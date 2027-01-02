@@ -65,6 +65,19 @@ abstract interface class TicketRepository {
     bool clearEffort = false,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  });
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  });
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  });
   Future<void> retryTicket({
     required String ticketId,
     bool fresh = false,
@@ -283,6 +296,30 @@ class TransportTicketRepository implements TicketRepository {
   @override
   Future<void> stopTicket({required String ticketId, String? reason}) =>
       _transport.stopTicket(ticketId: ticketId, reason: reason);
+
+  @override
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  }) => _transport.updateQueuedInput(
+    ticketId: ticketId,
+    inputId: inputId,
+    text: text,
+  );
+
+  @override
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  }) => _transport.cancelQueuedInput(ticketId: ticketId, inputId: inputId);
+
+  @override
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  }) =>
+      _transport.interruptAndRedirectTicket(ticketId: ticketId, reason: reason);
 
   @override
   Future<void> retryTicket({

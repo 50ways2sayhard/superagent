@@ -68,6 +68,7 @@ import {
   addSubscription,
   bindInputsToAssignment,
   clearTicketArchived,
+  deletePendingTicketInput,
   getTicketLifecycle,
   getTicketMandateRaw,
   getTicketPlacementRaw,
@@ -75,6 +76,7 @@ import {
   listAutoArchiveCandidateIds,
   listPendingTicketInputs,
   reopenTicketRow,
+  updatePendingTicketInput,
   updateTicketPlacement,
 } from '../repos/tickets.ts'
 import { clearSnoozeInTx } from '../services/snooze.ts'
@@ -1147,7 +1149,116 @@ export function stopTicket(
     return 'stopped'
   })
   if (res === 'stopped') {
-    void Promise.resolve(c.roleSessions?.cancel?.(ticketId)).catch(() => {})
+    if (c.cancelRoleSession) {
+      c.cancelRoleSession(ticketId)
+    } else {
+      void Promise.resolve(c.roleSessions?.cancel?.(ticketId)).catch(() => {})
+    }
+  }
+  return res
+}
+
+export function updatePendingInput(
+  c: Ctx,
+  ticketId: string,
+  inputId: number,
+  text: string,
+  by: { login: string; admin: boolean },
+): 'updated' | 'not_found' | 'forbidden' | 'ended' | 'input_not_found' | 'already_bound' {
+  return tx(c.db, () => {
+    const row = getTicketLifecycle(c.db, ticketId)
+    if (!row) return 'not_found'
+    const initiator = ticketPlacement(c, ticketId)?.initiator
+    if (!by.admin && (!initiator || initiator !== by.login)) return 'forbidden'
+    if (row.ended || row.archived) return 'ended'
+    const res = updatePendingTicketInput(c.db, ticketId, inputId, text)
+    if (res === 'not_found') return 'input_not_found'
+    if (res === 'already_bound') return 'already_bound'
+    journal(c, 'ticket.input.updated', { ticketId }, { by: by.login, inputId })
+    c.notifyChange?.({ kind: 'ticket.inputs', ticketId })
+    return 'updated'
+  })
+}
+
+export function cancelPendingInput(
+  c: Ctx,
+  ticketId: string,
+  inputId: number,
+  by: { login: string; admin: boolean },
+): 'deleted' | 'not_found' | 'forbidden' | 'ended' | 'input_not_found' | 'already_bound' {
+  return tx(c.db, () => {
+    const row = getTicketLifecycle(c.db, ticketId)
+    if (!row) return 'not_found'
+    const initiator = ticketPlacement(c, ticketId)?.initiator
+    if (!by.admin && (!initiator || initiator !== by.login)) return 'forbidden'
+    if (row.ended || row.archived) return 'ended'
+    const res = deletePendingTicketInput(c.db, ticketId, inputId)
+    if (res === 'not_found') return 'input_not_found'
+    if (res === 'already_bound') return 'already_bound'
+    journal(c, 'ticket.input.canceled', { ticketId }, { by: by.login, inputId })
+    c.notifyChange?.({ kind: 'ticket.inputs', ticketId })
+    return 'deleted'
+  })
+}
+
+const MAX_REDIRECT_REASON_LEN = 64
+
+function normalizeRedirectReason(reason?: string): string | undefined {
+  if (!reason) return undefined
+  const trimmed = reason.trim()
+  if (!trimmed) return undefined
+  const code = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, MAX_REDIRECT_REASON_LEN)
+  return code || 'user_redirect'
+}
+
+// Cancel the active turn without setting `ticket_stopped`, then immediately launch pending
+// follow-up inputs on the same session via `deliverFollowUp`.
+export function interruptAndRedirect(
+  c: Ctx,
+  ticketId: string,
+  by: { login: string; admin: boolean },
+  reason?: string,
+): 'redirected' | 'not_found' | 'forbidden' | 'ended' | 'no_pending_inputs' {
+  const normalizedReason = normalizeRedirectReason(reason)
+  const res = tx(
+    c.db,
+    (): 'redirected' | 'not_found' | 'forbidden' | 'ended' | 'no_pending_inputs' => {
+      const row = getTicketLifecycle(c.db, ticketId)
+      if (!row) return 'not_found'
+      const initiator = ticketPlacement(c, ticketId)?.initiator
+      if (!by.admin && (!initiator || initiator !== by.login)) return 'forbidden'
+      if (row.ended || row.archived) return 'ended'
+      const pending = listPendingTicketInputs(c.db, ticketId)
+      if (pending.length === 0) return 'no_pending_inputs'
+      cancelOpenAssignments(c, ticketId, 'stopped')
+      cancelTicketEffects(c, ticketId)
+      deleteStates(c.db, [`${QUOTA_WAIT_NOTIFIED_PREFIX}${ticketId}`])
+      journal(
+        c,
+        'ticket.redirected',
+        { ticketId },
+        {
+          by: by.login,
+          pendingCount: pending.length,
+          ...(normalizedReason ? { reason: normalizedReason } : {}),
+        },
+      )
+      deliverFollowUp(c, ticketId)
+      notePhase(c, ticketId)
+      c.notifyChange?.({ kind: 'ticket.inputs', ticketId })
+      return 'redirected'
+    },
+  )
+  if (res === 'redirected') {
+    if (c.cancelRoleSession) {
+      c.cancelRoleSession(ticketId)
+    } else {
+      void Promise.resolve(c.roleSessions?.cancel?.(ticketId)).catch(() => {})
+    }
   }
   return res
 }

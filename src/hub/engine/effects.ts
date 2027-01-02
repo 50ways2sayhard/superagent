@@ -517,8 +517,10 @@ export async function runEffects(
   handlers: Record<string, EffectHandler>,
   only?: string[],
   onGiveUp?: Record<string, EffectGiveUpHandler>,
+  shouldSkip?: (e: DueEffectRow) => boolean,
 ): Promise<boolean> {
-  const due = listDueEffects(c.db, c.now(), only)
+  const rawDue = listDueEffects(c.db, c.now(), only)
+  const due = shouldSkip ? rawDue.filter((e) => !shouldSkip(e)) : rawDue
   const relayEffects = due.filter((e) => e.kind === 'relay')
   const rateLimitMax = c.timing.relayRateLimitMax ?? 0
   const rateLimitWindowMs = c.timing.relayRateLimitWindowMs ?? 60_000

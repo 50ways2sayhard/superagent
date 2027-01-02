@@ -253,12 +253,13 @@ export function createClientApiQueries(
           !excludeImages && r.triggerData
             ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
             : undefined
+        const effectiveAssignmentId = r.assignmentId ?? (r.roleClaimedAt !== null ? 'role' : null)
         push(
           `input:${r.id}`,
           r.item,
           r.receivedAt ?? lastAt,
           images,
-          r.assignmentId,
+          effectiveAssignmentId,
           excludeImages ? r.imageCount : undefined,
         )
       }
