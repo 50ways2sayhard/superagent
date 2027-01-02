@@ -11,11 +11,14 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   /// Deferred [GovernanceSlice]s required while this widget is mounted.
   Set<GovernanceSlice> get requiredGovernanceSlices;
 
-  /// When true, the subclass calls [syncGovernanceSliceActivationInBuild] from
-  /// `build` (using `context.select` on bloc identity) instead of subscribing
-  /// via `context.watch` in [didChangeDependencies], avoiding rebuilds on
-  /// unrelated [GovernanceState] emissions.
-  bool get selectGovernanceBlocIdentityInBuild => false;
+  /// Whether [didChangeDependencies] subscribes to the ancestor
+  /// [GovernanceBloc] via `context.watch`.
+  ///
+  /// Widgets with strict rebuild-isolation guarantees can override this to
+  /// `false` and call [syncGovernanceBlocFromBuild] inside `build` so they
+  /// only react to [GovernanceBloc] instance replacement via `context.select`
+  /// without rebuilding on unrelated state emissions.
+  bool get watchGovernanceBlocInDependencies => true;
 
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
@@ -47,15 +50,6 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
-  /// Subscribes only to ancestor [GovernanceBloc] instance identity changes
-  /// (not [GovernanceState] emissions) and synchronizes slice activation.
-  void syncGovernanceSliceActivationInBuild(BuildContext context) {
-    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
-      (bloc) => bloc,
-    );
-    _applyGovernanceSliceActivation(nextBloc);
-  }
-
   void _syncGovernanceSliceActivation({required bool listen}) {
     final nextBloc = listen
         ? context.watch<GovernanceBloc?>()
@@ -63,12 +57,19 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     _applyGovernanceSliceActivation(nextBloc);
   }
 
+  /// Subscribes narrowly to the ancestor [GovernanceBloc] instance identity
+  /// inside `build` and transfers slice activations if the instance changes.
+  void syncGovernanceBlocFromBuild(BuildContext context) {
+    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
+      (bloc) => bloc,
+    );
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!selectGovernanceBlocIdentityInBuild) {
-      _syncGovernanceSliceActivation(listen: true);
-    }
+    _syncGovernanceSliceActivation(listen: watchGovernanceBlocInDependencies);
   }
 
   @override

@@ -73,7 +73,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane>
   Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   @override
-  bool get selectGovernanceBlocIdentityInBuild => true;
+  bool get watchGovernanceBlocInDependencies => false;
 
   void _syncExecutionVisibility() {
     final nextVisible =
@@ -119,7 +119,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane>
 
   @override
   Widget build(BuildContext context) {
-    syncGovernanceSliceActivationInBuild(context);
+    syncGovernanceBlocFromBuild(context);
     final gov = widget.gov;
     final detail = widget.detail;
     final theme = context.theme;
