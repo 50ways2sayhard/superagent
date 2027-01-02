@@ -16,6 +16,7 @@ import {
 } from '../hub/hub.ts'
 import { resolvePluginEventImages } from '../hub/shared/images.ts'
 import { createClientApi, type HubBuildInfo } from '../api/http.ts'
+import { SAFE_GIT_CONFIG_ARGS } from '../protocol/git-diff.ts'
 import type { MainSessionStatus } from '../protocol/health.ts'
 import { TerminalManager } from '../adapters/terminal/manager.ts'
 import { loadNodePtyProvider } from '../adapters/terminal/node-pty.ts'
@@ -191,7 +192,7 @@ export async function serve(
   const repoRoot = resolve(import.meta.dirname, '..', '..')
   const git = (args: string[]): string => {
     try {
-      return execFileSync('git', args, {
+      return execFileSync('git', ['--no-optional-locks', ...SAFE_GIT_CONFIG_ARGS, ...args], {
         cwd: repoRoot,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],

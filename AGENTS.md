@@ -106,8 +106,8 @@ sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit  # 校验 .githook
 以下根脚本通过 `scripts/run-flutter.mjs` / `scripts/run-dart.mjs` 自动按 `FLUTTER_BIN`/`DART_BIN` → `fvm` → `~/fvm/versions/3.47.9/bin/` → `PATH` 顺序解析 SDK；当 `clients/gui/.dart_tool/package_config.json` 缺失时自动先执行 `pub get --enforce-lockfile`，已存在时保持 `--no-pub` 支持离线快速校验：
 
 ```bash
-npm run gui:format                            # 格式化 GUI Dart 代码（dart format lib test）
-npm run gui:format:check                      # 严格检查 GUI Dart 格式（dart format --output=none --set-exit-if-changed lib test）
+npm run gui:format                            # 格式化 GUI Dart 代码（dart format lib test tool）
+npm run gui:format:check                      # 严格检查 GUI Dart 格式（dart format --output=none --set-exit-if-changed lib test tool）
 npm run gui:analyze                           # 静态分析与 Lint 检查（支持干净检出自动 pub get --enforce-lockfile）
 npm run gui:test                              # 全量 Flutter 单测与 Widget 测试
 npm run gui:test -- --plain-name "xxx"        # 运行匹配用例
@@ -127,7 +127,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 - **`ci-lint`**（`ubuntu-latest`）：运行 `raven-actions/actionlint`（启用 `shellcheck`）校验 `.github/workflows/*.yml`（含本地复合 Action 引用）的语法、表达式与内联 Shell，并执行 `sh -n .githooks/pre-commit` 与 `shellcheck .githooks/pre-commit`（本地复现：`actionlint`、`sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit`）
 - **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci --ignore-scripts` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`（权衡说明：`node-pty@1.1.0` 仅内置 `darwin-*`/`win32-*` 预编译产物，`--ignore-scripts` 会跳过其 Linux `node-gyp rebuild`，因此 Linux CI 上 `test/hub/terminal.test.ts` 的 `real node-pty smoke test` 会按 `available: false` 预期跳过，其余终端管理与诊断单测照常执行；若后续在 macOS Runner 上使用 `npm ci --ignore-scripts`，须补跑 `node scripts/fix-node-pty.mjs`）
 - **GUI 并行作业**（`ubuntu-latest`，默认工作目录 `clients/gui`，共享复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml) 从根目录 `.fvmrc` 动态读取 Flutter 版本 / Dart `^3.13.7`、启用 `subosito/flutter-action` 内置缓存并执行 `flutter pub get --enforce-lockfile`）：
-  - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
+  - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test tool` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
   - **`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按 `find test -type f -name '*_test.dart' | sort` 索引取模确定性分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`（本地复现：`npm run gui:test`）
   - **`gui-web-build`**：`flutter build web --release --no-pub` 并校验 `build/web/index.html` 与 `build/web/main.dart.js`（本地复现：`npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`）
 - **`gui-verify`**（轻量聚合门禁，`needs: [gui-static, gui-test, gui-web-build]`，`if: always()`）：仅当上述全部 GUI 作业（含所有分片）均为 `success` 时通过，否则失败，保持对外统一状态检查名称。
@@ -140,7 +140,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 推送符合严格 SemVer 的版本标签（`v*.*.*`）会自动触发发布流水线；手动触发 `workflow_dispatch` 会执行完整干跑校验与打包并在 `package-checksums` 上传产物后结束、跳过 `publish`（默认只读 `contents: read`，仅标签触发的 `publish` 作业持有 `contents: write`、`id-token: write` 与 `attestations: write`）：
 
 1. **`verify`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`，从 `.fvmrc` 动态读取并输出 `flutter_version`，运行 `npm ci --ignore-scripts` → `npm run gui:pub-get -- --enforce-lockfile` → `npm run verify`。
-2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：复用 `verify` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version`（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号），先执行 `flutter pub get --enforce-lockfile` 锁定依赖，注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
+2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：复用 `verify` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version`（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号及 Release 校验门禁），先执行 `flutter pub get --enforce-lockfile` 锁定依赖；其中 `build-macos` 会先执行 `flutter build macos --debug --no-pub` 并在 `clients/gui/macos` 运行原生 `xcodebuild test`（`RunnerTests`），再以 `--no-pub` 构建 macOS Release（`build-web` 同样以 `--no-pub` 构建 Web Release），注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）、`plutil -lint "$APP_BUNDLE/Contents/Info.plist"` 与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
 3. **`package-checksums`**（`ubuntu-latest`，继承只读 `contents: read`）：在标签触发与 `workflow_dispatch` 干跑中均运行，汇总产物生成并自检 `SHA256SUMS.txt`，上传 `release-checksums-<tag>` 产物。
 4. **`publish`**（`ubuntu-latest`，仅在 `should_publish == 'true'` 的标签触发时运行，独占 `contents: write`、`id-token: write` 与 `attestations: write`）：重新下载产物与 `SHA256SUMS.txt` 并再次执行 `sha256sum -c SHA256SUMS.txt` 校验，随后调用 `actions/attest-build-provenance` 生成 SLSA 构建溯源证明并发布 GitHub Release（附带自动生成的发布说明）。
 
@@ -153,14 +153,16 @@ npm run verify
 # 2. 推导版本与提交元数据（示例标签 v0.6.0）
 RELEASE_TAG="v0.6.0"
 BUILD_NAME="0.6.0"
-BUILD_NUMBER="6000"
+BUILD_NUMBER="6000.1.0"
 COMMIT_SHA="$(git rev-parse HEAD)"
 
-# 3. 本地构建 macOS / Web Release（按需在对应平台执行）
-node scripts/run-flutter.mjs build macos --release \
+# 3. 本地运行 macOS Debug 构建与原生 RunnerTests，并构建 macOS / Web Release（按需在对应平台执行）
+node scripts/run-flutter.mjs build macos --debug --no-pub
+(cd clients/gui/macos && xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO)
+node scripts/run-flutter.mjs build macos --release --no-pub \
   --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
   --dart-define="SA_COMMIT=$COMMIT_SHA" --dart-define="SA_DIRTY=clean"
-node scripts/run-flutter.mjs build web --release \
+node scripts/run-flutter.mjs build web --release --no-pub \
   --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
   --dart-define="SA_COMMIT=$COMMIT_SHA" --dart-define="SA_DIRTY=clean"
 
