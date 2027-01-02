@@ -253,7 +253,6 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist budget caps, 
       provider: { name: 'openai', kind: 'approved_saas' },
       satisfies: ['coder.high'],
       maxConcurrent: 1,
-      maxCostUsd: 2,
       maxTurns: 15,
       env: {
         OPENAI_API_KEY: 'sk-openai-secret',
@@ -478,4 +477,87 @@ test('loadRunnerConfig tolerates legacy codex max_cost_usd on boot and logs a st
   } finally {
     console.warn = origWarn
   }
+})
+
+test('saveRunnerProfiles rejects new or modified codex max_cost_usd while tolerating untouched legacy codex profiles on disk', () => {
+  const path = join(dirname(tempDbPath()), 'workers-legacy-codex.yaml')
+  const claudeProfile: ProfileInfo = {
+    id: 'claude-main',
+    agent: 'claude_code',
+    provider: { name: 'anthropic', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    maxCostUsd: 5,
+    maxTurns: 40,
+  }
+  const newCodexWithCap: ProfileInfo = {
+    id: 'codex-new',
+    agent: 'codex',
+    provider: { name: 'openai', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    maxCostUsd: 5,
+  }
+
+  // Newly created codex profile with maxCostUsd is rejected.
+  assert.throws(
+    () => saveRunnerProfiles(path, [claudeProfile, newCodexWithCap]),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
+
+  // Seed a legacy workers.yaml containing an existing codex profile with max_cost_usd: 5.
+  writeFileSync(
+    path,
+    [
+      'workspace:',
+      '  root: /tmp/work',
+      'profiles:',
+      '  - id: claude-main',
+      '    agent: claude_code',
+      '    provider: { name: anthropic, kind: approved_saas }',
+      '    satisfies: [coder.high]',
+      '    max_cost_usd: 5',
+      '  - id: codex-legacy',
+      '    agent: codex',
+      '    provider: { name: openai, kind: approved_saas }',
+      '    satisfies: [coder.high]',
+      '    max_cost_usd: 5',
+      '    max_turns: 40',
+      '',
+    ].join('\n'),
+  )
+
+  const legacyCodex: ProfileInfo = {
+    id: 'codex-legacy',
+    agent: 'codex',
+    provider: { name: 'openai', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    maxCostUsd: 5,
+    maxTurns: 40,
+  }
+
+  // Saving an unrelated profile alongside the untouched legacy codex profile succeeds.
+  saveRunnerProfiles(path, [{ ...claudeProfile, maxCostUsd: 8 }, legacyCodex])
+  const afterUnrelated = parse(readFileSync(path, 'utf8')) as {
+    profiles: Array<Record<string, unknown>>
+  }
+  assert.equal(afterUnrelated.profiles[0].max_cost_usd, 8)
+  assert.equal(afterUnrelated.profiles[1].max_cost_usd, 5)
+
+  // Modifying the legacy codex profile's maxCostUsd is rejected.
+  assert.throws(
+    () => saveRunnerProfiles(path, [claudeProfile, { ...legacyCodex, maxCostUsd: 10 }]),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
+
+  // Switching claude-main to codex while keeping maxCostUsd is rejected.
+  assert.throws(
+    () => saveRunnerProfiles(path, [{ ...claudeProfile, agent: 'codex' }, legacyCodex]),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
+
+  // Clearing maxCostUsd on the legacy codex profile succeeds, and re-adding it afterward is rejected.
+  saveRunnerProfiles(path, [claudeProfile, { ...legacyCodex, maxCostUsd: undefined }])
+  assert.throws(
+    () => saveRunnerProfiles(path, [claudeProfile, legacyCodex]),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
 })

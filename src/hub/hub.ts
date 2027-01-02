@@ -48,6 +48,7 @@ import {
   type ScheduledWakeupRecord,
 } from './orchestration/notices.ts'
 import {
+  agentSupportsMaxCostUsd,
   allowedEffortsForAgent,
   assertNoBudgetArgConflicts,
   assertNoPermissionArgConflicts,
@@ -1121,10 +1122,15 @@ const handlers: Record<string, EffectHandler> = {
 const COLLABS = new Set<string>(['solo', 'delegate', 'review'])
 const AGENT_KINDS = new Set<string>(['claude_code', 'codex', 'pi'])
 
-export function validateProfiles(profiles: ProfileInfo[], settings: Settings): ProfileInfo[] {
+export function validateProfiles(
+  profiles: ProfileInfo[],
+  settings: Settings,
+  opts?: { existingProfiles?: readonly ProfileInfo[] },
+): ProfileInfo[] {
   if (!profiles.length) return []
   const seen = new Set<string>()
   const levels = settings.placement.dataClasses.levels
+  const existingById = new Map((opts?.existingProfiles ?? []).map((p) => [p.id, p]))
   return profiles.map((p) => {
     const id = typeof p.id === 'string' ? p.id.trim() : ''
     if (!id) throw new Error('every profile needs an id')
@@ -1181,7 +1187,18 @@ export function validateProfiles(profiles: ProfileInfo[], settings: Settings): P
       ? p.args.map((a) => String(a)).filter((a) => a.length > 0)
       : undefined
     const maxConcurrent = parseMaxConcurrent(p.maxConcurrent, `profile ${id}: max_concurrent`)
-    const maxCostUsd = parseMaxCostUsd(p.maxCostUsd, `profile ${id}: max_cost_usd`)
+    const existing = existingById.get(id)
+    const isUnchangedLegacyMaxCostUsd =
+      existing !== undefined &&
+      !agentSupportsMaxCostUsd(agent) &&
+      existing.agent === agent &&
+      existing.maxCostUsd !== undefined &&
+      p.maxCostUsd === existing.maxCostUsd
+    const maxCostUsd = parseMaxCostUsd(
+      p.maxCostUsd,
+      `profile ${id}: max_cost_usd`,
+      isUnchangedLegacyMaxCostUsd ? undefined : agent,
+    )
     const maxTurns = parseMaxTurns(p.maxTurns, `profile ${id}: max_turns`)
     const env = parseProfileEnv(p.env, `profile ${id}: env`)
     assertNoPermissionArgConflicts({
@@ -2296,7 +2313,9 @@ export function openHub(opts: HubOptions): Hub {
     next: ProfileInfo[],
     profileOpts?: { renamed?: { from: string; to: string } },
   ): ProfileInfo[] => {
-    const validated = validateProfiles(next, settings)
+    const validated = validateProfiles(next, settings, {
+      existingProfiles: c.executor.profiles,
+    })
     const nextIds = new Set(validated.map((p) => p.id))
     const renameFrom = profileOpts?.renamed?.from
     const renameTo = profileOpts?.renamed?.to

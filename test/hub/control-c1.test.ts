@@ -1147,7 +1147,7 @@ test('sa_executors(upsert) strips incompatible permissionMode, sandboxPolicy, an
   ).id
   const ctrl = session.engine.control!
 
-  // Switch claude_code (with permissionMode: 'acceptEdits') -> codex; confirm must pass validateProfiles().
+  // Switch claude_code (with permissionMode: 'acceptEdits', maxCostUsd: 4.0) -> codex; confirm must pass validateProfiles() and strip unsupported fields.
   const toCodex = (await ctrl.executors(tid, {
     action: 'upsert',
     id: 'switchable',
@@ -1167,7 +1167,7 @@ test('sa_executors(upsert) strips incompatible permissionMode, sandboxPolicy, an
   assert.ok(afterCodex)
   assert.equal(afterCodex.agent, 'codex')
   assert.equal(afterCodex.permissionMode, undefined)
-  assert.equal(afterCodex.maxCostUsd, 4.0)
+  assert.equal(afterCodex.maxCostUsd, undefined)
   assert.equal(afterCodex.maxTurns, 25)
 
   // Seed sandboxPolicy on the codex profile, then switch codex -> pi (with piProvider) -> claude_code.

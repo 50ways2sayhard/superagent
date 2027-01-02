@@ -1238,6 +1238,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                     descriptionWidget: const Text('留空表示不限制'),
                   );
                   final supportsMaxCostUsd = _supportsMaxCostUsd;
+                  final agentLabel = executorAgentLabel(_agent);
                   final maxCostUsdField = SaTextField(
                     key: const Key('shell.executors.maxCostUsdField'),
                     enabled: supportsMaxCostUsd,
@@ -1249,11 +1250,11 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                       decimal: true,
                     ),
                     labelWidget: const Text('单次费用上限 (USD)'),
-                    hint: supportsMaxCostUsd ? '例如：5.00' : 'Codex 暂不支持',
+                    hint: supportsMaxCostUsd ? '例如：5.00' : '$agentLabel 暂不支持',
                     descriptionWidget: Text(
                       supportsMaxCostUsd
                           ? '单次运行硬上限'
-                          : 'Codex 不上报费用，请改用「最大轮次」控制上限',
+                          : '$agentLabel 不上报费用，请改用「最大轮次」控制上限',
                     ),
                   );
                   final maxTurnsField = SaTextField(

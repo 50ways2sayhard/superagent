@@ -426,8 +426,8 @@ void main() {
           find.byKey(const Key('shell.executors.maxCostUsdField')),
         );
         expect(costField.enabled, isFalse);
-        expect(costField.hint, 'Codex 暂不支持');
-        expect(find.text('Codex 不上报费用，请改用「最大轮次」控制上限'), findsOneWidget);
+        expect(costField.hint, 'Codex CLI 暂不支持');
+        expect(find.text('Codex CLI 不上报费用，请改用「最大轮次」控制上限'), findsOneWidget);
         expect(find.textContaining('环境变量（1 项）'), findsOneWidget);
 
         // Expand Advanced Settings.
@@ -506,8 +506,8 @@ void main() {
           find.byKey(const Key('shell.executors.maxCostUsdField')),
         );
         expect(codexCostField.enabled, isFalse);
-        expect(codexCostField.hint, 'Codex 暂不支持');
-        expect(find.text('Codex 不上报费用，请改用「最大轮次」控制上限'), findsOneWidget);
+        expect(codexCostField.hint, 'Codex CLI 暂不支持');
+        expect(find.text('Codex CLI 不上报费用，请改用「最大轮次」控制上限'), findsOneWidget);
 
         // Switch back to Claude Code -> field re-enables with draft intact.
         await tester.tap(find.byKey(const Key('shell.executors.agentSelect')));

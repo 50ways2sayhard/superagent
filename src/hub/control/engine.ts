@@ -7,7 +7,12 @@ import { expandHome } from '../../config/path.ts'
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
-import { maskProfileEnv, parseThinkingLevel, type ProfileInfo } from '../../protocol/assignment.ts'
+import {
+  agentSupportsMaxCostUsd,
+  maskProfileEnv,
+  parseThinkingLevel,
+  type ProfileInfo,
+} from '../../protocol/assignment.ts'
 import { validateHooks } from '../../config/hooks.ts'
 import { validateLaunchConfig } from '../../config/launch.ts'
 import {
@@ -3098,7 +3103,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           ...(existing?.maxConcurrent !== undefined
             ? { maxConcurrent: existing.maxConcurrent }
             : {}),
-          ...(existing?.maxCostUsd !== undefined ? { maxCostUsd: existing.maxCostUsd } : {}),
+          ...(agentSupportsMaxCostUsd(agent) && existing?.maxCostUsd !== undefined
+            ? { maxCostUsd: existing.maxCostUsd }
+            : {}),
           ...(existing?.maxTurns !== undefined ? { maxTurns: existing.maxTurns } : {}),
         }
 
