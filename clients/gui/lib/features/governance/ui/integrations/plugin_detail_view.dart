@@ -284,8 +284,60 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           );
         }
       }
+      final referencedKeys = <String>{};
+      for (final field in manifest.configSchema) {
+        if (field.visibleWhen != null) {
+          referencedKeys.addAll(field.visibleWhen!.conditions.keys);
+        }
+        if (field.requiredWhen != null) {
+          referencedKeys.addAll(field.requiredWhen!.conditions.keys);
+        }
+      }
+      for (final refKey in referencedKeys) {
+        _schemaTextCtrls[refKey]?.addListener(_handlePredicateSourceChanged);
+      }
     }
     _baselineSnapshot = _currentSnapshot();
+  }
+
+  void _handlePredicateSourceChanged() {
+    if (!mounted) return;
+    setState(() => _formError = null);
+  }
+
+  Map<String, Object?> _currentSchemaValues(
+    List<PluginConfigFieldView> schema,
+  ) {
+    final values = <String, Object?>{};
+    for (final field in schema) {
+      switch (field.type) {
+        case 'boolean':
+          values[field.key] =
+              _schemaBoolVals[field.key] ?? (field.defaultValue == true);
+        case 'enum':
+          values[field.key] =
+              _schemaEnumVals[field.key] ?? field.defaultValue?.toString();
+        case 'number':
+          final raw = _schemaTextCtrls[field.key]?.text.trim() ?? '';
+          values[field.key] = raw.isEmpty ? null : num.tryParse(raw);
+        case 'string_list':
+          values[field.key] = splitIntegrationList(
+            _schemaTextCtrls[field.key]?.text ?? '',
+          );
+        case 'kv':
+          final map = <String, String>{};
+          for (final row
+              in _schemaKvRows[field.key] ?? const <_DetailKvRow>[]) {
+            final k = row.keyCtrl.text.trim();
+            if (k.isNotEmpty) map[k] = row.valueCtrl.text;
+          }
+          values[field.key] = map;
+        default:
+          final raw = _schemaTextCtrls[field.key]?.text.trim() ?? '';
+          values[field.key] = raw.isEmpty ? null : raw;
+      }
+    }
+    return values;
   }
 
   _PluginFormSnapshot _currentSnapshot() {
@@ -375,16 +427,29 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             )
           : <String, dynamic>{};
 
+      final liveValues = _currentSchemaValues(manifest.configSchema);
+
       for (final field in manifest.configSchema) {
+        if (!field.isVisibleFor(liveValues)) {
+          // Preserve existing saved values in prevConfig / secretStatus for hidden fields.
+          continue;
+        }
+        final effectiveRequired = field.isRequiredFor(liveValues);
         if (field.type == 'secret') {
           final incoming = _schemaTextCtrls[field.key]?.text.trim() ?? '';
           final saved = existing?.secretStatus['secrets.${field.key}'];
-          if (_clearedSecrets.contains(field.key) && incoming.isEmpty) {
+          final clearing =
+              _clearedSecrets.contains(field.key) && incoming.isEmpty;
+          if (clearing && effectiveRequired) {
+            setState(() => _formError = '请填写必填项：${field.label}');
+            return;
+          }
+          if (clearing) {
             clearSecrets.add('secrets.${field.key}');
             nextSecrets.remove(field.key);
           } else if (incoming.isNotEmpty) {
             nextSecrets[field.key] = incoming;
-          } else if (field.requiredField && saved?.configured != true) {
+          } else if (effectiveRequired && saved?.configured != true) {
             setState(() => _formError = '请填写必填项：${field.label}');
             return;
           } else {
@@ -395,11 +460,16 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         if (field.type == 'boolean') {
           prevConfig[field.key] = _schemaBoolVals[field.key] ?? false;
         } else if (field.type == 'enum') {
-          prevConfig[field.key] = _schemaEnumVals[field.key] ?? '';
+          final val = _schemaEnumVals[field.key] ?? '';
+          if (val.isEmpty && effectiveRequired) {
+            setState(() => _formError = '请填写必填项：${field.label}');
+            return;
+          }
+          prevConfig[field.key] = val;
         } else if (field.type == 'number') {
           final raw = _schemaTextCtrls[field.key]?.text.trim() ?? '';
           if (raw.isEmpty) {
-            if (field.requiredField) {
+            if (effectiveRequired) {
               setState(() => _formError = '请填写必填项：${field.label}');
               return;
             }
@@ -417,7 +487,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             _schemaTextCtrls[field.key]?.text ?? '',
           );
           if (list.isEmpty) {
-            if (field.requiredField) {
+            if (effectiveRequired) {
               setState(() => _formError = '请填写必填项：${field.label}');
               return;
             }
@@ -433,6 +503,10 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             if (k.isNotEmpty) map[k] = row.valueCtrl.text;
           }
           if (map.isEmpty) {
+            if (effectiveRequired) {
+              setState(() => _formError = '请填写必填项：${field.label}');
+              return;
+            }
             prevConfig.remove(field.key);
           } else {
             prevConfig[field.key] = map;
@@ -440,7 +514,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         } else {
           final raw = _schemaTextCtrls[field.key]?.text.trim() ?? '';
           if (raw.isEmpty) {
-            if (field.requiredField) {
+            if (effectiveRequired) {
               setState(() => _formError = '请填写必填项：${field.label}');
               return;
             }
@@ -601,27 +675,71 @@ class _PluginDetailViewState extends State<PluginDetailView> {
     );
   }
 
-  Widget _buildSchemaField(PluginConfigFieldView field) {
+  Widget _buildSchemaFieldInput(
+    PluginConfigFieldView field, {
+    required bool effectiveRequired,
+  }) {
     final existing = widget.entry.config;
+    return PluginSchemaFieldInput(
+      field: field,
+      effectiveRequired: effectiveRequired,
+      textCtrl: _schemaTextCtrls[field.key],
+      boolValue: _schemaBoolVals[field.key] ?? false,
+      enumValue: _schemaEnumVals[field.key],
+      secretStatus: existing?.secretStatus['secrets.${field.key}'],
+      secretCleared: _clearedSecrets.contains(field.key),
+      onBoolChanged: (v) => setState(() {
+        _schemaBoolVals[field.key] = v;
+        _formError = null;
+      }),
+      onEnumChanged: (v) => setState(() {
+        _schemaEnumVals[field.key] = v;
+        _formError = null;
+      }),
+      onSecretClearChanged: (v) => setState(() {
+        if (v) {
+          _clearedSecrets.add(field.key);
+        } else {
+          _clearedSecrets.remove(field.key);
+        }
+        _formError = null;
+      }),
+      kvEditor: field.type == 'kv' ? _buildKvEditor(field.key) : null,
+    );
+  }
+
+  Widget _buildSchemaField(
+    PluginConfigFieldView field, {
+    required bool effectiveRequired,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: PluginSchemaFieldInput(
-        field: field,
-        textCtrl: _schemaTextCtrls[field.key],
-        boolValue: _schemaBoolVals[field.key] ?? false,
-        enumValue: _schemaEnumVals[field.key],
-        secretStatus: existing?.secretStatus['secrets.${field.key}'],
-        secretCleared: _clearedSecrets.contains(field.key),
-        onBoolChanged: (v) => setState(() => _schemaBoolVals[field.key] = v),
-        onEnumChanged: (v) => setState(() => _schemaEnumVals[field.key] = v),
-        onSecretClearChanged: (v) => setState(() {
-          if (v) {
-            _clearedSecrets.add(field.key);
-          } else {
-            _clearedSecrets.remove(field.key);
-          }
-        }),
-        kvEditor: field.type == 'kv' ? _buildKvEditor(field.key) : null,
+      child: _buildSchemaFieldInput(
+        field,
+        effectiveRequired: effectiveRequired,
+      ),
+    );
+  }
+
+  Widget _buildPromotedSchemaField(PluginConfigFieldView field) {
+    final tokens = context.visualTokens;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Container(
+        key: Key('shell.plugins.detail.promoted.${field.key}'),
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: tokens.borderFocus, width: 2)),
+        ),
+        padding: const EdgeInsets.only(left: 12),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: tokens.canvas,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: _buildSchemaFieldInput(field, effectiveRequired: true),
+        ),
       ),
     );
   }
@@ -642,12 +760,39 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         config != null && widget.testingIntegrationId == config.id;
     final testRes = _testedHere ? widget.lastTestResult : null;
 
-    final basicSchema =
-        manifest?.configSchema.where((f) => f.section != 'advanced').toList() ??
-        const <PluginConfigFieldView>[];
-    final advancedSchema =
-        manifest?.configSchema.where((f) => f.section == 'advanced').toList() ??
-        const <PluginConfigFieldView>[];
+    final allSchema = manifest?.configSchema ?? const <PluginConfigFieldView>[];
+    final liveValues = _currentSchemaValues(allSchema);
+    final basicSchema = <PluginConfigFieldView>[];
+    final promotedFields = <PluginConfigFieldView>[];
+    final advancedSchema = <PluginConfigFieldView>[];
+    for (final field in allSchema) {
+      if (!field.isVisibleFor(liveValues)) continue;
+      if (field.section != 'advanced') {
+        basicSchema.add(field);
+      } else if (field.requiredWhen != null &&
+          field.requiredWhen!.matches(liveValues)) {
+        promotedFields.add(field);
+      } else {
+        advancedSchema.add(field);
+      }
+    }
+    final basicKeySet = {for (final f in basicSchema) f.key};
+    final promotedAfterKey = <String, List<PluginConfigFieldView>>{};
+    final trailingPromoted = <PluginConfigFieldView>[];
+    for (final field in promotedFields) {
+      String? anchorKey;
+      for (final condKey in field.requiredWhen!.conditions.keys) {
+        if (basicKeySet.contains(condKey)) {
+          anchorKey = condKey;
+          break;
+        }
+      }
+      if (anchorKey != null) {
+        promotedAfterKey.putIfAbsent(anchorKey, () => []).add(field);
+      } else {
+        trailingPromoted.add(field);
+      }
+    }
 
     final showSetupBanner =
         (status?.state == 'setup_required' && status?.circuitOpen != true) ||
@@ -1081,9 +1226,20 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                   message: _formError!,
                   margin: const EdgeInsets.only(bottom: 12),
                 ),
-              if (basicSchema.isNotEmpty)
-                for (final f in basicSchema) _buildSchemaField(f)
-              else if (manifest == null) ...[
+              if (basicSchema.isNotEmpty || trailingPromoted.isNotEmpty) ...[
+                for (final f in basicSchema) ...[
+                  _buildSchemaField(
+                    f,
+                    effectiveRequired: f.isRequiredFor(liveValues),
+                  ),
+                  for (final promoted
+                      in promotedAfterKey[f.key] ??
+                          const <PluginConfigFieldView>[])
+                    _buildPromotedSchemaField(promoted),
+                ],
+                for (final promoted in trailingPromoted)
+                  _buildPromotedSchemaField(promoted),
+              ] else if (manifest == null) ...[
                 SaTextField(
                   controller: _commandCtrl,
                   labelWidget: const Text('启动命令'),
@@ -1156,7 +1312,11 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const SizedBox(height: 8),
-                    for (final f in advancedSchema) _buildSchemaField(f),
+                    for (final f in advancedSchema)
+                      _buildSchemaField(
+                        f,
+                        effectiveRequired: f.isRequiredFor(liveValues),
+                      ),
                     if (entry.supportsChannel) ...[
                       SaTextField(
                         controller: _allowedSendersCtrl,

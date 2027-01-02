@@ -8,13 +8,17 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
+import { isForbiddenObjectKey } from '../../../config/integrations.ts'
 import { expandHome } from '../../../config/path.ts'
 import type {
   InstalledPluginManifest,
   PluginAuthManifestSpec,
+  PluginConfigFieldCondition,
   PluginConfigFieldOption,
+  PluginConfigFieldPredicate,
   PluginConfigFieldSchema,
   PluginConfigFieldType,
+  PluginConfigScalar,
   PluginDisplayMeta,
   PluginInstallMetadata,
   PluginPrerequisiteInstallSpec,
@@ -144,6 +148,90 @@ function parseOptions(raw: unknown): PluginConfigFieldOption[] | undefined {
   return out.length > 0 ? out : undefined
 }
 
+function isConfigScalar(raw: unknown): raw is PluginConfigScalar {
+  if (typeof raw === 'string' || typeof raw === 'boolean') return true
+  return typeof raw === 'number' && Number.isFinite(raw)
+}
+
+function parseScalarList(raw: unknown, label: string): PluginConfigScalar[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error(`${label} must be a non-empty list of strings, numbers, or booleans`)
+  }
+  const out: PluginConfigScalar[] = []
+  for (const item of raw) {
+    if (!isConfigScalar(item)) {
+      throw new Error(`${label} must contain only strings, numbers, or booleans`)
+    }
+    out.push(item)
+  }
+  return out
+}
+
+const VALID_CONDITION_KEYS = new Set(['equals', 'notEquals', 'not', 'in', 'notIn'])
+
+function parseFieldCondition(raw: unknown, label: string): PluginConfigFieldCondition {
+  if (isConfigScalar(raw)) {
+    return { equals: raw }
+  }
+  if (Array.isArray(raw)) {
+    return { in: parseScalarList(raw, label) }
+  }
+  if (!isPlainObject(raw)) {
+    throw new Error(`${label} must be a scalar, list, or condition object`)
+  }
+  const entries = Object.entries(raw)
+  if (entries.length === 0) {
+    throw new Error(`${label} must specify at least one condition operator`)
+  }
+  const out: PluginConfigFieldCondition = {}
+  for (const [op, val] of entries) {
+    if (!VALID_CONDITION_KEYS.has(op)) {
+      throw new Error(`${label} has unsupported operator "${op}"`)
+    }
+    if (op === 'equals') {
+      if (!isConfigScalar(val)) {
+        throw new Error(`${label}.equals must be a string, number, or boolean`)
+      }
+      out.equals = val
+    } else if (op === 'notEquals' || op === 'not') {
+      if (!isConfigScalar(val)) {
+        throw new Error(`${label}.${op} must be a string, number, or boolean`)
+      }
+      if (out.notEquals !== undefined && out.notEquals !== val) {
+        throw new Error(`${label} cannot specify conflicting "not" and "notEquals" values`)
+      }
+      out.notEquals = val
+    } else if (op === 'in') {
+      out.in = parseScalarList(val, `${label}.in`)
+    } else if (op === 'notIn') {
+      out.notIn = parseScalarList(val, `${label}.notIn`)
+    }
+  }
+  return out
+}
+
+function parseFieldPredicate(raw: unknown, label: string): PluginConfigFieldPredicate | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainObject(raw)) {
+    throw new Error(`${label} must be an object`)
+  }
+  const out: PluginConfigFieldPredicate = {}
+  for (const [rawKey, rawCond] of Object.entries(raw)) {
+    const condKey = rawKey.trim()
+    if (!condKey) {
+      throw new Error(`${label} contains an empty field key`)
+    }
+    if (isForbiddenObjectKey(condKey)) {
+      throw new Error(`${label} contains forbidden key "${condKey}"`)
+    }
+    out[condKey] = parseFieldCondition(rawCond, `${label}.${condKey}`)
+  }
+  if (Object.keys(out).length === 0) {
+    throw new Error(`${label} must specify at least one field condition`)
+  }
+  return out
+}
+
 function parseConfigSchema(raw: unknown, id: string): PluginConfigFieldSchema[] | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!Array.isArray(raw)) throw new Error(`plugin "${id}": configSchema must be a list`)
@@ -155,6 +243,9 @@ function parseConfigSchema(raw: unknown, id: string): PluginConfigFieldSchema[] 
       throw new Error(`plugin "${id}": configSchema[${i}] must be an object`)
     const key = optStr(item.key)
     if (!key) throw new Error(`plugin "${id}": configSchema[${i}].key is required`)
+    if (isForbiddenObjectKey(key)) {
+      throw new Error(`plugin "${id}": configSchema[${i}].key "${key}" is forbidden`)
+    }
     if (seen.has(key)) throw new Error(`plugin "${id}": duplicate configSchema key "${key}"`)
     seen.add(key)
     const label = optStr(item.label) ?? key
@@ -167,6 +258,14 @@ function parseConfigSchema(raw: unknown, id: string): PluginConfigFieldSchema[] 
     const options = parseOptions(item.options)
     const section =
       item.section === 'advanced' ? 'advanced' : item.section === 'basic' ? 'basic' : undefined
+    const visibleWhen = parseFieldPredicate(
+      item.visibleWhen,
+      `plugin "${id}": configSchema.${key}.visibleWhen`,
+    )
+    const requiredWhen = parseFieldPredicate(
+      item.requiredWhen,
+      `plugin "${id}": configSchema.${key}.requiredWhen`,
+    )
     out.push({
       key,
       label,
@@ -177,6 +276,8 @@ function parseConfigSchema(raw: unknown, id: string): PluginConfigFieldSchema[] 
       ...(item.defaultValue !== undefined ? { defaultValue: item.defaultValue } : {}),
       ...(options ? { options } : {}),
       ...(section ? { section } : {}),
+      ...(visibleWhen ? { visibleWhen } : {}),
+      ...(requiredWhen ? { requiredWhen } : {}),
     })
   }
   return out.length > 0 ? out : undefined

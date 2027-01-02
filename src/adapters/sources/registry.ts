@@ -5,6 +5,7 @@ import {
   mergePreservingSecrets,
   redactIntegrationConfig,
   validateIntegrationConfig,
+  validatePluginConfigAgainstSchema,
 } from '../../config/integrations.ts'
 import {
   DEFAULT_MCP_DISCOVERY_CONCURRENCY,
@@ -548,6 +549,71 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     }
   }
 
+  private matchesPluginDir(value: string, rawDir: string): boolean {
+    if (!rawDir || !value) return false
+    if (value === rawDir) return true
+    if (rawDir.endsWith('/') || rawDir.endsWith('\\')) {
+      return value.startsWith(rawDir)
+    }
+    return value.startsWith(`${rawDir}/`) || value.startsWith(`${rawDir}\\`)
+  }
+
+  private findMatchingPluginManifest(
+    cfg: IntegrationConfig,
+    manifests: readonly InstalledPluginManifest[],
+  ): InstalledPluginManifest | undefined {
+    if (cfg.kind !== 'plugin' || manifests.length === 0) return undefined
+    const cmd = typeof cfg.settings.command === 'string' ? cfg.settings.command : ''
+    const args = Array.isArray(cfg.settings.args)
+      ? cfg.settings.args.map((a) => String(a))
+      : ([] as string[])
+
+    // Priority 1: match by plugin directory path in command or args (supports custom integration IDs).
+    for (const manifest of manifests) {
+      const dirs: string[] = []
+      if (manifest.dir) dirs.push(manifest.dir)
+      if (this.pluginsDir) {
+        try {
+          const { entryDir } = resolvePluginEntryDir(this.pluginsDir, manifest.id)
+          if (entryDir && !dirs.includes(entryDir)) dirs.push(entryDir)
+        } catch {
+          // ignore invalid manifest id
+        }
+      }
+      if (
+        dirs.some(
+          (dir) =>
+            this.matchesPluginDir(cmd, dir) || args.some((a) => this.matchesPluginDir(a, dir)),
+        )
+      ) {
+        return manifest
+      }
+    }
+
+    // Priority 2: match by integration id or running pluginMeta name.
+    const cfgIdLower = cfg.id.trim().toLowerCase()
+    const metaNameLower = this.plugin.getStatus(cfg.id).pluginMeta?.name?.trim().toLowerCase()
+    for (const manifest of manifests) {
+      const manifestIdLower = manifest.id.trim().toLowerCase()
+      if (manifestIdLower === cfgIdLower || (metaNameLower && manifestIdLower === metaNameLower)) {
+        return manifest
+      }
+    }
+    return undefined
+  }
+
+  private async validatePluginSchemaForSave(
+    merged: IntegrationConfig,
+    clearSecrets?: readonly string[],
+    manifests?: readonly InstalledPluginManifest[],
+  ): Promise<void> {
+    if (merged.kind !== 'plugin') return
+    const installed = manifests ?? (await this.installedPlugins())
+    const manifest = this.findMatchingPluginManifest(merged, installed)
+    if (!manifest?.configSchema?.length) return
+    validatePluginConfigAgainstSchema(merged, manifest.configSchema, { clearSecrets })
+  }
+
   async save(
     by: string,
     rawConfig: IntegrationConfig,
@@ -559,6 +625,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     const merged = mergePreservingSecrets(prev, validated, opts?.clearSecrets, {
       replaceSecrets: opts?.replaceSecrets,
     })
+    await this.validatePluginSchemaForSave(merged, opts?.clearSecrets)
     if (renameFrom && renameFrom !== merged.id && this.configs.has(merged.id)) {
       throw new Error(`integration "${merged.id}" already exists`)
     }
@@ -585,12 +652,17 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     if (rawConfigs.length === 0) return []
     const nextConfigs = new Map(this.configs)
     const mergedList: IntegrationConfig[] = []
+    let installedManifests: InstalledPluginManifest[] | undefined
     for (const rawConfig of rawConfigs) {
       const validated = validateIntegrationConfig(rawConfig)
       const prev = nextConfigs.get(validated.id)
       const merged = mergePreservingSecrets(prev, validated, opts?.clearSecrets, {
         replaceSecrets: opts?.replaceSecrets,
       })
+      if (merged.kind === 'plugin') {
+        installedManifests ??= await this.installedPlugins()
+        await this.validatePluginSchemaForSave(merged, opts?.clearSecrets, installedManifests)
+      }
       nextConfigs.set(merged.id, merged)
       mergedList.push(merged)
     }

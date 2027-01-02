@@ -13,7 +13,13 @@ import {
   readPluginInstallMetadataAsync,
 } from '../../src/adapters/sources/plugin/discovery.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
-import type { InstalledPluginManifest } from '../../src/domain/integration.ts'
+import { integrationRoutes } from '../../src/api/routes/integrations.ts'
+import { validatePluginConfigAgainstSchema } from '../../src/config/integrations.ts'
+import {
+  evaluatePluginConfigPredicate,
+  type InstalledPluginManifest,
+  type IntegrationConfig,
+} from '../../src/domain/integration.ts'
 import { tempDir } from '../support/tmp.ts'
 
 test('discoverInstalledPlugins returns empty list when directory is missing or omitted', () => {
@@ -403,6 +409,474 @@ entry:
   await registry.close()
   await registry.installedPlugins()
   assert.equal(calls, 7)
+})
+
+test('parseConfigSchema parses visibleWhen and requiredWhen predicates (equals, notEquals/not, in, notIn) and rejects malformed rules', () => {
+  const root = tempDir('sa-plugins-cond-')
+  const goodDir = join(root, 'cond-demo')
+  mkdirSync(goodDir, { recursive: true })
+  writeFileSync(
+    join(goodDir, 'plugin.yaml'),
+    `id: cond-demo
+name: Conditional Demo
+entry:
+  command: node
+  args: [./index.mjs]
+configSchema:
+  - key: authMode
+    label: Auth Mode
+    type: enum
+    defaultValue: gh
+    options: [gh, token, device_code, webhook_only]
+  - key: allowUnauthenticated
+    label: Allow Unauthenticated
+    type: boolean
+    defaultValue: false
+    section: advanced
+    visibleWhen:
+      authMode: webhook_only
+  - key: token
+    label: Token
+    type: secret
+    section: advanced
+    visibleWhen:
+      authMode: token
+    requiredWhen:
+      authMode:
+        equals: token
+  - key: webhookSecret
+    label: Webhook Secret
+    type: secret
+    section: advanced
+    requiredWhen:
+      authMode: webhook_only
+      allowUnauthenticated:
+        not: true
+  - key: apiHost
+    label: API Host
+    type: string
+    section: advanced
+    visibleWhen:
+      authMode: [gh, token, device_code]
+  - key: customHeader
+    label: Custom Header
+    type: string
+    section: advanced
+    visibleWhen:
+      authMode:
+        notIn: [webhook_only]
+`,
+    'utf8',
+  )
+
+  const manifest = loadPluginManifest(goodDir, { checkBinaries: false })
+  const byKey = new Map(manifest.configSchema?.map((f) => [f.key, f]))
+
+  assert.deepEqual(byKey.get('allowUnauthenticated')?.visibleWhen, {
+    authMode: { equals: 'webhook_only' },
+  })
+  assert.deepEqual(byKey.get('token')?.visibleWhen, {
+    authMode: { equals: 'token' },
+  })
+  assert.deepEqual(byKey.get('token')?.requiredWhen, {
+    authMode: { equals: 'token' },
+  })
+  assert.deepEqual(byKey.get('webhookSecret')?.requiredWhen, {
+    authMode: { equals: 'webhook_only' },
+    allowUnauthenticated: { notEquals: true },
+  })
+  assert.deepEqual(byKey.get('apiHost')?.visibleWhen, {
+    authMode: { in: ['gh', 'token', 'device_code'] },
+  })
+  assert.deepEqual(byKey.get('customHeader')?.visibleWhen, {
+    authMode: { notIn: ['webhook_only'] },
+  })
+
+  // Evaluate predicates identically across modes.
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('webhookSecret')?.requiredWhen, {
+      authMode: 'webhook_only',
+      allowUnauthenticated: false,
+    }),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('webhookSecret')?.requiredWhen, {
+      authMode: 'webhook_only',
+      allowUnauthenticated: true,
+    }),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('webhookSecret')?.requiredWhen, {
+      authMode: 'gh',
+      allowUnauthenticated: false,
+    }),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('apiHost')?.visibleWhen, { authMode: 'token' }),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('apiHost')?.visibleWhen, { authMode: 'webhook_only' }),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('customHeader')?.visibleWhen, { authMode: 'gh' }),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('customHeader')?.visibleWhen, {
+      authMode: 'webhook_only',
+    }),
+    false,
+  )
+
+  // Malformed predicates are rejected with descriptive errors.
+  for (const [name, badSnippet] of [
+    ['non-object', 'visibleWhen: "authMode == token"'],
+    ['empty-object', 'visibleWhen: {}'],
+    ['unknown-operator', 'requiredWhen:\n      authMode:\n        regex: ".*"'],
+    ['empty-list', 'visibleWhen:\n      authMode: []'],
+    ['proto-key', 'visibleWhen:\n      __proto__: token'],
+    ['constructor-key', 'requiredWhen:\n      constructor: token'],
+    ['prototype-key', 'visibleWhen:\n      prototype: token'],
+  ] as const) {
+    const badDir = join(root, `bad-${name}`)
+    mkdirSync(badDir, { recursive: true })
+    writeFileSync(
+      join(badDir, 'plugin.yaml'),
+      `id: bad-${name}
+name: Bad ${name}
+entry:
+  command: node
+configSchema:
+  - key: token
+    label: Token
+    type: secret
+    ${badSnippet}
+`,
+      'utf8',
+    )
+    assert.throws(() => loadPluginManifest(badDir, { checkBinaries: false }))
+  }
+
+  // Forbidden keys in configSchema[].key are rejected too.
+  for (const forbiddenKey of ['__proto__', 'constructor', 'prototype']) {
+    const badKeyDir = join(root, `bad-key-${forbiddenKey}`)
+    mkdirSync(badKeyDir, { recursive: true })
+    writeFileSync(
+      join(badKeyDir, 'plugin.yaml'),
+      `id: bad-key
+name: Bad Key
+entry:
+  command: node
+configSchema:
+  - key: ${forbiddenKey}
+    label: Bad
+    type: string
+`,
+      'utf8',
+    )
+    assert.throws(() => loadPluginManifest(badKeyDir, { checkBinaries: false }), /forbidden/i)
+  }
+
+  // evaluatePluginConfigPredicate uses Object.hasOwn and never reads prototype chain properties.
+  const inheritedProto = { authMode: 'token', secretFlag: true }
+  const valuesWithProto = Object.create(inheritedProto) as Record<string, unknown>
+  assert.equal(
+    evaluatePluginConfigPredicate({ authMode: { equals: 'token' } }, valuesWithProto),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate({ toString: { notEquals: undefined as never } }, {}),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate({ constructor: { equals: Object as never } }, {}),
+    false,
+  )
+})
+
+test('registry.save, saveBatch, and integrations/save route enforce manifest configSchema requiredWhen rules', async (t) => {
+  const githubManifest = loadPluginManifest(resolve(process.cwd(), 'plugins/github'), {
+    checkBinaries: false,
+  })
+  const gitlabManifest = loadPluginManifest(resolve(process.cwd(), 'plugins/gitlab'), {
+    checkBinaries: false,
+  })
+
+  // Direct pure helper checks
+  assert.throws(
+    () =>
+      validatePluginConfigAgainstSchema(
+        {
+          id: 'github',
+          kind: 'plugin',
+          name: 'GitHub',
+          enabled: true,
+          settings: { command: 'node', config: { authMode: 'token' } },
+        },
+        githubManifest.configSchema,
+      ),
+    /missing required plugin config field "token"/i,
+  )
+
+  // IntegrationRegistry with built-in manifests (disabled plugins so no subprocess is spawned)
+  const persisted: IntegrationConfig[][] = []
+  const registry = new IntegrationRegistry({
+    publicUrl: 'http://127.0.0.1:0',
+    discoverPlugins: async () => [githubManifest, gitlabManifest],
+    onChanged: (next) => persisted.push(next),
+  })
+  t.after(() => registry.close())
+
+  const callSaveRoute = async (body: Record<string, unknown>) => {
+    const res = await integrationRoutes['integrations/save'].run(
+      {
+        saveIntegration: (
+          by: string,
+          cfg: IntegrationConfig,
+          opts?: { renameFrom?: string; clearSecrets?: string[]; replaceSecrets?: boolean },
+        ) => registry.save(by, cfg, opts),
+        listIntegrations: () => registry.list(),
+      } as any,
+      { login: 'admin', admin: true } as any,
+      body,
+    )
+    return res as Record<string, unknown>
+  }
+
+  // 1. Default authMode (omitted -> defaults to gh) succeeds; hidden token/oauthClientId are skipped.
+  const ghDefault = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: { command: 'node', args: [join(githubManifest.dir, 'index.mjs')] },
+    },
+  })
+  assert.equal(ghDefault.status, undefined)
+  assert.equal((ghDefault.integration as any).id, 'github')
+
+  // 2. Switching GitHub to authMode=token without token fails with HTTP 400.
+  const ghTokenMissing = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+      },
+    },
+  })
+  assert.equal(ghTokenMissing.status, 400)
+  assert.match(String(ghTokenMissing.error), /token/i)
+
+  // 3. Providing token succeeds.
+  const ghTokenOk = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+        secrets: { token: 'ghp_valid_token_123' },
+      },
+    },
+  })
+  assert.equal(ghTokenOk.status, undefined)
+
+  // 4. Re-saving with blank token preserves existing secret via mergePreservingSecrets -> succeeds.
+  const ghTokenPreserved = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token', repos: ['acme/app'] },
+        secrets: { token: '' },
+      },
+    },
+  })
+  assert.equal(ghTokenPreserved.status, undefined)
+
+  // 5. Re-saving with clearSecrets: ['secrets.token'] in token mode fails with HTTP 400.
+  const ghTokenCleared = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+      },
+    },
+    clearSecrets: ['secrets.token'],
+  })
+  assert.equal(ghTokenCleared.status, 400)
+  assert.match(String(ghTokenCleared.error), /token/i)
+
+  // 6. device_code without oauthClientId fails (400); with oauthClientId succeeds (200).
+  const ghDeviceMissing = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'device_code' },
+      },
+    },
+  })
+  assert.equal(ghDeviceMissing.status, 400)
+  assert.match(String(ghDeviceMissing.error), /oauthClientId/i)
+
+  const ghDeviceOk = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'device_code', oauthClientId: 'Iv1.abcdef123456' },
+      },
+    },
+  })
+  assert.equal(ghDeviceOk.status, undefined)
+
+  // 7. webhook_only without webhookSecret fails (400) when allowUnauthenticated defaults to false;
+  //    succeeds when allowUnauthenticated=true or when webhookSecret is provided.
+  const ghWebhookMissing = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'webhook_only' },
+      },
+    },
+  })
+  assert.equal(ghWebhookMissing.status, 400)
+  assert.match(String(ghWebhookMissing.error), /webhookSecret/i)
+
+  const ghWebhookUnauth = await callSaveRoute({
+    integration: {
+      id: 'github',
+      kind: 'plugin',
+      name: 'GitHub',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(githubManifest.dir, 'index.mjs')],
+        config: { authMode: 'webhook_only', allowUnauthenticated: true },
+      },
+    },
+  })
+  assert.equal(ghWebhookUnauth.status, undefined)
+
+  // 8. Custom integration ID matched by plugin dir path in args is also validated (GitLab).
+  const customGlMissing = await callSaveRoute({
+    integration: {
+      id: 'gitlab-enterprise',
+      kind: 'plugin',
+      name: 'GitLab Enterprise',
+      enabled: false,
+      settings: {
+        command: 'node',
+        args: [join(gitlabManifest.dir, 'index.mjs')],
+        config: { authMode: 'token' },
+      },
+    },
+  })
+  assert.equal(customGlMissing.status, 400)
+  assert.match(String(customGlMissing.error), /token/i)
+
+  // 9. saveBatch validates plugin configs atomically and does not persist on failure.
+  const persistedCountBefore = persisted.length
+  await assert.rejects(
+    () =>
+      registry.saveBatch('admin', [
+        {
+          id: 'gitlab',
+          kind: 'plugin',
+          name: 'GitLab',
+          enabled: false,
+          settings: {
+            command: 'node',
+            args: [join(gitlabManifest.dir, 'index.mjs')],
+            config: { authMode: 'token' },
+          },
+        },
+      ]),
+    /missing required plugin config field "token"/i,
+  )
+  assert.equal(persisted.length, persistedCountBefore)
+  assert.equal(registry.get('gitlab'), null)
+})
+
+test('built-in github and gitlab manifests declare conditional visibleWhen and requiredWhen rules', () => {
+  const github = loadPluginManifest(resolve(process.cwd(), 'plugins/github'), {
+    checkBinaries: false,
+  })
+  const ghByKey = new Map(github.configSchema?.map((f) => [f.key, f]))
+  assert.deepEqual(ghByKey.get('token')?.visibleWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(ghByKey.get('token')?.requiredWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(ghByKey.get('oauthClientId')?.visibleWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('oauthClientId')?.requiredWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('oauthScope')?.visibleWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('oauthBaseUrl')?.visibleWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('ghBinary')?.visibleWhen, { authMode: { equals: 'gh' } })
+  assert.deepEqual(ghByKey.get('allowUnauthenticated')?.visibleWhen, {
+    authMode: { equals: 'webhook_only' },
+  })
+  assert.deepEqual(ghByKey.get('webhookSecret')?.requiredWhen, {
+    authMode: { equals: 'webhook_only' },
+    allowUnauthenticated: { notEquals: true },
+  })
+
+  const gitlab = loadPluginManifest(resolve(process.cwd(), 'plugins/gitlab'), {
+    checkBinaries: false,
+  })
+  const glByKey = new Map(gitlab.configSchema?.map((f) => [f.key, f]))
+  assert.deepEqual(glByKey.get('token')?.visibleWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(glByKey.get('token')?.requiredWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(glByKey.get('glabBinary')?.visibleWhen, { authMode: { equals: 'glab' } })
+  assert.deepEqual(glByKey.get('allowUnauthenticated')?.visibleWhen, {
+    authMode: { equals: 'webhook_only' },
+  })
+  assert.deepEqual(glByKey.get('webhookSecret')?.requiredWhen, {
+    authMode: { equals: 'webhook_only' },
+    allowUnauthenticated: { notEquals: true },
+  })
 })
 
 test('manifest and install.json readers reject symlinks and allow link mode under symlinked parent paths', async () => {

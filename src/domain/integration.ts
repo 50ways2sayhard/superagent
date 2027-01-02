@@ -29,6 +29,17 @@ export interface PluginConfigFieldOption {
   label?: string
 }
 
+export type PluginConfigScalar = string | number | boolean
+
+export interface PluginConfigFieldCondition {
+  equals?: PluginConfigScalar
+  notEquals?: PluginConfigScalar
+  in?: PluginConfigScalar[]
+  notIn?: PluginConfigScalar[]
+}
+
+export type PluginConfigFieldPredicate = Record<string, PluginConfigFieldCondition>
+
 export interface PluginConfigFieldSchema {
   key: string
   label: string
@@ -39,6 +50,41 @@ export interface PluginConfigFieldSchema {
   defaultValue?: unknown
   options?: PluginConfigFieldOption[]
   section?: 'basic' | 'advanced'
+  visibleWhen?: PluginConfigFieldPredicate
+  requiredWhen?: PluginConfigFieldPredicate
+}
+
+export function evaluatePluginConfigCondition(
+  condition: PluginConfigFieldCondition,
+  actual: unknown,
+): boolean {
+  if (condition.equals !== undefined && actual !== condition.equals) {
+    return false
+  }
+  if (condition.notEquals !== undefined && actual === condition.notEquals) {
+    return false
+  }
+  if (condition.in !== undefined && !condition.in.some((v) => v === actual)) {
+    return false
+  }
+  if (condition.notIn !== undefined && condition.notIn.some((v) => v === actual)) {
+    return false
+  }
+  return true
+}
+
+export function evaluatePluginConfigPredicate(
+  predicate: PluginConfigFieldPredicate | undefined,
+  values: Readonly<Record<string, unknown>>,
+): boolean {
+  if (!predicate) return true
+  for (const [key, condition] of Object.entries(predicate)) {
+    const actual = Object.hasOwn(values, key) ? values[key] : undefined
+    if (!evaluatePluginConfigCondition(condition, actual)) {
+      return false
+    }
+  }
+  return true
 }
 
 export interface PluginRemediation {
