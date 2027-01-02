@@ -1039,6 +1039,18 @@ test('WebSocket preview/logs/unsubscribe with stale token does not cancel a newe
     assert.equal(staleReply.ok, true)
     assert.equal(staleReply.data?.unsubscribed, false)
 
+    // A failed subscribe (e.g. unknown project) must NOT overwrite previewSubToken
+    // or interrupt the existing active subscription for tok-b.
+    ws.send(
+      JSON.stringify({
+        id: 'sub-bad',
+        op: 'preview/logs/subscribe',
+        body: { project: 'nonexistent-proj', token: 'tok-bad' },
+      }),
+    )
+    const badReply = await waitReply('sub-bad')
+    assert.equal(badReply.ok, false)
+
     // Start a server in proj-b and confirm live preview.log events still arrive.
     const freePort = await new Promise<number>((resolvePort, rejectPort) => {
       const probe = createServer()
