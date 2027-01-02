@@ -776,29 +776,28 @@ test('copyWorktreeIncludes prunes unrelated subtrees for anchored rules', async 
   }
 })
 
-test('copyWorktreeIncludes skips unmentioned default build directories and allows explicit opt-in', async () => {
+test('copyWorktreeIncludes skips only node_modules by default, preserves build-named dirs, and supports wildcard opt-in', async () => {
   const root = tempDir('sa-wt-default-skips-')
   const sourceDir = join(root, 'src-repo')
   const worktreeDir = join(root, 'wt')
   mkdirSync(sourceDir, { recursive: true })
   mkdirSync(worktreeDir, { recursive: true })
 
-  // 1. Unanchored `.env` skips default build/env directories but still matches normal nested dirs.
-  writeFileSync(join(sourceDir, '.worktreeinclude'), '.env\n', 'utf8')
-  mkdirSync(join(sourceDir, 'packages', 'web'), { recursive: true })
-  writeFileSync(join(sourceDir, 'packages', 'web', '.env'), 'WEB=1\n', 'utf8')
-  for (const skipDir of [
-    'target',
-    'dist',
-    'build',
-    '.venv',
-    'node_modules',
-    '.next',
-    '__pycache__',
-  ]) {
-    mkdirSync(join(sourceDir, skipDir, 'nested'), { recursive: true })
-    writeFileSync(join(sourceDir, skipDir, 'nested', '.env'), 'SKIP=1\n', 'utf8')
-  }
+  // 1. Unanchored/wildcard rules skip `node_modules` (even with comments or negations mentioning it),
+  //    but do NOT silently drop matches inside directories named `build`, `out`, `dist`, `target`, etc.
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    '# node_modules comment should not opt in\n.env\n*.local.json\n**/*.env\n!node_modules/\n',
+    'utf8',
+  )
+  mkdirSync(join(sourceDir, 'packages', 'build'), { recursive: true })
+  writeFileSync(join(sourceDir, 'packages', 'build', '.env'), 'BUILD_ENV=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'tools', 'out'), { recursive: true })
+  writeFileSync(join(sourceDir, 'tools', 'out', 'config.local.json'), '{"out":true}\n', 'utf8')
+  mkdirSync(join(sourceDir, 'dist', 'nested'), { recursive: true })
+  writeFileSync(join(sourceDir, 'dist', 'nested', '.env'), 'DIST_ENV=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'node_modules', 'pkg'), { recursive: true })
+  writeFileSync(join(sourceDir, 'node_modules', 'pkg', '.env'), 'SKIP=1\n', 'utf8')
 
   const readDirs1: string[] = []
   const origReaddir = fsPromises.readdir
@@ -808,36 +807,34 @@ test('copyWorktreeIncludes skips unmentioned default build directories and allow
   })
   try {
     const copied = await copyWorktreeIncludes(sourceDir, worktreeDir)
-    assert.deepEqual(copied, ['packages/web/.env'])
-    for (const skipDir of [
-      'target',
-      'dist',
-      'build',
-      '.venv',
-      'node_modules',
-      '.next',
-      '__pycache__',
-    ]) {
-      assert.equal(
-        readDirs1.some((d) => d.includes(skipDir)),
-        false,
-        `expected ${skipDir}/ to be skipped, got readdir calls: ${JSON.stringify(readDirs1)}`,
-      )
-    }
+    assert.deepEqual([...copied].sort(), [
+      'dist/nested/.env',
+      'packages/build/.env',
+      'tools/out/config.local.json',
+    ])
+    assert.equal(
+      readDirs1.some((d) => d.includes('node_modules')),
+      false,
+      `expected node_modules/ to be skipped, got readdir calls: ${JSON.stringify(readDirs1)}`,
+    )
   } finally {
     spy.mock.restore()
   }
 
-  // 2. Explicitly mentioning build/cache directories in positive rules opts them in.
+  // 2. Literal and wildcard positive rules targeting node_modules or build-named dirs opt them in
+  //    while still pruning unrelated subdirectories.
   const worktreeDir2 = join(root, 'wt2')
   mkdirSync(worktreeDir2, { recursive: true })
   writeFileSync(
     join(sourceDir, '.worktreeinclude'),
-    'dist/manifest.json\ntarget/local.cfg\nnode_modules/.cache/config.json\n',
+    'd*st/manifest.json\nb?ild/local.cfg\nout*/config.json\nnode_*/.cache/config.json\n',
     'utf8',
   )
   writeFileSync(join(sourceDir, 'dist', 'manifest.json'), '{"ok":true}\n', 'utf8')
-  writeFileSync(join(sourceDir, 'target', 'local.cfg'), 'cfg=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'build'), { recursive: true })
+  writeFileSync(join(sourceDir, 'build', 'local.cfg'), 'cfg=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'out'), { recursive: true })
+  writeFileSync(join(sourceDir, 'out', 'config.json'), '{"o":1}\n', 'utf8')
   mkdirSync(join(sourceDir, 'node_modules', '.cache'), { recursive: true })
   writeFileSync(
     join(sourceDir, 'node_modules', '.cache', 'config.json'),
@@ -859,9 +856,10 @@ test('copyWorktreeIncludes skips unmentioned default build directories and allow
   try {
     const copied2 = await copyWorktreeIncludes(sourceDir, worktreeDir2)
     assert.deepEqual([...copied2].sort(), [
+      'build/local.cfg',
       'dist/manifest.json',
       'node_modules/.cache/config.json',
-      'target/local.cfg',
+      'out/config.json',
     ])
     assert.equal(
       readDirs2.some((d) => d.includes('lodash')),
@@ -967,19 +965,18 @@ test('copyWorktreeIncludes handles symlinked files and directories with pruning 
   assert.equal(existsSync(join(worktreeDir, 'ignored-link.txt')), false)
 })
 
-test('copyWorktreeIncludes keeps readdir count bounded when large target/ and dist/ trees exist', async () => {
+test('copyWorktreeIncludes keeps readdir count bounded when large artifact trees exist', async () => {
   const root = tempDir('sa-wt-bounded-readdir-')
   const sourceDir = join(root, 'src-repo')
   const worktreeDir = join(root, 'wt')
   mkdirSync(sourceDir, { recursive: true })
   mkdirSync(worktreeDir, { recursive: true })
 
-  writeFileSync(join(sourceDir, '.worktreeinclude'), '.env\nconfig/*.local.json\n', 'utf8')
   writeFileSync(join(sourceDir, '.env'), 'OK=1\n', 'utf8')
   mkdirSync(join(sourceDir, 'config'), { recursive: true })
   writeFileSync(join(sourceDir, 'config', 'app.local.json'), '{"ok":true}\n', 'utf8')
 
-  for (const artifactRoot of ['target', 'dist', 'build', '.venv']) {
+  for (const artifactRoot of ['target', 'dist', 'build', '.venv', 'node_modules']) {
     for (let d = 0; d < 25; d++) {
       const dir = join(sourceDir, artifactRoot, `chunk-${d}`)
       mkdirSync(dir, { recursive: true })
@@ -989,9 +986,11 @@ test('copyWorktreeIncludes keeps readdir count bounded when large target/ and di
     }
   }
 
+  // 1. Anchored rules prune all unrelated artifact trees via prefix pruning.
+  writeFileSync(join(sourceDir, '.worktreeinclude'), '/.env\nconfig/*.local.json\n', 'utf8')
   let readdirCount = 0
   const origReaddir = fsPromises.readdir
-  const spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+  let spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
     readdirCount++
     return origReaddir(...args)
   })
@@ -1000,7 +999,31 @@ test('copyWorktreeIncludes keeps readdir count bounded when large target/ and di
     assert.deepEqual([...copied].sort(), ['.env', 'config/app.local.json'])
     assert.ok(
       readdirCount < 10,
-      `expected bounded readdir calls (< 10) with large artifact trees, got ${readdirCount}`,
+      `expected bounded readdir calls (< 10) for anchored rules with large artifact trees, got ${readdirCount}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
+
+  // 2. Unanchored rule with explicit negated artifact dirs + implicit node_modules skip stays bounded.
+  const worktreeDir2 = join(root, 'wt2')
+  mkdirSync(worktreeDir2, { recursive: true })
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    '.env\nconfig/*.local.json\n!target/\n!dist/\n!build/\n!.venv/\n',
+    'utf8',
+  )
+  readdirCount = 0
+  spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readdirCount++
+    return origReaddir(...args)
+  })
+  try {
+    const copied2 = await copyWorktreeIncludes(sourceDir, worktreeDir2)
+    assert.deepEqual([...copied2].sort(), ['.env', 'config/app.local.json'])
+    assert.ok(
+      readdirCount < 10,
+      `expected bounded readdir calls (< 10) for negated artifact trees, got ${readdirCount}`,
     )
   } finally {
     spy.mock.restore()

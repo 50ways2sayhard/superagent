@@ -262,20 +262,13 @@ async function prepareEmptyTargetDir(dir: string): Promise<void> {
   }
 }
 
-const DEFAULT_SKIP_DIRS = new Set([
-  'node_modules',
-  'target',
-  'dist',
-  'build',
-  '.venv',
-  'venv',
-  '.next',
-  '.nuxt',
-  '.turbo',
-  '.cache',
-  'out',
-  '__pycache__',
-])
+const DEFAULT_SKIP_DIRS = new Set(['node_modules'])
+
+function segmentReferencesDir(segment: string, dirName: string): boolean {
+  if (segment === dirName) return true
+  if (!/[^*?]/.test(segment)) return false
+  return new RegExp(`^${globToRegex(segment)}$`).test(dirName)
+}
 
 interface IncludeRule {
   negated: boolean
@@ -358,8 +351,10 @@ function parseWorktreeIncludeRules(content: string): ParsedIncludeRules {
     }
     if (!negated) {
       for (const seg of segments) {
-        if (!seg.includes('*') && !seg.includes('?')) {
-          referencedDirs.add(seg)
+        for (const skipDir of DEFAULT_SKIP_DIRS) {
+          if (!referencedDirs.has(skipDir) && segmentReferencesDir(seg, skipDir)) {
+            referencedDirs.add(skipDir)
+          }
         }
       }
     }
