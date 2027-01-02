@@ -17,7 +17,11 @@ class _WebIframeController implements PreviewWebViewController {
   @override
   Future<void> loadUrl(String url) async {
     if (isLoopbackPreviewUrl(url)) {
-      _iframe.src = url;
+      final frameLabel = buildPreviewFrameAccessibleName(url);
+      _iframe
+        ..src = url
+        ..title = frameLabel
+        ..setAttribute('aria-label', frameLabel);
     }
   }
 
@@ -94,8 +98,11 @@ class _WebPreviewIframeState extends State<_WebPreviewIframe> {
   void initState() {
     super.initState();
     _viewType = 'superagent-preview-iframe-${_nextIframeId++}';
+    final frameLabel = buildPreviewFrameAccessibleName(widget.url);
     _iframe = web.HTMLIFrameElement()
       ..src = widget.url
+      ..title = frameLabel
+      ..setAttribute('aria-label', frameLabel)
       ..style.border = 'none'
       ..style.width = '100%'
       ..style.height = '100%'
@@ -115,7 +122,11 @@ class _WebPreviewIframeState extends State<_WebPreviewIframe> {
   void didUpdateWidget(covariant _WebPreviewIframe oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.url != oldWidget.url && isLoopbackPreviewUrl(widget.url)) {
-      _iframe.src = widget.url;
+      final frameLabel = buildPreviewFrameAccessibleName(widget.url);
+      _iframe
+        ..src = widget.url
+        ..title = frameLabel
+        ..setAttribute('aria-label', frameLabel);
     } else if (widget.reloadSeq != oldWidget.reloadSeq &&
         isLoopbackPreviewUrl(widget.url)) {
       _iframe.src = widget.url;

@@ -435,6 +435,96 @@ class StatusDotPainter extends CustomPainter {
       oldDelegate.border != border;
 }
 
+/// Compact accessible status indicator that pairs a distinct [StatusIcon] glyph
+/// with an optional visible status [label] and semantic description so status
+/// is never conveyed by color alone (WCAG 2.2 SC 1.4.1 / Techniques G14 & G182).
+///
+/// When [semanticLabel] is provided, it is exposed as the semantic label of the
+/// indicator. When [semanticLabel] is null and [label] is null (for example,
+/// when rendered as a compact icon badge inside a parent button that already
+/// announces the status), the indicator excludes itself from semantics to avoid
+/// duplicate announcements.
+class AccessibleStatusIndicator extends StatelessWidget {
+  final StatusTone tone;
+  final String? label;
+  final String? semanticLabel;
+  final bool live;
+  final double iconSize;
+  final double? slotSize;
+  final double spacing;
+  final Key? iconKey;
+  final Color? colorOverride;
+  final IconData? iconOverride;
+  final TextStyle? labelStyle;
+
+  const AccessibleStatusIndicator({
+    super.key,
+    required this.tone,
+    this.label,
+    this.semanticLabel,
+    this.live = false,
+    this.iconSize = 12.0,
+    this.slotSize,
+    this.spacing = 4.0,
+    this.iconKey,
+    this.colorOverride,
+    this.iconOverride,
+    this.labelStyle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final colors = statusToneColors(tone, context.visualTokens);
+    final textColor = colorOverride ?? colors.text;
+    final icon = StatusIcon(
+      tone: tone,
+      live: live,
+      size: iconSize,
+      slotSize: slotSize,
+      iconKey: iconKey,
+      colorOverride: colorOverride,
+      iconOverride: iconOverride,
+    );
+    final visibleLabel = label;
+    final Widget content = visibleLabel != null && visibleLabel.isNotEmpty
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              icon,
+              SizedBox(width: spacing),
+              Text(
+                visibleLabel,
+                maxLines: 1,
+                softWrap: false,
+                style:
+                    labelStyle ??
+                    theme.typography.body.xs.copyWith(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: textColor,
+                      height: 1.2,
+                      leadingDistribution: TextLeadingDistribution.even,
+                    ),
+              ),
+            ],
+          )
+        : icon;
+
+    final resolvedSemanticLabel =
+        semanticLabel ??
+        (visibleLabel != null && visibleLabel.isNotEmpty ? visibleLabel : null);
+    if (resolvedSemanticLabel != null) {
+      return Semantics(
+        label: resolvedSemanticLabel,
+        excludeSemantics: true,
+        child: content,
+      );
+    }
+    return ExcludeSemantics(child: content);
+  }
+}
+
 /// Domain-agnostic soft-tinted status pill displaying an optional [StatusIcon]
 /// and status [label].
 class StatusBadge extends StatelessWidget {

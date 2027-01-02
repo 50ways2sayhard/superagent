@@ -1905,6 +1905,185 @@ void onTap(dynamic bloc) {
     });
   });
 
+  group('Preview & split-pane accessibility guardrails', () {
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    List<String> scanUnnamedIframes(String source, String rel) {
+      final cleaned = stripDartComments(source);
+      final iframeRe = RegExp(r'\bHTMLIFrameElement\s*\(\s*\)');
+      final hasTitleRe = RegExp(
+        r'''(?:\.{1,2}\s*title\s*=|setAttribute\s*\(\s*['"]title['"])''',
+      );
+      final hasAriaLabelRe = RegExp(
+        r'''(?:setAttribute\s*\(\s*['"]aria-label['"]|\.{1,2}\s*ariaLabel\s*=)''',
+      );
+      final violations = <String>[];
+      for (final m in iframeRe.allMatches(cleaned)) {
+        final stmtEnd = cleaned.indexOf(';', m.end);
+        final slice = cleaned.substring(
+          m.start,
+          stmtEnd >= 0 ? stmtEnd + 1 : cleaned.length,
+        );
+        if (!hasTitleRe.hasMatch(slice) || !hasAriaLabelRe.hasMatch(slice)) {
+          violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+        }
+      }
+      return violations;
+    }
+
+    test('HTMLIFrameElement() in lib/ must set both title and aria-label (WCAG 2.2 SC 2.4.1 & SC 4.1.2)', () {
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        violations.addAll(scanUnnamedIframes(file.readAsStringSync(), rel));
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Every HTMLIFrameElement() must set both title and aria-label so '
+            'screen readers can identify and bypass embedded frames.',
+      );
+
+      // Negative self-checks.
+      expect(
+        scanUnnamedIframes(
+          "final f = web.HTMLIFrameElement()..src = 'http://localhost:3000';",
+          'a.dart',
+        ),
+        ['a.dart:1'],
+      );
+      expect(
+        scanUnnamedIframes(
+          "final f = web.HTMLIFrameElement()..src = url..title = 'Preview';",
+          'b.dart',
+        ),
+        ['b.dart:1'],
+      );
+      expect(
+        scanUnnamedIframes(
+          "final f = web.HTMLIFrameElement()..src = url..setAttribute('aria-label', 'Preview');",
+          'c.dart',
+        ),
+        ['c.dart:1'],
+      );
+      expect(
+        scanUnnamedIframes(
+          "final f = web.HTMLIFrameElement()..src = url; // ..title = 'x' ..setAttribute('aria-label', 'x')",
+          'd.dart',
+        ),
+        ['d.dart:1'],
+      );
+
+      // Positive self-check.
+      expect(
+        scanUnnamedIframes(
+          "final f = web.HTMLIFrameElement()..src = url..title = label..setAttribute('aria-label', label);",
+          'e.dart',
+        ),
+        isEmpty,
+      );
+    });
+
+    List<String> scanDragOnlyFocusableControls(String source, String rel) {
+      final cleaned = stripDartComments(source);
+      final callRe = RegExp(r'\bFocusableInteractiveControl\s*\(');
+      final dragHandlerRe = RegExp(
+        r'\b(?:onVerticalDragUpdate|onHorizontalDragUpdate|onPanUpdate)\s*:\s*(?!null\b)',
+      );
+      final nullOnTapRe = RegExp(r'\bonTap\s*:\s*null\b');
+      final nonNullTapUpRe = RegExp(r'\bonTapUp\s*:\s*(?!null\b)');
+      final violations = <String>[];
+      for (final m in callRe.allMatches(cleaned)) {
+        var i = m.end;
+        var depth = 1;
+        while (i < cleaned.length && depth > 0) {
+          final ch = cleaned[i];
+          if (ch == '(') {
+            depth++;
+          } else if (ch == ')') {
+            depth--;
+          }
+          i++;
+        }
+        final argSlice = cleaned.substring(
+          m.end,
+          depth == 0 ? i - 1 : cleaned.length,
+        );
+        if (dragHandlerRe.hasMatch(argSlice) &&
+            nullOnTapRe.hasMatch(argSlice) &&
+            !nonNullTapUpRe.hasMatch(argSlice)) {
+          violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+        }
+      }
+      return violations;
+    }
+
+    test('FocusableInteractiveControl drag handlers in lib/ never set onTap: null (WCAG 2.2 SC 2.5.7)', () {
+      final violations = <String>[];
+      for (final file in _dartFiles(_libDir)) {
+        final rel = _relToLib(file.path);
+        violations.addAll(
+          scanDragOnlyFocusableControls(file.readAsStringSync(), rel),
+        );
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Drag-resizable handles must provide a single-pointer alternative '
+            '(such as AccessiblePaneResizeHandle or non-null onTapUp) instead of setting onTap: null.',
+      );
+
+      // Negative self-check.
+      expect(
+        scanDragOnlyFocusableControls('''
+FocusableInteractiveControl(
+  onTap: null,
+  onVerticalDragUpdate: (d) => resize(d),
+  child: const SizedBox(),
+)
+''', 'a.dart'),
+        ['a.dart:1'],
+      );
+
+      // Positive self-checks: non-null onTap or onTapUp with drag, or onTap: null without drag.
+      expect(
+        scanDragOnlyFocusableControls('''
+FocusableInteractiveControl(
+  onTap: () => openMenu(),
+  onVerticalDragUpdate: (d) => resize(d),
+  child: const SizedBox(),
+)
+''', 'b.dart'),
+        isEmpty,
+      );
+      expect(
+        scanDragOnlyFocusableControls('''
+FocusableInteractiveControl(
+  onTap: null,
+  onTapUp: (d) => jumpTo(d),
+  onVerticalDragUpdate: (d) => scroll(d),
+  child: const SizedBox(),
+)
+''', 'b2.dart'),
+        isEmpty,
+      );
+      expect(
+        scanDragOnlyFocusableControls('''
+FocusableInteractiveControl(
+  onTap: null,
+  child: const SizedBox(),
+)
+''', 'c.dart'),
+        isEmpty,
+      );
+    });
+  });
+
   test('raw SaPopover/SaMenu/FPopover/FPopoverMenu calls are banned outside core/widgets/accessible_popover.dart', () {
     // Temporary allowlist: Preview tab accessibility work is tracked
     // separately (see non-goals).

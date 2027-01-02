@@ -6,6 +6,27 @@ import 'preview_webview_adapter_stub.dart'
     if (dart.library.io) 'preview_webview_adapter_native.dart'
     as impl;
 
+/// Builds a descriptive accessible name for the embedded preview iframe,
+/// including the validated loopback URL when available (WCAG 2.2 SC 2.4.1 /
+/// SC 4.1.2).
+String buildPreviewFrameAccessibleName(String? url) {
+  final trimmed = url?.trim() ?? '';
+  if (isLoopbackPreviewUrl(trimmed)) {
+    return '应用预览：$trimmed';
+  }
+  return '应用预览';
+}
+
+/// Builds a descriptive semantic label for a fallback preview screenshot,
+/// including the validated loopback URL when available (WCAG 2.2 SC 1.1.1).
+String buildPreviewScreenshotSemanticLabel(String? url) {
+  final trimmed = url?.trim() ?? '';
+  if (isLoopbackPreviewUrl(trimmed)) {
+    return '应用预览截图：$trimmed';
+  }
+  return '应用预览截图';
+}
+
 /// Controller for the embedded preview webview (macOS WKWebView, Web iframe,
 /// or fallback canvas).
 abstract class PreviewWebViewController {

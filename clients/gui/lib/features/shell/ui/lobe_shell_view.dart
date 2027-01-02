@@ -14,7 +14,6 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../../../core/platform/macos_window_chrome.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
-import '../../../core/widgets/accessible_popover.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../git_diff/state/review_comment.dart';
 import '../../governance/state/governance_bloc.dart';
@@ -41,6 +40,7 @@ import 'center/workbench_composer.dart';
 import 'chrome/banners.dart';
 import 'dialogs/keyboard_shortcuts_dialog.dart';
 import 'dialogs/quick_search_overlay.dart';
+import '../../../core/widgets/accessible_pane_resize_handle.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/modal_overlay_shell.dart';
 import '../../../core/platform/shortcut_platform.dart';
@@ -1120,14 +1120,15 @@ class _LobeShellViewState extends State<LobeShellView> {
                   width: AppVisualTokens.minTargetSize,
                   child: FocusTraversalOrder(
                     order: const NumericFocusOrder(2),
-                    child: _PaneResizeHandle(
+                    child: AccessiblePaneResizeHandle(
                       handleKey: const Key('shell.leftResizeHandle'),
                       menuKeyPrefix: 'shell.leftResizeHandle',
+                      axis: Axis.horizontal,
                       semanticLabel: '调整左侧栏宽度',
-                      currentWidth: layout.leftSidebarWidth,
-                      minWidth: ShellLayoutState.minLeftSidebarWidth,
-                      maxWidth: ShellLayoutState.maxLeftSidebarWidth,
-                      defaultWidth: ShellLayoutState.defaultLeftSidebarWidth,
+                      currentSize: layout.leftSidebarWidth,
+                      minSize: ShellLayoutState.minLeftSidebarWidth,
+                      maxSize: ShellLayoutState.maxLeftSidebarWidth,
+                      defaultSize: ShellLayoutState.defaultLeftSidebarWidth,
                       menuAnchor: AlignmentDirectional.centerStart,
                       childAnchor: AlignmentDirectional.centerEnd,
                       onDragDelta: (dx) {
@@ -1150,13 +1151,13 @@ class _LobeShellViewState extends State<LobeShellView> {
                           cubit.state.leftSidebarWidth + delta,
                         );
                       },
-                      onStepWidth: (delta) {
+                      onStepSize: (delta) {
                         final cubit = context.read<ShellLayoutCubit>();
                         cubit.setLeftSidebarWidth(
                           cubit.state.leftSidebarWidth + delta,
                         );
                       },
-                      onResetWidth: () {
+                      onResetSize: () {
                         context.read<ShellLayoutCubit>().setLeftSidebarWidth(
                           ShellLayoutState.defaultLeftSidebarWidth,
                         );
@@ -1179,14 +1180,15 @@ class _LobeShellViewState extends State<LobeShellView> {
                   width: AppVisualTokens.minTargetSize,
                   child: FocusTraversalOrder(
                     order: const NumericFocusOrder(4),
-                    child: _PaneResizeHandle(
+                    child: AccessiblePaneResizeHandle(
                       handleKey: const Key('shell.rightResizeHandle'),
                       menuKeyPrefix: 'shell.rightResizeHandle',
+                      axis: Axis.horizontal,
                       semanticLabel: '调整右侧面板宽度',
-                      currentWidth: viewport.rightDockWidth,
-                      minWidth: ShellLayoutState.minRightInspectorWidth,
-                      maxWidth: ShellLayoutState.maxRightInspectorWidth,
-                      defaultWidth: ShellLayoutState.defaultRightInspectorWidth,
+                      currentSize: viewport.rightDockWidth,
+                      minSize: ShellLayoutState.minRightInspectorWidth,
+                      maxSize: ShellLayoutState.maxRightInspectorWidth,
+                      defaultSize: ShellLayoutState.defaultRightInspectorWidth,
                       menuAnchor: AlignmentDirectional.centerEnd,
                       childAnchor: AlignmentDirectional.centerStart,
                       onDragDelta: (dx) {
@@ -1213,14 +1215,14 @@ class _LobeShellViewState extends State<LobeShellView> {
                             : cubit.state.rightInspectorWidth;
                         cubit.setRightInspectorWidth(current - delta);
                       },
-                      onStepWidth: (delta) {
+                      onStepSize: (delta) {
                         final cubit = context.read<ShellLayoutCubit>();
                         final current = cubit.state.rightInspectorWide
                             ? viewport.rightDockWidth
                             : cubit.state.rightInspectorWidth;
                         cubit.setRightInspectorWidth(current + delta);
                       },
-                      onResetWidth: () {
+                      onResetSize: () {
                         context.read<ShellLayoutCubit>().setRightInspectorWidth(
                           ShellLayoutState.defaultRightInspectorWidth,
                         );
@@ -1934,229 +1936,6 @@ class _SkipToMainLinkState extends State<_SkipToMainLink> {
                     color: theme.colors.primaryForeground,
                     fontWeight: FontWeight.w600,
                   ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ResizePaneIntent extends Intent {
-  final double dx;
-
-  const _ResizePaneIntent(this.dx);
-}
-
-class _PaneResizeHandle extends StatefulWidget {
-  static const double _kArrowStep = 24.0;
-  static const double _kShiftArrowStep = 48.0;
-
-  final Key handleKey;
-  final String menuKeyPrefix;
-  final String semanticLabel;
-  final double currentWidth;
-  final double minWidth;
-  final double maxWidth;
-  final double defaultWidth;
-  final AlignmentGeometry menuAnchor;
-  final AlignmentGeometry childAnchor;
-  final ValueChanged<double> onDragDelta;
-  final VoidCallback onDragEnd;
-  final ValueChanged<double> onKeyboardDelta;
-  final ValueChanged<double> onStepWidth;
-  final VoidCallback onResetWidth;
-
-  const _PaneResizeHandle({
-    required this.handleKey,
-    required this.menuKeyPrefix,
-    required this.semanticLabel,
-    required this.currentWidth,
-    required this.minWidth,
-    required this.maxWidth,
-    required this.defaultWidth,
-    required this.menuAnchor,
-    required this.childAnchor,
-    required this.onDragDelta,
-    required this.onDragEnd,
-    required this.onKeyboardDelta,
-    required this.onStepWidth,
-    required this.onResetWidth,
-  });
-
-  @override
-  State<_PaneResizeHandle> createState() => _PaneResizeHandleState();
-}
-
-class _PaneResizeHandleState extends State<_PaneResizeHandle> {
-  late final FocusNode _focusNode;
-  bool _hovered = false;
-  bool _focused = false;
-  bool _dragging = false;
-  bool _dragUpdated = false;
-  final SaPopoverController _menuController = SaPopoverController();
-
-  void _finishDrag() {
-    final shouldCommit = _dragging && _dragUpdated;
-    if (_dragging) {
-      setState(() => _dragging = false);
-    }
-    _dragUpdated = false;
-    if (shouldCommit) {
-      widget.onDragEnd();
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _focusNode = FocusNode(debugLabel: widget.menuKeyPrefix);
-  }
-
-  @override
-  void dispose() {
-    _menuController.dispose();
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final active = _hovered || _dragging || _focused;
-    final tokens = context.visualTokens;
-    final indicatorColor = _focused
-        ? tokens.borderFocus
-        : _dragging
-        ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.35)!
-        : _hovered
-        ? tokens.borderSubtle
-        : Colors.transparent;
-    final step = _PaneResizeHandle._kArrowStep;
-    final shiftStep = _PaneResizeHandle._kShiftArrowStep;
-    final canNarrow = widget.currentWidth > widget.minWidth + 0.5;
-    final canWiden = widget.currentWidth < widget.maxWidth - 0.5;
-    final canReset = (widget.currentWidth - widget.defaultWidth).abs() >= 0.5;
-    final increasedWidth = (widget.currentWidth + step).clamp(
-      widget.minWidth,
-      widget.maxWidth,
-    );
-    final decreasedWidth = (widget.currentWidth - step).clamp(
-      widget.minWidth,
-      widget.maxWidth,
-    );
-
-    return AccessiblePopoverMenu(
-      controller: _menuController,
-      childFocusNode: _focusNode,
-      alignEnd:
-          widget.menuAnchor == Alignment.topRight ||
-          widget.menuAnchor == Alignment.bottomRight,
-      popupGap: 6,
-      entriesBuilder: (_) => <SaMenuEntry>[
-        SaMenuItem(
-          key: Key('${widget.menuKeyPrefix}.narrower'),
-          enabled: canNarrow,
-          icon: const Icon(LucideIcons.minus, size: 14),
-          label: '收窄 (-${step.round()}px)',
-          onSelected: () => widget.onStepWidth(-step),
-        ),
-        SaMenuItem(
-          key: Key('${widget.menuKeyPrefix}.wider'),
-          enabled: canWiden,
-          icon: const Icon(LucideIcons.plus, size: 14),
-          label: '加宽 (+${step.round()}px)',
-          onSelected: () => widget.onStepWidth(step),
-        ),
-        SaMenuItem(
-          key: Key('${widget.menuKeyPrefix}.reset'),
-          enabled: canReset,
-          icon: const Icon(LucideIcons.rotateCcw, size: 14),
-          label: '恢复默认 (${widget.defaultWidth.round()}px)',
-          onSelected: widget.onResetWidth,
-        ),
-      ],
-      triggerBuilder: (context, expanded, triggerFocusNode, toggle) => Semantics(
-        key: widget.handleKey,
-        container: true,
-        slider: true,
-        expanded: expanded,
-        label: widget.semanticLabel,
-        value: '${widget.currentWidth.round()}px',
-        increasedValue: '${increasedWidth.round()}px',
-        decreasedValue: '${decreasedWidth.round()}px',
-        onIncrease: () => widget.onStepWidth(step),
-        onDecrease: () => widget.onStepWidth(-step),
-        child: FocusableActionDetector(
-          focusNode: triggerFocusNode,
-          mouseCursor: SystemMouseCursors.resizeColumn,
-          onShowHoverHighlight: (v) {
-            if (_hovered != v && mounted) setState(() => _hovered = v);
-          },
-          onShowFocusHighlight: (v) {
-            if (_focused != v && mounted) setState(() => _focused = v);
-          },
-          shortcuts: <ShortcutActivator, Intent>{
-            SingleActivator(LogicalKeyboardKey.arrowLeft): _ResizePaneIntent(
-              -step,
-            ),
-            SingleActivator(LogicalKeyboardKey.arrowRight): _ResizePaneIntent(
-              step,
-            ),
-            SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
-                _ResizePaneIntent(-shiftStep),
-            SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
-                _ResizePaneIntent(shiftStep),
-          },
-          actions: <Type, Action<Intent>>{
-            _ResizePaneIntent: CallbackAction<_ResizePaneIntent>(
-              onInvoke: (intent) {
-                widget.onKeyboardDelta(intent.dx);
-                return null;
-              },
-            ),
-            ActivateIntent: CallbackAction<ActivateIntent>(
-              onInvoke: (_) {
-                toggle();
-                return null;
-              },
-            ),
-            ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
-              onInvoke: (_) {
-                toggle();
-                return null;
-              },
-            ),
-          },
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: toggle,
-            onHorizontalDragStart: (_) {
-              _menuController.hide();
-              _dragUpdated = false;
-              setState(() => _dragging = true);
-            },
-            onHorizontalDragUpdate: (d) {
-              _dragUpdated = true;
-              widget.onDragDelta(d.delta.dx);
-            },
-            onHorizontalDragEnd: (_) => _finishDrag(),
-            onHorizontalDragCancel: _finishDrag,
-            // The enclosing Positioned already fixes the 24px pointer target
-            // width; loosen constraints via Center so the visual hairline does
-            // not stretch to the full 24px hit strip.
-            child: Center(
-              child: AnimatedContainer(
-                key: Key('${widget.menuKeyPrefix}.indicator'),
-                duration: const Duration(milliseconds: 120),
-                width: _focused ? 3 : (active ? 2 : 0),
-                height: double.infinity,
-                decoration: BoxDecoration(
-                  color: indicatorColor,
-                  borderRadius: _focused
-                      ? BorderRadius.circular(AppVisualTokens.radiusMicro)
-                      : BorderRadius.zero,
                 ),
               ),
             ),

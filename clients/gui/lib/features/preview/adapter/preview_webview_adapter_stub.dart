@@ -118,7 +118,11 @@ class _PreviewFallbackCanvasState extends State<PreviewFallbackCanvas> {
         color: tokens.canvas,
         alignment: Alignment.topCenter,
         child: SingleChildScrollView(
-          child: Image.memory(shotBytes, fit: BoxFit.contain),
+          child: Image.memory(
+            shotBytes,
+            fit: BoxFit.contain,
+            semanticLabel: buildPreviewScreenshotSemanticLabel(validUrl),
+          ),
         ),
       );
     }
