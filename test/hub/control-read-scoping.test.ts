@@ -18,8 +18,17 @@ import { createControlEngine } from '../../src/hub/control/engine.ts'
 import { createProposalStore } from '../../src/hub/control/proposals.ts'
 import { insertTriggerRow } from '../../src/hub/repos/triggers.ts'
 import { upsertUserToken } from '../../src/hub/repos/users.ts'
-import { getTicketLastActiveAt } from '../../src/hub/repos/tickets.ts'
 import type { Ctx } from '../../src/hub/engine/context.ts'
+
+function referenceTicketLastActiveAt(db: Db, ticketId: string): number {
+  const row = db
+    .prepare(
+      `SELECT COALESCE((SELECT MAX(j.at) FROM journal j WHERE j.ticket_id = t.id), t.created_at) AS last_at
+         FROM ticket t WHERE t.id = ?`,
+    )
+    .get(ticketId) as { last_at: number } | undefined
+  return row?.last_at ?? 0
+}
 
 interface CapturedSql {
   sql: string
@@ -294,7 +303,7 @@ test('control-plane lastActiveAt matches getTicketLastActiveAt without expanding
   )
 
   for (const id of ['T-NO-JOURNAL', 'T-ASSIGN-NEWER', 'T-ARCHIVED-NEWER', 'T-BOB-00']) {
-    const expected = getTicketLastActiveAt(db, id)
+    const expected = referenceTicketLastActiveAt(db, id)
     assert.equal(
       searchById.get(id)?.lastActiveAt,
       expected,
@@ -334,7 +343,7 @@ test('projects(get), tickets(search), and status(overview) execute 0 getTicketLa
   const recentIds = (
     projRes.result.project as { recentTickets: { id: string }[] }
   ).recentTickets.map((x) => x.id)
-  const recentLastActive = recentIds.map((id) => getTicketLastActiveAt(db, id))
+  const recentLastActive = recentIds.map((id) => referenceTicketLastActiveAt(db, id))
   for (let i = 1; i < recentLastActive.length; i++) {
     assert.ok(
       recentLastActive[i - 1]! >= recentLastActive[i]!,
@@ -354,7 +363,7 @@ test('projects(get), tickets(search), and status(overview) execute 0 getTicketLa
   const searchItems = searchRes.result.items as { id: string; lastActiveAt?: number }[]
   assert.ok(searchItems.length >= 30)
   for (const item of searchItems) {
-    assert.equal(item.lastActiveAt, getTicketLastActiveAt(db, item.id))
+    assert.equal(item.lastActiveAt, referenceTicketLastActiveAt(db, item.id))
   }
 
   const overviewRes = await captureSql(db, () => engine.status('tr-admin', { action: 'overview' }))
@@ -367,7 +376,7 @@ test('projects(get), tickets(search), and status(overview) execute 0 getTicketLa
   const working = overviewRes.result.working as { id: string; lastActiveAt?: number }[]
   assert.ok(working.length >= 1)
   for (const item of working) {
-    assert.equal(item.lastActiveAt, getTicketLastActiveAt(db, item.id))
+    assert.equal(item.lastActiveAt, referenceTicketLastActiveAt(db, item.id))
   }
 })
 

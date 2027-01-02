@@ -1086,33 +1086,6 @@ export function listUnplacedLiveAssignments(
   return rows.map((r) => ({ id: r.id, ticketId: r.ticket_id, waiting: r.waiting }))
 }
 
-export function listAssignmentSessionMap(
-  db: Db,
-  ticketIds?: string | readonly string[],
-): Map<string, string | null> {
-  type RawSessionRow = { id: string; session_ref: string | null }
-  if (typeof ticketIds === 'string') {
-    const rows = db
-      .prepare('SELECT id, session_ref FROM assignment WHERE ticket_id = ?')
-      .all(ticketIds) as unknown as RawSessionRow[]
-    return new Map(rows.map((a) => [a.id, a.session_ref]))
-  }
-  if (ticketIds !== undefined) {
-    const out = new Map<string, string | null>()
-    forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
-      const rows = db
-        .prepare(`SELECT id, session_ref FROM assignment WHERE ticket_id IN (${placeholders})`)
-        .all(...chunk) as unknown as RawSessionRow[]
-      for (const a of rows) out.set(a.id, a.session_ref)
-    })
-    return out
-  }
-  const rows = db
-    .prepare('SELECT id, session_ref FROM assignment')
-    .all() as unknown as RawSessionRow[]
-  return new Map(rows.map((a) => [a.id, a.session_ref]))
-}
-
 export interface LatestAssignmentSummary {
   id: string
   status: string

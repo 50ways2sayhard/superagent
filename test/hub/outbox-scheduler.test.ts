@@ -4,8 +4,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { openHub } from '../../src/hub/hub.ts'
 import { openStore } from '../../src/hub/store/db.ts'
 import { DEFAULT_SETTINGS, DEFAULT_TIMING } from '../../src/config/defaults.ts'
-import { insertOutbox } from '../../src/hub/repos/effects.ts'
-import { outboxDestinationKey, runOutbox } from '../../src/hub/engine/effects.ts'
+import { insertOutbox, listDueOutbox } from '../../src/hub/repos/effects.ts'
+import { deliverOutboxRow, outboxDestinationKey } from '../../src/hub/engine/effects.ts'
 import type { Ctx } from '../../src/hub/engine/context.ts'
 import type { Source } from '../../src/domain/source.ts'
 import type { ChannelAddress } from '../../src/domain/trigger.ts'
@@ -333,7 +333,11 @@ test('outbox scheduler: GitHubRestClient.postComment aborts stalled requests on 
     )
 
     const start = performance.now()
-    const progressed = await runOutbox(c)
+    const due = listDueOutbox(c.db, c.now())
+    for (const row of due) {
+      await deliverOutboxRow(c, row)
+    }
+    const progressed = due.length > 0
     const elapsedMs = performance.now() - start
 
     assert.equal(progressed, true)

@@ -616,12 +616,12 @@ test('live ticket queries use partial index ticket_live without temp B-tree and 
       unarchivedDetails.some((d) =>
         d.includes('SCAN ticket USING INDEX ticket_unarchived_created_id'),
       ),
-      `expected "listTicketInspectRows(unarchived)" to use partial index ticket_unarchived_created_id, got: ${unarchivedDetails.join(' | ')}`,
+      `expected "listTicketInspectRowsByLifecycle(non_archived)" to use partial index ticket_unarchived_created_id, got: ${unarchivedDetails.join(' | ')}`,
     )
     assert.equal(
       unarchivedDetails.some((d) => d.includes('USE TEMP B-TREE FOR ORDER BY')),
       false,
-      `expected "listTicketInspectRows(unarchived)" to avoid USE TEMP B-TREE FOR ORDER BY, got: ${unarchivedDetails.join(' | ')}`,
+      `expected "listTicketInspectRowsByLifecycle(non_archived)" to avoid USE TEMP B-TREE FOR ORDER BY, got: ${unarchivedDetails.join(' | ')}`,
     )
 
     const firstInputDetails = explainDetails(
@@ -680,7 +680,7 @@ test('ticket list preload queries use targeted indexes without temp B-trees and 
     params: (string | number)[]
   }[] = [
     {
-      name: 'listTicketInspectRows',
+      name: "listTicketInspectRowsByLifecycle('all')",
       requiredIndex: 'ticket_created_id',
       requireTempBTreeWhenDropped: true,
       sql: "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket ORDER BY created_at, id",

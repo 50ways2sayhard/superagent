@@ -10,14 +10,13 @@ import { usage, usageSummaryByTicket } from '../../src/hub/inspect/usage.ts'
 import { buildL0Brief } from '../../src/hub/inspect/brief.ts'
 import {
   getLatestAssignmentSummary,
-  listAssignmentSessionMap,
   listLatestAssignmentSummariesByTicket,
 } from '../../src/hub/repos/assignments.ts'
 import {
   getLatestStartedAssignee,
   listLatestStartedAssigneesByTicket,
 } from '../../src/hub/repos/journal.ts'
-import { listTicketInspectRows } from '../../src/hub/repos/tickets.ts'
+import { listTicketInspectRowsByLifecycle } from '../../src/hub/repos/tickets.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
 import { conversationRoutes } from '../../src/api/routes/conversation.ts'
@@ -599,7 +598,7 @@ test('phasesOf() matches phaseOf() across every Phase branch and evaluates time-
     insertTicketRow(db, { id: 'p-nr-queued', placement: { source: 'cli' } })
     expected.set('p-nr-queued', 'working/queued')
 
-    const rows = listTicketInspectRows(db, { includeArchived: true })
+    const rows = listTicketInspectRowsByLifecycle(db, 'all')
     const bulkPhases = phasesOf(ctx, rows)
     const fallbackPhases = phasesOf(
       ctx,
@@ -651,7 +650,7 @@ test('tickets(), usage(), usageSummaryByTicket(), status(), and buildL0Brief() p
 
     // 1. tickets() === per-ticket ticket(c, id) byte-for-byte
     const allViews = tickets(c, { includeArchived: true })
-    const rows = listTicketInspectRows(db, { includeArchived: true })
+    const rows = listTicketInspectRowsByLifecycle(db, 'all')
     assert.equal(allViews.length, rows.length)
     const singleViews = rows.map((r) => ticket(c, r.id)!)
     assert.deepStrictEqual(allViews, singleViews)
@@ -700,7 +699,7 @@ test('tickets(), usage(), usageSummaryByTicket(), status(), and buildL0Brief() p
   }
 })
 
-test('listAssignmentSessionMap(db, ticketId) uses assignment_ticket_created index and usage(c, ticketId) short-circuits on empty journal', () => {
+test('usage(c, ticketId) short-circuits on empty journal without querying assignment', () => {
   const db = openStore(':memory:')
   try {
     const now = 3_000_000
@@ -730,29 +729,6 @@ test('listAssignmentSessionMap(db, ticketId) uses assignment_ticket_created inde
         createdAt: 2_200,
       })
     })
-
-    // Verify EXPLAIN QUERY PLAN for scoped query uses assignment_ticket_created
-    const scopedPlan = db
-      .prepare('EXPLAIN QUERY PLAN SELECT id, session_ref FROM assignment WHERE ticket_id = ?')
-      .all('T-1') as unknown as { detail: string }[]
-    const planDetails = scopedPlan.map((r) => r.detail).join(' | ')
-    assert.ok(
-      planDetails.includes('SEARCH assignment USING INDEX assignment_ticket_created (ticket_id=?)'),
-      `Expected index search on assignment_ticket_created, got: ${planDetails}`,
-    )
-
-    // Scoped vs unscoped results
-    const scoped = listAssignmentSessionMap(db, 'T-1')
-    assert.deepStrictEqual(
-      [...scoped.entries()],
-      [
-        ['A-1a', 'sess-1a'],
-        ['A-1b', null],
-      ],
-    )
-    const unscoped = listAssignmentSessionMap(db)
-    assert.equal(unscoped.size, 3)
-    assert.equal(unscoped.get('A-2a'), 'sess-2a')
 
     // Empty journal short-circuit: usage(c, 'T-empty') must not query the assignment table
     const c = { db, now: () => now }
@@ -921,7 +897,7 @@ test('ticketPollState() matches ticket() poll fields across all phases and skips
     assert.equal(ticket(c, 'no-such-ticket'), undefined)
 
     // Exact field parity across every seeded ticket
-    const ids = listTicketInspectRows(db, { includeArchived: true }).map((r) => r.id)
+    const ids = listTicketInspectRowsByLifecycle(db, 'all').map((r) => r.id)
     assert.equal(ids.length, 16)
     for (const id of ids) {
       const full = ticket(c, id)!
@@ -1036,29 +1012,14 @@ test('ticketPollState() and /api/v1/updates stay bounded and faster than full ti
     }
 
     // Warm up and measure before-and-after latency at 5,000 assignments:
-    // 1. Unscoped vs scoped listAssignmentSessionMap
     for (let i = 0; i < 3; i++) {
-      listAssignmentSessionMap(db)
-      listAssignmentSessionMap(db, targetId)
       ticket(c, targetId)
       ticketPollState(c, targetId)
     }
 
     const iterations = 15
-    const t0Unscoped = performance.now()
-    for (let i = 0; i < iterations; i++) listAssignmentSessionMap(db)
-    const unscopedMs = (performance.now() - t0Unscoped) / iterations
 
-    const t0Scoped = performance.now()
-    for (let i = 0; i < iterations; i++) listAssignmentSessionMap(db, targetId)
-    const scopedMs = (performance.now() - t0Scoped) / iterations
-
-    assert.ok(
-      scopedMs < unscopedMs,
-      `Expected scoped listAssignmentSessionMap (${scopedMs.toFixed(3)} ms) < unscoped (${unscopedMs.toFixed(3)} ms)`,
-    )
-
-    // 2. Full ticket() vs lightweight ticketPollState()
+    // Full ticket() vs lightweight ticketPollState()
     const t0Full = performance.now()
     for (let i = 0; i < iterations; i++) ticket(c, targetId)
     const fullMs = (performance.now() - t0Full) / iterations
@@ -1128,7 +1089,7 @@ test('ticketPollState() and /api/v1/updates stay bounded and faster than full ti
   }
 })
 
-test('listTicketInspectRows, inspect.tickets, and POST /api/v1/tickets exclude archived by default and support includeArchived, ticketIds, and initiator scoping', async () => {
+test('listTicketInspectRowsByLifecycle, inspect.tickets, and POST /api/v1/tickets exclude archived by default and support includeArchived, ticketIds, and initiator scoping', async () => {
   const db = openStore(':memory:')
   try {
     const now = 3_000_000
@@ -1163,19 +1124,21 @@ test('listTicketInspectRows, inspect.tickets, and POST /api/v1/tickets exclude a
       createdAt: 5_000,
     })
 
-    // Regression check: default listTicketInspectRows MUST filter WHERE archived IS NULL in SQL.
-    const defaultRowRun = countPrepares(db, () => listTicketInspectRows(db))
+    // Regression check: non_archived listTicketInspectRowsByLifecycle MUST filter WHERE archived IS NULL in SQL.
+    const defaultRowRun = countPrepares(db, () =>
+      listTicketInspectRowsByLifecycle(db, 'non_archived'),
+    )
     assert.ok(
       defaultRowRun.sqls.some((s) => /WHERE\s+archived\s+IS\s+NULL/i.test(s)),
-      `Expected listTicketInspectRows SQL to contain WHERE archived IS NULL, got: ${defaultRowRun.sqls.join(' | ')}`,
+      `Expected listTicketInspectRowsByLifecycle SQL to contain WHERE archived IS NULL, got: ${defaultRowRun.sqls.join(' | ')}`,
     )
     assert.deepEqual(
       defaultRowRun.result.map((r) => r.id),
       ['T-ACT-ALICE', 'T-END-ALICE', 'T-ACT-BOB'],
     )
 
-    // includeArchived: true returns all rows in created_at, id order.
-    const allRows = listTicketInspectRows(db, { includeArchived: true })
+    // scope 'all' returns all rows in created_at, id order.
+    const allRows = listTicketInspectRowsByLifecycle(db, 'all')
     assert.deepEqual(
       allRows.map((r) => r.id),
       ['T-ACT-ALICE', 'T-END-ALICE', 'T-ARC-ALICE', 'T-ACT-BOB', 'T-ARC-BOB'],

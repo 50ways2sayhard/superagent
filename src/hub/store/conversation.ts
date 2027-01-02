@@ -63,8 +63,6 @@ import type { Db } from './db.ts'
 
 export { conversationToFilter }
 
-export const MAIN_CONVERSATION_THREAD = 'gui:main'
-
 export function planConversationScope(planId: number): string {
   return `plan:${planId}`
 }
@@ -1480,14 +1478,6 @@ export function readConversationPage(db: Db, opts: ConversationPageOptions = {})
     hasMore: page.hasMore,
     remainingOlder: page.remainingOlder,
   }
-}
-
-export function readConversation(
-  db: Db,
-  after = 0,
-  projects?: ProjectConfig[],
-): ConversationItem[] {
-  return readConversationPage(db, { after, projects }).items
 }
 
 export function conversationItemById(db: Db, id: number): ConversationItem | undefined {

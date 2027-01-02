@@ -8,7 +8,6 @@ import {
   conversationToFilter,
   countOlderConversationRows,
   insertConversationEntry,
-  listUserFacingMainConversationTexts,
   listUserFacingMainConversationTextsSince,
 } from '../../src/hub/repos/conversations.ts'
 import { insertProposal, listProposalActorsByIds } from '../../src/hub/repos/control-proposals.ts'
@@ -466,9 +465,6 @@ test('legacy DB migration backfills materialized columns idempotently, stays rea
       (c) => c.name,
     )
     assert.equal(roCols.includes('target_to'), false)
-
-    const roTexts = listUserFacingMainConversationTexts(ro)
-    assert.deepEqual(roTexts, ['main explicit 2', 'main explicit 10'])
 
     const roInc1 = listUserFacingMainConversationTextsSince(ro, 0)
     assert.deepEqual(roInc1.texts, ['main explicit 2', 'main explicit 10'])

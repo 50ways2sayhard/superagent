@@ -18,7 +18,6 @@ import {
   deferRelayEffects,
   hasDueHumanEffect,
   listDueEffects,
-  listDueOutbox,
   markEffectDone,
   markEffectFailed,
   markOutboxFailed,
@@ -799,14 +798,6 @@ export async function deliverOutboxRow(c: Ctx, m: DueOutboxRow): Promise<void> {
       { attempts, error: String(err) },
     )
   }
-}
-
-export async function runOutbox(c: Ctx): Promise<boolean> {
-  const due = listDueOutbox(c.db, c.now())
-  for (const m of due) {
-    await deliverOutboxRow(c, m)
-  }
-  return due.length > 0
 }
 
 // Fibonacci backoff: delay grows as base * fib(attempts) — 1x, 1x, 2x, 3x, 5x, 8x, ...

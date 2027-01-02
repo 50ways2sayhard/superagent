@@ -363,51 +363,6 @@ export function listFannedOutTicketIds(db: Db, triggerId: string): string[] {
   return rows.map((r) => r.ticket_id)
 }
 
-export function listAssignmentEndedJournalRows(
-  db: Db,
-  ticketIds?: string | readonly string[],
-): { ticketId: string | null; assignmentId: string | null; data: string }[] {
-  type RawEnded = {
-    seq?: number
-    ticket_id: string | null
-    assignment_id: string | null
-    data: string
-  }
-  if (typeof ticketIds === 'string') {
-    const rows = db
-      .prepare(
-        "SELECT ticket_id, assignment_id, data FROM journal WHERE kind = 'assignment.ended' AND ticket_id = ? ORDER BY seq",
-      )
-      .all(ticketIds) as unknown as RawEnded[]
-    return rows.map((r) => ({ ticketId: r.ticket_id, assignmentId: r.assignment_id, data: r.data }))
-  }
-  if (ticketIds !== undefined) {
-    const collected: (RawEnded & { seq: number })[] = []
-    let chunkCount = 0
-    forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
-      chunkCount++
-      const rows = db
-        .prepare(
-          `SELECT seq, ticket_id, assignment_id, data FROM journal WHERE kind = 'assignment.ended' AND ticket_id IN (${placeholders}) ORDER BY seq`,
-        )
-        .all(...chunk) as unknown as (RawEnded & { seq: number })[]
-      collected.push(...rows)
-    })
-    if (chunkCount > 1) collected.sort((a, b) => a.seq - b.seq)
-    return collected.map((r) => ({
-      ticketId: r.ticket_id,
-      assignmentId: r.assignment_id,
-      data: r.data,
-    }))
-  }
-  const rows = db
-    .prepare(
-      "SELECT ticket_id, assignment_id, data FROM journal WHERE kind = 'assignment.ended' ORDER BY seq",
-    )
-    .all() as unknown as RawEnded[]
-  return rows.map((r) => ({ ticketId: r.ticket_id, assignmentId: r.assignment_id, data: r.data }))
-}
-
 export interface AssignmentEndedRow {
   seq: number
   ticketId: string | null
