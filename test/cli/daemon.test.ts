@@ -1,7 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -602,6 +609,13 @@ test('persistHubYamlPort updates port while preserving comments and unrelated ke
 
   // Missing file is a no-op.
   assert.equal(persistHubYamlPort(join(dir, 'missing.yaml'), 9002), false)
+
+  // Invalid port values are rejected without touching hub.yaml.
+  const beforeInvalid = readFileSync(hubYaml, 'utf8')
+  for (const invalidPort of [0, -1, 65536, 8787.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => persistHubYamlPort(hubYaml, invalidPort), RangeError)
+  }
+  assert.equal(readFileSync(hubYaml, 'utf8'), beforeInvalid)
 })
 
 test(
@@ -676,5 +690,72 @@ test(
     assert.equal(restartBody.restarted, true)
     assert.equal(restartBody.port, overridePort)
     assert.notEqual(restartBody.pid, startBody.pid)
+  },
+)
+
+test(
+  'daemon start --port expands ~ in SA_HUB_CONFIG and warns instead of failing when hub.yaml is read-only',
+  { timeout: 30_000 },
+  async (t) => {
+    const home = tempDir('sa-daemon-ro-persist-')
+    const dir = join(home, '.superagent')
+    const cfgDir = join(home, 'custom-cfg')
+    mkdirSync(cfgDir, { recursive: true })
+    const initialPort = await freePort()
+    const expandedPort = await freePort()
+    const readOnlyPort = await freePort()
+    const env = {
+      HOME: home,
+      SA_CLIENT_CONFIG: join(dir, 'client.json'),
+      SA_INIT_NO_MAIN_SESSION: '1',
+    }
+
+    t.after(async () => {
+      try {
+        chmodSync(cfgDir, 0o755)
+      } catch {
+        // Ignore cleanup errors.
+      }
+      await sa(['daemon', 'stop', '--dir', dir], env)
+    })
+
+    const init = await sa(
+      ['init', '--dir', dir, '--port', String(initialPort), '--no-start', '--no-project', '--json'],
+      env,
+    )
+    assert.equal(init.code, 0, init.err)
+
+    const customHubYaml = join(cfgDir, 'hub.yaml')
+    writeFileSync(customHubYaml, readFileSync(join(dir, 'hub.yaml'), 'utf8'))
+
+    // 1. SA_HUB_CONFIG with ~/ prefix is expanded and persisted on successful start.
+    const tildeEnv = { ...env, SA_HUB_CONFIG: '~/custom-cfg/hub.yaml' }
+    const startedExpanded = await sa(
+      ['daemon', 'start', '--dir', dir, '--port', String(expandedPort), '--json'],
+      tildeEnv,
+    )
+    assert.equal(startedExpanded.code, 0, startedExpanded.err)
+    assert.match(readFileSync(customHubYaml, 'utf8'), new RegExp(`^port: ${expandedPort}$`, 'm'))
+
+    const stopped = await sa(['daemon', 'stop', '--dir', dir], tildeEnv)
+    assert.equal(stopped.code, 0, stopped.err)
+
+    // 2. When the config directory is read-only, daemon start still succeeds and logs a warning.
+    const beforeReadOnly = readFileSync(customHubYaml, 'utf8')
+    chmodSync(cfgDir, 0o555)
+    try {
+      const startedRo = await sa(
+        ['daemon', 'start', '--dir', dir, '--port', String(readOnlyPort), '--json'],
+        tildeEnv,
+      )
+      assert.equal(startedRo.code, 0, startedRo.err)
+      const roBody = JSON.parse(startedRo.out) as { running: boolean; port: number }
+      assert.equal(roBody.running, true)
+      assert.equal(roBody.port, readOnlyPort)
+      assert.match(startedRo.err, /warning: failed to persist port/i)
+      assert.equal(readFileSync(customHubYaml, 'utf8'), beforeReadOnly)
+    } finally {
+      chmodSync(cfgDir, 0o755)
+    }
   },
 )
