@@ -351,9 +351,17 @@ export const conversationRoutes: Record<string, RouteDef> = {
       const to = typeof b?.to === 'string' && b.to.trim() ? b.to.trim() : undefined
       const restrictSecret = !user.admin || user.scope === 'readonly_debug'
       if (restrictSecret && to && to !== 'main' && !/^plan:\d+$/.test(to)) {
-        const placement = d.queries.getTicketPlacement(to)
-        if (isSecretDataClass(placement?.dataClass)) {
-          return fail(403, 'transcript export is restricted to admins on secret data-class tickets')
+        // Only reveal secret-ticket 403 when the caller can read the ticket (or is readonly_debug admin);
+        // for non-admins targeting another user's ticket, fall through to ownerLogin-scoped empty response
+        // so to=<alice-secret-ticketId> and to=<alice-non-secret-ticketId> are indistinguishable.
+        if (user.admin || canReadTicket(d, user, to)) {
+          const placement = d.queries.getTicketPlacement(to)
+          if (isSecretDataClass(placement?.dataClass)) {
+            return fail(
+              403,
+              'transcript export is restricted to admins on secret data-class tickets',
+            )
+          }
         }
       }
       const PAGE_SIZE = 500
@@ -400,7 +408,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
         const secretTicketCache = new Map<string, boolean>()
         const isSecretTicket = (ticketId: string | undefined): boolean => {
           const id = ticketId?.trim()
-          if (!id) return false
+          if (!id || id === 'main' || /^plan:\d+$/.test(id)) return false
           const cached = secretTicketCache.get(id)
           if (cached !== undefined) return cached
           const secret = isSecretDataClass(d.queries.getTicketPlacement(id)?.dataClass)
@@ -409,9 +417,13 @@ export const conversationRoutes: Record<string, RouteDef> = {
         }
         exportItems = orderedItems.filter((item) => {
           if (isSecretTicket(item.ticketId)) return false
+          if (isSecretTicket(item.to)) return false
           if (isSecretTicket(item.originMeta?.ticketId)) return false
           if (isSecretTicket(item.taskCard?.ticketId)) return false
           if (item.taskCards?.some((c) => isSecretTicket(c.ticketId))) return false
+          if (isSecretTicket(item.planNotice?.ticketId)) return false
+          if (isSecretTicket(item.questionCard?.ticketId)) return false
+          if (item.questionCard?.relatedTicketIds?.some((id) => isSecretTicket(id))) return false
           return true
         })
       }

@@ -183,4 +183,53 @@ void main() {
       expect(find.byKey(const Key('exportTranscript.dialog')), findsNothing);
     },
   );
+
+  testWidgets(
+    'TranscriptExportResult parses truncated flag and ExportTranscriptDialog surfaces it',
+    (tester) async {
+      final notTruncated = TranscriptExportResult.fromJson(const {
+        'markdown': '# Transcript\n',
+        'suggestedFilename': 'conv.md',
+        'messageCount': 3,
+      });
+      expect(notTruncated.truncated, isFalse);
+
+      final truncated = TranscriptExportResult.fromJson(const {
+        'markdown': '# Transcript\n\n> _[Transcript truncated]_\n',
+        'suggestedFilename': 'conv.md',
+        'messageCount': 50,
+        'truncated': true,
+      });
+      expect(truncated.truncated, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
+            child: Builder(
+              builder: (context) => Center(
+                child: GestureDetector(
+                  key: const Key('openTruncatedExport'),
+                  onTap: () => showExportTranscriptDialog(
+                    context,
+                    saver: _FakeTranscriptSaver(),
+                    loader: ({
+                      required includeTimestamps,
+                      required includeToolSummaries,
+                    }) async => truncated,
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('openTruncatedExport')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('50 条消息 · Markdown 格式 · 已截断'), findsOneWidget);
+    },
+  );
 }

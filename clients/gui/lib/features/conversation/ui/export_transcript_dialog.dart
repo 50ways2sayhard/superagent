@@ -199,7 +199,7 @@ class _ExportTranscriptDialogBodyState
     final res = _result;
     final countLabel = res == null
         ? 'Markdown 格式'
-        : '${res.messageCount} 条消息 · Markdown 格式';
+        : '${res.messageCount} 条消息 · Markdown 格式${res.truncated ? ' · 已截断' : ''}';
 
     return Column(
       mainAxisSize: MainAxisSize.min,

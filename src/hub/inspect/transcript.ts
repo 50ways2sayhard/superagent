@@ -120,30 +120,35 @@ function assembleSectionsWithByteCap(
   bodySections: readonly string[],
   opts: { maxBytes: number; upstreamTruncated: boolean },
 ): { markdown: string; truncated: boolean } {
-  const noticeSuffix = `\n\n${TRUNCATION_NOTICE}\n`
-  const noticeBytes = Buffer.byteLength(noticeSuffix, 'utf8')
-  const parts: string[] = [...headerSections]
-  let currentBytes = Buffer.byteLength(`${parts.join('\n\n')}\n`, 'utf8')
-  let truncated = opts.upstreamTruncated
+  const headerBytes = Buffer.byteLength(`${headerSections.join('\n\n')}\n`, 'utf8')
+  const sectionBytes = bodySections.map((section) => Buffer.byteLength(`\n\n${section}`, 'utf8'))
+  let totalBodyBytes = 0
+  for (const bytes of sectionBytes) totalBodyBytes += bytes
 
-  for (const section of bodySections) {
-    const addition = `\n\n${section}`
-    const addBytes = Buffer.byteLength(addition, 'utf8')
-    const reserve = truncated ? noticeBytes : 0
-    if (currentBytes + addBytes + reserve > opts.maxBytes) {
-      truncated = true
-      break
+  if (!opts.upstreamTruncated && headerBytes + totalBodyBytes <= opts.maxBytes) {
+    return {
+      markdown: `${[...headerSections, ...bodySections].join('\n\n')}\n`,
+      truncated: false,
     }
-    parts.push(section)
-    currentBytes += addBytes
   }
 
-  if (truncated) {
-    parts.push(TRUNCATION_NOTICE)
+  // Retain a contiguous chronological suffix of the newest sections within the remaining byte budget.
+  const noticeBytes = Buffer.byteLength(`\n\n${TRUNCATION_NOTICE}`, 'utf8')
+  const budget = Math.max(0, opts.maxBytes - headerBytes - noticeBytes)
+  const keptReversed: string[] = []
+  let usedBytes = 0
+  for (let i = bodySections.length - 1; i >= 0; i--) {
+    const addBytes = sectionBytes[i]
+    if (usedBytes + addBytes > budget) break
+    keptReversed.push(bodySections[i])
+    usedBytes += addBytes
   }
+  keptReversed.reverse()
+
+  const parts: string[] = [...headerSections, TRUNCATION_NOTICE, ...keptReversed]
   return {
     markdown: `${parts.join('\n\n')}\n`,
-    truncated,
+    truncated: true,
   }
 }
 

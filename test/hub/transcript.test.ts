@@ -170,16 +170,81 @@ test('Hub API conversation/export and tickets/export enforce authorization and r
   const adminSecretTicketExp = await h.call('/api/v1/tickets/export', { ticketId })
   assert.equal(adminSecretTicketExp.status, 200)
 
-  // Conversation rows referencing a secret ticket are filtered out for non-admin bob.
+  // Conversation rows referencing a secret ticket are filtered out for non-admin bob
+  // across ticketId, to, planNotice.ticketId, questionCard.ticketId, and questionCard.relatedTicketIds.
   appendConversation(db, () => Date.UTC(2026, 11, 30, 14, 5, 0), {
     speaker: 'person',
     author: 'bob',
     ticketId,
     text: 'Bob secret ticket note',
   })
+  appendConversation(db, () => Date.UTC(2026, 11, 30, 14, 5, 10), {
+    speaker: 'person',
+    author: 'bob',
+    to: ticketId,
+    text: 'Bob secret to-channel note',
+  })
+  appendConversation(db, () => Date.UTC(2026, 11, 30, 14, 5, 20), {
+    speaker: 'router',
+    author: 'router',
+    text: 'Secret plan notice for bob',
+    planNotice: {
+      planId: 1,
+      slug: 'sec-plan',
+      title: 'Secret Plan',
+      status: 'running',
+      noticeKind: 'attention',
+      summary: 'Secret step failed',
+      completedTaskCount: 0,
+      totalTaskCount: 1,
+      ticketId,
+    },
+  })
+  appendConversation(db, () => Date.UTC(2026, 11, 30, 14, 5, 30), {
+    speaker: 'router',
+    author: 'router',
+    text: 'Secret question card for bob',
+    questionCard: {
+      questionId: 'q-sec-1',
+      callerKind: 'router',
+      targetKind: 'human',
+      title: 'Need secret confirmation',
+      relatedTicketIds: [ticketId],
+      questions: [],
+      status: 'pending',
+      createdAt: Date.UTC(2026, 11, 30, 14, 5, 30),
+    },
+  })
   const bobConvAfterSecret = await h.call('/api/v1/conversation/export', {}, h.tokens.bob)
   assert.equal(bobConvAfterSecret.status, 200)
   assert.doesNotMatch(bobConvAfterSecret.body.markdown, /Bob secret ticket note/)
+  assert.doesNotMatch(bobConvAfterSecret.body.markdown, /Bob secret to-channel note/)
+  assert.doesNotMatch(bobConvAfterSecret.body.markdown, /Secret plan notice for bob/)
+  assert.doesNotMatch(bobConvAfterSecret.body.markdown, /Secret question card for bob/)
+
+  // When bob owns the secret ticket, conversation/export?to=<bob-secret-ticketId> returns 403.
+  const bobOwnSecretTo = await h.call('/api/v1/conversation/export', { to: ticketId }, h.tokens.bob)
+  assert.equal(bobOwnSecretTo.status, 403)
+
+  // Reassign ticketId back to alice (still secret) and verify non-admin bob gets the same
+  // uniform 200 empty response for to=<alice-secret-ticketId> as for a non-secret/unknown ticket.
+  db.prepare(
+    "UPDATE ticket SET placement = json_set(COALESCE(placement, '{}'), '$.initiator', 'alice', '$.dataClass', 'secret') WHERE id = ?",
+  ).run(ticketId)
+  const bobAliceSecretTo = await h.call(
+    '/api/v1/conversation/export',
+    { to: ticketId },
+    h.tokens.bob,
+  )
+  const bobUnknownTo = await h.call(
+    '/api/v1/conversation/export',
+    { to: 'T-nonexistent-nonsecret' },
+    h.tokens.bob,
+  )
+  assert.equal(bobAliceSecretTo.status, 200)
+  assert.equal(bobAliceSecretTo.body.messageCount, 0)
+  assert.equal(bobUnknownTo.status, 200)
+  assert.equal(bobUnknownTo.body.messageCount, 0)
 
   // excludeImages omits base64 image payloads at query layer while preserving imageCount.
   appendConversation(db, () => Date.UTC(2026, 11, 30, 14, 6, 0), {
@@ -277,7 +342,7 @@ test('transcript renderer redacts secrets, escapes untrusted metadata, and enfor
         at: Date.UTC(2026, 11, 30, 14, 2, 30),
       },
     ],
-    maxBytes: 360,
+    maxBytes: 460,
     now: fixedNow,
   })
   assert.equal(ticketRes.truncated, true)
@@ -285,5 +350,11 @@ test('transcript renderer redacts secrets, escapes untrusted metadata, and enfor
   assert.doesNotMatch(ticketRes.markdown, new RegExp(secretToken))
   assert.doesNotMatch(ticketRes.markdown, /\n## User \(admin\)/)
   assert.doesNotMatch(ticketRes.markdown, /<script>/)
-  assert.doesNotMatch(ticketRes.markdown, /BBBBBBBBBB/)
+  // Newest-first retention: keeps the latest message (B) and omits the older message (A).
+  assert.match(ticketRes.markdown, /BBBBBBBBBB/)
+  assert.doesNotMatch(ticketRes.markdown, /AAAAAAAAAA/)
+  assert.ok(
+    ticketRes.markdown.indexOf('Transcript truncated') < ticketRes.markdown.indexOf('BBBBBBBBBB'),
+    'expected truncation notice before kept newest turn',
+  )
 })

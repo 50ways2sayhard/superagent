@@ -358,6 +358,7 @@ interface TranscriptExportResponse {
   markdown: string
   suggestedFilename: string
   messageCount: number
+  truncated?: boolean
 }
 
 function writeTranscriptExport(res: TranscriptExportResponse, o: Opts): number {
