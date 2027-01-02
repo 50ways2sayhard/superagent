@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Client, UsageError } from '../../clients/cli/client.ts'
@@ -126,6 +126,24 @@ test('superagent conversation export and ticket export support stdout, --output,
   assert.equal(parsedTicket.writtenPath, ticketOutFile)
   assert.ok(parsedTicket.messageCount >= 2)
   assert.match(readFileSync(ticketOutFile, 'utf8'), /Wrote hello\.py/)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(ticketOutFile).mode & 0o777, 0o600)
+  }
+
+  // CLI --output must refuse to follow symlinks and leave the target untouched.
+  const symDir = tempDir('sa-export-sym-')
+  const victimPath = join(symDir, 'victim.txt')
+  const symlinkPath = join(symDir, 'link.md')
+  writeFileSync(victimPath, 'do-not-overwrite', 'utf8')
+  symlinkSync(victimPath, symlinkPath)
+  await assert.rejects(
+    () => {
+      const parsed = parse(['conversation', 'export', '--output', symlinkPath])
+      return conversation(api, parsed.values, parsed.positionals.slice(1))
+    },
+    (err) => err instanceof UsageError && /symlink/i.test(err.message),
+  )
+  assert.equal(readFileSync(victimPath, 'utf8'), 'do-not-overwrite')
 
   await assert.rejects(
     () => {

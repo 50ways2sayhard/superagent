@@ -1,6 +1,6 @@
 // Giving the agents work and talking to them: ask, reply, messages, stop, close.
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { constants as fsConstants, closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { type Client, UsageError } from '../client.ts'
 import { confirmAction } from '../confirm.ts'
@@ -369,7 +369,30 @@ function writeTranscriptExport(res: TranscriptExportResponse, o: Opts): number {
     }
     const targetPath = resolve(rawOut)
     mkdirSync(dirname(targetPath), { recursive: true })
-    writeFileSync(targetPath, content, 'utf8')
+    const flags =
+      fsConstants.O_WRONLY |
+      fsConstants.O_CREAT |
+      fsConstants.O_TRUNC |
+      (fsConstants.O_NOFOLLOW ?? 0)
+    let fd: number
+    try {
+      fd = openSync(targetPath, flags, 0o600)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (code === 'ELOOP' || code === 'EMLINK') {
+        throw new UsageError(`refusing to write --output through symlink: ${targetPath}`)
+      }
+      throw err
+    }
+    try {
+      const buf = Buffer.from(content, 'utf8')
+      let offset = 0
+      while (offset < buf.length) {
+        offset += writeSync(fd, buf, offset, buf.length - offset)
+      }
+    } finally {
+      closeSync(fd)
+    }
     if (o.json) return print({ ...res, writtenPath: targetPath })
     console.log(targetPath)
     return 0

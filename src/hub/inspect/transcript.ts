@@ -1,16 +1,25 @@
 // Markdown transcript renderer for Main Session conversations and Ticket threads.
 import type { ConversationItem } from '../store/conversation.ts'
 import type { TicketInputEntry } from '../store/client-queries.ts'
+import { redactString } from './redact.ts'
+
+export const DEFAULT_MAX_TRANSCRIPT_BYTES = 1_048_576
+export const MAX_TRANSCRIPT_ITEMS = 2_000
+
+const TRUNCATION_NOTICE = '> _[Transcript truncated: output exceeded size or message limit.]_'
 
 export interface TranscriptExportOptions {
   includeTimestamps?: boolean
   includeToolSummaries?: boolean
+  maxBytes?: number
+  truncated?: boolean
 }
 
 export interface TranscriptExportResult {
   markdown: string
   suggestedFilename: string
   messageCount: number
+  truncated?: boolean
 }
 
 export interface TranscriptActivityEntry {
@@ -51,6 +60,94 @@ function formatTurnTimestamp(epochMs: number): string {
 }
 
 /**
+ * Normalizes untrusted single-line metadata: redacts secrets, collapses newlines/control chars
+ * into single spaces so multi-line payloads can never inject Markdown headings or turns.
+ */
+function normalizeSingleLine(raw: string): string {
+  return redactString(raw, 0)
+    .replace(/[\r\n\t\u2028\u2029]+/g, ' ')
+    .replace(/\p{Cc}+/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Escapes untrusted single-line metadata for Markdown headings and list items, preventing
+ * heading/turn spoofing, bracket link injection, inline-code breakout, and raw HTML injection.
+ */
+function escapeInlineMarkdown(raw: string): string {
+  return normalizeSingleLine(raw)
+    .replaceAll('\\', '\\\\')
+    .replaceAll('`', '\\`')
+    .replaceAll('[', '\\[')
+    .replaceAll(']', '\\]')
+    .replaceAll('#', '\\#')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+/**
+ * Wraps untrusted metadata in a CommonMark-safe inline code span with dynamic backtick fencing,
+ * normalized newlines, secret redaction, and HTML angle-bracket escaping.
+ */
+function formatInlineCode(raw: string): string {
+  const clean = normalizeSingleLine(raw).replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  let maxRun = 0
+  for (const m of clean.matchAll(/`+/g)) {
+    if (m[0].length > maxRun) maxRun = m[0].length
+  }
+  const fence = '`'.repeat(maxRun + 1)
+  const needsPad =
+    clean.startsWith('`') ||
+    clean.endsWith('`') ||
+    (maxRun > 0 && (clean.startsWith(' ') || clean.endsWith(' ')))
+  return needsPad ? `${fence} ${clean} ${fence}` : `${fence}${clean}${fence}`
+}
+
+function redactBodyText(raw: string): string {
+  return redactString(raw, 0).replace(/\r\n?/g, '\n').trim()
+}
+
+function resolveMaxBytes(raw?: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.floor(raw)
+  }
+  return DEFAULT_MAX_TRANSCRIPT_BYTES
+}
+
+function assembleSectionsWithByteCap(
+  headerSections: readonly string[],
+  bodySections: readonly string[],
+  opts: { maxBytes: number; upstreamTruncated: boolean },
+): { markdown: string; truncated: boolean } {
+  const noticeSuffix = `\n\n${TRUNCATION_NOTICE}\n`
+  const noticeBytes = Buffer.byteLength(noticeSuffix, 'utf8')
+  const parts: string[] = [...headerSections]
+  let currentBytes = Buffer.byteLength(`${parts.join('\n\n')}\n`, 'utf8')
+  let truncated = opts.upstreamTruncated
+
+  for (const section of bodySections) {
+    const addition = `\n\n${section}`
+    const addBytes = Buffer.byteLength(addition, 'utf8')
+    const reserve = truncated ? noticeBytes : 0
+    if (currentBytes + addBytes + reserve > opts.maxBytes) {
+      truncated = true
+      break
+    }
+    parts.push(section)
+    currentBytes += addBytes
+  }
+
+  if (truncated) {
+    parts.push(TRUNCATION_NOTICE)
+  }
+  return {
+    markdown: `${parts.join('\n\n')}\n`,
+    truncated,
+  }
+}
+
+/**
  * Sanitizes a user- or hub-suggested transcript filename into a safe single-segment
  * `.md` filename with no path traversal, separators, or control characters.
  */
@@ -74,12 +171,12 @@ export function sanitizeTranscriptFilename(raw: string, fallback = 'transcript.m
 }
 
 function conversationSpeakerLabel(item: ConversationItem): string {
-  const author = item.author?.trim()
+  const author = item.author ? escapeInlineMarkdown(item.author) : ''
   if (item.speaker === 'person') {
     return author ? `User (${author})` : 'User'
   }
   if (item.speaker === 'role') {
-    const roleName = item.role?.trim() || author || 'Role'
+    const roleName = (item.role ? escapeInlineMarkdown(item.role) : '') || author || 'Role'
     return `Role (${roleName})`
   }
   return author && author !== 'router' && author !== 'assistant'
@@ -90,9 +187,11 @@ function conversationSpeakerLabel(item: ConversationItem): string {
 function formatConversationToolSummaries(item: ConversationItem): string[] {
   const lines: string[] = []
   for (const receipt of item.actionReceipts ?? []) {
-    const target = receipt.target ? ` (${receipt.target})` : ''
-    const summary = receipt.summary?.trim() ? ` — ${receipt.summary.trim()}` : ''
-    lines.push(`- Tool \`${receipt.domain}.${receipt.action}\`${target}${summary}`)
+    const target = receipt.target ? ` (${escapeInlineMarkdown(receipt.target)})` : ''
+    const summaryText = receipt.summary ? escapeInlineMarkdown(receipt.summary) : ''
+    const summary = summaryText ? ` — ${summaryText}` : ''
+    const actionRef = formatInlineCode(`${receipt.domain}.${receipt.action}`)
+    lines.push(`- Tool ${actionRef}${target}${summary}`)
   }
   const taskCards = [...(item.taskCards ?? []), ...(item.taskCard ? [item.taskCard] : [])]
   const seenTasks = new Set<string>()
@@ -100,18 +199,22 @@ function formatConversationToolSummaries(item: ConversationItem): string[] {
     const key = `${card.ticketId}:${card.event}`
     if (seenTasks.has(key)) continue
     seenTasks.add(key)
-    const summary = card.summary?.trim() ? `: ${card.summary.trim()}` : ''
-    lines.push(`- Task \`${card.ticketId}\` [${card.event}] ${card.title}${summary}`)
+    const summaryText = card.summary ? escapeInlineMarkdown(card.summary) : ''
+    const summary = summaryText ? `: ${summaryText}` : ''
+    const title = escapeInlineMarkdown(card.title)
+    const event = escapeInlineMarkdown(card.event)
+    lines.push(`- Task ${formatInlineCode(card.ticketId)} [${event}] ${title}${summary}`)
   }
   if (item.planCard) {
-    lines.push(
-      `- Plan #${item.planCard.planId} (${item.planCard.slug}, ${item.planCard.status}): ${item.planCard.title}`,
-    )
+    const slug = escapeInlineMarkdown(item.planCard.slug)
+    const status = escapeInlineMarkdown(item.planCard.status)
+    const title = escapeInlineMarkdown(item.planCard.title)
+    lines.push(`- Plan #${item.planCard.planId} (${slug}, ${status}): ${title}`)
   }
   if (item.planNotice) {
-    lines.push(
-      `- Plan Notice #${item.planNotice.planId} [${item.planNotice.noticeKind}]: ${item.planNotice.summary}`,
-    )
+    const noticeKind = escapeInlineMarkdown(item.planNotice.noticeKind)
+    const summary = escapeInlineMarkdown(item.planNotice.summary)
+    lines.push(`- Plan Notice #${item.planNotice.planId} [${noticeKind}]: ${summary}`)
   }
   const proposals = [
     ...(item.proposalCards ?? []),
@@ -121,13 +224,17 @@ function formatConversationToolSummaries(item: ConversationItem): string[] {
   for (const p of proposals) {
     if (!p.proposalId || seenProposals.has(p.proposalId)) continue
     seenProposals.add(p.proposalId)
+    const status = escapeInlineMarkdown(p.status)
+    const summary = escapeInlineMarkdown(p.summary)
     lines.push(
-      `- Proposal \`${p.proposalId}\` [${p.status}] \`${p.domain}.${p.action}\`: ${p.summary}`,
+      `- Proposal ${formatInlineCode(p.proposalId)} [${status}] ${formatInlineCode(`${p.domain}.${p.action}`)}: ${summary}`,
     )
   }
   if (item.questionCard) {
     const q = item.questionCard
-    lines.push(`- Question \`${q.questionId}\` [${q.status}]: ${q.title}`)
+    const status = escapeInlineMarkdown(q.status)
+    const title = q.title ? escapeInlineMarkdown(q.title) : ''
+    lines.push(`- Question ${formatInlineCode(q.questionId)} [${status}]: ${title}`)
   }
   return lines
 }
@@ -140,14 +247,17 @@ export function renderConversationTranscript(
   const includeToolSummaries = opts.includeToolSummaries !== false
   const now = opts.now ?? Date.now()
   const dateSlug = formatDateSlug(now)
-  const scope = opts.scopeLabel?.trim()
+  const rawScope = opts.scopeLabel?.trim()
+  const escapedScope = rawScope ? escapeInlineMarkdown(rawScope) : ''
   const suggestedFilename = sanitizeTranscriptFilename(
-    scope ? `conversation-${scope}-${dateSlug}.md` : `conversation-${dateSlug}.md`,
+    rawScope ? `conversation-${rawScope}-${dateSlug}.md` : `conversation-${dateSlug}.md`,
     `conversation-${dateSlug}.md`,
   )
 
   const sorted = [...items].sort((a, b) => a.at - b.at || a.id - b.id)
-  const title = scope ? `# Conversation Transcript (${scope})` : '# Conversation Transcript'
+  const title = escapedScope
+    ? `# Conversation Transcript (${escapedScope})`
+    : '# Conversation Transcript'
 
   if (sorted.length === 0) {
     return {
@@ -157,13 +267,13 @@ export function renderConversationTranscript(
     }
   }
 
-  const sections: string[] = [title]
+  const bodySections: string[] = []
   for (const item of sorted) {
     const speaker = conversationSpeakerLabel(item)
     const ts = includeTimestamps ? formatTurnTimestamp(item.at) : ''
     const heading = ts ? `## ${speaker} (${ts})` : `## ${speaker}`
     const bodyParts: string[] = []
-    const text = item.text?.trim() ?? ''
+    const text = item.text ? redactBodyText(item.text) : ''
     if (text) {
       bodyParts.push(text)
     }
@@ -173,16 +283,26 @@ export function renderConversationTranscript(
         bodyParts.push(summaries.join('\n'))
       }
     }
+    const imageCount = item.imageCount ?? item.images?.length ?? 0
+    if (bodyParts.length === 0 && imageCount > 0) {
+      bodyParts.push(`_(${imageCount} image attachment(s))_`)
+    }
     if (bodyParts.length === 0) {
       bodyParts.push('_(no text content)_')
     }
-    sections.push(`${heading}\n${bodyParts.join('\n\n')}`)
+    bodySections.push(`${heading}\n${bodyParts.join('\n\n')}`)
   }
 
+  const assembled = assembleSectionsWithByteCap([title], bodySections, {
+    maxBytes: resolveMaxBytes(opts.maxBytes),
+    upstreamTruncated: opts.truncated === true,
+  })
+
   return {
-    markdown: `${sections.join('\n\n')}\n`,
+    markdown: assembled.markdown,
     suggestedFilename,
     messageCount: sorted.length,
+    ...(assembled.truncated ? { truncated: true } : {}),
   }
 }
 
@@ -204,23 +324,26 @@ export function renderTicketTranscript(args: TicketTranscriptInput): TranscriptE
     `ticket-${dateSlug}.md`,
   )
 
-  const titleLine = args.title?.trim()
-    ? `# Ticket Transcript: ${args.title.trim()} (${args.ticketId})`
-    : `# Ticket Transcript: ${args.ticketId}`
+  const escapedTicketId = escapeInlineMarkdown(args.ticketId)
+  const escapedTitle = args.title ? escapeInlineMarkdown(args.title) : ''
+  const titleLine = escapedTitle
+    ? `# Ticket Transcript: ${escapedTitle} (${escapedTicketId})`
+    : `# Ticket Transcript: ${escapedTicketId}`
 
-  const metaParts: string[] = [`Ticket: \`${args.ticketId}\``]
+  const metaParts: string[] = [`Ticket: ${formatInlineCode(args.ticketId)}`]
   if (args.phase?.trim()) {
-    metaParts.push(`Phase: \`${args.phase.trim()}\``)
+    metaParts.push(`Phase: ${formatInlineCode(args.phase)}`)
   }
 
   const turns: TicketTurn[] = []
   let seq = 0
 
   for (const input of args.inputs) {
-    const text = input.text?.trim() ?? ''
-    if (!text && !input.images?.length) continue
-    const author = input.author?.trim()
-    const body = text || `_(${input.images?.length ?? 0} image attachment(s))_`
+    const text = input.text ? redactBodyText(input.text) : ''
+    const imageCount = input.imageCount ?? input.images?.length ?? 0
+    if (!text && imageCount === 0) continue
+    const author = input.author ? escapeInlineMarkdown(input.author) : ''
+    const body = text || `_(${imageCount} image attachment(s))_`
     turns.push({
       kind: 'input',
       order: seq++,
@@ -231,7 +354,7 @@ export function renderTicketTranscript(args: TicketTranscriptInput): TranscriptE
   }
 
   for (const msg of args.messages) {
-    const text = msg.body?.trim() ?? ''
+    const text = msg.body ? redactBodyText(msg.body) : ''
     if (!text) continue
     turns.push({
       kind: 'message',
@@ -246,14 +369,15 @@ export function renderTicketTranscript(args: TicketTranscriptInput): TranscriptE
 
   if (includeToolSummaries && args.activity?.length) {
     for (const act of args.activity) {
-      const text = act.text?.trim() ?? ''
+      const text = act.text ? escapeInlineMarkdown(act.text) : ''
       if (!text) continue
+      const kind = escapeInlineMarkdown(act.kind)
       turns.push({
         kind: 'activity',
         order: seq++,
         at: act.at,
-        speaker: `Activity (${act.kind})`,
-        body: `- [${act.kind}] ${text}`,
+        speaker: `Activity (${kind})`,
+        body: `- [${kind}] ${text}`,
       })
     }
   }
@@ -268,11 +392,12 @@ export function renderTicketTranscript(args: TicketTranscriptInput): TranscriptE
 
   turns.sort((a, b) => a.at - b.at || a.order - b.order)
 
-  const sections: string[] = [titleLine, metaParts.join(' · ')]
+  const headerSections: string[] = [titleLine, metaParts.join(' · ')]
+  const bodySections: string[] = []
   let activityBuffer: string[] = []
   const flushActivity = () => {
     if (activityBuffer.length === 0) return
-    sections.push(`### Tool & Activity Summary\n${activityBuffer.join('\n')}`)
+    bodySections.push(`### Tool & Activity Summary\n${activityBuffer.join('\n')}`)
     activityBuffer = []
   }
 
@@ -285,13 +410,19 @@ export function renderTicketTranscript(args: TicketTranscriptInput): TranscriptE
     flushActivity()
     const ts = includeTimestamps ? formatTurnTimestamp(turn.at) : ''
     const heading = ts ? `## ${turn.speaker} (${ts})` : `## ${turn.speaker}`
-    sections.push(`${heading}\n${turn.body}`)
+    bodySections.push(`${heading}\n${turn.body}`)
   }
   flushActivity()
 
+  const assembled = assembleSectionsWithByteCap(headerSections, bodySections, {
+    maxBytes: resolveMaxBytes(args.maxBytes),
+    upstreamTruncated: args.truncated === true,
+  })
+
   return {
-    markdown: `${sections.join('\n\n')}\n`,
+    markdown: assembled.markdown,
     suggestedFilename,
     messageCount,
+    ...(assembled.truncated ? { truncated: true } : {}),
   }
 }

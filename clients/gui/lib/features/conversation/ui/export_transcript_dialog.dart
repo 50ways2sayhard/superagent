@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
@@ -41,7 +43,7 @@ Future<void> showExportTranscriptDialog(
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
-      label: title ?? 'Export transcript',
+      label: title ?? '导出转录',
       child: SaDialog.custom(
         key: const Key('exportTranscript.dialog'),
         constraints: responsiveDialogConstraints(
@@ -51,7 +53,7 @@ Future<void> showExportTranscriptDialog(
           maxHeight: 680,
         ),
         child: _ExportTranscriptDialogBody(
-          title: title ?? 'Export transcript',
+          title: title ?? '导出转录',
           loader: loader,
           initialFilename: initialFilename,
           saver: saver ?? activeTranscriptSaver,
@@ -82,6 +84,7 @@ class _ExportTranscriptDialogBody extends StatefulWidget {
 class _ExportTranscriptDialogBodyState
     extends State<_ExportTranscriptDialogBody> {
   final TextEditingController _filenameCtrl = TextEditingController();
+  Timer? _copiedResetTimer;
   bool _includeTimestamps = true;
   bool _includeToolSummaries = true;
   bool _loading = true;
@@ -105,6 +108,7 @@ class _ExportTranscriptDialogBodyState
 
   @override
   void dispose() {
+    _copiedResetTimer?.cancel();
     _filenameCtrl.dispose();
     super.dispose();
   }
@@ -132,10 +136,7 @@ class _ExportTranscriptDialogBodyState
       if (!mounted || epoch != _loadEpoch) return;
       setState(() {
         _loading = false;
-        _error = formatHubError(
-          e,
-          fallbackPrefix: 'Failed to export transcript',
-        );
+        _error = formatHubError(e, fallbackPrefix: '导出转录失败');
       });
     }
   }
@@ -146,9 +147,9 @@ class _ExportTranscriptDialogBodyState
     await Clipboard.setData(ClipboardData(text: res.markdown));
     if (!mounted) return;
     setState(() => _copied = true);
-    ActionToastScope.maybeOf(context)
-        ?.showInfo('Transcript copied to clipboard');
-    Future<void>.delayed(const Duration(seconds: 2), () {
+    ActionToastScope.maybeOf(context)?.showInfo('已复制转录到剪贴板');
+    _copiedResetTimer?.cancel();
+    _copiedResetTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copied = false);
     });
   }
@@ -164,7 +165,7 @@ class _ExportTranscriptDialogBodyState
         rejectTraversal: true,
       );
     } on ArgumentError catch (e) {
-      setState(() => _error = e.message?.toString() ?? 'Invalid filename');
+      setState(() => _error = e.message?.toString() ?? '无效的文件名');
       return;
     }
     setState(() {
@@ -179,15 +180,14 @@ class _ExportTranscriptDialogBodyState
       if (!mounted) return;
       setState(() => _saving = false);
       if (savedPath != null) {
-        ActionToastScope.maybeOf(context)
-            ?.showInfo('Saved transcript to $savedPath');
+        ActionToastScope.maybeOf(context)?.showInfo('已保存转录到 $savedPath');
         Navigator.of(context).pop();
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = formatHubError(e, fallbackPrefix: 'Failed to save file');
+        _error = formatHubError(e, fallbackPrefix: '保存文件失败');
       });
     }
   }
@@ -198,8 +198,8 @@ class _ExportTranscriptDialogBodyState
     final tokens = context.visualTokens;
     final res = _result;
     final countLabel = res == null
-        ? 'Markdown format'
-        : '${res.messageCount} ${res.messageCount == 1 ? 'message' : 'messages'} · Markdown format';
+        ? 'Markdown 格式'
+        : '${res.messageCount} 条消息 · Markdown 格式';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -240,7 +240,7 @@ class _ExportTranscriptDialogBodyState
               ),
               AppIconButton(
                 key: const Key('exportTranscript.closeButton'),
-                semanticLabel: 'Close modal',
+                semanticLabel: '关闭弹窗',
                 variant: SaButtonVariant.ghost,
                 size: SaButtonSize.xs,
                 onPress: () => Navigator.of(context).pop(),
@@ -260,7 +260,7 @@ class _ExportTranscriptDialogBodyState
                   key: const Key('exportTranscript.filenameInput'),
                   controller: _filenameCtrl,
                   labelWidget: Text(
-                    'Filename',
+                    '文件名',
                     style: theme.typography.body.sm.copyWith(
                       fontWeight: FontWeight.w500,
                       color: tokens.textPrimary,
@@ -279,7 +279,7 @@ class _ExportTranscriptDialogBodyState
                       key: const Key('exportTranscript.includeTimestamps'),
                       value: _includeTimestamps,
                       labelWidget: Text(
-                        'Include timestamps',
+                        '包含时间戳',
                         style: theme.typography.body.sm.copyWith(
                           color: tokens.textPrimary,
                         ),
@@ -295,7 +295,7 @@ class _ExportTranscriptDialogBodyState
                       key: const Key('exportTranscript.includeToolSummaries'),
                       value: _includeToolSummaries,
                       labelWidget: Text(
-                        'Include tool summaries',
+                        '包含工具摘要',
                         style: theme.typography.body.sm.copyWith(
                           color: tokens.textPrimary,
                         ),
@@ -311,7 +311,7 @@ class _ExportTranscriptDialogBodyState
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Preview',
+                  '预览',
                   style: theme.typography.body.xs.copyWith(
                     color: tokens.textSecondary,
                     fontWeight: FontWeight.w500,
@@ -349,7 +349,7 @@ class _ExportTranscriptDialogBodyState
                                 variant: SaButtonVariant.outline,
                                 size: SaButtonSize.xs,
                                 onPressed: _fetchTranscript,
-                                child: const Text('Retry'),
+                                child: const Text('重试'),
                               ),
                             ],
                           ),
@@ -400,7 +400,7 @@ class _ExportTranscriptDialogBodyState
                 variant: SaButtonVariant.ghost,
                 size: SaButtonSize.sm,
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Cancel'),
+                child: const Text('取消'),
               ),
               const SizedBox(width: 8),
               SaButton.custom(
@@ -411,7 +411,7 @@ class _ExportTranscriptDialogBodyState
                 onPressed: (_loading || _saving || res == null)
                     ? null
                     : _saveToFile,
-                child: Text(_saving ? 'Saving…' : 'Save .md file'),
+                child: Text(_saving ? '保存中…' : '保存 .md 文件'),
               ),
               const SizedBox(width: 8),
               SaButton.custom(
@@ -423,7 +423,7 @@ class _ExportTranscriptDialogBodyState
                   size: 14,
                 ),
                 onPressed: (_loading || res == null) ? null : _copyToClipboard,
-                child: Text(_copied ? 'Copied' : 'Copy to clipboard'),
+                child: Text(_copied ? '已复制' : '复制到剪贴板'),
               ),
             ],
           ),

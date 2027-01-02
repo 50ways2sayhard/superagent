@@ -1,5 +1,10 @@
 // Ticket lifecycle, listing, dependencies, snooze, and deliverables routes.
-import { renderTicketTranscript } from '../../hub/inspect/transcript.ts'
+import { isSecretDataClass } from '../../protocol/assignment.ts'
+import {
+  DEFAULT_MAX_TRANSCRIPT_BYTES,
+  MAX_TRANSCRIPT_ITEMS,
+  renderTicketTranscript,
+} from '../../hub/inspect/transcript.ts'
 import type {
   DeliverableFilter,
   DeliverableViewKind,
@@ -152,11 +157,18 @@ export const ticketRoutes: Record<string, RouteDef> = {
     run: async (d, user, b) => {
       const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
       if (!ticketId) return fail(400, 'ticketId is required')
+      if (!user.admin && !canReadTicket(d, user, ticketId)) {
+        return fail(403, 'forbidden')
+      }
       if (!d.queries.ticketExists(ticketId)) {
         return fail(404, 'no such ticket')
       }
-      if (!user.admin && !canReadTicket(d, user, ticketId)) {
-        return fail(403, 'forbidden')
+      const placement = d.queries.getTicketPlacement(ticketId)
+      if (
+        isSecretDataClass(placement?.dataClass) &&
+        (!user.admin || user.scope === 'readonly_debug')
+      ) {
+        return fail(403, 'transcript export is restricted to admins on secret data-class tickets')
       }
       const parseBoolOpt = (
         val: unknown,
@@ -173,8 +185,17 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const toolOpt = parseBoolOpt(b?.includeToolSummaries, 'includeToolSummaries')
       if (!toolOpt.ok) return fail(400, toolOpt.error)
       const ticketView = d.inspect.ticket(ticketId)
-      const inputs = d.queries.listTicketInputs(ticketId)
-      const messages = d.queries.listTicketMessages(ticketId, 0)
+      const rawInputs = d.queries.listTicketInputs(ticketId, undefined, {
+        limit: MAX_TRANSCRIPT_ITEMS + 1,
+        excludeImages: true,
+      })
+      const rawMessages = d.queries.listTicketMessages(ticketId, 0, {
+        limit: MAX_TRANSCRIPT_ITEMS + 1,
+      })
+      const truncated =
+        rawInputs.length > MAX_TRANSCRIPT_ITEMS || rawMessages.length > MAX_TRANSCRIPT_ITEMS
+      const inputs = rawInputs.slice(0, MAX_TRANSCRIPT_ITEMS)
+      const messages = rawMessages.slice(0, MAX_TRANSCRIPT_ITEMS)
       const activity =
         toolOpt.value === false ? [] : d.queries.listTicketActivity(ticketId, 0, ACTIVITY_TAIL)
       return renderTicketTranscript({
@@ -186,6 +207,8 @@ export const ticketRoutes: Record<string, RouteDef> = {
         activity,
         includeTimestamps: tsOpt.value,
         includeToolSummaries: toolOpt.value,
+        maxBytes: DEFAULT_MAX_TRANSCRIPT_BYTES,
+        truncated,
         now: d.now?.(),
       })
     },

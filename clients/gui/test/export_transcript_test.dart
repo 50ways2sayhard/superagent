@@ -140,8 +140,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('exportTranscript.dialog')), findsOneWidget);
-      expect(find.text('Export transcript'), findsOneWidget);
-      expect(find.text('14 messages · Markdown format'), findsOneWidget);
+      expect(find.text('导出转录'), findsOneWidget);
+      expect(find.text('14 条消息 · Markdown 格式'), findsOneWidget);
       expect(loadCalls, [(true, true)]);
       expect(find.textContaining('## User (14:02)'), findsOneWidget);
       expect(find.textContaining('Tool `tickets.inspect`'), findsOneWidget);
@@ -162,17 +162,17 @@ void main() {
       expect(loadCalls.last, (false, false));
       expect(find.textContaining('Tool `tickets.inspect`'), findsNothing);
 
-      // Copy to clipboard.
+      // Copy to clipboard and immediately close the dialog to ensure the reset
+      // Timer is cancelled cleanly in dispose() with no pending timer errors.
       await tester.tap(find.byKey(const Key('exportTranscript.copyButton')));
       await tester.pump();
       expect(
         clipboardText,
         '# Conversation Transcript\n\n## User\nHello world\n',
       );
-      // Let the 2s "Copied" feedback timer complete cleanly.
-      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('已复制'), findsOneWidget);
 
-      // Save to file via injected TranscriptSaverPort.
+      // Save to file via injected TranscriptSaverPort (closes dialog while copy timer is active).
       await tester.tap(find.byKey(const Key('exportTranscript.saveButton')));
       await tester.pumpAndSettle();
       expect(saver.lastFilename, 'conversation-2026-12-30.md');

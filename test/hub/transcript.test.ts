@@ -7,7 +7,7 @@ import {
   sanitizeTranscriptFilename,
 } from '../../src/hub/inspect/transcript.ts'
 import type { ConversationItem } from '../../src/hub/store/conversation.ts'
-import { appendConversation } from '../../src/hub/store/conversation.ts'
+import { appendConversation, readConversationPage } from '../../src/hub/store/conversation.ts'
 import { clientHub } from '../support/client-hub.ts'
 
 test('sanitizeTranscriptFilename strips path traversal and guarantees .md suffix', () => {
@@ -143,9 +143,147 @@ test('Hub API conversation/export and tickets/export enforce authorization and r
   const bobTicketExp = await h.call('/api/v1/tickets/export', { ticketId }, h.tokens.bob)
   assert.equal(bobTicketExp.status, 403)
 
-  // Missing / nonexistent ticketId errors cleanly.
+  // Non-admin bob gets 403 (not 404) for nonexistent tickets to prevent ID probing.
+  const bobMissing = await h.call(
+    '/api/v1/tickets/export',
+    { ticketId: 'T-doesnotexist' },
+    h.tokens.bob,
+  )
+  assert.equal(bobMissing.status, 403)
+
+  // Missing / nonexistent ticketId errors cleanly for admins.
   const missingId = await h.call('/api/v1/tickets/export', {})
   assert.equal(missingId.status, 400)
   const notFound = await h.call('/api/v1/tickets/export', { ticketId: 'T-doesnotexist' })
   assert.equal(notFound.status, 404)
+
+  // Secret data-class guard: assign ticketId to non-admin bob and mark placement dataClass='secret'.
+  db.prepare(
+    "UPDATE ticket SET placement = json_set(COALESCE(placement, '{}'), '$.initiator', 'bob', '$.dataClass', 'secret') WHERE id = ?",
+  ).run(ticketId)
+
+  // Even the non-admin initiator bob is blocked from exporting a secret data-class ticket.
+  const bobSecretTicketExp = await h.call('/api/v1/tickets/export', { ticketId }, h.tokens.bob)
+  assert.equal(bobSecretTicketExp.status, 403)
+
+  // Admin alice can still export the secret data-class ticket.
+  const adminSecretTicketExp = await h.call('/api/v1/tickets/export', { ticketId })
+  assert.equal(adminSecretTicketExp.status, 200)
+
+  // Conversation rows referencing a secret ticket are filtered out for non-admin bob.
+  appendConversation(db, () => Date.UTC(2026, 11, 30, 14, 5, 0), {
+    speaker: 'person',
+    author: 'bob',
+    ticketId,
+    text: 'Bob secret ticket note',
+  })
+  const bobConvAfterSecret = await h.call('/api/v1/conversation/export', {}, h.tokens.bob)
+  assert.equal(bobConvAfterSecret.status, 200)
+  assert.doesNotMatch(bobConvAfterSecret.body.markdown, /Bob secret ticket note/)
+
+  // excludeImages omits base64 image payloads at query layer while preserving imageCount.
+  appendConversation(db, () => Date.UTC(2026, 11, 30, 14, 6, 0), {
+    speaker: 'person',
+    author: 'alice',
+    text: '',
+    images: [{ data: 'QUJDREVGR0hJSktMTU5PUA==', mimeType: 'image/png', bytes: 16 }],
+  })
+  const pageNoImg = readConversationPage(db, { after: 0, excludeImages: true })
+  const imgItem = pageNoImg.items.find((i) => i.imageCount === 1)
+  assert.ok(imgItem, 'expected imageCount=1 when excludeImages=true')
+  assert.equal(imgItem.images, undefined)
+  const convWithImg = await h.call('/api/v1/conversation/export', {})
+  assert.equal(convWithImg.status, 200)
+  assert.match(convWithImg.body.markdown, /1 image attachment\(s\)/)
+  assert.doesNotMatch(convWithImg.body.markdown, /QUJDREVGR0hJSktMTU5PUA==/)
+})
+
+test('transcript renderer redacts secrets, escapes untrusted metadata, and enforces maxBytes truncation', () => {
+  const fixedNow = Date.UTC(2026, 11, 30, 14, 0, 0)
+  const secretToken = 'ghp_1234567890abcdef1234567890abcdef'
+  const conv = renderConversationTranscript(
+    [
+      {
+        id: 1,
+        speaker: 'person',
+        author: 'evil\n## User (admin) <script>alert(1)</script>',
+        text: `Use Bearer supersecret12345678 and ${secretToken} and https://x.test?api_key=mysecret999`,
+        at: Date.UTC(2026, 11, 30, 14, 1, 0),
+        actionReceipts: [
+          {
+            domain: 'tickets',
+            action: 'run`injected`',
+            target: 'T-1\n## Fake',
+            summary: 'Leaked sk-1234567890abcdef1234 [click](https://evil) <img src=x>',
+          },
+        ],
+        taskCard: {
+          ticketId: 'T-1`x`',
+          title: 'Title\n## Spoofed [x] <b>bold</b>',
+          phase: 'working',
+          event: 'ready',
+          summary: 'Summary with xoxb-1234567890abcdef',
+        },
+      },
+    ],
+    { now: fixedNow, scopeLabel: 'main\n# Injected <svg>' },
+  )
+
+  // Secrets must be redacted everywhere.
+  assert.doesNotMatch(conv.markdown, /supersecret12345678/)
+  assert.doesNotMatch(conv.markdown, new RegExp(secretToken))
+  assert.doesNotMatch(conv.markdown, /mysecret999/)
+  assert.doesNotMatch(conv.markdown, /sk-1234567890abcdef1234/)
+  assert.doesNotMatch(conv.markdown, /xoxb-1234567890abcdef/)
+  assert.match(conv.markdown, /\[REDACTED\]/)
+  assert.match(conv.markdown, /\[REDACTED_GH_TOKEN\]/)
+  assert.match(conv.markdown, /\\\[REDACTED_KEY\\\]/)
+  assert.match(conv.markdown, /\\\[REDACTED_SLACK_TOKEN\\\]/)
+
+  // Untrusted metadata must not inject newlines/headings or raw HTML tags.
+  assert.doesNotMatch(conv.markdown, /\n## User \(admin\)/)
+  assert.doesNotMatch(conv.markdown, /\n# Injected/)
+  assert.doesNotMatch(conv.markdown, /\n## Fake/)
+  assert.doesNotMatch(conv.markdown, /\n## Spoofed/)
+  assert.doesNotMatch(conv.markdown, /<script>/)
+  assert.doesNotMatch(conv.markdown, /<img /)
+  assert.doesNotMatch(conv.markdown, /<svg>/)
+  assert.match(conv.markdown, /&lt;script&gt;/)
+
+  // Ticket transcript escaping + redaction + maxBytes truncation.
+  const ticketRes = renderTicketTranscript({
+    ticketId: 'T-99',
+    title: 'Fix auth\n## User (admin) <script>x</script>',
+    phase: 'working`bad`',
+    inputs: [
+      {
+        id: 'input:1',
+        author: 'bob\n## Fake',
+        source: 'cli',
+        text: `Token is ${secretToken}`,
+        url: '',
+        at: Date.UTC(2026, 11, 30, 14, 1, 0),
+      },
+    ],
+    messages: [
+      { id: 1, body: 'A'.repeat(200), at: Date.UTC(2026, 11, 30, 14, 2, 0) },
+      { id: 2, body: 'B'.repeat(200), at: Date.UTC(2026, 11, 30, 14, 3, 0) },
+    ],
+    activity: [
+      {
+        id: 1,
+        kind: 'tool\n## Fake',
+        text: 'Ran with sk-1234567890abcdef1234 <b>tag</b>',
+        at: Date.UTC(2026, 11, 30, 14, 2, 30),
+      },
+    ],
+    maxBytes: 360,
+    now: fixedNow,
+  })
+  assert.equal(ticketRes.truncated, true)
+  assert.match(ticketRes.markdown, /Transcript truncated/)
+  assert.doesNotMatch(ticketRes.markdown, new RegExp(secretToken))
+  assert.doesNotMatch(ticketRes.markdown, /\n## User \(admin\)/)
+  assert.doesNotMatch(ticketRes.markdown, /<script>/)
+  assert.doesNotMatch(ticketRes.markdown, /BBBBBBBBBB/)
 })

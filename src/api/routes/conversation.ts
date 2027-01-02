@@ -1,6 +1,12 @@
 // Conversation, proposals, questions, and ticket message/update routes.
+import { isSecretDataClass } from '../../protocol/assignment.ts'
 import { parseSlashCommand } from '../../hub/shared/mentions.ts'
-import { renderConversationTranscript } from '../../hub/inspect/transcript.ts'
+import {
+  DEFAULT_MAX_TRANSCRIPT_BYTES,
+  MAX_TRANSCRIPT_ITEMS,
+  renderConversationTranscript,
+} from '../../hub/inspect/transcript.ts'
+import type { ConversationItem } from '../../hub/store/conversation.ts'
 import { toProposalCard, type ControlProposalStatus } from '../../hub/control/proposals.ts'
 import type {
   QuestionAnswerItem,
@@ -343,15 +349,78 @@ export const conversationRoutes: Record<string, RouteDef> = {
       const toolOpt = parseBoolOpt(b?.includeToolSummaries, 'includeToolSummaries')
       if (!toolOpt.ok) return fail(400, toolOpt.error)
       const to = typeof b?.to === 'string' && b.to.trim() ? b.to.trim() : undefined
-      const page = d.queries.readConversationPage({
-        after: 0,
-        to,
-        ownerLogin: user.admin ? undefined : user.login,
-      })
-      return renderConversationTranscript(page.items, {
+      const restrictSecret = !user.admin || user.scope === 'readonly_debug'
+      if (restrictSecret && to && to !== 'main' && !/^plan:\d+$/.test(to)) {
+        const placement = d.queries.getTicketPlacement(to)
+        if (isSecretDataClass(placement?.dataClass)) {
+          return fail(403, 'transcript export is restricted to admins on secret data-class tickets')
+        }
+      }
+      const PAGE_SIZE = 500
+      const APPROX_BYTE_CAP = DEFAULT_MAX_TRANSCRIPT_BYTES * 2
+      const ownerLogin = user.admin ? undefined : user.login
+      const chunks: ConversationItem[][] = []
+      let totalItems = 0
+      let approxBytes = 0
+      let before: number | undefined
+      let truncated = false
+      while (totalItems < MAX_TRANSCRIPT_ITEMS && approxBytes < APPROX_BYTE_CAP) {
+        const remaining = MAX_TRANSCRIPT_ITEMS - totalItems
+        const page = d.queries.readConversationPage({
+          ...(before !== undefined ? { before } : { after: 0 }),
+          limit: Math.min(PAGE_SIZE, remaining),
+          to,
+          ownerLogin,
+          excludeImages: true,
+        })
+        if (page.items.length === 0) break
+        chunks.push(page.items)
+        totalItems += page.items.length
+        for (const item of page.items) {
+          approxBytes += Buffer.byteLength(item.text ?? '', 'utf8') + 128
+        }
+        if (!page.hasMore) break
+        const oldestId = page.items[0]?.id
+        if (typeof oldestId !== 'number' || (before !== undefined && oldestId >= before)) {
+          truncated = true
+          break
+        }
+        if (totalItems >= MAX_TRANSCRIPT_ITEMS || approxBytes >= APPROX_BYTE_CAP) {
+          truncated = true
+          break
+        }
+        before = oldestId
+      }
+      const orderedItems: ConversationItem[] = []
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        orderedItems.push(...chunks[i])
+      }
+      let exportItems = orderedItems
+      if (restrictSecret && orderedItems.length > 0) {
+        const secretTicketCache = new Map<string, boolean>()
+        const isSecretTicket = (ticketId: string | undefined): boolean => {
+          const id = ticketId?.trim()
+          if (!id) return false
+          const cached = secretTicketCache.get(id)
+          if (cached !== undefined) return cached
+          const secret = isSecretDataClass(d.queries.getTicketPlacement(id)?.dataClass)
+          secretTicketCache.set(id, secret)
+          return secret
+        }
+        exportItems = orderedItems.filter((item) => {
+          if (isSecretTicket(item.ticketId)) return false
+          if (isSecretTicket(item.originMeta?.ticketId)) return false
+          if (isSecretTicket(item.taskCard?.ticketId)) return false
+          if (item.taskCards?.some((c) => isSecretTicket(c.ticketId))) return false
+          return true
+        })
+      }
+      return renderConversationTranscript(exportItems, {
         includeTimestamps: tsOpt.value,
         includeToolSummaries: toolOpt.value,
         scopeLabel: to,
+        maxBytes: DEFAULT_MAX_TRANSCRIPT_BYTES,
+        truncated,
         now: d.now?.(),
       })
     },
