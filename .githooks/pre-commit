@@ -102,6 +102,9 @@ if [ -n "$LINT_TS_FILES" ]; then
     exit 1
   fi
 
+  # Materialize indexed module trees so cross-file rules (e.g. import/no-cycle) can resolve relative imports.
+  git ls-files -z -- src clients/cli plugins scripts package.json tsconfig.json | git checkout-index --prefix="$TMPDIR_STAGE/" -f -z --stdin
+
   # shellcheck disable=SC2086
   if ! (cd "$TMPDIR_STAGE" && "$OXLINT_BIN" --deny-warnings -- $LINT_TS_FILES); then
     printf '%s\n' 'Pre-commit failed: oxlint violations detected. Run: npm run lint' >&2
