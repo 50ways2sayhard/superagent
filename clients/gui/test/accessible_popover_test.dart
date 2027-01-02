@@ -355,5 +355,198 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'AccessiblePopover and AccessiblePopoverMenu safely transition childFocusNode and controller from null to non-null without disposing in-use nodes',
+      (tester) async {
+        final externalFocusNode = FocusNode(debugLabel: 'externalPopoverFocus');
+        final externalMenuFocusNode = FocusNode(
+          debugLabel: 'externalMenuFocus',
+        );
+        final externalController = SaPopoverController();
+        final externalMenuController = SaPopoverController();
+
+        try {
+          Widget buildHarness({
+            FocusNode? popoverFocus,
+            SaPopoverController? popoverController,
+            FocusNode? menuFocus,
+            SaPopoverController? menuController,
+          }) {
+            return _wrapApp(
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AccessiblePopover(
+                    reducedMotionOverride: true,
+                    childFocusNode: popoverFocus,
+                    controller: popoverController,
+                    contentBuilder: (context, close) =>
+                        const Text('Swapped popover body'),
+                    triggerBuilder:
+                        (context, expanded, triggerFocusNode, toggle) =>
+                            FocusableInteractiveControl(
+                              key: const Key('test.swap.popover.trigger'),
+                              focusNode: triggerFocusNode,
+                              expanded: expanded,
+                              semanticLabel: '切换浮层',
+                              onTap: toggle,
+                              child: const Text('切换浮层'),
+                            ),
+                  ),
+                  const SizedBox(width: 12),
+                  AccessiblePopoverMenu(
+                    reducedMotionOverride: true,
+                    childFocusNode: menuFocus,
+                    controller: menuController,
+                    entriesBuilder: (_) => <SaMenuEntry>[
+                      SaMenuItem(label: '切换菜单项', onSelected: () {}),
+                    ],
+                    triggerBuilder:
+                        (context, expanded, triggerFocusNode, toggle) =>
+                            AppIconButton.compact(
+                              key: const Key('test.swap.menu.trigger'),
+                              focusNode: triggerFocusNode,
+                              expanded: expanded,
+                              semanticLabel: '切换菜单',
+                              onPress: toggle,
+                              child: const Icon(LucideIcons.ellipsis, size: 16),
+                            ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          // Initially mount with null childFocusNode and null controller
+          await tester.pumpWidget(buildHarness());
+
+          // Transition both from null -> non-null (previously triggered
+          // "used after being disposed" in debug mode during didUpdateWidget)
+          await tester.pumpWidget(
+            buildHarness(
+              popoverFocus: externalFocusNode,
+              popoverController: externalController,
+              menuFocus: externalMenuFocusNode,
+              menuController: externalMenuController,
+            ),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+
+          // Verify external controller & focus node work for popover
+          externalController.show();
+          await tester.pumpAndSettle();
+          expect(find.text('Swapped popover body'), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.text('Swapped popover body'), findsNothing);
+          expect(externalFocusNode.hasFocus, isTrue);
+
+          // Verify external controller & focus node work for menu
+          externalMenuController.show();
+          await tester.pumpAndSettle();
+          expect(find.text('切换菜单项'), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.text('切换菜单项'), findsNothing);
+          expect(externalMenuFocusNode.hasFocus, isTrue);
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        } finally {
+          externalFocusNode.dispose();
+          externalMenuFocusNode.dispose();
+          externalController.dispose();
+          externalMenuController.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'AccessiblePopover and AccessiblePopoverMenu invoke triggerBuilder once per open/close transition without redundant ListenableBuilder rebuilds',
+      (tester) async {
+        final popoverController = SaPopoverController();
+        final menuController = SaPopoverController();
+        var popoverBuilds = 0;
+        var menuBuilds = 0;
+
+        try {
+          await tester.pumpWidget(
+            _wrapApp(
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AccessiblePopover(
+                    reducedMotionOverride: true,
+                    controller: popoverController,
+                    contentBuilder: (context, close) =>
+                        const Text('Single build popover'),
+                    triggerBuilder:
+                        (context, expanded, triggerFocusNode, toggle) {
+                          popoverBuilds++;
+                          return FocusableInteractiveControl(
+                            key: const Key('test.single.popover.trigger'),
+                            focusNode: triggerFocusNode,
+                            expanded: expanded,
+                            semanticLabel: '单次重建浮层',
+                            onTap: toggle,
+                            child: const Text('单次重建浮层'),
+                          );
+                        },
+                  ),
+                  const SizedBox(width: 12),
+                  AccessiblePopoverMenu(
+                    reducedMotionOverride: true,
+                    controller: menuController,
+                    entriesBuilder: (_) => <SaMenuEntry>[
+                      SaMenuItem(label: '单次重建菜单项', onSelected: () {}),
+                    ],
+                    triggerBuilder:
+                        (context, expanded, triggerFocusNode, toggle) {
+                          menuBuilds++;
+                          return AppIconButton.compact(
+                            key: const Key('test.single.menu.trigger'),
+                            focusNode: triggerFocusNode,
+                            expanded: expanded,
+                            semanticLabel: '单次重建菜单',
+                            onPress: toggle,
+                            child: const Icon(LucideIcons.ellipsis, size: 16),
+                          );
+                        },
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          expect(popoverBuilds, 1);
+          expect(menuBuilds, 1);
+
+          popoverController.show();
+          await tester.pump();
+          expect(popoverBuilds, 2);
+
+          popoverController.hide();
+          await tester.pump();
+          expect(popoverBuilds, 3);
+
+          menuController.show();
+          await tester.pump();
+          expect(menuBuilds, 2);
+
+          menuController.hide();
+          await tester.pump();
+          expect(menuBuilds, 3);
+
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        } finally {
+          popoverController.dispose();
+          menuController.dispose();
+        }
+      },
+    );
   });
 }

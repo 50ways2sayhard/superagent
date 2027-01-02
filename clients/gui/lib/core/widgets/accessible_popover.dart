@@ -19,9 +19,8 @@ typedef AccessiblePopoverTriggerBuilder = Widget Function(
 ///
 /// Automatically owns and disposes an internal trigger [FocusNode] (unless an
 /// external [childFocusNode] is supplied for managed-controller triggers) and
-/// subscribes to [SaPopoverController] state changes so [triggerBuilder]
-/// receives synchronized `expanded` state and `triggerFocusNode` on every open
-/// and close transition.
+/// forwards [SaPopover]'s open state and `triggerFocusNode` to [triggerBuilder]
+/// on every open and close transition.
 class AccessiblePopover extends StatefulWidget {
   const AccessiblePopover({
     super.key,
@@ -57,42 +56,23 @@ class AccessiblePopover extends StatefulWidget {
 
 class _AccessiblePopoverState extends State<AccessiblePopover> {
   FocusNode? _ownedFocusNode;
-  SaPopoverController? _ownedController;
 
   FocusNode get _effectiveFocusNode =>
       widget.childFocusNode ??
       (_ownedFocusNode ??= FocusNode(debugLabel: 'AccessiblePopoverTrigger'));
 
-  SaPopoverController get _effectiveController =>
-      widget.controller ?? (_ownedController ??= SaPopoverController());
-
-  @override
-  void didUpdateWidget(AccessiblePopover oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.childFocusNode == null && widget.childFocusNode != null) {
-      _ownedFocusNode?.dispose();
-      _ownedFocusNode = null;
-    }
-    if (oldWidget.controller == null && widget.controller != null) {
-      _ownedController?.dispose();
-      _ownedController = null;
-    }
-  }
-
   @override
   void dispose() {
     _ownedFocusNode?.dispose();
-    _ownedController?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final controller = _effectiveController;
     final triggerFocusNode = _effectiveFocusNode;
 
     return SaPopover(
-      controller: controller,
+      controller: widget.controller,
       triggerFocusNode: triggerFocusNode,
       alignEnd: widget.alignEnd,
       popupGap: widget.popupGap,
@@ -102,15 +82,8 @@ class _AccessiblePopoverState extends State<AccessiblePopover> {
       bare: widget.bare,
       reducedMotionOverride: widget.reducedMotionOverride,
       contentBuilder: widget.contentBuilder,
-      triggerBuilder: (ctx, isOpen, toggle) => ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) => widget.triggerBuilder(
-          context,
-          controller.isOpen || isOpen,
-          triggerFocusNode,
-          toggle,
-        ),
-      ),
+      triggerBuilder: (ctx, isOpen, toggle) =>
+          widget.triggerBuilder(ctx, isOpen, triggerFocusNode, toggle),
     );
   }
 }
@@ -119,9 +92,8 @@ class _AccessiblePopoverState extends State<AccessiblePopover> {
 ///
 /// Automatically owns and disposes an internal trigger [FocusNode] (unless an
 /// external [childFocusNode] is supplied for managed-controller triggers) and
-/// subscribes to [SaPopoverController] state changes so [triggerBuilder]
-/// receives synchronized `expanded` state and `triggerFocusNode` on every open
-/// and close transition.
+/// forwards [SaMenu]'s open state and `triggerFocusNode` to [triggerBuilder]
+/// on every open and close transition.
 class AccessiblePopoverMenu extends StatefulWidget {
   const AccessiblePopoverMenu({
     super.key,
@@ -154,7 +126,6 @@ class AccessiblePopoverMenu extends StatefulWidget {
 
 class _AccessiblePopoverMenuState extends State<AccessiblePopoverMenu> {
   FocusNode? _ownedFocusNode;
-  SaPopoverController? _ownedController;
 
   FocusNode get _effectiveFocusNode =>
       widget.childFocusNode ??
@@ -162,53 +133,28 @@ class _AccessiblePopoverMenuState extends State<AccessiblePopoverMenu> {
         debugLabel: 'AccessiblePopoverMenuTrigger',
       ));
 
-  SaPopoverController get _effectiveController =>
-      widget.controller ?? (_ownedController ??= SaPopoverController());
-
-  @override
-  void didUpdateWidget(AccessiblePopoverMenu oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.childFocusNode == null && widget.childFocusNode != null) {
-      _ownedFocusNode?.dispose();
-      _ownedFocusNode = null;
-    }
-    if (oldWidget.controller == null && widget.controller != null) {
-      _ownedController?.dispose();
-      _ownedController = null;
-    }
-  }
-
   @override
   void dispose() {
     _ownedFocusNode?.dispose();
-    _ownedController?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final controller = _effectiveController;
     final triggerFocusNode = _effectiveFocusNode;
 
     return SaMenu(
       entries: widget.entries,
       entriesBuilder: widget.entriesBuilder,
-      controller: controller,
+      controller: widget.controller,
       triggerFocusNode: triggerFocusNode,
       alignEnd: widget.alignEnd,
       popupGap: widget.popupGap,
       minWidth: widget.minWidth,
       maxWidth: widget.maxWidth,
       reducedMotionOverride: widget.reducedMotionOverride,
-      triggerBuilder: (ctx, isOpen, toggle) => ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) => widget.triggerBuilder(
-          context,
-          controller.isOpen || isOpen,
-          triggerFocusNode,
-          toggle,
-        ),
-      ),
+      triggerBuilder: (ctx, isOpen, toggle) =>
+          widget.triggerBuilder(ctx, isOpen, triggerFocusNode, toggle),
     );
   }
 }
