@@ -76,6 +76,8 @@ export interface FileSearchMatch {
   sizeBytes?: number
 }
 
+export const FS_BROWSE_CONCURRENCY = 8
+
 const MAX_ENTRIES = 500
 const MAX_SEARCH_VISITED = 3000
 const MAX_SEARCH_DEPTH = 6
@@ -116,6 +118,27 @@ async function isGitRepo(dir: string): Promise<boolean> {
 
 function errorCode(e: unknown): string | undefined {
   return (e as { code?: string } | null)?.code
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const limit = Math.max(1, Math.min(concurrency, items.length))
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+
+  async function worker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++
+      results[idx] = await fn(items[idx], idx)
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()))
+  return results
 }
 
 async function safeFileSize(path: string): Promise<number | undefined> {
@@ -164,38 +187,45 @@ async function readTargetEntries(input: {
   }
 
   const candidates = rawEntries.filter((entry) => showHidden || !entry.name.startsWith('.'))
-  const resolved = await Promise.all(
-    candidates.map(
-      async (
-        entry,
-      ): Promise<{
-        name: string
-        path: string
-        kind: 'dir' | 'file'
-        sizeBytes?: number
-      } | null> => {
-        const fullPath = join(target, entry.name)
-        if (entry.isDirectory()) return { name: entry.name, path: fullPath, kind: 'dir' }
-        if (input.includeFiles && entry.isFile())
-          return { name: entry.name, path: fullPath, kind: 'file' }
-        if (!entry.isSymbolicLink()) return null
-        try {
-          const st = await stat(fullPath)
-          if (st.isDirectory()) return { name: entry.name, path: fullPath, kind: 'dir' }
-          if (input.includeFiles && st.isFile())
-            return { name: entry.name, path: fullPath, kind: 'file', sizeBytes: st.size }
-          return null
-        } catch {
-          return null
-        }
-      },
-    ),
-  )
+  type ResolvedEntry = {
+    name: string
+    path: string
+    kind: 'dir' | 'file'
+    sizeBytes?: number
+  }
+  const valid: ResolvedEntry[] = []
+  const symlinks: typeof candidates = []
+  for (const entry of candidates) {
+    const fullPath = join(target, entry.name)
+    if (entry.isDirectory()) {
+      valid.push({ name: entry.name, path: fullPath, kind: 'dir' })
+    } else if (input.includeFiles && entry.isFile()) {
+      valid.push({ name: entry.name, path: fullPath, kind: 'file' })
+    } else if (entry.isSymbolicLink()) {
+      symlinks.push(entry)
+    }
+  }
 
-  const valid = resolved.filter(
-    (e): e is { name: string; path: string; kind: 'dir' | 'file'; sizeBytes?: number } =>
-      e !== null,
+  const resolvedSymlinks = await mapWithConcurrency(
+    symlinks,
+    FS_BROWSE_CONCURRENCY,
+    async (entry): Promise<ResolvedEntry | null> => {
+      const fullPath = join(target, entry.name)
+      try {
+        const st = await stat(fullPath)
+        if (st.isDirectory()) return { name: entry.name, path: fullPath, kind: 'dir' }
+        if (input.includeFiles && st.isFile())
+          return { name: entry.name, path: fullPath, kind: 'file', sizeBytes: st.size }
+        return null
+      } catch {
+        return null
+      }
+    },
   )
+  for (const e of resolvedSymlinks) {
+    if (e !== null) valid.push(e)
+  }
+
   valid.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
@@ -203,15 +233,13 @@ async function readTargetEntries(input: {
 
   const truncated = valid.length > MAX_ENTRIES
   const kept = valid.slice(0, MAX_ENTRIES)
-  const [targetIsGit, ...meta] = await Promise.all([
-    isGitRepo(target),
-    ...kept.map(async (item) => {
-      if (item.kind === 'dir') {
-        return { isGit: await isGitRepo(item.path) }
-      }
-      return { sizeBytes: item.sizeBytes ?? (await safeFileSize(item.path)) }
-    }),
-  ])
+  const targetIsGit = await isGitRepo(target)
+  const meta = await mapWithConcurrency(kept, FS_BROWSE_CONCURRENCY, async (item) => {
+    if (item.kind === 'dir') {
+      return { isGit: await isGitRepo(item.path) }
+    }
+    return { sizeBytes: item.sizeBytes ?? (await safeFileSize(item.path)) }
+  })
 
   const entries: FsEntry[] = kept.map((item, i) => ({
     name: item.name,
@@ -278,17 +306,15 @@ export async function resolveProjectRoots(
   home: string,
 ): Promise<ProjectRoot[]> {
   const localProjects = projects.filter((p) => p.kind === 'local' && !!p.path)
-  const resolved = await Promise.all(
-    localProjects.map(async (p) => {
-      const target = resolveTarget(p.path, home)
-      if (!target) return null
-      try {
-        return { project: p.name, dir: await realpath(target), rawDir: target }
-      } catch {
-        return { project: p.name, dir: target, rawDir: target }
-      }
-    }),
-  )
+  const resolved = await mapWithConcurrency(localProjects, FS_BROWSE_CONCURRENCY, async (p) => {
+    const target = resolveTarget(p.path, home)
+    if (!target) return null
+    try {
+      return { project: p.name, dir: await realpath(target), rawDir: target }
+    } catch {
+      return { project: p.name, dir: target, rawDir: target }
+    }
+  })
   return resolved.filter((r): r is ProjectRoot => r !== null)
 }
 
@@ -303,20 +329,18 @@ async function filterRestrictedEntries(
   rootDir: string,
   rawRootDir?: string,
 ): Promise<FsEntry[]> {
-  const checks = await Promise.all(
-    entries.map(async (entry) => {
-      const entryBase = selectGuardBase(entry.path, rootDir, rawRootDir)
-      const entryCheck = entry.kind === 'dir' ? `${entry.path}/` : entry.path
-      if (isSensitiveFilePath(entryCheck, entryBase)) return false
-      try {
-        const real = await realpath(entry.path)
-        const realCheck = entry.kind === 'dir' ? `${real}/` : real
-        return isPathInside(real, rootDir) && !isSensitiveFilePath(realCheck, rootDir)
-      } catch {
-        return false
-      }
-    }),
-  )
+  const checks = await mapWithConcurrency(entries, FS_BROWSE_CONCURRENCY, async (entry) => {
+    const entryBase = selectGuardBase(entry.path, rootDir, rawRootDir)
+    const entryCheck = entry.kind === 'dir' ? `${entry.path}/` : entry.path
+    if (isSensitiveFilePath(entryCheck, entryBase)) return false
+    try {
+      const real = await realpath(entry.path)
+      const realCheck = entry.kind === 'dir' ? `${real}/` : real
+      return isPathInside(real, rootDir) && !isSensitiveFilePath(realCheck, rootDir)
+    } catch {
+      return false
+    }
+  })
   return entries.filter((_, i) => checks[i])
 }
 
@@ -811,92 +835,181 @@ export async function searchFiles(input: {
   let visited = 0
   let truncated = false
 
-  for (const root of roots) {
-    let rootReal: string
-    try {
-      const st = await stat(root.dir)
-      if (!st.isDirectory()) continue
-      rootReal = await realpath(root.dir)
-    } catch {
-      continue
-    }
+  const resolvedRoots = (
+    await mapWithConcurrency(roots, FS_BROWSE_CONCURRENCY, async (root) => {
+      try {
+        const st = await stat(root.dir)
+        if (!st.isDirectory()) return null
+        const rootReal = await realpath(root.dir)
+        return { ...root, rootReal }
+      } catch {
+        return null
+      }
+    })
+  ).filter((r): r is NonNullable<typeof r> => r !== null)
 
-    const queue: { dir: string; relDir: string; depth: number }[] = [
-      { dir: rootReal, relDir: '', depth: 0 },
-    ]
+  type SearchQueueItem = { dir: string; relDir: string; depth: number }
+
+  for (const root of resolvedRoots) {
+    if (visited >= MAX_SEARCH_VISITED) break
+    const { rootReal } = root
+    const guardRoot = root.projectRoot ?? rootReal
+
+    let wave: SearchQueueItem[] = [{ dir: rootReal, relDir: '', depth: 0 }]
     const seenDirs = new Set<string>([rootReal])
 
-    while (queue.length > 0 && visited < MAX_SEARCH_VISITED) {
-      const cur = queue.shift()!
-      let entries
-      try {
-        entries = await readdir(cur.dir, { withFileTypes: true })
-      } catch {
-        continue
-      }
+    while (wave.length > 0 && visited < MAX_SEARCH_VISITED) {
+      const nextWave: SearchQueueItem[] = []
 
-      for (const entry of entries) {
-        if (visited >= MAX_SEARCH_VISITED) {
-          truncated = true
-          break
-        }
-        visited++
-        if (!includeHidden && entry.name.startsWith('.')) continue
-        const fullPath = join(cur.dir, entry.name)
-        const relPath = cur.relDir ? `${cur.relDir}/${entry.name}` : entry.name
-
-        let isDir = entry.isDirectory()
-        let isFile = entry.isFile()
-        let realEntryPath = fullPath
-        if (entry.isSymbolicLink()) {
+      for (
+        let offset = 0;
+        offset < wave.length && visited < MAX_SEARCH_VISITED;
+        offset += FS_BROWSE_CONCURRENCY
+      ) {
+        const batch = wave.slice(offset, offset + FS_BROWSE_CONCURRENCY)
+        const batchEntries = await mapWithConcurrency(batch, FS_BROWSE_CONCURRENCY, async (cur) => {
           try {
-            realEntryPath = await realpath(fullPath)
-            if (realEntryPath !== rootReal && !realEntryPath.startsWith(rootReal + sep)) continue
-            const st = await stat(realEntryPath)
-            isDir = st.isDirectory()
-            isFile = st.isFile()
+            const entries = await readdir(cur.dir, { withFileTypes: true })
+            entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+            return { cur, entries }
           } catch {
+            return null
+          }
+        })
+
+        type BudgetedEntry = {
+          cur: SearchQueueItem
+          name: string
+          fullPath: string
+          relPath: string
+          isDir: boolean
+          isFile: boolean
+          isSymlink: boolean
+        }
+        const budgeted: BudgetedEntry[] = []
+        const symlinkIndices: number[] = []
+
+        for (const dirRes of batchEntries) {
+          if (!dirRes) continue
+          if (visited >= MAX_SEARCH_VISITED) {
+            truncated = true
+            break
+          }
+          const { cur, entries } = dirRes
+          const remaining = MAX_SEARCH_VISITED - visited
+          const takeCount = Math.min(entries.length, remaining)
+          if (entries.length > remaining) {
+            truncated = true
+          }
+          visited += takeCount
+          if (visited >= MAX_SEARCH_VISITED) {
+            truncated = true
+          }
+
+          for (let i = 0; i < takeCount; i++) {
+            const entry = entries[i]
+            if (!includeHidden && entry.name.startsWith('.')) continue
+            const fullPath = join(cur.dir, entry.name)
+            const relPath = cur.relDir ? `${cur.relDir}/${entry.name}` : entry.name
+            const isSymlink = entry.isSymbolicLink()
+            const itemIndex = budgeted.length
+            budgeted.push({
+              cur,
+              name: entry.name,
+              fullPath,
+              relPath,
+              isDir: entry.isDirectory(),
+              isFile: entry.isFile(),
+              isSymlink,
+            })
+            if (isSymlink) symlinkIndices.push(itemIndex)
+          }
+        }
+
+        const symlinkResolved = new Map<
+          number,
+          { realEntryPath: string; isDir: boolean; isFile: boolean } | null
+        >()
+        if (symlinkIndices.length > 0) {
+          const resolvedLinks = await mapWithConcurrency(
+            symlinkIndices,
+            FS_BROWSE_CONCURRENCY,
+            async (idx) => {
+              const item = budgeted[idx]
+              try {
+                const realEntryPath = await realpath(item.fullPath)
+                if (realEntryPath !== rootReal && !realEntryPath.startsWith(rootReal + sep)) {
+                  return null
+                }
+                const st = await stat(realEntryPath)
+                return { realEntryPath, isDir: st.isDirectory(), isFile: st.isFile() }
+              } catch {
+                return null
+              }
+            },
+          )
+          for (let i = 0; i < symlinkIndices.length; i++) {
+            symlinkResolved.set(symlinkIndices[i], resolvedLinks[i])
+          }
+        }
+
+        for (let i = 0; i < budgeted.length; i++) {
+          const item = budgeted[i]
+          let isDir = item.isDir
+          let isFile = item.isFile
+          let realEntryPath = item.fullPath
+
+          if (item.isSymlink) {
+            const resolved = symlinkResolved.get(i)
+            if (!resolved) continue
+            realEntryPath = resolved.realEntryPath
+            isDir = resolved.isDir
+            isFile = resolved.isFile
+          }
+
+          const fullCheck = isDir ? `${item.fullPath}/` : item.fullPath
+          const realCheck = isDir ? `${realEntryPath}/` : realEntryPath
+          if (
+            !input.allowHostPaths &&
+            (isSensitiveFilePath(fullCheck, guardRoot) ||
+              (realCheck !== fullCheck && isSensitiveFilePath(realCheck, guardRoot)))
+          ) {
             continue
           }
-        }
 
-        const guardRoot = root.projectRoot ?? rootReal
-        const fullCheck = isDir ? `${fullPath}/` : fullPath
-        const realCheck = isDir ? `${realEntryPath}/` : realEntryPath
-        if (
-          !input.allowHostPaths &&
-          (isSensitiveFilePath(fullCheck, guardRoot) || isSensitiveFilePath(realCheck, guardRoot))
-        ) {
-          continue
-        }
-
-        if (isDir) {
-          if (IGNORED_SEARCH_DIRS.has(entry.name)) continue
-          if (cur.depth < MAX_SEARCH_DEPTH && !seenDirs.has(realEntryPath)) {
-            seenDirs.add(realEntryPath)
-            queue.push({ dir: realEntryPath, relDir: relPath, depth: cur.depth + 1 })
+          if (isDir) {
+            if (IGNORED_SEARCH_DIRS.has(item.name)) continue
+            if (item.cur.depth < MAX_SEARCH_DEPTH && !seenDirs.has(realEntryPath)) {
+              seenDirs.add(realEntryPath)
+              nextWave.push({
+                dir: realEntryPath,
+                relDir: item.relPath,
+                depth: item.cur.depth + 1,
+              })
+            }
+            continue
           }
-          continue
-        }
 
-        if (!isFile) continue
-        const nameLower = entry.name.toLowerCase()
-        const relLower = relPath.toLowerCase()
-        let rank = -1
-        if (!queryLower || nameLower.startsWith(queryLower)) rank = 0
-        else if (nameLower.includes(queryLower)) rank = 1
-        else if (relLower.includes(queryLower)) rank = 2
-        if (rank >= 0) {
-          found.push({
-            name: entry.name,
-            relativePath: relPath,
-            path: fullPath,
-            ...(root.project ? { project: root.project } : {}),
-            rank,
-          })
+          if (!isFile) continue
+          const nameLower = item.name.toLowerCase()
+          const relLower = item.relPath.toLowerCase()
+          let rank = -1
+          if (!queryLower || nameLower.startsWith(queryLower)) rank = 0
+          else if (nameLower.includes(queryLower)) rank = 1
+          else if (relLower.includes(queryLower)) rank = 2
+          if (rank >= 0) {
+            found.push({
+              name: item.name,
+              relativePath: item.relPath,
+              path: item.fullPath,
+              ...(root.project ? { project: root.project } : {}),
+              rank,
+            })
+          }
         }
       }
-      if (visited >= MAX_SEARCH_VISITED) truncated = true
+
+      wave = nextWave
     }
   }
 
@@ -909,7 +1022,7 @@ export async function searchFiles(input: {
 
   if (found.length > limit) truncated = true
   const top = found.slice(0, limit)
-  const sizes = await Promise.all(top.map((m) => safeFileSize(m.path)))
+  const sizes = await mapWithConcurrency(top, FS_BROWSE_CONCURRENCY, (m) => safeFileSize(m.path))
   return {
     matches: top.map((m, i) => ({
       name: m.name,
