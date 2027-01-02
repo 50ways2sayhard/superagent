@@ -1,12 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/utils/external_url.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
@@ -19,6 +20,7 @@ import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/ticket_inspector_pane.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import 'support/fake_transport.dart';
 
@@ -50,9 +52,12 @@ List<String> _installRecordingUrlLauncherMock({bool launchResult = true}) {
 Widget _wrapWithToastApp(Widget child) {
   return MaterialApp(
     theme: ThemeData(extensions: const [AppVisualTokens.light]),
-    home: FTheme(
-      data: systemCjkLightDesktopTheme,
-      child: ActionToastHost(child: Scaffold(body: child)),
+    home: SaTheme(
+      data: SaTokens.light,
+      child: AppTheme(
+        data: systemCjkLightDesktopTheme,
+        child: ActionToastHost(child: Scaffold(body: child)),
+      ),
     ),
   );
 }
@@ -63,7 +68,7 @@ void _expectErrorToast(WidgetTester tester, String expectedTextSubstring) {
   expect(
     find.descendant(
       of: toastFinder,
-      matching: find.byIcon(FLucideIcons.triangleAlert),
+      matching: find.byIcon(LucideIcons.triangleAlert),
     ),
     findsOneWidget,
   );
@@ -118,6 +123,8 @@ void main() {
         '//example.com/scheme-relative',
         '/local/relative/path',
         'example.com/no-scheme',
+        'https://trusted.com@evil.com',
+        'http://user:pass@example.com/path',
       ];
       for (final raw in rejected) {
         expect(
