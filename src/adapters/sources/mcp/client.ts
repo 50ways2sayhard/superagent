@@ -8,11 +8,17 @@ import type {
   McpIntegrationSettings,
   McpToolInfo,
 } from '../../../domain/integration.ts'
+import {
+  PendingRpcTracker,
+  StderrTailBuffer,
+  buildSafeStdioEnv,
+  terminateChildProcess,
+} from '../stdio-process.ts'
 
 const MAX_TOOL_OUTPUT_BYTES = 32 * 1024
-const MAX_STDERR_BYTES = 4 * 1024
 const DEFAULT_TIMEOUT_MS = 30_000
 const MCP_PROTOCOL_VERSION = '2025-03-26'
+const MCP_SIGKILL_DELAY_MS = 2_000
 
 interface JsonRpcResponse {
   jsonrpc?: string
@@ -26,12 +32,6 @@ export interface McpClientOptions {
   protocolVersion?: string
   /** Optional safe base env keys forwarded to stdio MCP processes. */
   baseEnv?: NodeJS.ProcessEnv
-}
-
-interface PendingRequest {
-  resolve(res: JsonRpcResponse): void
-  reject(err: Error): void
-  timer: NodeJS.Timeout
 }
 
 function clampTextOutput(
@@ -90,44 +90,6 @@ function normalizeCallResult(raw: any): McpCallResult {
   }
 }
 
-function buildStdioEnv(
-  customEnv: Record<string, string> | undefined,
-  baseEnv: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {}
-  const safeKeys = [
-    'PATH',
-    'HOME',
-    'USER',
-    'LANG',
-    'LC_ALL',
-    'TMPDIR',
-    'TEMP',
-    'TMP',
-    'SHELL',
-    'TERM',
-    'NO_COLOR',
-    'NODE_OPTIONS',
-    'SSL_CERT_FILE',
-    'NODE_EXTRA_CA_CERTS',
-    'HTTP_PROXY',
-    'HTTPS_PROXY',
-    'NO_PROXY',
-    'http_proxy',
-    'https_proxy',
-    'no_proxy',
-  ]
-  for (const key of safeKeys) {
-    if (baseEnv[key] !== undefined) out[key] = baseEnv[key]
-  }
-  if (customEnv) {
-    for (const [k, v] of Object.entries(customEnv)) {
-      out[k] = v
-    }
-  }
-  return out
-}
-
 function parseSseJson(body: string, expectedId: number): JsonRpcResponse | null {
   const lines = body.split(/\r?\n/)
   const dataBuf: string[] = []
@@ -161,12 +123,11 @@ export class McpClient {
   private readonly fetchImpl: typeof fetch
   private readonly protocolVersion: string
   private readonly baseEnv: NodeJS.ProcessEnv
-  private nextId = 1
   private initialized = false
   private closed = false
   private proc: ChildProcessWithoutNullStreams | undefined
-  private pending = new Map<number, PendingRequest>()
-  private stderrBuf = ''
+  private readonly pending = new PendingRpcTracker<JsonRpcResponse>()
+  private readonly stderr = new StderrTailBuffer()
   private sessionId: string | undefined
   private serverInfo: { name?: string; version?: string } | undefined
 
@@ -244,43 +205,13 @@ export class McpClient {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
-    for (const [id, p] of this.pending.entries()) {
-      clearTimeout(p.timer)
-      p.reject(new Error('MCP client closed'))
-      this.pending.delete(id)
-    }
+    this.pending.failAll(new Error('MCP client closed'))
     const proc = this.proc
     this.proc = undefined
     if (proc && proc.exitCode === null && !proc.killed) {
-      await new Promise<void>((resolve) => {
-        let settled = false
-        const finish = () => {
-          if (settled) return
-          settled = true
-          clearTimeout(killTimer)
-          resolve()
-        }
-        proc.once('exit', finish)
-        try {
-          proc.stdin.end()
-        } catch {
-          // Ignore broken pipe.
-        }
-        try {
-          proc.kill('SIGTERM')
-        } catch {
-          finish()
-          return
-        }
-        const killTimer = setTimeout(() => {
-          try {
-            if (proc.exitCode === null) proc.kill('SIGKILL')
-          } catch {
-            // Ignore.
-          }
-          finish()
-        }, 2_000)
-        killTimer.unref()
+      await terminateChildProcess(proc, {
+        gracefulStopMs: 0,
+        sigkillDelayMs: MCP_SIGKILL_DELAY_MS,
       })
     }
   }
@@ -291,10 +222,13 @@ export class McpClient {
     if (!cmd) throw new Error('MCP stdio transport missing command')
     const proc = spawn(cmd, this.settings.args ?? [], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: buildStdioEnv(this.settings.env, this.baseEnv),
+      env: buildSafeStdioEnv(this.baseEnv, undefined, this.settings.env),
+    })
+    proc.stdin.on('error', () => {
+      // Ignore EPIPE / ERR_STREAM_WRITE_AFTER_END when child exits during write or shutdown.
     })
     this.proc = proc
-    this.stderrBuf = ''
+    this.stderr.clear()
 
     const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity })
     rl.on('line', (line) => {
@@ -307,27 +241,19 @@ export class McpClient {
         return
       }
       if (typeof msg.id === 'number') {
-        const entry = this.pending.get(msg.id)
-        if (!entry) return
-        this.pending.delete(msg.id)
-        clearTimeout(entry.timer)
-        entry.resolve(msg)
+        this.pending.resolve(msg.id, msg)
       }
     })
 
     proc.stderr.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
-      this.stderrBuf = `${this.stderrBuf}${text}`.slice(-MAX_STDERR_BYTES)
+      this.stderr.append(chunk)
     })
 
     const failAll = (reason: string) => {
-      const suffix = this.stderrBuf.trim() ? ` (stderr: ${this.stderrBuf.trim().slice(-400)})` : ''
+      const tail = this.stderr.trimmed(400)
+      const suffix = tail ? ` (stderr: ${tail})` : ''
       const err = new Error(`${reason}${suffix}`)
-      for (const [id, p] of this.pending.entries()) {
-        clearTimeout(p.timer)
-        p.reject(err)
-        this.pending.delete(id)
-      }
+      this.pending.failAll(err)
       this.proc = undefined
       this.initialized = false
     }
@@ -343,7 +269,11 @@ export class McpClient {
     const payload = JSON.stringify({ jsonrpc: '2.0', method, params })
     if (this.settings.transport === 'stdio') {
       if (!this.proc || this.proc.stdin.destroyed) return
-      this.proc.stdin.write(`${payload}\n`)
+      try {
+        this.proc.stdin.write(`${payload}\n`)
+      } catch {
+        // Notifications are best-effort.
+      }
       return
     }
     const url = this.settings.url
@@ -370,27 +300,25 @@ export class McpClient {
     timeoutMs: number,
   ): Promise<any> {
     if (this.closed) throw new Error('MCP client is closed')
-    const id = this.nextId++
+    const id = this.pending.nextId()
     const body = JSON.stringify({ jsonrpc: '2.0', id, method, params })
 
     if (this.settings.transport === 'stdio') {
       this.ensureStdioProcess()
       const proc = this.proc!
-      const res = await new Promise<JsonRpcResponse>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.pending.delete(id)
-          reject(new Error(`MCP request "${method}" timed out after ${timeoutMs}ms`))
-        }, timeoutMs)
-        timer.unref()
-        this.pending.set(id, { resolve, reject, timer })
+      const promise = this.pending.register(
+        id,
+        timeoutMs,
+        () => new Error(`MCP request "${method}" timed out after ${timeoutMs}ms`),
+      )
+      try {
         proc.stdin.write(`${body}\n`, (err) => {
-          if (err) {
-            this.pending.delete(id)
-            clearTimeout(timer)
-            reject(err)
-          }
+          if (err) this.pending.reject(id, err)
         })
-      })
+      } catch (err) {
+        this.pending.reject(id, err instanceof Error ? err : new Error(String(err)))
+      }
+      const res = await promise
       if (res.error)
         throw new Error(
           `MCP error (${res.error.code ?? -32000}): ${res.error.message ?? 'unknown error'}`,
