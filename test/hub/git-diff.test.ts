@@ -1474,3 +1474,46 @@ test('getGitStatus and getGitFileDiff handle detached HEAD and unborn repositori
   assert.ok(!('error' in detachedStatus))
   assert.match(detachedStatus.branch ?? '', /^HEAD \([0-9a-f]+\)$/)
 })
+
+test('buildReadOnlyGitArgs disables diff.external and textconv for diff subcommands', async (t) => {
+  assert.deepEqual(buildReadOnlyGitArgs(['diff', '--no-color', 'HEAD']), [
+    '--no-optional-locks',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.hooksPath=/dev/null',
+    '-c',
+    'protocol.ext.allow=never',
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    'HEAD',
+  ])
+
+  const repoDir = makeTempDir(t, 'sa-git-diff-no-ext-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, '.gitattributes'), '*.md diff=evil\n')
+  git(repoDir, ['add', '.gitattributes'])
+  git(repoDir, ['commit', '-m', 'add gitattributes'])
+
+  const extMarker = join(repoDir, 'ext-diff-executed.txt')
+  const textconvMarker = join(repoDir, 'textconv-executed.txt')
+  git(repoDir, ['config', 'diff.external', `touch ${JSON.stringify(extMarker)} && true`])
+  git(repoDir, ['config', 'diff.evil.textconv', `touch ${JSON.stringify(textconvMarker)} && cat`])
+  writeFileSync(join(repoDir, 'README.md'), 'line 1\nline 2 modified\nline 3\n')
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in status))
+  const diff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'README.md',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in diff))
+  assert.match(diff.diff, /\+line 2 modified/)
+  assert.equal(existsSync(extMarker), false, 'diff.external must not execute')
+  assert.equal(existsSync(textconvMarker), false, 'diff.*.textconv must not execute')
+})

@@ -9,6 +9,7 @@ import {
   cleanGitDiffTargets,
   diffTargetDedupeKey,
   isValidGitRefName,
+  SAFE_GIT_CONFIG_ARGS,
   type GitCompareMode,
   type GitDiffScope,
   type GitDiffTarget,
@@ -187,17 +188,12 @@ export function verifyGitDiffTargetsSync(rawTargets: unknown): {
   return { verified, errors }
 }
 
-export const SAFE_GIT_CONFIG_ARGS = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'protocol.ext.allow=never',
-] as const
+export { SAFE_GIT_CONFIG_ARGS }
 
 export function buildReadOnlyGitArgs(args: string[]): string[] {
-  return ['--no-optional-locks', ...SAFE_GIT_CONFIG_ARGS, ...args]
+  const effectiveArgs =
+    args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-textconv', ...args.slice(1)] : args
+  return ['--no-optional-locks', ...SAFE_GIT_CONFIG_ARGS, ...effectiveArgs]
 }
 
 function runGit(

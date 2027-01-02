@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { lstat, unlink } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
+import { SAFE_GIT_CONFIG_ARGS, SAFE_GIT_HOOK_PRESERVING_ARGS } from '../../protocol/git-diff.ts'
 import {
   realpathLoose,
   selectGuardBase,
@@ -15,7 +16,6 @@ import {
   detectRepoRoot,
   isValidGitRef,
   resolveDirectoryAccess,
-  SAFE_GIT_CONFIG_ARGS,
   SENSITIVE_FILE_BLOCKED,
   toPosixPath,
 } from './git-diff.ts'
@@ -122,12 +122,6 @@ const CMD_MAX_BUFFER = 2 * 1024 * 1024
 const VALID_MERGE_METHODS = new Set(['merge', 'squash', 'rebase'])
 
 const HOOK_AWARE_GIT_SUBCOMMANDS = new Set(['commit', 'push'])
-const SAFE_GIT_HOOK_PRESERVING_ARGS = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'protocol.ext.allow=never',
-] as const
 
 export function defaultExecCommand(
   binary: 'git' | 'gh',

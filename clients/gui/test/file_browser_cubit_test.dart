@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/external_editor_io.dart';
+import 'package:superagent_gui/data/repositories/preview_repository.dart';
 import 'package:superagent_gui/features/file_browser/state/file_browser_cubit.dart';
 
 import 'support/fake_repositories.dart';
+import 'support/fake_transport.dart';
 
 void main() {
   test(
@@ -743,5 +746,180 @@ void main() {
         expect(uriArg, contains('%2C'));
       },
     );
+
+    test('launchConfigWorkspaceRoot matches only workspace launch.json', () {
+      expect(
+        FileBrowserCubit.launchConfigWorkspaceRoot(
+          '/repo/app/.superagent/launch.json',
+        ),
+        '/repo/app',
+      );
+      expect(
+        FileBrowserCubit.launchConfigWorkspaceRoot(
+          r'C:\repo\app\.SUPERAGENT\LAUNCH.JSON',
+        ),
+        'C:/repo/app',
+      );
+      expect(
+        FileBrowserCubit.launchConfigWorkspaceRoot('/.superagent/launch.json'),
+        isNull,
+      );
+      expect(
+        FileBrowserCubit.launchConfigWorkspaceRoot(
+          '/repo/app/.superagent/plans/p1.md',
+        ),
+        isNull,
+      );
+      expect(
+        FileBrowserCubit.launchConfigWorkspaceRoot('/repo/app/launch.json'),
+        isNull,
+      );
+    });
+
+    test('saveDraft routes .superagent/launch.json to preview/save-config instead of fs/write', () async {
+      const launchPath = '/repo/app/.superagent/launch.json';
+      final fs = FakeWorkspaceFsRepository();
+      fs.fsListings['/repo/app'] = const FsListingView(
+        path: '/repo/app',
+        home: '/Users/alice',
+        parent: '/repo',
+        entries: [
+          FsEntryView(
+            name: '.superagent',
+            path: '/repo/app/.superagent',
+            kind: 'dir',
+          ),
+        ],
+      );
+      fs.filePreviews[launchPath] = const FsFilePreviewView(
+        name: 'launch.json',
+        path: launchPath,
+        sizeBytes: 56,
+        mtimeMs: 1000,
+        kind: 'text',
+        encoding: 'utf8',
+        truncated: false,
+        content: '{"version":1,"autoVerify":true,"servers":[]}\n',
+      );
+      var fsWriteCalled = false;
+      fs.onWriteFile = (path, content, expectedMtimeMs, force) async {
+        fsWriteCalled = true;
+        throw const SuperAgentApiException(
+          403,
+          'access to sensitive or credential files is blocked',
+          {'code': 'SENSITIVE_FILE_BLOCKED'},
+        );
+      };
+
+      final transport = FakeTransport();
+      final previewRepo = TransportPreviewRepository(transport);
+
+      final cubit = FileBrowserCubit(
+        fsRepository: fs,
+        previewRepository: previewRepo,
+        autoSaveDebounceDuration: const Duration(milliseconds: 10),
+      );
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/repo/app',
+        isAdmin: true,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+        ],
+        initialPreviewPath: launchPath,
+      );
+      await pumpEventQueue();
+
+      cubit.enterEditMode();
+      cubit.setAutoSave(true);
+
+      const updatedJson =
+          '{"version":1,"autoVerify":true,"servers":[{"name":"web","command":"npm run dev","cwd":".","port":3000,"url":"http://localhost:3000"}]}';
+      final canonicalFormatted =
+          '${const JsonEncoder.withIndent('  ').convert(jsonDecode(updatedJson))}\n';
+      fs.onReadFile = (path, {maxBytes}) async {
+        if (path == launchPath) {
+          return FsFilePreviewView(
+            name: 'launch.json',
+            path: launchPath,
+            sizeBytes: utf8.encode(canonicalFormatted).length,
+            mtimeMs: 2000,
+            kind: 'text',
+            encoding: 'utf8',
+            truncated: false,
+            content: canonicalFormatted,
+          );
+        }
+        return fs.filePreviews[path]!;
+      };
+
+      cubit.updateDraft(updatedJson);
+      // Auto-save must NOT fire for .superagent/launch.json.
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(transport.calls, isEmpty);
+      expect(fsWriteCalled, isFalse);
+
+      // Explicit save routes through preview/save-config with confirmed: true.
+      final saved = await cubit.saveDraft();
+      expect(saved, isTrue);
+      expect(fsWriteCalled, isFalse);
+      expect(transport.calls, ['preview/save-config:true']);
+      expect(transport.currentPreviewState?.workspaceRoot, '/repo/app');
+      expect(transport.currentPreviewState?.servers.length, 1);
+      expect(transport.currentPreviewState?.servers.first.name, 'web');
+      expect(cubit.state.isDirty, isFalse);
+      expect(cubit.state.preview?.content, canonicalFormatted);
+      expect(cubit.state.draftContent, canonicalFormatted);
+      expect(cubit.state.saveError, isNull);
+    });
+
+    test('saveDraft rejects invalid .superagent/launch.json before calling preview/save-config or fs/write', () async {
+      const launchPath = '/repo/app/.superagent/launch.json';
+      final fs = FakeWorkspaceFsRepository();
+      fs.fsListings['/repo/app'] = const FsListingView(
+        path: '/repo/app',
+        home: '/Users/alice',
+        parent: '/repo',
+        entries: [],
+      );
+      fs.filePreviews[launchPath] = const FsFilePreviewView(
+        name: 'launch.json',
+        path: launchPath,
+        sizeBytes: 44,
+        mtimeMs: 1000,
+        kind: 'text',
+        encoding: 'utf8',
+        truncated: false,
+        content: '{"version":1,"autoVerify":true,"servers":[]}\n',
+      );
+      final transport = FakeTransport();
+      final cubit = FileBrowserCubit(
+        fsRepository: fs,
+        previewRepository: TransportPreviewRepository(transport),
+      );
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/repo/app',
+        isAdmin: true,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+        ],
+        initialPreviewPath: launchPath,
+      );
+      await pumpEventQueue();
+
+      cubit.enterEditMode();
+      cubit.updateDraft('{not valid json');
+      expect(await cubit.saveDraft(), isFalse);
+      expect(cubit.state.saveError?.code, 'INVALID_LAUNCH_CONFIG');
+      expect(transport.calls, isEmpty);
+
+      cubit.updateDraft('{"version":2,"servers":[]}');
+      expect(await cubit.saveDraft(), isFalse);
+      expect(cubit.state.saveError?.code, 'INVALID_LAUNCH_CONFIG');
+      expect(transport.calls, isEmpty);
+    });
   });
 }

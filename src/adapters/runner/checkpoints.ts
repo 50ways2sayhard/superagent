@@ -13,6 +13,7 @@ import type {
   CheckpointFileStatus,
   CheckpointKind,
 } from '../../protocol/assignment.ts'
+import { SAFE_GIT_CONFIG_ARGS } from '../../protocol/git-diff.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
 
 const execFileAsync = promisify(execFile)
@@ -34,15 +35,6 @@ function gitEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
     ...extra,
   }
 }
-
-const SAFE_GIT_CONFIG_ARGS = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'protocol.ext.allow=never',
-] as const
 
 async function runGit(
   cwd: string,

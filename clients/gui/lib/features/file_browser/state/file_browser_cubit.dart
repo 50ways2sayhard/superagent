@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../data/repositories/preview_repository.dart';
 import '../../../data/repositories/workspace_fs_repository.dart';
 import '../../../data/sync/connection_session_port.dart';
 
@@ -242,6 +244,7 @@ class FileBrowserState extends Equatable {
 class FileBrowserCubit extends Cubit<FileBrowserState> {
   final ConnectionSessionPort? _sessionPort;
   final WorkspaceFsRepository? _explicitRepo;
+  final PreviewRepository? _explicitPreviewRepo;
   final Duration searchDebounceDuration;
   final Duration autoSaveDebounceDuration;
 
@@ -253,6 +256,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
   FileBrowserCubit({
     ConnectionSessionPort? sessionPort,
     WorkspaceFsRepository? fsRepository,
+    PreviewRepository? previewRepository,
     this.searchDebounceDuration = const Duration(milliseconds: 300),
     this.autoSaveDebounceDuration = const Duration(milliseconds: 1200),
   }) : assert(
@@ -261,10 +265,79 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
        ),
        _sessionPort = sessionPort,
        _explicitRepo = fsRepository,
+       _explicitPreviewRepo = previewRepository,
        super(const FileBrowserState());
 
   WorkspaceFsRepository? get _repo =>
       _explicitRepo ?? _sessionPort?.currentSession.repositories?.workspaceFs;
+
+  PreviewRepository? get _previewRepo =>
+      _explicitPreviewRepo ??
+      _sessionPort?.currentSession.repositories?.preview;
+
+  /// Returns the owning workspace root when [filePath] targets
+  /// `<workspaceRoot>/.superagent/launch.json`, or `null` otherwise.
+  static String? launchConfigWorkspaceRoot(String filePath) {
+    final normalized = filePath.replaceAll('\\', '/');
+    const suffix = '/.superagent/launch.json';
+    if (normalized.length <= suffix.length) return null;
+    if (!normalized.toLowerCase().endsWith(suffix)) return null;
+    return normalized.substring(0, normalized.length - suffix.length);
+  }
+
+  static ({LaunchConfigView? config, String? error}) _parseLaunchConfigDraft(
+    String draft,
+  ) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(draft);
+    } on FormatException catch (e) {
+      return (config: null, error: 'launch.json 格式无效：${e.message}');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      return (config: null, error: 'launch.json 格式无效：根节点必须是 JSON 对象');
+    }
+    final version = decoded['version'];
+    if (version != null && version != 1) {
+      return (config: null, error: 'launch.json 格式无效：version 必须为 1');
+    }
+    final autoVerify = decoded['autoVerify'];
+    if (autoVerify != null && autoVerify is! bool) {
+      return (config: null, error: 'launch.json 格式无效：autoVerify 必须为布尔值');
+    }
+    final rawServers = decoded['servers'];
+    if (rawServers is! List) {
+      return (config: null, error: 'launch.json 格式无效：servers 必须为数组');
+    }
+    for (var i = 0; i < rawServers.length; i++) {
+      final item = rawServers[i];
+      if (item is! Map<String, dynamic>) {
+        return (config: null, error: 'launch.json 格式无效：servers[$i] 必须是对象');
+      }
+      final name = item['name'];
+      if (name is! String || name.trim().isEmpty) {
+        return (
+          config: null,
+          error: 'launch.json 格式无效：servers[$i].name 必须为非空字符串',
+        );
+      }
+      final command = item['command'];
+      if (command is! String || command.trim().isEmpty) {
+        return (
+          config: null,
+          error: 'launch.json 格式无效：servers[$i].command 必须为非空字符串',
+        );
+      }
+      final port = item['port'];
+      if (port is! int || port < 1 || port > 65535) {
+        return (
+          config: null,
+          error: 'launch.json 格式无效：servers[$i].port 必须为 1-65535 的整数',
+        );
+      }
+    }
+    return (config: LaunchConfigView.fromJson(decoded), error: null);
+  }
 
   /// Pure boundary check: true when [path] is equal to or strictly inside [boundary].
   static bool isPathWithinBoundary(String path, String? boundary) {
@@ -637,6 +710,12 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
   }
 
   void _scheduleAutoSave() {
+    final previewPath = state.preview?.path;
+    if (previewPath != null && launchConfigWorkspaceRoot(previewPath) != null) {
+      _autoSaveDebounce?.cancel();
+      _autoSaveDebounce = null;
+      return;
+    }
     _autoSaveDebounce?.cancel();
     _autoSaveDebounce = Timer(autoSaveDebounceDuration, () {
       if (isClosed || !state.isEditing || !state.autoSaveEnabled) return;
@@ -702,6 +781,18 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
     final previewPath = preview.path;
     _autoSaveDebounce?.cancel();
     _autoSaveDebounce = null;
+    final launchWorkspaceRoot = launchConfigWorkspaceRoot(previewPath);
+    final previewRepo = _previewRepo;
+    if (launchWorkspaceRoot != null && previewRepo != null) {
+      return _saveLaunchConfigDraft(
+        repo: repo,
+        previewRepo: previewRepo,
+        workspaceRoot: launchWorkspaceRoot,
+        selectedPath: selectedPath,
+        preview: preview,
+        draft: draft,
+      );
+    }
     emit(state.copyWith(saving: true, clearSaveError: true));
     try {
       final result = await repo.writeFile(
@@ -770,6 +861,100 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
           saveError: FileBrowserError.fromException(
             e,
             fallbackPrefix: '保存文件失败',
+          ),
+        ),
+      );
+      return false;
+    }
+  }
+
+  Future<bool> _saveLaunchConfigDraft({
+    required WorkspaceFsRepository repo,
+    required PreviewRepository previewRepo,
+    required String workspaceRoot,
+    required String selectedPath,
+    required FsFilePreviewView preview,
+    required String draft,
+  }) async {
+    final previewPath = preview.path;
+    final parsed = _parseLaunchConfigDraft(draft);
+    if (parsed.error != null || parsed.config == null) {
+      emit(
+        state.copyWith(
+          saving: false,
+          saveError: FileBrowserError(
+            message: parsed.error ?? 'launch.json 格式无效',
+            retryable: false,
+            code: 'INVALID_LAUNCH_CONFIG',
+          ),
+        ),
+      );
+      return false;
+    }
+
+    emit(state.copyWith(saving: true, clearSaveError: true));
+    try {
+      await previewRepo.saveConfig(
+        path: workspaceRoot,
+        config: parsed.config!,
+        confirmed: true,
+      );
+      if (isClosed ||
+          state.selectedFilePath != selectedPath ||
+          state.preview?.path != previewPath) {
+        return false;
+      }
+      FsFilePreviewView updatedPreview;
+      try {
+        updatedPreview = await repo.readFile(path: previewPath);
+      } catch (_) {
+        updatedPreview = FsFilePreviewView(
+          path: previewPath,
+          name: preview.name,
+          sizeBytes: utf8.encode(draft).length,
+          mtimeMs: DateTime.now().millisecondsSinceEpoch,
+          kind: preview.kind,
+          encoding: preview.encoding,
+          mime: preview.mime,
+          content: draft,
+          truncated: false,
+        );
+      }
+      if (isClosed ||
+          state.selectedFilePath != selectedPath ||
+          state.preview?.path != previewPath) {
+        return false;
+      }
+      final updatedListings = _updateListingEntrySize(state.listings, {
+        updatedPreview.path,
+        selectedPath,
+      }, updatedPreview.sizeBytes);
+      final syncedDraft = state.draftContent == draft
+          ? (updatedPreview.content ?? draft)
+          : state.draftContent;
+      emit(
+        state.copyWith(
+          preview: updatedPreview,
+          draftContent: syncedDraft,
+          listings: updatedListings,
+          saving: false,
+          hasConflict: false,
+          clearSaveError: true,
+        ),
+      );
+      return true;
+    } catch (e) {
+      if (isClosed ||
+          state.selectedFilePath != selectedPath ||
+          state.preview?.path != previewPath) {
+        return false;
+      }
+      emit(
+        state.copyWith(
+          saving: false,
+          saveError: FileBrowserError.fromException(
+            e,
+            fallbackPrefix: '保存 launch.json 失败',
           ),
         ),
       );

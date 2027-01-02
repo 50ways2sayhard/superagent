@@ -18,6 +18,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { SAFE_GIT_CONFIG_ARGS } from '../../protocol/git-diff.ts'
 import type { ProjectWorkspace } from '../../protocol/assignment.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
 import { computeWorkingTreeSha, restoreTreeToWorkspace } from './checkpoints.ts'
@@ -222,15 +223,6 @@ export function bareMirrorDirFor(workRoot: string, gitUrl: string): string {
   const slug = sanitizePathSegment(lastSep >= 0 ? trimmed.slice(lastSep + 1) : trimmed)
   return join(workRoot, 'repos', `${slug}-${hash}.git`)
 }
-
-const SAFE_GIT_CONFIG_ARGS = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'protocol.ext.allow=never',
-] as const
 
 async function runGit(args: string[], cwd?: string): Promise<string> {
   const { stdout } = await execFileAsync('git', [...SAFE_GIT_CONFIG_ARGS, ...args], {
