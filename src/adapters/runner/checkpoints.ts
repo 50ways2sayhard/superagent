@@ -13,6 +13,7 @@ import type {
   CheckpointFileStatus,
   CheckpointKind,
 } from '../../protocol/assignment.ts'
+import { SAFE_GIT_CONFIG_ARGS } from '../../protocol/git-diff.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
 
 const execFileAsync = promisify(execFile)
@@ -40,7 +41,7 @@ async function runGit(
   args: string[],
   envExtra?: Record<string, string>,
 ): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+  const { stdout } = await execFileAsync('git', ['-C', cwd, ...SAFE_GIT_CONFIG_ARGS, ...args], {
     env: gitEnv(envExtra),
     maxBuffer: GIT_MAX_BUFFER,
     timeout: GIT_TIMEOUT_MS,
@@ -56,10 +57,14 @@ function runGitDiffBounded(
   timeoutMs = GIT_TIMEOUT_MS,
 ): Promise<{ stdout: string; exceededCap: boolean }> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn('git', ['-C', cwd, '--no-optional-locks', '--literal-pathspecs', ...args], {
-      env: gitEnv(envExtra),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const child = spawn(
+      'git',
+      ['-C', cwd, '--no-optional-locks', ...SAFE_GIT_CONFIG_ARGS, '--literal-pathspecs', ...args],
+      {
+        env: gitEnv(envExtra),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
 
     const chunks: Buffer[] = []
     let capturedBytes = 0
@@ -159,7 +164,7 @@ async function runGitWithStdin(
   timeoutMs = GIT_STDIN_TIMEOUT_MS,
 ): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn('git', ['-C', cwd, ...args], {
+    const child = spawn('git', ['-C', cwd, ...SAFE_GIT_CONFIG_ARGS, ...args], {
       env: gitEnv(envExtra),
       stdio: ['pipe', 'pipe', 'pipe'],
     })

@@ -19,6 +19,7 @@ import '../../../core/models/ticket_models.dart';
 import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/utils/external_url.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
@@ -529,8 +530,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }
 
   Future<void> _openExternalUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl.trim());
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) return;
+    final uri = parseAllowedExternalUri(rawUrl);
+    if (uri == null) return;
     final launcher = widget.onLaunchUrl;
     var launched = false;
     try {
