@@ -728,7 +728,18 @@ async function withGitShim<T>(
 ): Promise<T> {
   mkdirSync(binDir, { recursive: true })
   const shimPath = join(binDir, 'git')
-  writeFileSync(shimPath, `#!/usr/bin/env bash\nset -euo pipefail\n${scriptBody}\n`, 'utf8')
+  writeFileSync(
+    shimPath,
+    `#!/usr/bin/env bash
+set -euo pipefail
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ $# -ge 2 ]; do
+  shift 2
+done
+${scriptBody}
+`,
+    'utf8',
+  )
   chmodSync(shimPath, 0o755)
   const prevPath = process.env.PATH ?? ''
   process.env.PATH = `${binDir}:${prevPath}`
@@ -798,7 +809,7 @@ if [ "\${1:-}" = "-C" ] && [ "\${3:-}" = "checkout" ] && [ "\${4:-}" = "--force"
     touch "$BARRIER_DIR/git-b-entered"
   fi
 fi
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
@@ -879,7 +890,7 @@ if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "$SAME_WT" ] && [ "\${3:-}" = "checkout
   done
 fi
 
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
@@ -1046,7 +1057,7 @@ if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "$FAIL_WT" ] && [ "\${3:-}" = "checkout
     exit 1
   fi
 fi
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
@@ -1122,7 +1133,7 @@ if [ "\${1:-}" = "--git-dir" ] && [ "\${3:-}" = "fetch" ] && [ "\${4:-}" = "--pr
   sleep 0.1
 fi
 
-exec "$REAL_GIT" "$@"
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
 `
 
   await withGitShim(join(root, 'bin'), shimScript, async () => {
