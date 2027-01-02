@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -330,7 +330,7 @@ void main() {
     Widget wrap(Widget child) {
       return MaterialApp(
         theme: ThemeData(extensions: const [AppVisualTokens.light]),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: Scaffold(body: SizedBox(width: 420, child: child)),
         ),
@@ -521,7 +521,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: MultiBlocProvider(
                 providers: [
@@ -684,7 +684,7 @@ void main() {
 
         Widget host(TicketDetailState state) => MaterialApp(
           theme: ThemeData(extensions: const [AppVisualTokens.light]),
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: MultiBlocProvider(
               providers: [
@@ -828,7 +828,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: MultiBlocProvider(
                 providers: [
@@ -992,7 +992,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: MultiBlocProvider(
                 providers: [
@@ -1200,7 +1200,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: MultiBlocProvider(
                 providers: [
@@ -1333,7 +1333,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: MultiBlocProvider(
                 providers: [
@@ -1420,7 +1420,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: MultiBlocProvider(
                 providers: [

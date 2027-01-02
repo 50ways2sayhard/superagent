@@ -118,6 +118,108 @@ test('blocks commit for staged .ts file with oxlint warning', () => {
   }
 })
 
+test('blocks commit when one side of a src/domain/ import cycle is staged against a committed peer', () => {
+  const sandbox = createGitSandbox()
+  try {
+    mkdirSync(join(sandbox.root, 'src/domain'), { recursive: true })
+    writeFileSync(
+      join(sandbox.root, 'src/domain/a.ts'),
+      "import { b } from './b.ts'\n\nexport const a = b + 1\n",
+      'utf8',
+    )
+    writeFileSync(join(sandbox.root, 'src/domain/b.ts'), 'export const b = 1\n', 'utf8')
+    assert.equal(runGit(sandbox.root, ['add', 'src/domain/a.ts', 'src/domain/b.ts']).status, 0)
+    const initCommit = runGit(sandbox.root, ['commit', '-m', 'init domain modules'])
+    assert.equal(initCommit.status, 0, `${initCommit.stdout}\n${initCommit.stderr}`)
+
+    writeFileSync(
+      join(sandbox.root, 'src/domain/b.ts'),
+      "import { a } from './a.ts'\n\nexport const b = a + 1\n",
+      'utf8',
+    )
+    assert.equal(runGit(sandbox.root, ['add', 'src/domain/b.ts']).status, 0)
+
+    const cycleCommit = runGit(sandbox.root, ['commit', '-m', 'introduce cycle in b'])
+    assert.notEqual(cycleCommit.status, 0)
+    assert.match(cycleCommit.stderr, /npm run lint/)
+    assert.match(`${cycleCommit.stdout}\n${cycleCommit.stderr}`, /no-cycle/)
+  } finally {
+    sandbox.cleanup()
+  }
+})
+
+test('allows commit when an import cycle exists only in an unstaged working-tree edit of another file', () => {
+  const sandbox = createGitSandbox()
+  try {
+    mkdirSync(join(sandbox.root, 'src/domain'), { recursive: true })
+    const aPath = join(sandbox.root, 'src/domain/a.ts')
+    const bPath = join(sandbox.root, 'src/domain/b.ts')
+    writeFileSync(aPath, 'export const a = 1\n', 'utf8')
+    writeFileSync(bPath, 'export const b = 2\n', 'utf8')
+    assert.equal(runGit(sandbox.root, ['add', 'src/domain/a.ts', 'src/domain/b.ts']).status, 0)
+    const initCommit = runGit(sandbox.root, ['commit', '-m', 'init acyclic domain modules'])
+    assert.equal(initCommit.status, 0, `${initCommit.stdout}\n${initCommit.stderr}`)
+
+    const unstagedA = "import { b } from './b.ts'\n\nexport const a = b + 1\n"
+    writeFileSync(aPath, unstagedA, 'utf8')
+
+    writeFileSync(bPath, "import { a } from './a.ts'\n\nexport const b = a + 1\n", 'utf8')
+    assert.equal(runGit(sandbox.root, ['add', 'src/domain/b.ts']).status, 0)
+
+    const commit = runGit(sandbox.root, ['commit', '-m', 'stage b importing committed a'])
+    assert.equal(commit.status, 0, `${commit.stdout}\n${commit.stderr}`)
+    assert.equal(readFileSync(aPath, 'utf8'), unstagedA)
+  } finally {
+    sandbox.cleanup()
+  }
+})
+
+test('handles staged file rename and deletion cleanly while materializing module trees for oxlint', () => {
+  const sandbox = createGitSandbox()
+  try {
+    mkdirSync(join(sandbox.root, 'src/domain'), { recursive: true })
+    writeFileSync(join(sandbox.root, 'src/domain/old-peer.ts'), 'export const peer = 1\n', 'utf8')
+    writeFileSync(
+      join(sandbox.root, 'src/domain/obsolete.ts'),
+      'export const obsolete = 2\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(sandbox.root, 'src/domain/consumer.ts'),
+      "import { peer } from './old-peer.ts'\n\nexport const value = peer + 1\n",
+      'utf8',
+    )
+    assert.equal(
+      runGit(sandbox.root, [
+        'add',
+        'src/domain/old-peer.ts',
+        'src/domain/obsolete.ts',
+        'src/domain/consumer.ts',
+      ]).status,
+      0,
+    )
+    const initCommit = runGit(sandbox.root, ['commit', '-m', 'init modules for rename and delete'])
+    assert.equal(initCommit.status, 0, `${initCommit.stdout}\n${initCommit.stderr}`)
+
+    assert.equal(
+      runGit(sandbox.root, ['mv', 'src/domain/old-peer.ts', 'src/domain/new-peer.ts']).status,
+      0,
+    )
+    assert.equal(runGit(sandbox.root, ['rm', 'src/domain/obsolete.ts']).status, 0)
+    writeFileSync(
+      join(sandbox.root, 'src/domain/consumer.ts'),
+      "import { peer } from './new-peer.ts'\n\nexport const value = peer + 1\n",
+      'utf8',
+    )
+    assert.equal(runGit(sandbox.root, ['add', 'src/domain/consumer.ts']).status, 0)
+
+    const commit = runGit(sandbox.root, ['commit', '-m', 'rename peer and delete obsolete'])
+    assert.equal(commit.status, 0, `${commit.stdout}\n${commit.stderr}`)
+  } finally {
+    sandbox.cleanup()
+  }
+})
+
 test('blocks commit for unformatted staged .dart file and prints npm run gui:format', () => {
   const sandbox = createGitSandbox()
   try {

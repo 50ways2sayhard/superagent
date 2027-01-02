@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 
@@ -8,12 +10,15 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Read-only card displaying a configured project and quick actions.
 class ProjectCard extends StatelessWidget {
   final ProjectView project;
   final String? ownerAvatar;
   final int hookCount;
   final bool isAdmin;
+  final bool grouped;
   final VoidCallback onStartChat;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -25,6 +30,7 @@ class ProjectCard extends StatelessWidget {
     required this.ownerAvatar,
     this.hookCount = 0,
     required this.isAdmin,
+    this.grouped = false,
     required this.onStartChat,
     required this.onEdit,
     required this.onDelete,
@@ -34,14 +40,15 @@ class ProjectCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final t = context.saTokens;
     return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? context.visualTokens.panel
-            : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
-        border: Border.all(color: context.visualTokens.borderSubtle),
-      ),
+      decoration: grouped
+          ? null
+          : BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: t.outlineVariant),
+            ),
       key: Key('shell.projects.card.${project.name}'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -51,7 +58,7 @@ class ProjectCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  project.isGit ? FLucideIcons.gitBranch : FLucideIcons.folder,
+                  project.isGit ? LucideIcons.gitBranch : LucideIcons.folder,
                   size: 16,
                   color: theme.colors.primary,
                 ),
@@ -68,20 +75,20 @@ class ProjectCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      FBadge(
-                        variant: FBadgeVariant.outline,
+                      SaBadge.custom(
+                        variant: SaBadgeVariant.outline,
                         child: Text('@${project.name}'),
                       ),
-                      FBadge(
-                        variant: FBadgeVariant.secondary,
+                      SaBadge.custom(
+                        variant: SaBadgeVariant.neutral,
                         child: Text(project.isGit ? '远程 Git 仓库' : '本地目录'),
                       ),
                       if (project.isLocal)
-                        FBadge(
+                        SaBadge.custom(
                           key: Key(
                             'shell.projects.isolationBadge.${project.name}',
                           ),
-                          variant: FBadgeVariant.outline,
+                          variant: SaBadgeVariant.outline,
                           child: Text(
                             project.isolation == 'direct'
                                 ? '直接编辑'
@@ -92,30 +99,30 @@ class ProjectCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FButton(
+                SaButton.custom(
                   key: Key('shell.projects.chat.${project.name}'),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: onStartChat,
+                  onPressed: onStartChat,
                   child: const Text('去对话'),
                 ),
                 if (isAdmin) ...[
                   const SizedBox(width: 4),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.projects.edit.${project.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onEdit,
+                    onPressed: onEdit,
                     child: const Text('编辑'),
                   ),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.projects.delete.${project.name}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onDelete,
+                    onPressed: onDelete,
                     child: Text(
                       '删除',
                       style: TextStyle(color: theme.colors.destructive),
@@ -136,8 +143,8 @@ class ProjectCard extends StatelessWidget {
                 children: [
                   Icon(
                     project.isGit
-                        ? FLucideIcons.gitBranch
-                        : FLucideIcons.folderOpen,
+                        ? LucideIcons.gitBranch
+                        : LucideIcons.folderOpen,
                     size: 13,
                     color: theme.colors.mutedForeground,
                   ),
@@ -187,7 +194,7 @@ class ProjectCard extends StatelessWidget {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.webhook,
+                    LucideIcons.webhook,
                     size: 13,
                     color: theme.colors.mutedForeground,
                   ),
@@ -202,12 +209,12 @@ class ProjectCard extends StatelessWidget {
                   ),
                   if (isAdmin && onManageHooks != null) ...[
                     const SizedBox(width: 8),
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.projects.addHook.${project.name}'),
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: onManageHooks,
+                      onPressed: onManageHooks,
                       child: const Text('+ 添加 Hook'),
                     ),
                   ],

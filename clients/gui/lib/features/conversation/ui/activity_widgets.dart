@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/widgets/motion_preferences.dart';
@@ -18,7 +20,7 @@ String? formatActivityDuration(int? ms) {
 ({IconData icon, String verb}) activityToolVisual(String toolName) {
   final n = toolName.trim().toLowerCase();
   if (n == 'read' || n == 'file_read' || n == 'view' || n == 'cat') {
-    return (icon: FLucideIcons.fileText, verb: '读取');
+    return (icon: LucideIcons.fileText, verb: '读取');
   }
   if (n == 'edit' ||
       n == 'write' ||
@@ -26,10 +28,10 @@ String? formatActivityDuration(int? ms) {
       n == 'notebookedit' ||
       n == 'file_change' ||
       n == 'patch') {
-    return (icon: FLucideIcons.pencil, verb: '修改');
+    return (icon: LucideIcons.pencil, verb: '修改');
   }
   if (n == 'bash' || n == 'shell' || n == 'exec' || n == 'command_execution') {
-    return (icon: FLucideIcons.terminal, verb: '执行');
+    return (icon: LucideIcons.terminal, verb: '执行');
   }
   if (n == 'grep' ||
       n == 'glob' ||
@@ -37,12 +39,12 @@ String? formatActivityDuration(int? ms) {
       n == 'web_search' ||
       n == 'websearch' ||
       n == 'webfetch') {
-    return (icon: FLucideIcons.search, verb: '搜索');
+    return (icon: LucideIcons.search, verb: '搜索');
   }
   if (n == 'agent' || n == 'task' || n == 'subagent') {
-    return (icon: FLucideIcons.bot, verb: '委派');
+    return (icon: LucideIcons.bot, verb: '委派');
   }
-  return (icon: FLucideIcons.wrench, verb: '调用');
+  return (icon: LucideIcons.wrench, verb: '调用');
 }
 
 /// Formats one [TicketActivity] into a single concise line for cards & lists.

@@ -3,10 +3,11 @@ import 'dart:async';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
@@ -19,6 +20,10 @@ import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
 import '../state/plans_bloc.dart';
 import '../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
 
 /// Plan-scoped panel for a Plan's effective Hooks, registered external
 /// target workspaces (for orchestrator projects), and Hook execution history.
@@ -76,39 +81,35 @@ class PlanHooksPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FTextField(
+                SaTextField(
                   key: const Key('plans.hooks.addId'),
-                  label: const Text('触发器标识'),
-                  control: FTextFieldControl.managed(
-                    controller: idCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('触发器标识'),
+                  controller: idCtrl,
+                  onChanged: (_) => clearError(),
                   hint: 'hook-id（例如 clean-tmp）',
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.hooks.addName'),
-                  label: const Text('名称'),
-                  control: FTextFieldControl.managed(controller: nameCtrl),
+                  labelWidget: const Text('名称'),
+                  controller: nameCtrl,
                   hint: '名称（例如 清理联调临时目录）',
                 ),
                 const SizedBox(height: 8),
-                FTextField.multiline(
+                SaTextField(
                   key: const Key('plans.hooks.addCommand'),
-                  label: const Text('Shell 命令'),
-                  control: FTextFieldControl.managed(
-                    controller: cmdCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('Shell 命令'),
+                  controller: cmdCtrl,
+                  onChanged: (_) => clearError(),
                   minLines: 2,
                   maxLines: 3,
                   hint: '要执行的 Shell 命令',
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.hooks.addCwd'),
-                  label: const Text('工作目录'),
-                  control: FTextFieldControl.managed(controller: cwdCtrl),
+                  labelWidget: const Text('工作目录'),
+                  controller: cwdCtrl,
                   hint: '工作目录（默认 project）',
                 ),
                 if (validationError != null) ...[
@@ -124,17 +125,17 @@ class PlanHooksPanel extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
+                    SaButton.custom(
+                      variant: SaButtonVariant.outline,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: guard.requestClose,
+                      onPressed: guard.requestClose,
                       child: const Text('取消'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('plans.hooks.addConfirm'),
-                      variant: FButtonVariant.primary,
+                      variant: SaButtonVariant.primary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         final id = idCtrl.text.trim();
                         final cmd = cmdCtrl.text.trim();
                         if (id.isEmpty && cmd.isEmpty) {
@@ -234,23 +235,19 @@ class PlanHooksPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FTextField(
+                SaTextField(
                   key: const Key('plans.targets.addKey'),
-                  label: const Text('标识'),
-                  control: FTextFieldControl.managed(
-                    controller: keyCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('标识'),
+                  controller: keyCtrl,
+                  onChanged: (_) => clearError(),
                   hint: '标识（例如 repo-a）',
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.targets.addPath'),
-                  label: const Text('目录路径'),
-                  control: FTextFieldControl.managed(
-                    controller: pathCtrl,
-                    onChange: (_) => clearError(),
-                  ),
+                  labelWidget: const Text('目录路径'),
+                  controller: pathCtrl,
+                  onChanged: (_) => clearError(),
                   hint: '目录路径（绝对路径或 ~/...）',
                 ),
                 const SizedBox(height: 8),
@@ -263,14 +260,14 @@ class PlanHooksPanel extends StatelessWidget {
                       ('temp', '临时目录'),
                       ('output', '输出目录'),
                     ])
-                      FButton(
+                      SaButton.custom(
                         key: Key('plans.targets.addKind.${opt.$1}'),
                         variant: kind == opt.$1
-                            ? FButtonVariant.secondary
-                            : FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                            ? SaButtonVariant.secondary
+                            : SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () {
+                        onPressed: () {
                           setState(() => kind = opt.$1);
                           guard.notifyChanged();
                         },
@@ -279,10 +276,10 @@ class PlanHooksPanel extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('plans.targets.addNote'),
-                  label: const Text('备注'),
-                  control: FTextFieldControl.managed(controller: noteCtrl),
+                  labelWidget: const Text('备注'),
+                  controller: noteCtrl,
                   hint: '备注（可选）',
                 ),
                 if (validationError != null) ...[
@@ -298,17 +295,17 @@ class PlanHooksPanel extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
+                    SaButton.custom(
+                      variant: SaButtonVariant.outline,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: guard.requestClose,
+                      onPressed: guard.requestClose,
                       child: const Text('取消'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('plans.targets.addConfirm'),
-                      variant: FButtonVariant.primary,
+                      variant: SaButtonVariant.primary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         final targetKey = keyCtrl.text.trim();
                         final targetPath = pathCtrl.text.trim();
                         if (targetKey.isEmpty && targetPath.isEmpty) {
@@ -368,24 +365,23 @@ class PlanHooksPanel extends StatelessWidget {
     try {
       final log = await bloc.readHookRunLog(run.id);
       if (!context.mounted) return;
-      await showFDialog<void>(
+      await showAppDialog<void>(
         context: context,
-        builder: (dialogCtx, style, animation) => Semantics(
+        builder: (dialogCtx) => Semantics(
           role: SemanticsRole.dialog,
           container: true,
           explicitChildNodes: true,
           scopesRoute: true,
           namesRoute: true,
           label: '日志 · ${run.hookName}',
-          child: FDialog(
-            animation: animation,
+          child: SaDialog.custom(
             constraints: responsiveDialogConstraints(
               dialogCtx,
               minWidth: 340,
               maxWidth: 640,
               maxHeight: 540,
             ),
-            builder: (innerCtx, _) => SingleChildScrollView(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -395,7 +391,7 @@ class PlanHooksPanel extends StatelessWidget {
                     level: 2,
                     child: Text(
                       '日志 · ${run.hookName}',
-                      style: innerCtx.theme.typography.body.md.copyWith(
+                      style: dialogCtx.theme.typography.body.md.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -404,7 +400,7 @@ class PlanHooksPanel extends StatelessWidget {
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxHeight: responsiveDialogMaxHeight(
-                        innerCtx,
+                        dialogCtx,
                         maxHeight: 320,
                         reservedHeight: 140,
                       ),
@@ -415,7 +411,7 @@ class PlanHooksPanel extends StatelessWidget {
                             ? log!.content
                             : '（无日志输出）',
                         style: buildMonoTextStyle(
-                          base: innerCtx.theme.typography.body.xs,
+                          base: dialogCtx.theme.typography.body.xs,
                         ),
                       ),
                     ),
@@ -426,10 +422,10 @@ class PlanHooksPanel extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(dialogCtx).pop(),
+                        onPressed: () => Navigator.of(dialogCtx).pop(),
                         child: const Text('关闭'),
                       ),
                     ],
@@ -486,7 +482,7 @@ class PlanHooksPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final isMutating = context.select((PlansBloc b) => b.state.mutating);
     final hooks = plan.hooks;
     final targets = plan.targets;
@@ -520,25 +516,25 @@ class PlanHooksPanel extends StatelessWidget {
             const SizedBox(width: 6),
           ],
           if (onOpenHooksSettings != null) ...[
-            FButton(
+            SaButton.custom(
               key: const Key('plans.hooks.openSettings'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.settings, size: 12),
-              onPress: onOpenHooksSettings,
+              leading: const Icon(LucideIcons.settings, size: 12),
+              onPressed: onOpenHooksSettings,
               child: const Text('全局设置'),
             ),
             const SizedBox(width: 4),
           ],
           if (hooksSupported)
-            FButton(
+            SaButton.custom(
               key: const Key('plans.hooks.addButton'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.plus, size: 12),
-              onPress: isMutating ? null : () => _addCustomHook(context),
+              leading: const Icon(LucideIcons.plus, size: 12),
+              onPressed: isMutating ? null : () => _addCustomHook(context),
               child: const Text('新增'),
             ),
         ],
@@ -561,9 +557,9 @@ class PlanHooksPanel extends StatelessWidget {
               key: Key('plans.hooks.item.${h.id}'),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                border: Border.all(color: tokens.borderSubtle),
+                color: sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                border: Border.all(color: sa.outlineVariant),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -582,18 +578,18 @@ class PlanHooksPanel extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        FBadge(
-                          variant: FBadgeVariant.secondary,
+                        SaBadge.custom(
+                          variant: SaBadgeVariant.neutral,
                           child: Text(h.sourceScopeLabel),
                         ),
                         if (h.overridden)
-                          FBadge(
-                            variant: FBadgeVariant.outline,
+                          SaBadge.custom(
+                            variant: SaBadgeVariant.outline,
                             child: const Text('已覆写'),
                           ),
                         if (h.requiresApproval)
-                          FBadge(
-                            variant: FBadgeVariant.destructive,
+                          SaBadge.custom(
+                            variant: SaBadgeVariant.error,
                             child: const Text('待审批'),
                           ),
                       ],
@@ -603,8 +599,8 @@ class PlanHooksPanel extends StatelessWidget {
                         key: Key('plans.hooks.item.${h.id}.toggle'),
                         label: h.enabled ? '禁用' : '启用',
                         icon: h.enabled
-                            ? FLucideIcons.circlePause
-                            : FLucideIcons.circlePlay,
+                            ? LucideIcons.circlePause
+                            : LucideIcons.circlePlay,
                         onPress: isMutating
                             ? null
                             : () => context.read<PlansBloc>().add(
@@ -626,8 +622,8 @@ class PlanHooksPanel extends StatelessWidget {
                           key: Key('plans.hooks.item.${h.id}.delete'),
                           label: h.sourceScope == 'plan' ? '删除' : '恢复',
                           icon: h.sourceScope == 'plan'
-                              ? FLucideIcons.trash2
-                              : FLucideIcons.rotateCcw,
+                              ? LucideIcons.trash2
+                              : LucideIcons.rotateCcw,
                           destructive: h.sourceScope == 'plan',
                           onPress: isMutating
                               ? null
@@ -656,13 +652,13 @@ class PlanHooksPanel extends StatelessWidget {
             ),
           ),
           if (hooksSupported)
-            FButton(
+            SaButton.custom(
               key: const Key('plans.targets.addButton'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.plus, size: 12),
-              onPress: isMutating ? null : () => _addTarget(context),
+              leading: const Icon(LucideIcons.plus, size: 12),
+              onPressed: isMutating ? null : () => _addTarget(context),
               child: const Text('登记'),
             ),
         ],
@@ -682,9 +678,9 @@ class PlanHooksPanel extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                border: Border.all(color: tokens.borderSubtle),
+                color: sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                border: Border.all(color: sa.outlineVariant),
               ),
               child: CompactActionCluster(
                 collapseBelowWidth: 360,
@@ -712,7 +708,7 @@ class PlanHooksPanel extends StatelessWidget {
                     CompactActionItem(
                       key: Key('plans.targets.${t.key}.openDiff'),
                       label: 'Diff',
-                      icon: FLucideIcons.fileDiff,
+                      icon: LucideIcons.fileDiff,
                       showIconInline: true,
                       onPress: () {
                         final width = MediaQuery.sizeOf(context).width;
@@ -737,7 +733,7 @@ class PlanHooksPanel extends StatelessWidget {
                   CompactActionItem(
                     key: Key('plans.targets.${t.key}.remove'),
                     label: '移除',
-                    icon: FLucideIcons.trash2,
+                    icon: LucideIcons.trash2,
                     destructive: true,
                     onPress: isMutating
                         ? null
@@ -768,22 +764,22 @@ class PlanHooksPanel extends StatelessWidget {
               key: Key('plans.hooks.run.${run.id}'),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                border: Border.all(color: tokens.borderSubtle),
+                color: sa.surface,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                border: Border.all(color: sa.outlineVariant),
               ),
               child: CompactActionCluster(
                 collapseBelowWidth: 360,
                 overflowButtonKey: Key('plans.hooks.run.${run.id}.moreMenu'),
                 leading: Row(
                   children: [
-                    FBadge(
+                    SaBadge.custom(
                       variant:
                           run.status == 'failed' || run.status == 'timed_out'
-                          ? FBadgeVariant.destructive
+                          ? SaBadgeVariant.error
                           : run.status == 'succeeded'
-                          ? FBadgeVariant.secondary
-                          : FBadgeVariant.outline,
+                          ? SaBadgeVariant.neutral
+                          : SaBadgeVariant.outline,
                       child: Text(run.statusLabel),
                     ),
                     const SizedBox(width: 6),
@@ -801,14 +797,14 @@ class PlanHooksPanel extends StatelessWidget {
                     CompactActionItem(
                       key: Key('plans.hooks.run.${run.id}.log'),
                       label: '日志',
-                      icon: FLucideIcons.fileText,
+                      icon: LucideIcons.fileText,
                       onPress: () => _showLog(context, run),
                     ),
                   if (run.canRetry)
                     CompactActionItem(
                       key: Key('plans.hooks.run.${run.id}.retry'),
                       label: '重试',
-                      icon: FLucideIcons.rotateCcw,
+                      icon: LucideIcons.rotateCcw,
                       onPress: isMutating
                           ? null
                           : () => context.read<PlansBloc>().add(

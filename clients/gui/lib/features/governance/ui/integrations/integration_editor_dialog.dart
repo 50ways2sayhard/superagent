@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -14,6 +16,8 @@ import '../shared/governance_unsaved_guard.dart';
 import 'mcp_form_controller.dart';
 import 'mcp_form_sections.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Opens the modal dialog for creating or editing an MCP integration.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -228,7 +232,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                       ),
                     ),
                     child: Icon(
-                      isStdio ? FLucideIcons.terminal : FLucideIcons.globe,
+                      isStdio ? LucideIcons.terminal : LucideIcons.globe,
                       size: 16,
                       color: tokens.textPrimary,
                     ),
@@ -272,21 +276,21 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   Transform.scale(
                     scale: 0.72,
                     alignment: Alignment.centerRight,
-                    child: FSwitch(
+                    child: SaSwitch(
                       key: const Key('shell.integrations.editor.enabled'),
-                      semanticsLabel: '启用 MCP 集成',
+                      semanticLabel: '启用 MCP 集成',
                       value: _enabled,
-                      onChange: (v) => setState(() => _enabled = v),
+                      onChanged: (v) => setState(() => _enabled = v),
                     ),
                   ),
                   const SizedBox(width: 6),
                   AppIconButton(
                     key: const Key('shell.integrations.editor.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -307,27 +311,23 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                       children: [
                         Expanded(
                           flex: 6,
-                          child: FTextField(
+                          child: SaTextField(
                             key: const Key('shell.integrations.editor.name'),
-                            control: FTextFieldControl.managed(
-                              controller: _form.nameCtrl,
-                              onChange: (v) => _onNameChanged(v.text),
-                            ),
-                            label: const Text('显示名称'),
+                            controller: _form.nameCtrl,
+                            onChanged: (v) => _onNameChanged(v),
+                            labelWidget: const Text('显示名称'),
                             hint: '例如：GitLab (gitlab.example.com)',
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           flex: 5,
-                          child: FTextField(
+                          child: SaTextField(
                             key: const Key('shell.integrations.editor.id'),
                             enabled: !_isEditing,
-                            control: FTextFieldControl.managed(
-                              controller: _idCtrl,
-                              onChange: (v) => _onIdChanged(v.text),
-                            ),
-                            label: const Text('ID'),
+                            controller: _idCtrl,
+                            onChanged: (v) => _onIdChanged(v),
+                            labelWidget: const Text('ID'),
                             hint: '例如：gitlab-selfhosted',
                           ),
                         ),
@@ -353,44 +353,52 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
-                                child: FSelect<String>(
+                                child: SaSelect<String>(
                                   key: const Key(
                                     'shell.integrations.editor.transport',
                                   ),
-                                  label: const Text('连接方式'),
-                                  items: const {
-                                    '本地命令 (stdio)': 'stdio',
-                                    '远程服务 (HTTP)': 'http',
+                                  labelWidget: const Text('连接方式'),
+                                  options: [
+                                    for (final entry in (const {
+                                      '本地命令 (stdio)': 'stdio',
+                                      '远程服务 (HTTP)': 'http',
+                                    }).entries)
+                                      SaSelectOption<String>(
+                                        value: entry.value,
+                                        label: entry.key,
+                                      ),
+                                  ],
+                                  value: _form.transport,
+                                  onChangedNullable: (v) {
+                                    if (v != null) {
+                                      setState(() => _form.transport = v);
+                                    }
                                   },
-                                  control: FSelectControl.lifted(
-                                    value: _form.transport,
-                                    onChange: (v) {
-                                      if (v != null) {
-                                        setState(() => _form.transport = v);
-                                      }
-                                    },
-                                  ),
                                 ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
-                                child: FSelect<String>(
+                                child: SaSelect<String>(
                                   key: const Key(
                                     'shell.integrations.editor.accessMode',
                                   ),
-                                  label: const Text('工具权限'),
-                                  items: const {
-                                    '只读（推荐）': 'read_only',
-                                    '读写': 'read_write',
+                                  labelWidget: const Text('工具权限'),
+                                  options: [
+                                    for (final entry in (const {
+                                      '只读（推荐）': 'read_only',
+                                      '读写': 'read_write',
+                                    }).entries)
+                                      SaSelectOption<String>(
+                                        value: entry.value,
+                                        label: entry.key,
+                                      ),
+                                  ],
+                                  value: _form.accessMode,
+                                  onChangedNullable: (v) {
+                                    if (v != null) {
+                                      setState(() => _form.accessMode = v);
+                                    }
                                   },
-                                  control: FSelectControl.lifted(
-                                    value: _form.accessMode,
-                                    onChange: (v) {
-                                      if (v != null) {
-                                        setState(() => _form.accessMode = v);
-                                      }
-                                    },
-                                  ),
                                 ),
                               ),
                             ],
@@ -412,40 +420,34 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                               children: [
                                 Expanded(
                                   flex: 5,
-                                  child: FTextField(
+                                  child: SaTextField(
                                     key: const Key(
                                       'shell.integrations.editor.command',
                                     ),
-                                    control: FTextFieldControl.managed(
-                                      controller: _form.commandCtrl,
-                                    ),
-                                    label: const Text('启动命令'),
+                                    controller: _form.commandCtrl,
+                                    labelWidget: const Text('启动命令'),
                                     hint: '/opt/homebrew/bin/glab',
                                   ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   flex: 5,
-                                  child: FTextField(
+                                  child: SaTextField(
                                     key: const Key(
                                       'shell.integrations.editor.args',
                                     ),
-                                    control: FTextFieldControl.managed(
-                                      controller: _form.argsCtrl,
-                                    ),
-                                    label: const Text('启动参数'),
+                                    controller: _form.argsCtrl,
+                                    labelWidget: const Text('启动参数'),
                                     hint: 'mcp serve',
                                   ),
                                 ),
                               ],
                             )
                           else
-                            FTextField(
+                            SaTextField(
                               key: const Key('shell.integrations.editor.url'),
-                              control: FTextFieldControl.managed(
-                                controller: _form.urlCtrl,
-                              ),
-                              label: const Text('服务地址 URL'),
+                              controller: _form.urlCtrl,
+                              labelWidget: const Text('服务地址 URL'),
                               hint: 'https://mcp.example.com/mcp',
                             ),
                           const SizedBox(height: 14),
@@ -500,7 +502,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                     KeyedSubtree(
                       key: const Key('shell.integrations.editor.error'),
                       child: _StatusBanner(
-                        icon: FLucideIcons.circleAlert,
+                        icon: LucideIcons.circleAlert,
                         text: errorText,
                         color: tokens.dangerText,
                         bg: tokens.dangerSurface,
@@ -510,8 +512,8 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   ] else if (testRes != null) ...[
                     _StatusBanner(
                       icon: testRes.ok
-                          ? FLucideIcons.circleCheck
-                          : FLucideIcons.circleAlert,
+                          ? LucideIcons.circleCheck
+                          : LucideIcons.circleAlert,
                       text: testRes.summary,
                       color: testRes.ok
                           ? tokens.statusSuccess
@@ -524,12 +526,12 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   ],
                   Row(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.integrations.editor.test'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: (isTesting || isSaving)
+                        onPressed: (isTesting || isSaving)
                             ? null
                             : () {
                                 final draft = _buildDraft();
@@ -545,25 +547,25 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                                   ),
                                 );
                               },
-                        prefix: const Icon(FLucideIcons.plug, size: 13),
+                        leading: const Icon(LucideIcons.plug, size: 13),
                         child: Text(isTesting ? '测试中…' : '测试连接'),
                       ),
                       const Spacer(),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.integrations.editor.cancel'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving ? null : widget.onCancel,
+                        onPressed: isSaving ? null : widget.onCancel,
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.integrations.editor.save'),
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving
+                        onPressed: isSaving
                             ? null
                             : () {
                                 final draft = _buildDraft();

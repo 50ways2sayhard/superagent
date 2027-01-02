@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -13,6 +15,8 @@ import '../../../core/widgets/quote_intent_scope.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../../../core/models/composer_reply_target.dart';
 import '../state/card_summary_formatter.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Strips a redundant leading [stepTag] echo from a child-report summary when
 /// [stepTag] is already rendered directly in the receipt's metadata prefix.
@@ -110,6 +114,7 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final item = widget.item;
     final speakerLabel = item.isRole
         ? (item.role ?? item.author)
@@ -149,6 +154,9 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
       alignment: Alignment.centerLeft,
       child: Container(
         key: widget.bubbleKey ?? Key('shell.conversation.${item.id}'),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+        ),
         foregroundDecoration: highlightOverlayDecoration(
           context,
           borderRadius: borderRadius,
@@ -164,38 +172,45 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
               button: true,
               expanded: _expanded,
               excludeSemantics: false,
-              borderRadius: borderRadius,
+              borderRadius: BorderRadius.circular(SaTokens.radiusXs),
               onTap: () => setState(() => _expanded = !_expanded),
-              builder: (context, hovered, _) => Container(
-                decoration: BoxDecoration(
-                  color: hovered ? tokens.hover : Colors.transparent,
-                  borderRadius: borderRadius,
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 4),
+              builder: (context, hovered, _) => SaAnimatedSurface.overlay(
+                washColor: sa.hoverOverlay,
+                active: hovered,
+                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     StatusIcon(tone: statusTone, size: 13.5, slotSize: 16),
                     const SizedBox(width: 8),
-                    Text(
-                      speakerLabel,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.25,
-                        leadingDistribution: TextLeadingDistribution.even,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textSecondary,
+                    Flexible(
+                      child: Text(
+                        speakerLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.25,
+                          leadingDistribution: TextLeadingDistribution.even,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textSecondary,
+                        ),
                       ),
                     ),
                     if (stepTag != null) ...[
                       const SizedBox(width: 4),
-                      Text(
-                        '· $stepTag',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 1.25,
-                          leadingDistribution: TextLeadingDistribution.even,
-                          color: tokens.textTertiary,
+                      Flexible(
+                        child: Text(
+                          '· $stepTag',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.25,
+                            leadingDistribution: TextLeadingDistribution.even,
+                            color: tokens.textTertiary,
+                          ),
                         ),
                       ),
                     ],
@@ -254,7 +269,7 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                         padding: const EdgeInsets.all(3),
                         onPress: widget.onOpenTicket,
                         child: Icon(
-                          FLucideIcons.squareArrowOutUpRight,
+                          LucideIcons.squareArrowOutUpRight,
                           size: 12.5,
                           color: tokens.textTertiary,
                         ),
@@ -284,12 +299,12 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                 );
                 return Padding(
                   key: Key('shell.conversation.childReport.body.${item.id}'),
-                  padding: const EdgeInsets.fromLTRB(36, 2, 12, 10),
+                  padding: const EdgeInsets.fromLTRB(11, 2, 12, 10),
                   child: Container(
-                    padding: const EdgeInsets.only(left: 10),
+                    padding: const EdgeInsets.only(left: 15),
                     decoration: BoxDecoration(
                       border: Border(
-                        left: BorderSide(color: tokens.hairline, width: 2),
+                        left: BorderSide(color: sa.outlineVariant, width: 2),
                       ),
                     ),
                     child: Column(
@@ -314,22 +329,22 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                               AppIconButton(
                                 key: widget.replyButtonKey,
                                 semanticLabel: '回复',
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 onPress: widget.onReply,
                                 child: const Icon(
-                                  FLucideIcons.messageCircleReply,
+                                  LucideIcons.messageCircleReply,
                                   size: 13,
                                 ),
                               ),
                             ],
                             if (widget.onOpenTicket != null) ...[
                               const SizedBox(width: 6),
-                              FButton(
-                                variant: FButtonVariant.outline,
-                                size: FButtonSizeVariant.xs,
+                              SaButton.custom(
+                                variant: SaButtonVariant.outline,
+                                size: SaButtonSize.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: widget.onOpenTicket,
+                                onPressed: widget.onOpenTicket,
                                 child: const Text('查看完整工单'),
                               ),
                             ],

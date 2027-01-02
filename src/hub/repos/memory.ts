@@ -279,7 +279,13 @@ export function listMemoryRecords(
       where.push(
         `((scope_kind = 'plan' AND EXISTS (
           SELECT 1 FROM plan p
-          WHERE (CAST(p.id AS TEXT) = TRIM(memory.scope_id) OR ('plan:' || CAST(p.id AS TEXT)) = TRIM(memory.scope_id))
+          WHERE p.id = CAST(
+              CASE
+                WHEN SUBSTR(TRIM(memory.scope_id), 1, 5) = 'plan:' THEN SUBSTR(TRIM(memory.scope_id), 6)
+                ELSE TRIM(memory.scope_id)
+              END AS INTEGER
+            )
+            AND (CAST(p.id AS TEXT) = TRIM(memory.scope_id) OR ('plan:' || CAST(p.id AS TEXT)) = TRIM(memory.scope_id))
             AND TRIM(COALESCE(p.initiator, '')) = ?
         )) OR (scope_kind != 'plan' AND TRIM(created_by) = ?))`,
       )

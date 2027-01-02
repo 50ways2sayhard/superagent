@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
 
 import '../theme/app_visual_tokens.dart';
 import '../models/hub_models.dart';
@@ -40,11 +42,11 @@ StatusToneColors statusToneColors(StatusTone tone, AppVisualTokens tokens) {
 /// Maps [tone] onto a uniform circular Lucide glyph family.
 IconData statusToneIcon(StatusTone tone, {bool live = false}) {
   return switch (tone) {
-    StatusTone.live => FLucideIcons.circleDot,
-    StatusTone.attention => FLucideIcons.circleAlert,
-    StatusTone.warning => FLucideIcons.clock,
-    StatusTone.success => FLucideIcons.circleCheck,
-    StatusTone.muted => FLucideIcons.circleDashed,
+    StatusTone.live => LucideIcons.circleDot,
+    StatusTone.attention => LucideIcons.circleAlert,
+    StatusTone.warning => LucideIcons.clock,
+    StatusTone.success => LucideIcons.circleCheck,
+    StatusTone.muted => LucideIcons.circleDashed,
   };
 }
 
@@ -557,7 +559,7 @@ IconData? planStatusIcon(
     return null;
   }
   if (status == PlanStatus.pendingAcceptance) {
-    return FLucideIcons.circleDashedCheck;
+    return LucideIcons.circleDashedCheck;
   }
   return null;
 }
@@ -576,7 +578,7 @@ IconData? planSummaryStatusIcon(PlanSummary plan, {bool muted = false}) {
 /// `circleDashedCheck` for `person/review`).
 IconData? ticketPhaseStatusIcon(TicketPhase phase) {
   if (phase == TicketPhase.personReview) {
-    return FLucideIcons.circleDashedCheck;
+    return LucideIcons.circleDashedCheck;
   }
   return null;
 }

@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -60,12 +62,11 @@ class _ControlledTodoTransport extends FakeTransport {
 Widget _wrap(Widget child) {
   final theme = buildSystemCjkTheme(dark: false);
   return MaterialApp(
-    theme: theme.toApproximateMaterialTheme().copyWith(
-      extensions: const [AppVisualTokens.light],
-    ),
-    home: FTheme(
+    theme: buildAppMaterialTheme(theme)
+        .copyWith(extensions: const [AppVisualTokens.light]),
+    home: AppTheme(
       data: theme,
-      child: FScaffold(child: Center(child: child)),
+      child: Scaffold(body: Center(child: child)),
     ),
   );
 }
@@ -489,7 +490,7 @@ void main() {
       );
       expect(find.text('@todos · 2 项未完成'), findsOneWidget);
 
-      await tester.tap(find.byIcon(FLucideIcons.x));
+      await tester.tap(find.byIcon(LucideIcons.x));
       await tester.pumpAndSettle();
       expect(removed, (ComposerMentionKind.todos, 'todos'));
     });
@@ -559,6 +560,8 @@ void main() {
         expect(openTodosTapped, isTrue);
 
         // Merge button must be disabled while openTodoCount > 0.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mergePrButton')));
         await tester.pumpAndSettle();
         expect(mergeTapped, isFalse);
@@ -598,6 +601,8 @@ void main() {
           findsNothing,
         );
 
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mergePrButton')));
         await tester.pump();
         expect(mergeTapped, isTrue);

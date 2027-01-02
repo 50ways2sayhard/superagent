@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
@@ -24,6 +25,10 @@ import 'plugin_install_dialog.dart';
 import 'plugin_logs_dialog.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
 
 /// Paseo-inspired single-instance Plugins stage:
 /// unified list with clean on/off switches, overflow menu for install/sync/disable-all,
@@ -156,19 +161,17 @@ class _PluginsStageState extends State<PluginsStage> {
         )
         .toList();
     var runPrerequisites = false;
-    final confirmed = await showFDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       barrierDismissible: true,
-      builder: (dialogCtx, style, animation) => FDialog(
-        style: style,
-        animation: animation,
+      builder: (dialogCtx) => SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: 380,
           maxWidth: 480,
           maxHeight: 600,
         ),
-        builder: (_, _) => StatefulBuilder(
+        child: StatefulBuilder(
           builder: (ctx, setLocal) {
             final theme = ctx.theme;
             final tokens = ctx.visualTokens;
@@ -223,11 +226,14 @@ class _PluginsStageState extends State<PluginsStage> {
                         ),
                       ),
                     const SizedBox(height: 8),
-                    FCheckbox(
+                    SaCheckbox(
                       key: Key('shell.plugins.setup.runPrereqs.${plugin.id}'),
                       value: runPrerequisites,
-                      onChange: (v) => setLocal(() => runPrerequisites = v),
-                      label: const Text('自动安装缺失的系统依赖'),
+                      onChanged: (raw) {
+                        final v = raw ?? false;
+                        setLocal(() => runPrerequisites = v);
+                      },
+                      labelWidget: const Text('自动安装缺失的系统依赖'),
                     ),
                   ],
                   const SizedBox(height: 16),
@@ -236,19 +242,19 @@ class _PluginsStageState extends State<PluginsStage> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(ctx).pop(false),
+                        onPressed: () => Navigator.of(ctx).pop(false),
                         child: const Text('取消'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.plugins.setup.confirm.${plugin.id}'),
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(ctx).pop(true),
+                        onPressed: () => Navigator.of(ctx).pop(true),
                         child: const Text('开始修复'),
                       ),
                     ],
@@ -647,53 +653,39 @@ class _PluginsStageState extends State<PluginsStage> {
                   )
                 : null,
             overflowMenu: isAdmin
-                ? FPopoverMenu(
-                    menuAnchor: Alignment.topRight,
-                    childAnchor: Alignment.bottomRight,
-                    spacing: const FPortalSpacing(4),
-                    divider: FItemDivider.none,
-                    menuBuilder: (menuContext, controller, _) => [
-                      FItemGroup(
-                        divider: FItemDivider.none,
-                        children: [
-                          FItem(
-                            key: const Key('shell.plugins.menu.sync'),
-                            prefix: const Icon(
-                              FLucideIcons.refreshCw,
-                              size: 14,
-                            ),
-                            title: const Text('同步全部'),
-                            onPress: () {
-                              controller.hide();
-                              _feedback.trackPendingAction(
-                                'integration.sync',
-                                '已同步插件',
-                              );
-                              context.read<GovernanceBloc>().add(
-                                const GovernanceIntegrationsSynced(),
-                              );
-                            },
-                          ),
-                          if (hasAnyEnabled)
-                            FItem(
-                              key: const Key('shell.plugins.menu.disableAll'),
-                              prefix: const Icon(FLucideIcons.power, size: 14),
-                              title: const Text('全部停用'),
-                              onPress: () {
-                                controller.hide();
-                                _handleDisableAll(context, entries);
-                              },
-                            ),
-                        ],
+                ? SaMenu(
+                    alignEnd: true,
+                    popupGap: 4,
+                    entriesBuilder: (_) => <SaMenuEntry>[
+                      SaMenuItem(
+                        key: const Key('shell.plugins.menu.sync'),
+                        icon: const Icon(LucideIcons.refreshCw, size: 14),
+                        label: '同步全部',
+                        onSelected: () {
+                          _feedback.trackPendingAction(
+                            'integration.sync',
+                            '已同步插件',
+                          );
+                          context.read<GovernanceBloc>().add(
+                            const GovernanceIntegrationsSynced(),
+                          );
+                        },
                       ),
+                      if (hasAnyEnabled)
+                        SaMenuItem(
+                          key: const Key('shell.plugins.menu.disableAll'),
+                          icon: const Icon(LucideIcons.power, size: 14),
+                          label: '全部停用',
+                          onSelected: () => _handleDisableAll(context, entries),
+                        ),
                     ],
-                    builder: (ctx, controller, _) => AppIconButton(
+                    triggerBuilder: (ctx, _, toggle) => AppIconButton(
                       key: const Key('shell.plugins.moreMenu'),
                       semanticLabel: '更多操作',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      onPress: controller.toggle,
-                      child: const Icon(FLucideIcons.ellipsis, size: 16),
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      onPress: toggle,
+                      child: const Icon(LucideIcons.ellipsis, size: 16),
                     ),
                   )
                 : null,
@@ -705,25 +697,16 @@ class _PluginsStageState extends State<PluginsStage> {
             const SizedBox(height: 12),
           ],
 
-          // Toolbar: Installed count pill + GitHub-style search box
+          // Toolbar: quiet count summary + GitHub-style search box
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.softCard,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                ),
-                child: Text(
-                  countLabel,
-                  style: theme.typography.body.xs.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: tokens.textPrimary,
-                  ),
+              Text(
+                countLabel,
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: context.saTokens.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 12),
@@ -784,45 +767,42 @@ class _PluginsStageState extends State<PluginsStage> {
             skeletonKey: const Key('shell.plugins.loading'),
             emptyBuilder: (_) => StageEmptyCard.roleAware(
               cardKey: const Key('shell.plugins.empty'),
-              icon: FLucideIcons.plug,
+              icon: LucideIcons.plug,
               title: '暂无已安装插件',
               isAdmin: isAdmin,
               adminDescription: '点击右上角「从来源安装」安装插件。',
               readOnlyDescription: '暂未安装插件，请联系管理员从来源安装。',
             ),
             contentBuilder: (_, _) => filtered.isEmpty
-                ? Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: tokens.softCard,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusLg,
-                      ),
-                      border: Border.all(color: tokens.borderSubtle),
-                    ),
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(
                       child: SearchResultStatus(
                         message: '未找到匹配的插件',
                         style: theme.typography.body.xs.copyWith(
-                          color: tokens.textTertiary,
+                          color: context.saTokens.onSurfaceVariant,
                         ),
                       ),
                     ),
                   )
-                : Container(
+                : DecoratedBox(
                     decoration: BoxDecoration(
-                      color: tokens.elevated,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusLg,
+                      border: Border(
+                        top: BorderSide(color: context.saTokens.outlineVariant),
+                        bottom: BorderSide(
+                          color: context.saTokens.outlineVariant,
+                        ),
                       ),
-                      border: Border.all(color: tokens.borderSubtle),
                     ),
-                    clipBehavior: Clip.antiAlias,
                     child: Column(
                       children: [
                         for (var i = 0; i < filtered.length; i++) ...[
-                          if (i > 0) const AppDivider(),
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              thickness: 1,
+                              color: context.saTokens.outlineVariant,
+                            ),
                           _PluginRow(
                             entry: filtered[i],
                             statusHint: _statusHint(filtered[i], tokens),
@@ -965,16 +945,16 @@ class _PluginRow extends StatelessWidget {
               Transform.scale(
                 scale: 0.68,
                 alignment: Alignment.centerRight,
-                child: FSwitch(
+                child: SaSwitch(
                   key: Key('shell.plugins.toggle.${entry.id}'),
-                  semanticsLabel: '启用 ${entry.displayName}',
+                  semanticLabel: '启用 ${entry.displayName}',
                   value: entry.isEnabled,
-                  onChange: isAdmin && !isBusy ? onToggle : null,
+                  onChanged: isAdmin && !isBusy ? onToggle : null,
                 ),
               ),
               const SizedBox(width: 6),
               Icon(
-                FLucideIcons.chevronRight,
+                LucideIcons.chevronRight,
                 size: 15,
                 color: tokens.textTertiary,
               ),

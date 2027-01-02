@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 
@@ -171,10 +171,31 @@ class RoleAvatar extends StatelessWidget {
         ),
       );
     }
+    // Render emoji at a single fixed size inside FittedBox so macOS uses one
+    // consistent Apple Color Emoji strike across 18/24/28/40px avatars instead
+    // of jumping horizontally between bitmap strike tables.
     return Center(
-      child: Text(
-        trimmed,
-        style: TextStyle(fontSize: size * 0.56, height: 1.0),
+      child: SizedBox.square(
+        dimension: size * 0.66,
+        child: FittedBox(
+          fit: BoxFit.contain,
+          alignment: Alignment.center,
+          child: Text(
+            trimmed,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            softWrap: false,
+            strutStyle: StrutStyle.disabled,
+            style: const TextStyle(
+              inherit: false,
+              fontSize: 20,
+              height: 1.0,
+              letterSpacing: 0,
+              wordSpacing: 0,
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -225,31 +246,31 @@ class DefaultAgentAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    final visual = Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: tokens.card,
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Icon(
-        FLucideIcons.sparkles,
-        size: size * 0.52,
-        color: tokens.textSecondary,
+    final visual = SaAvatar(
+      role: SaAvatarRole.subagent,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Center(
+          child: SaIcon(
+            SaIconKind.grain,
+            size: size * 0.52,
+            color: context.visualTokens.textSecondary,
+          ),
+        ),
       ),
     );
+    final sized = SizedBox(width: size, height: size, child: visual);
     final label = semanticLabel?.trim();
     if (label != null && label.isNotEmpty) {
       return Semantics(
         label: label,
         image: true,
         excludeSemantics: true,
-        child: visual,
+        child: sized,
       );
     }
-    return ExcludeSemantics(child: visual);
+    return ExcludeSemantics(child: sized);
   }
 }
 

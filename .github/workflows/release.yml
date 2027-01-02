@@ -32,6 +32,16 @@ jobs:
       should_publish: ${{ steps.meta.outputs.should_publish }}
       flutter_version: ${{ steps.fvmrc.outputs.flutter_version }}
     steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
       - name: Validate release tag and commit metadata
         id: meta
         env:
@@ -41,72 +51,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           COMMIT_SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
-
-          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Invalid commit SHA: $COMMIT_SHA"
-            exit 1
-          fi
-
-          if [[ ! "$RUN_NUMBER" =~ ^[0-9]+$ ]]; then
-            echo "::error::Invalid run number: $RUN_NUMBER"
-            exit 1
-          fi
-
-          if [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
-            RELEASE_TAG="$RAW_REF_NAME"
-            SHOULD_PUBLISH="true"
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            if [[ -n "$INPUT_TAG" ]]; then
-              RELEASE_TAG="$INPUT_TAG"
-            else
-              RELEASE_TAG="v0.0.0-dryrun.${RUN_NUMBER}"
-            fi
-            SHOULD_PUBLISH="false"
-          else
-            echo "::error::Unsupported event: $EVENT_NAME (ref_type=$REF_TYPE)"
-            exit 1
-          fi
-
-          SEMVER_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          if [[ ! "$RELEASE_TAG" =~ $SEMVER_RE ]]; then
-            echo "::error::Tag must match strict semver (vMAJOR.MINOR.PATCH[-prerelease]): $RELEASE_TAG"
-            exit 1
-          fi
-
-          MAJOR="${BASH_REMATCH[1]}"
-          MINOR="${BASH_REMATCH[2]}"
-          PATCH="${BASH_REMATCH[3]}"
-          PRERELEASE="${BASH_REMATCH[4]}"
-
-          BUILD_NAME="${MAJOR}.${MINOR}.${PATCH}"
-          BUILD_NUMBER=$(( 10#$MAJOR * 1000000 + 10#$MINOR * 1000 + 10#$PATCH ))
-          if (( BUILD_NUMBER == 0 )); then
-            BUILD_NUMBER=$(( 10#$RUN_NUMBER > 0 ? 10#$RUN_NUMBER : 1 ))
-          fi
-
-          if [[ -n "$PRERELEASE" ]]; then
-            IS_PRERELEASE="true"
-          else
-            IS_PRERELEASE="false"
-          fi
-
-          {
-            echo "tag=$RELEASE_TAG"
-            echo "build_name=$BUILD_NAME"
-            echo "build_number=$BUILD_NUMBER"
-            echo "commit_sha=$COMMIT_SHA"
-            echo "is_prerelease=$IS_PRERELEASE"
-            echo "should_publish=$SHOULD_PUBLISH"
-          } >> "$GITHUB_OUTPUT"
-
-          echo "Validated release metadata: tag=$RELEASE_TAG build=$BUILD_NAME+$BUILD_NUMBER commit=$COMMIT_SHA prerelease=$IS_PRERELEASE publish=$SHOULD_PUBLISH"
-
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+        run: node scripts/derive-release-metadata.mjs
 
       - name: Read Flutter version from .fvmrc
         id: fvmrc

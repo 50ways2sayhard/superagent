@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/config/model_presets.dart';
@@ -8,6 +11,8 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../state/governance_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Inline provider & API key activation form for hot-activating `PiMainSession`
 /// without terminal detours.
@@ -270,46 +275,46 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: FTextField(
+                  child: SaTextField(
                     key: Key('${widget.keyPrefix}.customProviderField'),
-                    control: FTextFieldControl.managed(
-                      controller: _customProviderController,
-                    ),
-                    label: const Text('服务商标识'),
+                    controller: _customProviderController,
+                    labelWidget: const Text('服务商标识'),
                     hint: '例如 openrouter / local-vllm',
                     enabled: !isSaving,
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FSelect<String>(
+                  child: SaSelect<String>(
                     key: Key('${widget.keyPrefix}.customApiSelect'),
-                    label: const Text('协议类型'),
+                    labelWidget: const Text('协议类型'),
                     enabled: !isSaving,
-                    items: const {
-                      'OpenAI Completions': 'openai-completions',
-                      'OpenAI Responses': 'openai-responses',
-                      'Anthropic Messages': 'anthropic-messages',
+                    options: [
+                      for (final entry in (const {
+                        'OpenAI Completions': 'openai-completions',
+                        'OpenAI Responses': 'openai-responses',
+                        'Anthropic Messages': 'anthropic-messages',
+                      }).entries)
+                        SaSelectOption<String>(
+                          value: entry.value,
+                          label: entry.key,
+                        ),
+                    ],
+                    value: _customApi,
+                    onChangedNullable: (v) {
+                      if (!isSaving && v != null) {
+                        setState(() => _customApi = v);
+                      }
                     },
-                    control: FSelectControl.lifted(
-                      value: _customApi,
-                      onChange: (v) {
-                        if (!isSaving && v != null) {
-                          setState(() => _customApi = v);
-                        }
-                      },
-                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            FTextField(
+            SaTextField(
               key: Key('${widget.keyPrefix}.customBaseUrlField'),
-              control: FTextFieldControl.managed(
-                controller: _customBaseUrlController,
-              ),
-              label: const Text('Base URL'),
+              controller: _customBaseUrlController,
+              labelWidget: const Text('Base URL'),
               hint: 'https://api.example.com/v1',
               enabled: !isSaving,
             ),
@@ -327,12 +332,10 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FTextField(
+                  child: SaTextField(
                     key: Key('${widget.keyPrefix}.customModelField'),
-                    control: FTextFieldControl.managed(
-                      controller: _customModelController,
-                    ),
-                    label: const Text('默认模型'),
+                    controller: _customModelController,
+                    labelWidget: const Text('默认模型'),
                     hint: 'model-id',
                     enabled: !isSaving,
                   ),
@@ -348,22 +351,26 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
                   isSaving: isSaving,
                   requiredKey: true,
                 );
-                final modelField = FSelect<String>(
+                final modelField = SaSelect<String>(
                   key: Key('${widget.keyPrefix}.activateModelSelect'),
-                  label: const Text('默认模型'),
-                  hint: '选择模型',
+                  labelWidget: const Text('默认模型'),
+                  placeholder: '选择模型',
                   enabled: !isSaving,
-                  items: modelItems,
-                  control: FSelectControl.lifted(
-                    value: _selectedModel,
-                    onChange: (v) {
-                      if (isSaving || v == null) return;
-                      setState(() {
-                        _selectedModel = v;
-                        _formError = null;
-                      });
-                    },
-                  ),
+                  options: [
+                    for (final entry in (modelItems).entries)
+                      SaSelectOption<String>(
+                        value: entry.value,
+                        label: entry.key,
+                      ),
+                  ],
+                  value: _selectedModel,
+                  onChangedNullable: (v) {
+                    if (isSaving || v == null) return;
+                    setState(() {
+                      _selectedModel = v;
+                      _formError = null;
+                    });
+                  },
                 );
                 if (narrow) {
                   return Column(
@@ -456,29 +463,26 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
     required bool isSaving,
     required bool requiredKey,
   }) {
-    return FTextField(
+    return SaTextField(
       key: Key('${widget.keyPrefix}.apiKeyField'),
-      control: FTextFieldControl.managed(controller: _apiKeyController),
-      label: Text(requiredKey ? 'API Key' : 'API Key（可选）'),
+      controller: _apiKeyController,
+      labelWidget: Text(requiredKey ? 'API Key' : 'API Key（可选）'),
       hint: '输入 API Key（仅保存在本机 Hub）',
       obscureText: _obscureApiKey,
       enabled: !isSaving,
       autocorrect: false,
       enableSuggestions: false,
-      suffixBuilder: (context, styles, child) => Padding(
-        padding: const EdgeInsetsDirectional.only(end: 6),
-        child: FocusableInteractiveControl(
-          key: Key('${widget.keyPrefix}.toggleApiKeyVisibility'),
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-          semanticLabel: _obscureApiKey ? '显示 API Key' : '隐藏 API Key',
-          onTap: () => setState(() => _obscureApiKey = !_obscureApiKey),
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Icon(
-              _obscureApiKey ? FLucideIcons.eye : FLucideIcons.eyeOff,
-              size: 16,
-              color: tokens.textSecondary,
-            ),
+      trailing: FocusableInteractiveControl(
+        key: Key('${widget.keyPrefix}.toggleApiKeyVisibility'),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        semanticLabel: _obscureApiKey ? '显示 API Key' : '隐藏 API Key',
+        onTap: () => setState(() => _obscureApiKey = !_obscureApiKey),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            _obscureApiKey ? LucideIcons.eye : LucideIcons.eyeOff,
+            size: 16,
+            color: tokens.textSecondary,
           ),
         ),
       ),
@@ -508,14 +512,12 @@ class _ProviderSegmentButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       semanticLabel: label,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      child: SaAnimatedSurface(
+        baseColor: tokens.softCard,
+        color: selected ? tokens.elevated : null,
+        borderColor: selected ? tokens.borderSubtle : null,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? tokens.elevated : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          border: selected ? Border.all(color: tokens.borderSubtle) : null,
-        ),
         child: Text(
           label,
           style: TextStyle(

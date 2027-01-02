@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -13,6 +15,8 @@ import '../../../../core/widgets/run_timing_bar.dart';
 import '../../state/ticket_detail_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Shared routing explanation card rendering outcome, reason, and note.
 class TicketRoutingWhyCard extends StatelessWidget {
   final WhyExplanation why;
@@ -22,7 +26,8 @@ class TicketRoutingWhyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(
@@ -306,17 +311,17 @@ class TicketQualityFeedbackBar extends StatelessWidget {
               () {
                 final submitted = submittedLabels.contains(label);
                 final displayLabel = feedbackLabelText(label);
-                return FButton(
+                return SaButton.custom(
                   key: Key('$buttonKeyPrefix.$label'),
                   variant: submitted
-                      ? FButtonVariant.primary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                      ? SaButtonVariant.primary
+                      : SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: submitted
-                      ? const Icon(FLucideIcons.check, size: 12)
+                  leading: submitted
+                      ? const Icon(LucideIcons.check, size: 12)
                       : null,
-                  onPress: () {
+                  onPressed: () {
                     context.read<TicketDetailBloc>().add(
                       TicketFeedbackSubmitted(ref: ticketId, label: label),
                     );
@@ -334,7 +339,7 @@ class TicketQualityFeedbackBar extends StatelessWidget {
             key: const Key('shell.feedback.confirmation'),
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(FLucideIcons.check, size: 12, color: theme.colors.primary),
+              Icon(LucideIcons.check, size: 12, color: theme.colors.primary),
               const SizedBox(width: 4),
               Text(
                 '已记录反馈',
