@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../../core/platform/deep_link_parser.dart';
 import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -206,6 +208,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     } catch (e) {
       toast?.showError(formatHubError(e, fallbackPrefix: '启动任务失败'));
     }
+  }
+
+  Future<void> _copyDeepLink() async {
+    final uri = buildTicketDeepLink(widget.ticket.id);
+    await Clipboard.setData(ClipboardData(text: uri));
+    if (!mounted) return;
+    ActionToastScope.maybeOf(context)?.showInfo('已复制深链接：$uri');
   }
 
   Future<void> _branchTicket() async {
@@ -575,6 +584,15 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           ),
                           child: const Text('待办'),
                         ),
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.copyDeepLink'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.link, size: 11),
+                        onPressed: _copyDeepLink,
+                        child: const Text('复制深链接'),
+                      ),
                       SaButton.custom(
                         key: const Key('shell.rightPanel.branchTicket'),
                         variant: SaButtonVariant.ghost,

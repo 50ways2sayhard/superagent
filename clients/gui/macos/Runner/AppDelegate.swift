@@ -9,8 +9,11 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
   var managedHubPid: Int32 = 0
   var managedHubPidFile: String? = nil
   var notificationsChannel: FlutterMethodChannel? = nil
+  var deepLinksChannel: FlutterMethodChannel? = nil
   private var pendingNotificationClick: [String: Any]? = nil
   private var dartReadyForNotificationClicks: Bool = false
+  private var pendingDeepLinks: [String] = []
+  private var dartReadyForDeepLinks: Bool = false
 
   override func applicationWillFinishLaunching(_ notification: Notification) {
     super.applicationWillFinishLaunching(notification)
@@ -24,6 +27,62 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     let payload = pendingNotificationClick
     pendingNotificationClick = nil
     return payload
+  }
+
+  func consumePendingDeepLinks() -> [String] {
+    dartReadyForDeepLinks = true
+    let links = pendingDeepLinks
+    pendingDeepLinks.removeAll()
+    return links
+  }
+
+  @discardableResult
+  func handleIncomingDeepLinkUrls(_ urls: [URL], activateApp: Bool = true) -> [String] {
+    let accepted = urls.compactMap { url -> String? in
+      guard let scheme = url.scheme?.lowercased(), scheme == "superagent" else {
+        return nil
+      }
+      let raw = url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+      return raw.isEmpty ? nil : raw
+    }
+    guard !accepted.isEmpty else { return [] }
+
+    let deliver = { [weak self] in
+      guard let self = self else { return }
+      if activateApp {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = self.mainFlutterWindow {
+          if window.isMiniaturized {
+            window.deminiaturize(nil)
+          }
+          window.makeKeyAndOrderFront(nil)
+        }
+      }
+      if self.dartReadyForDeepLinks, let channel = self.deepLinksChannel {
+        for link in accepted {
+          channel.invokeMethod("onDeepLink", arguments: link)
+        }
+      } else {
+        self.pendingDeepLinks.append(contentsOf: accepted)
+      }
+    }
+
+    if Thread.isMainThread {
+      deliver()
+    } else {
+      DispatchQueue.main.async(execute: deliver)
+    }
+    return accepted
+  }
+
+  override func application(_ application: NSApplication, open urls: [URL]) {
+    let handled = handleIncomingDeepLinkUrls(urls)
+    if handled.count < urls.count {
+      let unhandled = urls.filter { $0.scheme?.lowercased() != "superagent" }
+      if !unhandled.isEmpty {
+        super.application(application, open: unhandled)
+      }
+    }
   }
 
   func userNotificationCenter(

@@ -2666,4 +2666,29 @@ void main() {
       },
     );
   });
+
+  group('Native superagent:// URL scheme manifests', () {
+    test('macOS Info.plist registers CFBundleURLTypes for superagent://', () {
+      final plist = File('macos/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('<key>CFBundleURLTypes</key>'));
+      expect(plist, contains('<string>dev.superagent.superagent</string>'));
+      expect(plist, contains('<string>superagent</string>'));
+    });
+
+    test('iOS Info.plist registers CFBundleURLTypes for superagent://', () {
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('<key>CFBundleURLTypes</key>'));
+      expect(plist, contains('<string>dev.superagent.superagent</string>'));
+      expect(plist, contains('<string>superagent</string>'));
+    });
+
+    test('AndroidManifest.xml registers ACTION_VIEW intent filter for superagent://', () {
+      final manifest = File('android/app/src/main/AndroidManifest.xml')
+          .readAsStringSync();
+      expect(manifest, contains('android.intent.action.VIEW'));
+      expect(manifest, contains('android.intent.category.DEFAULT'));
+      expect(manifest, contains('android.intent.category.BROWSABLE'));
+      expect(manifest, contains('android:scheme="superagent"'));
+    });
+  });
 }

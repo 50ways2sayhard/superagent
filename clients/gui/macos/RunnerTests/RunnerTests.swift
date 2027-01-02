@@ -177,4 +177,23 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(upEvent.windowNumber, 42)
     XCTAssertEqual(upEvent.locationInWindow, NSPoint(x: 10, y: 20))
   }
+
+  func testAppDelegateBuffersAndDrainsSuperagentDeepLinks() throws {
+    let delegate = AppDelegate()
+    let ticketUrl = try XCTUnwrap(URL(string: "superagent://ticket/T-418"))
+    let newUrl = try XCTUnwrap(
+      URL(string: "superagent://new?project=superagent&branch=main&prompt=hello")
+    )
+    let ignoredUrl = try XCTUnwrap(URL(string: "https://example.com/ignored"))
+
+    let handled = delegate.handleIncomingDeepLinkUrls(
+      [ticketUrl, ignoredUrl, newUrl],
+      activateApp: false
+    )
+    XCTAssertEqual(handled, [ticketUrl.absoluteString, newUrl.absoluteString])
+
+    let drained = delegate.consumePendingDeepLinks()
+    XCTAssertEqual(drained, [ticketUrl.absoluteString, newUrl.absoluteString])
+    XCTAssertTrue(delegate.consumePendingDeepLinks().isEmpty)
+  }
 }
