@@ -1176,5 +1176,71 @@ void main() {
         contains('tab B still streaming'),
       );
     });
+
+    test(
+      'saveConfig syncs log transport and backfills when logs drawer is open',
+      () async {
+        final (:conn, :transport) = await _makeConnectedBloc(
+          initialPreviewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+            servers: [
+              PreviewServerStateView(
+                name: 'web',
+                framework: 'node',
+                command: 'npm run dev',
+                cwd: '.',
+                port: 3000,
+                url: 'http://127.0.0.1:3000',
+                status: 'running',
+              ),
+            ],
+          ),
+        );
+        transport.previewLogStreamingSupported = false;
+        addTearDown(conn.close);
+
+        final cubit = PreviewCubit(
+          connection: conn,
+          projectName: 'web-app',
+          rootPath: '/repo/web',
+        );
+        addTearDown(cubit.close);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        cubit.toggleLogsDrawer();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+
+        transport.calls.clear();
+        final saved = await cubit.saveConfig(
+          const LaunchConfigView(
+            version: 1,
+            autoVerify: true,
+            servers: [
+              LaunchServerConfigView(
+                name: 'web',
+                framework: 'node',
+                command: 'npm run dev -- --port 3001',
+                cwd: '.',
+                port: 3001,
+                url: 'http://127.0.0.1:3001',
+              ),
+            ],
+          ),
+          confirmed: true,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(saved, isTrue);
+        expect(
+          transport.calls.where((c) => c.startsWith('preview/logs:')),
+          isNotEmpty,
+        );
+        expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      },
+    );
   });
 }

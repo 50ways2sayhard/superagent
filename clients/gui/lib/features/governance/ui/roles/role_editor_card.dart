@@ -479,7 +479,7 @@ class _RoleEditorCardState extends State<RoleEditorCard>
   }
 
   @override
-  Widget buildWithGovernanceSlices(BuildContext context) {
+  Widget build(BuildContext context) {
     final theme = context.theme;
     final providerItems = _providerNameItems();
     final modelItems = _modelIdItems();
