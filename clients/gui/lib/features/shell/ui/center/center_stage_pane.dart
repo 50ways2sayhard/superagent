@@ -538,12 +538,44 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                       c.state.artifactsSearchQuery,
                                 ),
                               );
-                              final govState = context
-                                  .watch<GovernanceBloc>()
-                                  .state;
-                              final detailState = context
-                                  .watch<TicketDetailBloc>()
-                                  .state;
+                              final roles = context.select(
+                                (GovernanceBloc b) => b.state.roles,
+                              );
+                              String? avatarForRole(String roleName) {
+                                final name = roleName.trim();
+                                if (name.isEmpty) return null;
+                                for (final role in roles) {
+                                  if (role.name == name) return role.avatar;
+                                }
+                                return null;
+                              }
+
+                              final detailSlice = context.select(
+                                (TicketDetailBloc b) => (
+                                  globalDeliverables:
+                                      b.state.globalDeliverables,
+                                  globalDeliverablesLoaded:
+                                      b.state.globalDeliverablesLoaded,
+                                  globalDeliverablesStale:
+                                      b.state.globalDeliverablesStale,
+                                  globalDeliverablesHasMore:
+                                      b.state.globalDeliverablesHasMore,
+                                  loadingGlobalDeliverables:
+                                      b.state.loadingGlobalDeliverables,
+                                  globalDeliverablesError:
+                                      b.state.globalDeliverablesError,
+                                  deliverableSearchQuery:
+                                      b.state.deliverableSearchQuery,
+                                  deliverableSearchProject:
+                                      b.state.deliverableSearchProject,
+                                  deliverableSearchResults:
+                                      b.state.deliverableSearchResults,
+                                  searchingDeliverables:
+                                      b.state.searchingDeliverables,
+                                  deliverableSearchError:
+                                      b.state.deliverableSearchError,
+                                ),
+                              );
                               return DeliverablesLibraryView(
                                 board: TicketBoardState(
                                   tickets: boardSlice.tickets,
@@ -552,8 +584,31 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                   artifactsSearchQuery:
                                       boardSlice.artifactsSearchQuery,
                                 ),
-                                detail: detailState,
-                                avatarForRole: govState.avatarForRole,
+                                detail: TicketDetailState(
+                                  globalDeliverables:
+                                      detailSlice.globalDeliverables,
+                                  globalDeliverablesLoaded:
+                                      detailSlice.globalDeliverablesLoaded,
+                                  globalDeliverablesStale:
+                                      detailSlice.globalDeliverablesStale,
+                                  globalDeliverablesHasMore:
+                                      detailSlice.globalDeliverablesHasMore,
+                                  loadingGlobalDeliverables:
+                                      detailSlice.loadingGlobalDeliverables,
+                                  globalDeliverablesError:
+                                      detailSlice.globalDeliverablesError,
+                                  deliverableSearchQuery:
+                                      detailSlice.deliverableSearchQuery,
+                                  deliverableSearchProject:
+                                      detailSlice.deliverableSearchProject,
+                                  deliverableSearchResults:
+                                      detailSlice.deliverableSearchResults,
+                                  searchingDeliverables:
+                                      detailSlice.searchingDeliverables,
+                                  deliverableSearchError:
+                                      detailSlice.deliverableSearchError,
+                                ),
+                                avatarForRole: avatarForRole,
                                 searchFocusNode: widget.searchFocusNode,
                               );
                             },

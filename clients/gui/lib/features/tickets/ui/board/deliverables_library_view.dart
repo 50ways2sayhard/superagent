@@ -7,6 +7,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
+import '../../../../core/search/structured_search_query.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -49,6 +50,28 @@ class DeliverablesLibraryView extends StatefulWidget {
       _DeliverablesLibraryViewState();
 }
 
+/// Test-only counters for verifying memoization hit rates in widget tests.
+/// Incremented only inside `assert(...)` so release builds have zero overhead.
+@visibleForTesting
+int debugDeliverablesProjectMapComputeCount = 0;
+
+@visibleForTesting
+int debugDeliverablesSearchMergeComputeCount = 0;
+
+@visibleForTesting
+int debugDeliverablesKindCountsComputeCount = 0;
+
+@visibleForTesting
+int debugDeliverablesFilterComputeCount = 0;
+
+@visibleForTesting
+void debugResetDeliverablesMemoCounters() {
+  debugDeliverablesProjectMapComputeCount = 0;
+  debugDeliverablesSearchMergeComputeCount = 0;
+  debugDeliverablesKindCountsComputeCount = 0;
+  debugDeliverablesFilterComputeCount = 0;
+}
+
 class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
   String _searchQuery = '';
   String _kindFilter = 'all'; // 'all' | 'curated' | 'doc' | 'code' | 'pr'
@@ -56,6 +79,36 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
   bool _searchSyncScheduled = false;
   String _lastDispatchedRemoteQuery = '';
   String _lastDispatchedProjectScope = '';
+
+  // Instance-level memoization caches for derived collections in build().
+  List<TicketSummary>? _cachedTickets;
+  Map<String, String>? _cachedTicketProjectById;
+
+  List<DeliverableView>? _cachedGlobalDeliverables;
+  List<DeliverableView>? _cachedNonHandoff;
+  List<DeliverableView>? _cachedLibraryNonHandoff;
+  String? _cachedLibraryScope;
+  Map<String, String>? _cachedLibraryTicketProjectById;
+  List<DeliverableView>? _cachedLibraryArtifacts;
+
+  String? _cachedParsedQueryRaw;
+  StructuredSearchQuery? _cachedParsedQuery;
+  String? _cachedRemoteQuery;
+
+  List<DeliverableView>? _cachedSearchLibraryArtifacts;
+  List<DeliverableView>? _cachedSearchRemoteArtifacts;
+  Map<String, String>? _cachedSearchTicketProjectById;
+  String? _cachedSearchQuery;
+  String? _cachedSearchScope;
+  List<ArtifactSearchMatch>? _cachedSearchMatches;
+
+  List<ArtifactSearchMatch>? _cachedCountsSearchMatches;
+  ({int curated, int doc, int code, int pr})? _cachedKindCounts;
+
+  List<ArtifactSearchMatch>? _cachedFilteredSearchMatches;
+  String? _cachedFilteredKind;
+  List<ArtifactSearchMatch>? _cachedFiltered;
+  bool _cachedHasBodyMatches = false;
 
   @override
   void initState() {
@@ -237,20 +290,49 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    final sa = context.saTokens;
-    final ticketProjectById = buildTicketProjectMap(widget.board.tickets);
-    String? resolveProject(DeliverableView d) =>
-        resolveDeliverableProject(d, ticketProjectById: ticketProjectById);
+  Map<String, String> _resolveTicketProjectMap(List<TicketSummary> tickets) {
+    final cached = _cachedTicketProjectById;
+    if (cached != null && identical(_cachedTickets, tickets)) {
+      return cached;
+    }
+    assert(() {
+      debugDeliverablesProjectMapComputeCount++;
+      return true;
+    }());
+    final computed = buildTicketProjectMap(tickets);
+    _cachedTickets = tickets;
+    _cachedTicketProjectById = computed;
+    return computed;
+  }
 
-    final scope = widget.board.selectedProjectScope?.trim();
-    final normalizedScope = (scope != null && scope.isNotEmpty) ? scope : null;
-    final nonHandoff = widget.detail.globalDeliverables
-        .where((d) => d.kind != 'handoff')
-        .toList();
-    final libraryArtifacts = normalizedScope == null
+  List<DeliverableView> _resolveLibraryArtifacts({
+    required List<DeliverableView> globalDeliverables,
+    required String? normalizedScope,
+    required Map<String, String> ticketProjectById,
+    required String? Function(DeliverableView) resolveProject,
+  }) {
+    final List<DeliverableView> nonHandoff;
+    final cachedNonHandoff = _cachedNonHandoff;
+    if (cachedNonHandoff != null &&
+        identical(_cachedGlobalDeliverables, globalDeliverables)) {
+      nonHandoff = cachedNonHandoff;
+    } else {
+      nonHandoff = globalDeliverables
+          .where((d) => d.kind != 'handoff')
+          .toList();
+      _cachedGlobalDeliverables = globalDeliverables;
+      _cachedNonHandoff = nonHandoff;
+    }
+
+    final cachedLibrary = _cachedLibraryArtifacts;
+    if (cachedLibrary != null &&
+        identical(_cachedLibraryNonHandoff, nonHandoff) &&
+        _cachedLibraryScope == normalizedScope &&
+        identical(_cachedLibraryTicketProjectById, ticketProjectById)) {
+      return cachedLibrary;
+    }
+
+    final computed = normalizedScope == null
         ? nonHandoff
         : nonHandoff
               .where(
@@ -259,6 +341,155 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                     normalizedScope.toLowerCase(),
               )
               .toList();
+    _cachedLibraryNonHandoff = nonHandoff;
+    _cachedLibraryScope = normalizedScope;
+    _cachedLibraryTicketProjectById = ticketProjectById;
+    _cachedLibraryArtifacts = computed;
+    return computed;
+  }
+
+  (StructuredSearchQuery, String?) _resolveParsedQuery(String activeQuery) {
+    final cached = _cachedParsedQuery;
+    if (cached != null && _cachedParsedQueryRaw == activeQuery) {
+      return (cached, _cachedRemoteQuery);
+    }
+    final parsed = parseArtifactSearchQuery(activeQuery);
+    final remote = extractDeliverableRemoteSearchQuery(parsed);
+    _cachedParsedQueryRaw = activeQuery;
+    _cachedParsedQuery = parsed;
+    _cachedRemoteQuery = remote;
+    return (parsed, remote);
+  }
+
+  List<ArtifactSearchMatch> _resolveSearchMatches({
+    required StructuredSearchQuery parsedQuery,
+    required String activeQuery,
+    required List<DeliverableView> libraryArtifacts,
+    required List<DeliverableView> remoteArtifacts,
+    required Map<String, String> ticketProjectById,
+    required String? normalizedScope,
+    required String? Function(DeliverableView) resolveProject,
+  }) {
+    final cached = _cachedSearchMatches;
+    if (cached != null &&
+        identical(_cachedSearchLibraryArtifacts, libraryArtifacts) &&
+        identical(_cachedSearchRemoteArtifacts, remoteArtifacts) &&
+        identical(_cachedSearchTicketProjectById, ticketProjectById) &&
+        _cachedSearchQuery == activeQuery &&
+        _cachedSearchScope == normalizedScope) {
+      return cached;
+    }
+    assert(() {
+      debugDeliverablesSearchMergeComputeCount++;
+      return true;
+    }());
+    final computed = mergeArtifactSearchMatches(
+      query: parsedQuery,
+      localArtifacts: libraryArtifacts,
+      remoteArtifacts: remoteArtifacts,
+      resolveProject: resolveProject,
+      projectScope: normalizedScope,
+    );
+    _cachedSearchLibraryArtifacts = libraryArtifacts;
+    _cachedSearchRemoteArtifacts = remoteArtifacts;
+    _cachedSearchTicketProjectById = ticketProjectById;
+    _cachedSearchQuery = activeQuery;
+    _cachedSearchScope = normalizedScope;
+    _cachedSearchMatches = computed;
+    return computed;
+  }
+
+  ({int curated, int doc, int code, int pr}) _resolveKindCounts(
+    List<ArtifactSearchMatch> searchMatches,
+  ) {
+    final cached = _cachedKindCounts;
+    if (cached != null &&
+        identical(_cachedCountsSearchMatches, searchMatches)) {
+      return cached;
+    }
+    assert(() {
+      debugDeliverablesKindCountsComputeCount++;
+      return true;
+    }());
+    var curated = 0;
+    var doc = 0;
+    var code = 0;
+    var pr = 0;
+    for (final match in searchMatches) {
+      final d = match.deliverable;
+      if (d.curated) curated++;
+      if (_isPr(d)) {
+        pr++;
+      } else if (_isCodeOrFile(d)) {
+        code++;
+      } else if (_isDoc(d)) {
+        doc++;
+      }
+    }
+    final computed = (curated: curated, doc: doc, code: code, pr: pr);
+    _cachedCountsSearchMatches = searchMatches;
+    _cachedKindCounts = computed;
+    return computed;
+  }
+
+  (List<ArtifactSearchMatch>, bool) _resolveFiltered(
+    List<ArtifactSearchMatch> searchMatches,
+    String kindFilter,
+  ) {
+    final cached = _cachedFiltered;
+    if (cached != null &&
+        identical(_cachedFilteredSearchMatches, searchMatches) &&
+        _cachedFilteredKind == kindFilter) {
+      return (cached, _cachedHasBodyMatches);
+    }
+    assert(() {
+      debugDeliverablesFilterComputeCount++;
+      return true;
+    }());
+    final List<ArtifactSearchMatch> filtered;
+    var hasBodyMatches = false;
+    if (kindFilter == 'all') {
+      filtered = searchMatches;
+      for (final match in filtered) {
+        if (match.matchedByBody) {
+          hasBodyMatches = true;
+          break;
+        }
+      }
+    } else {
+      filtered = <ArtifactSearchMatch>[];
+      for (final match in searchMatches) {
+        if (_matchesKindFilter(match.deliverable, kindFilter)) {
+          filtered.add(match);
+          if (match.matchedByBody) {
+            hasBodyMatches = true;
+          }
+        }
+      }
+    }
+    _cachedFilteredSearchMatches = searchMatches;
+    _cachedFilteredKind = kindFilter;
+    _cachedFiltered = filtered;
+    _cachedHasBodyMatches = hasBodyMatches;
+    return (filtered, hasBodyMatches);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final sa = context.saTokens;
+    final ticketProjectById = _resolveTicketProjectMap(widget.board.tickets);
+    String? resolveProject(DeliverableView d) =>
+        resolveDeliverableProject(d, ticketProjectById: ticketProjectById);
+
+    final scope = widget.board.selectedProjectScope?.trim();
+    final normalizedScope = (scope != null && scope.isNotEmpty) ? scope : null;
+    final libraryArtifacts = _resolveLibraryArtifacts(
+      globalDeliverables: widget.detail.globalDeliverables,
+      normalizedScope: normalizedScope,
+      ticketProjectById: ticketProjectById,
+      resolveProject: resolveProject,
+    );
 
     final boardCubit = context.read<TicketBoardCubit?>();
     final cubitArtifactsQuery = context.select(
@@ -283,8 +514,7 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
       updateQuery('');
     }
 
-    final parsedQuery = parseArtifactSearchQuery(activeQuery);
-    final remoteQuery = extractDeliverableRemoteSearchQuery(parsedQuery);
+    final (parsedQuery, remoteQuery) = _resolveParsedQuery(activeQuery);
     _scheduleRemoteSearchSync(remoteQuery, normalizedScope);
 
     final remoteMatchesActiveQuery =
@@ -302,30 +532,27 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
         ? widget.detail.deliverableSearchResults
         : const <DeliverableView>[];
 
-    final searchMatches = mergeArtifactSearchMatches(
-      query: parsedQuery,
-      localArtifacts: libraryArtifacts,
+    final searchMatches = _resolveSearchMatches(
+      parsedQuery: parsedQuery,
+      activeQuery: activeQuery,
+      libraryArtifacts: libraryArtifacts,
       remoteArtifacts: remoteArtifacts,
+      ticketProjectById: ticketProjectById,
+      normalizedScope: normalizedScope,
       resolveProject: resolveProject,
-      projectScope: normalizedScope,
     );
-    final filtered = _kindFilter == 'all'
-        ? searchMatches
-        : searchMatches
-              .where((m) => _matchesKindFilter(m.deliverable, _kindFilter))
-              .toList();
+    final (filtered, hasBodyMatches) = _resolveFiltered(
+      searchMatches,
+      _kindFilter,
+    );
     final hasAnyFilter = parsedQuery.hasActiveFilters || _kindFilter != 'all';
-    final hasBodyMatches = filtered.any((m) => m.matchedByBody);
     final totalCount = math.max(libraryArtifacts.length, searchMatches.length);
 
-    final curatedCount = searchMatches
-        .where((m) => m.deliverable.curated)
-        .length;
-    final docCount = searchMatches.where((m) => _isDoc(m.deliverable)).length;
-    final codeCount = searchMatches
-        .where((m) => _isCodeOrFile(m.deliverable))
-        .length;
-    final prCount = searchMatches.where((m) => _isPr(m.deliverable)).length;
+    final kindCounts = _resolveKindCounts(searchMatches);
+    final curatedCount = kindCounts.curated;
+    final docCount = kindCounts.doc;
+    final codeCount = kindCounts.code;
+    final prCount = kindCounts.pr;
 
     final deliverablesError = widget.detail.globalDeliverablesError;
     void retryDeliverables() => context.read<TicketDetailBloc?>()?.add(
