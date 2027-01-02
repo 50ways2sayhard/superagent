@@ -14,10 +14,7 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation({required bool listen}) {
-    final nextBloc = listen
-        ? context.watch<GovernanceBloc?>()
-        : context.read<GovernanceBloc?>();
+  void _syncGovernanceSliceActivationWith(GovernanceBloc? nextBloc) {
     final nextSlices = Set<GovernanceSlice>.unmodifiable(
       requiredGovernanceSlices,
     );
@@ -44,16 +41,26 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// Subscribes to ancestor [GovernanceBloc] instance replacement without
+  /// rebuilding on unrelated [GovernanceState] emissions. Call from [build].
+  @protected
+  void watchGovernanceBlocInstance() {
+    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
+      (bloc) => bloc,
+    );
+    _syncGovernanceSliceActivationWith(nextBloc);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncGovernanceSliceActivation(listen: true);
+    _syncGovernanceSliceActivationWith(context.read<GovernanceBloc?>());
   }
 
   @override
   void didUpdateWidget(covariant T oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncGovernanceSliceActivation(listen: false);
+    _syncGovernanceSliceActivationWith(context.read<GovernanceBloc?>());
   }
 
   @override

@@ -166,6 +166,7 @@ class _McpStageState extends State<McpStage>
 
   @override
   Widget build(BuildContext context) {
+    watchGovernanceBlocInstance();
     final theme = context.theme;
     final isAdmin = widget.conn.user?.admin == true;
     final gov = widget.gov;

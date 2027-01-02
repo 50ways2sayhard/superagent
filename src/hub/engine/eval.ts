@@ -577,12 +577,21 @@ export function applyDecision(
         sandboxPolicyOverride = undefined
       }
     }
-    const isAdminActor = Boolean(trigger.actor.login) && isUserAdmin(c.db, trigger.actor.login)
-    if (!isAdminActor && isHighRiskPermissionOverride({ permissionMode: permissionModeOverride })) {
-      permissionModeOverride = undefined
-    }
-    if (!isAdminActor && isHighRiskPermissionOverride({ sandboxPolicy: sandboxPolicyOverride })) {
-      sandboxPolicyOverride = undefined
+    if (
+      isHighRiskPermissionOverride({
+        permissionMode: permissionModeOverride,
+        sandboxPolicy: sandboxPolicyOverride,
+      })
+    ) {
+      const isAdminActor = Boolean(trigger.actor.login) && isUserAdmin(c.db, trigger.actor.login)
+      if (!isAdminActor) {
+        if (isHighRiskPermissionOverride({ permissionMode: permissionModeOverride })) {
+          permissionModeOverride = undefined
+        }
+        if (isHighRiskPermissionOverride({ sandboxPolicy: sandboxPolicyOverride })) {
+          sandboxPolicyOverride = undefined
+        }
+      }
     }
     const placement: TicketPlacement = {
       capability: auto?.capability ?? defaultCapability,

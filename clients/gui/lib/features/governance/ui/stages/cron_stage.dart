@@ -408,6 +408,7 @@ class _CronStageState extends State<CronStage>
 
   @override
   Widget build(BuildContext context) {
+    watchGovernanceBlocInstance();
     final tokens = context.visualTokens;
     final sa = context.saTokens;
     final reducedMotion = !shouldRunRepeatingMotion(context);

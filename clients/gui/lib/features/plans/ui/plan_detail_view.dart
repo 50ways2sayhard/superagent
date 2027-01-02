@@ -306,6 +306,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane>
 
   @override
   Widget build(BuildContext context) {
+    watchGovernanceBlocInstance();
     final theme = context.theme;
     final tokens = context.visualTokens;
     final sa = context.saTokens;
