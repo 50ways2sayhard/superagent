@@ -11,6 +11,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
+import '../../../../core/widgets/hook_run_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -20,11 +21,8 @@ import '../../state/governance_search_query.dart';
 import '../shared/governance_slice_activation_mixin.dart';
 import 'hook_editor_dialog.dart';
 import 'hook_test_result_panel.dart';
-import '../../../../core/platform/system_fonts.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
-
-import '../../../../core/widgets/app_dialog.dart';
 
 /// Settings → Hooks management stage: configure global & project lifecycle Hooks
 /// and inspect recent execution runs with log viewing and manual retry.
@@ -94,73 +92,13 @@ class _HooksStageState extends State<HooksStage>
     bloc.add(GovernanceHookDeleted(hook.id));
   }
 
-  Future<void> _showLog(HookRunView run) async {
+  Future<void> _showLog(HookRunView run) {
     final bloc = context.read<GovernanceBloc>();
-    final toast = ActionToastScope.maybeOf(context);
-    try {
-      final log = await bloc.readHookRunLog(run.id);
-      if (!mounted) return;
-      await showAppDialog<void>(
-        context: context,
-        builder: (dialogCtx) => SaDialog.custom(
-          constraints: responsiveDialogConstraints(
-            dialogCtx,
-            minWidth: 380,
-            maxWidth: 680,
-            maxHeight: 540,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '$hookTabLabel日志 · ${run.hookName}',
-                  style: dialogCtx.theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: responsiveDialogMaxHeight(
-                      dialogCtx,
-                      maxHeight: 360,
-                      reservedHeight: 140,
-                    ),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      (log?.content.isNotEmpty ?? false)
-                          ? log!.content
-                          : '（无日志输出）',
-                      style: buildMonoTextStyle(
-                        base: dialogCtx.theme.typography.body.xs,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    SaButton.custom(
-                      variant: SaButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPressed: () => Navigator.of(dialogCtx).pop(),
-                      child: const Text('关闭'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    } catch (e) {
-      toast?.showError(formatHubError(e, fallbackPrefix: '读取日志失败'));
-    }
+    return showHookRunLogDialog(
+      context,
+      title: '$hookTabLabel日志 · ${run.hookName}',
+      loadLog: () => bloc.readHookRunLog(run.id),
+    );
   }
 
   @override
@@ -588,78 +526,48 @@ class _HooksStageState extends State<HooksStage>
     required AppThemeData theme,
     required AppVisualTokens tokens,
   }) {
-    final runActions = <CompactActionItem>[
-      if (run.logPath != null)
-        CompactActionItem(
-          key: Key('shell.hooks.run.${run.id}.log'),
-          label: '日志',
-          icon: LucideIcons.fileText,
-          onPress: () => _showLog(run),
-        ),
-      if (run.canRetry && isAdmin)
-        CompactActionItem(
-          key: Key('shell.hooks.run.${run.id}.retry'),
-          label: '重试',
-          icon: LucideIcons.rotateCcw,
-          onPress: isSaving
-              ? null
-              : () => context.read<GovernanceBloc>().add(
-                  GovernanceHookRunRetried(run.id),
-                ),
-        ),
-    ];
-    return Container(
-      key: Key('shell.hooks.run.${run.id}'),
+    final keyPrefix = 'shell.hooks.run.${run.id}';
+    return HookRunRow(
+      key: Key(keyPrefix),
+      run: run,
+      actionKeyPrefix: keyPrefix,
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(color: context.saTokens.outlineVariant),
         ),
       ),
-      child: CompactActionCluster(
-        collapseBelowWidth: 420,
-        overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
-        leading: Row(
-          children: [
-            SaBadge.custom(
-              variant: run.status == 'failed' || run.status == 'timed_out'
-                  ? SaBadgeVariant.error
-                  : run.status == 'succeeded'
-                  ? SaBadgeVariant.neutral
-                  : SaBadgeVariant.outline,
-              child: Text(run.statusLabel),
+      badgeSpacing: 8,
+      collapseBelowWidth: 420,
+      promoteFirstActionToPrimary: true,
+      onViewLog: () => _showLog(run),
+      onRetry: run.canRetry && isAdmin
+          ? () => context.read<GovernanceBloc>().add(
+              GovernanceHookRunRetried(run.id),
+            )
+          : null,
+      retryEnabled: !isSaving,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+            style: theme.typography.body.xs.copyWith(
+              fontWeight: FontWeight.w600,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (run.durationMs != null || run.error != null)
-                    Text(
-                      [
-                        if (run.durationMs != null)
-                          '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
-                        if (run.error != null) run.error!,
-                      ].join(' · '),
-                      style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.mutedForeground,
-                      ),
-                    ),
-                ],
+          ),
+          if (run.durationMs != null || run.error != null)
+            Text(
+              [
+                if (run.durationMs != null)
+                  formatHookRunDuration(run.durationMs!),
+                if (run.error != null) run.error!,
+              ].join(' · '),
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
               ),
             ),
-          ],
-        ),
-        primaryAction: runActions.isNotEmpty ? runActions.first : null,
-        secondaryActions: runActions.length > 1
-            ? runActions.sublist(1)
-            : const [],
+        ],
       ),
     );
   }

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -13,8 +12,8 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/guarded_authoring_dialog.dart';
+import '../../../../core/widgets/hook_run_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
-import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/ui_action_coordinator.dart';
@@ -22,8 +21,6 @@ import '../state/plans_bloc.dart';
 import '../../../core/platform/system_fonts.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
-
-import '../../../core/widgets/app_dialog.dart';
 
 /// Plan-scoped panel for a Plan's effective Hooks, registered external
 /// target workspaces (for orchestrator projects), and Hook execution history.
@@ -359,86 +356,13 @@ class PlanHooksPanel extends StatelessWidget {
     }
   }
 
-  Future<void> _showLog(BuildContext context, HookRunView run) async {
+  Future<void> _showLog(BuildContext context, HookRunView run) {
     final bloc = context.read<PlansBloc>();
-    final toast = ActionToastScope.maybeOf(context);
-    try {
-      final log = await bloc.readHookRunLog(run.id);
-      if (!context.mounted) return;
-      await showAppDialog<void>(
-        context: context,
-        builder: (dialogCtx) => Semantics(
-          role: SemanticsRole.dialog,
-          container: true,
-          explicitChildNodes: true,
-          scopesRoute: true,
-          namesRoute: true,
-          label: '日志 · ${run.hookName}',
-          child: SaDialog.custom(
-            constraints: responsiveDialogConstraints(
-              dialogCtx,
-              minWidth: 340,
-              maxWidth: 640,
-              maxHeight: 540,
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SemanticHeading(
-                    level: 2,
-                    child: Text(
-                      '日志 · ${run.hookName}',
-                      style: dialogCtx.theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: responsiveDialogMaxHeight(
-                        dialogCtx,
-                        maxHeight: 320,
-                        reservedHeight: 140,
-                      ),
-                    ),
-                    child: SingleChildScrollView(
-                      child: SelectableText(
-                        (log?.content.isNotEmpty ?? false)
-                            ? log!.content
-                            : '（无日志输出）',
-                        style: buildMonoTextStyle(
-                          base: dialogCtx.theme.typography.body.xs,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      SaButton.custom(
-                        variant: SaButtonVariant.outline,
-                        mainAxisSize: MainAxisSize.min,
-                        onPressed: () => Navigator.of(dialogCtx).pop(),
-                        child: const Text('关闭'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    } catch (e) {
-      toast?.showError(formatHubError(e, fallbackPrefix: '读取日志失败'));
-    }
+    return showHookRunLogDialog(
+      context,
+      title: '日志 · ${run.hookName}',
+      loadLog: () => bloc.readHookRunLog(run.id),
+    );
   }
 
   Future<void> _confirmDeleteHook(
@@ -760,61 +684,26 @@ class PlanHooksPanel extends StatelessWidget {
         for (final run in runs)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: Container(
+            child: HookRunRow(
               key: Key('plans.hooks.run.${run.id}'),
+              run: run,
+              actionKeyPrefix: 'plans.hooks.run.${run.id}',
+              surfaceColor: sa.surface,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: sa.surface,
-                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-                border: Border.all(color: sa.outlineVariant),
-              ),
-              child: CompactActionCluster(
-                collapseBelowWidth: 360,
-                overflowButtonKey: Key('plans.hooks.run.${run.id}.moreMenu'),
-                leading: Row(
-                  children: [
-                    SaBadge.custom(
-                      variant:
-                          run.status == 'failed' || run.status == 'timed_out'
-                          ? SaBadgeVariant.error
-                          : run.status == 'succeeded'
-                          ? SaBadgeVariant.neutral
-                          : SaBadgeVariant.outline,
-                      child: Text(run.statusLabel),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '${run.hookName}${run.durationMs != null ? ' · ${(run.durationMs! / 1000).toStringAsFixed(1)}s' : ''}',
-                        style: theme.typography.body.xs,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                secondaryActions: [
-                  if (run.logPath != null)
-                    CompactActionItem(
-                      key: Key('plans.hooks.run.${run.id}.log'),
-                      label: '日志',
-                      icon: LucideIcons.fileText,
-                      onPress: () => _showLog(context, run),
-                    ),
-                  if (run.canRetry)
-                    CompactActionItem(
-                      key: Key('plans.hooks.run.${run.id}.retry'),
-                      label: '重试',
-                      icon: LucideIcons.rotateCcw,
-                      onPress: isMutating
-                          ? null
-                          : () => context.read<PlansBloc>().add(
-                              PlanHookRunRetried(
-                                runId: run.id,
-                                planId: plan.id,
-                              ),
-                            ),
-                    ),
-                ],
+              badgeSpacing: 6,
+              collapseBelowWidth: 360,
+              promoteFirstActionToPrimary: false,
+              onViewLog: () => _showLog(context, run),
+              onRetry: run.canRetry
+                  ? () => context.read<PlansBloc>().add(
+                      PlanHookRunRetried(runId: run.id, planId: plan.id),
+                    )
+                  : null,
+              retryEnabled: !isMutating,
+              body: Text(
+                '${run.hookName}${run.durationMs != null ? ' · ${formatHookRunDuration(run.durationMs!)}' : ''}',
+                style: theme.typography.body.xs,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ),
