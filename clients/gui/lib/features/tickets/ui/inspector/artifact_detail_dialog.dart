@@ -21,6 +21,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/utils/external_url.dart';
 import '../../state/ticket_detail_bloc.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
@@ -702,8 +703,8 @@ class _ArtifactDetailDialogBody extends StatefulWidget {
   });
 
   Future<void> _openPrUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl.trim());
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    final uri = parseAllowedExternalUri(rawUrl);
+    if (uri != null) {
       final launcher = onLaunchUrl;
       final ok = launcher != null
           ? await launcher(uri)
