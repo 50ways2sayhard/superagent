@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import {
+  isBlockedProfileEnvKey,
   isReadOnlyAssignment,
   type AssignmentSpec,
   type CheckpointCaptured,
@@ -329,11 +330,39 @@ export class Runner implements Executor {
     if (entry.handle) await entry.agent.cancel(entry.handle)
   }
 
-  private async runPrepareScript(spec: AssignmentSpec, dir: string, cwd?: string): Promise<void> {
+  private async runPrepareScript(
+    spec: AssignmentSpec,
+    dir: string,
+    cwd?: string,
+    profileEnv?: Record<string, string>,
+  ): Promise<void> {
     if (!this.prepare) return
+    const safeProfileEnv: Record<string, string> = {}
+    if (profileEnv) {
+      for (const [k, v] of Object.entries(profileEnv)) {
+        if (!isBlockedProfileEnvKey(k)) {
+          safeProfileEnv[k] = v
+        }
+      }
+    }
+    const safeProjectEnv: Record<string, string> = {}
+    if (spec.workspace?.env) {
+      for (const [k, v] of Object.entries(spec.workspace.env)) {
+        if (!isBlockedProfileEnvKey(k)) {
+          safeProjectEnv[k] = v
+        }
+      }
+    }
     await promisify(execFile)('/bin/sh', ['-c', this.prepare], {
       ...(cwd ? { cwd } : {}),
-      env: { ...cleanEnv(), SA_TICKET: spec.ticketId, SA_NAME: spec.shortName, SA_DIR: dir },
+      env: {
+        ...cleanEnv(),
+        ...safeProfileEnv,
+        ...safeProjectEnv,
+        SA_TICKET: spec.ticketId,
+        SA_NAME: spec.shortName,
+        SA_DIR: dir,
+      },
     })
   }
 
@@ -454,12 +483,16 @@ export class Runner implements Executor {
     }
   }
 
-  private async prepareWorkspace(spec: AssignmentSpec, sink: ExecutorEvents): Promise<string> {
+  private async prepareWorkspace(
+    spec: AssignmentSpec,
+    sink: ExecutorEvents,
+    profileEnv?: Record<string, string>,
+  ): Promise<string> {
     const ws = spec.workspace
     if (!ws) {
       const dir = join(this.scratchRoot ?? this.workRoot, spec.shortName)
       if (!(await pathExists(dir))) {
-        await this.runPrepareScript(spec, dir)
+        await this.runPrepareScript(spec, dir, undefined, profileEnv)
         await mkdir(dir, { recursive: true })
       }
       return dir
@@ -484,7 +517,7 @@ export class Runner implements Executor {
       })
     }
     if (prepared.created && this.prepare) {
-      await this.runPrepareScript(spec, prepared.dir, prepared.dir)
+      await this.runPrepareScript(spec, prepared.dir, prepared.dir, profileEnv)
     }
     return prepared.dir
   }
@@ -502,7 +535,8 @@ export class Runner implements Executor {
       try {
         await archive.init()
         if (stopped()) return
-        const dir = await this.prepareWorkspace(spec, sink)
+        const activeProfile = this.profiles?.find((p) => p.id === entry.profile)
+        const dir = await this.prepareWorkspace(spec, sink, activeProfile?.env)
         if (stopped()) return
         if (!isReadOnlyAssignment(spec)) {
           try {
@@ -548,6 +582,7 @@ export class Runner implements Executor {
           dir,
           contextFile: archive.contextFile,
           ...(extraDirs.length ? { extraDirs } : {}),
+          ...(spec.workspace?.env ? { env: spec.workspace.env } : {}),
           archive,
           skills,
         })
@@ -573,7 +608,6 @@ export class Runner implements Executor {
               ? { activeForm: sanitizeActivityText(item.activeForm, dir, 200) }
               : {}),
           }))
-        const activeProfile = this.profiles?.find((p) => p.id === entry.profile)
         const maxCostUsd = activeProfile?.maxCostUsd
         const maxTurns = activeProfile?.maxTurns
         let baselineCostUsd: number | undefined

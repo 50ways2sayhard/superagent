@@ -483,7 +483,7 @@ class _PluginsStageState extends State<PluginsStage>
   }
 
   @override
-  Widget buildWithGovernanceSlices(BuildContext context) {
+  Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;

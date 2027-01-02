@@ -1040,11 +1040,16 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             error: 'project editing is not enabled',
           }
         if (prop.action === 'upsert') {
-          const entry = p.project as ProjectConfig
+          const { env: _ignoredEnv, ...rawEntry } = p.project as ProjectConfig
           const current = c.projects
-          const idx = entry.id
-            ? current.findIndex((x) => x.id === entry.id)
-            : current.findIndex((x) => x.name === entry.name)
+          const idx = rawEntry.id
+            ? current.findIndex((x) => x.id === rawEntry.id)
+            : current.findIndex((x) => x.name === rawEntry.name)
+          const existing = idx >= 0 ? current[idx] : undefined
+          const entry: ProjectConfig =
+            existing?.env && Object.keys(existing.env).length > 0
+              ? { ...rawEntry, env: { ...existing.env } }
+              : rawEntry
           const next =
             idx >= 0 ? current.map((x, i) => (i === idx ? entry : x)) : [...current, entry]
           const updated = deps.setProjects(by, next)
@@ -1057,7 +1062,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             proposalId: prop.id,
             navSection: 'projects',
           }
-          return { ok: true, result: { project: saved }, receipt }
+          const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
+          return { ok: true, result: { project: maskedSaved }, receipt }
         }
         if (prop.action === 'rename') {
           const from = String(p.from ?? '')
@@ -1080,7 +1086,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             proposalId: prop.id,
             navSection: 'projects',
           }
-          return { ok: true, result: { projects: updated }, receipt }
+          const maskedUpdated = updated.map((x) =>
+            x.env ? { ...x, env: maskProfileEnv(x.env) } : x,
+          )
+          return { ok: true, result: { projects: maskedUpdated }, receipt }
         }
         if (prop.action === 'delete') {
           const name = String(p.name ?? '')
@@ -2430,6 +2439,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ...(baseBranch ? { baseBranch } : {}),
             ...(ownerRole ? { ownerRole } : {}),
             ...(description ? { description } : {}),
+            ...(existing?.githubRepo ? { githubRepo: existing.githubRepo } : {}),
+            ...(existing?.linearTeamKey ? { linearTeamKey: existing.linearTeamKey } : {}),
+            ...(existing?.env ? { env: { ...existing.env } } : {}),
           }
           const idx = existing
             ? c.projects.findIndex((p) =>
@@ -2491,6 +2503,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             }
           }
           if (requiresProposal(auth.caller, 'L1')) {
+            const maskedBefore = existing?.env
+              ? { ...existing, env: maskProfileEnv(existing.env) }
+              : (existing ?? null)
+            const maskedAfter = savedEntry.env
+              ? { ...savedEntry, env: maskProfileEnv(savedEntry.env) }
+              : savedEntry
+            const { env: _strippedEnv, ...payloadProject } = savedEntry
             return createProposalResponse(auth.caller, triggerId, {
               domain: 'projects',
               action: 'upsert',
@@ -2499,10 +2518,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               diff: {
                 items: diffItems,
                 ...(warnings.length ? { warnings } : {}),
-                before: existing ?? null,
-                after: savedEntry,
+                before: maskedBefore,
+                after: maskedAfter,
               },
-              payload: { project: savedEntry },
+              payload: { project: payloadProject },
               baseHash: currentDomainHash('projects') ?? undefined,
             })
           }
@@ -2530,10 +2549,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               payload: { path: resolve(expandHome(saved.path.trim())), project: saved.name },
             })
           }
+          const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
           return {
             ok: true,
             status: 'applied',
-            project: saved,
+            project: maskedSaved,
             receipt,
             ...(warnings.length ? { warnings } : {}),
           }
@@ -2577,8 +2597,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             diff: {
               items: [{ field: 'name', before: existing.name, after: to }],
               warnings,
-              before: existing,
-              after: { ...existing, name: to },
+              before: existing.env ? { ...existing, env: maskProfileEnv(existing.env) } : existing,
+              after: existing.env
+                ? { ...existing, name: to, env: maskProfileEnv(existing.env) }
+                : { ...existing, name: to },
             },
             payload: { from: existing.name, to },
             baseHash: currentDomainHash('projects') ?? undefined,
@@ -2608,6 +2630,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (activeTickets.length > 0)
           warnings.push(`该项目仍有 ${activeTickets.length} 个未结束工单`)
         if (activePlans.length > 0) warnings.push(`该项目仍有 ${activePlans.length} 个活跃计划`)
+        const maskedExisting = existing.env
+          ? { ...existing, env: maskProfileEnv(existing.env) }
+          : existing
         return createProposalResponse(auth.caller, triggerId, {
           domain: 'projects',
           action: 'delete',
@@ -2619,7 +2644,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               { field: 'location', before: projectLocation(existing) },
             ],
             ...(warnings.length ? { warnings } : {}),
-            before: existing,
+            before: maskedExisting,
             after: null,
           },
           payload: { name: existing.name },
