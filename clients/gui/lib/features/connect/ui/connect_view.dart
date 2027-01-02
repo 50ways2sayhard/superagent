@@ -8,6 +8,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/build_info.dart';
 import '../../../core/config/app_defaults.dart';
 import '../../../core/models/hub_models.dart';
+import '../../../core/platform/directory_picker.dart';
 import '../../../core/platform/macos_window_chrome.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
@@ -50,8 +51,18 @@ class _ConnectViewState extends State<ConnectView> {
     _selectedMode = conn.localHubSupported
         ? conn.mode
         : HubConnectionMode.remote;
-    _hubUrlController = TextEditingController(text: conn.hubUrl);
-    _tokenController = TextEditingController(text: conn.token);
+    final isolateRemoteForm =
+        conn.localHubSupported &&
+        (conn.mode == HubConnectionMode.local ||
+            (!conn.isConnected &&
+                conn.token.isEmpty &&
+                NativeDirectoryPicker.isLoopbackHubUrl(conn.hubUrl)));
+    _hubUrlController = TextEditingController(
+      text: isolateRemoteForm ? '' : conn.hubUrl,
+    );
+    _tokenController = TextEditingController(
+      text: isolateRemoteForm ? '' : conn.token,
+    );
     _profileNameController = TextEditingController();
     // Show which Hub this page would talk to before the user commits to a token.
     context.read<ConnectionBloc>().add(const ConnectionHubBuildProbed());
@@ -64,6 +75,11 @@ class _ConnectViewState extends State<ConnectView> {
     _profileNameController.dispose();
     _tokenFocusNode.dispose();
     super.dispose();
+  }
+
+  void _switchToLocalTab() {
+    setState(() => _selectedMode = HubConnectionMode.local);
+    context.read<ConnectionBloc>().add(const LocalHubStatusInspected());
   }
 
   void _submitRemote() {
@@ -226,10 +242,11 @@ class _ConnectViewState extends State<ConnectView> {
                                   onSelected: connecting
                                       ? (_) {}
                                       : (mode) {
-                                          setState(() => _selectedMode = mode);
                                           if (mode == HubConnectionMode.local) {
-                                            context.read<ConnectionBloc>().add(
-                                              const LocalHubStatusInspected(),
+                                            _switchToLocalTab();
+                                          } else {
+                                            setState(
+                                              () => _selectedMode = mode,
                                             );
                                           }
                                         },
@@ -517,10 +534,83 @@ class _ConnectViewState extends State<ConnectView> {
           key: const Key('connect.hubUrlField'),
           controller: _hubUrlController,
           labelWidget: const Text('服务地址'),
-          hint: AppDefaults.defaultHubUrl,
+          hint: state.localHubSupported
+              ? 'https://hub.example.com'
+              : AppDefaults.defaultHubUrl,
           enabled: !connecting,
           onSubmitted: (_) => _tokenFocusNode.requestFocus(),
         ),
+        if (state.localHubSupported)
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _hubUrlController,
+            builder: (context, hubUrlValue, _) {
+              final normalized = normalizeHubUrl(hubUrlValue.text);
+              final isLoopback =
+                  normalized.isNotEmpty &&
+                  NativeDirectoryPicker.isLoopbackHubUrl(normalized);
+              if (!isLoopback) return const SizedBox.shrink();
+              const notice = '检测到本机回环地址，本机服务请在「本机服务」标签页中自动托管连接，避免重复创建远程配置。';
+              return Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Container(
+                  key: const Key('connect.remoteLoopbackWarning'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: context.visualTokens.statusWarningSurface,
+                    border: Border.all(
+                      color: context.visualTokens.statusWarningBorder,
+                    ),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusMd,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      LiveStatusRegion(
+                        label: notice,
+                        kind: LiveStatusKind.status,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Icon(
+                                LucideIcons.triangleAlert,
+                                size: 14,
+                                color: context.visualTokens.statusWarning,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                notice,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: context.visualTokens.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: SaButton.custom(
+                          key: const Key('connect.switchToLocalTabButton'),
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPressed: connecting ? null : _switchToLocalTab,
+                          child: const Text('切换至本机服务'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         const SizedBox(height: 14),
         SaTextField(
           obscureText: true,
@@ -533,6 +623,32 @@ class _ConnectViewState extends State<ConnectView> {
           enabled: !connecting,
           onSubmitted: (_) => _submitRemote(),
         ),
+        if (state.localHubSupported) ...[
+          const SizedBox(height: 12),
+          Row(
+            key: const Key('connect.remoteCredentialIsolationNote'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  LucideIcons.shield,
+                  size: 14,
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '本机服务凭据不会自动填入此处，如需连接本机请切换至「本机服务」',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
         if (state.errorMessage != null) ...[
           const SizedBox(height: 14),
           Container(
