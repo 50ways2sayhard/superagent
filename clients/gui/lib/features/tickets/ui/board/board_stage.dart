@@ -2566,7 +2566,10 @@ class _SnoozedAttentionSection extends StatelessWidget {
   }
 }
 
-class _BoardListView extends StatelessWidget {
+@visibleForTesting
+int debugBoardListSortCount = 0;
+
+class _BoardListView extends StatefulWidget {
   final List<TicketSummary> activeTickets;
   final List<TicketSummary> archivedTickets;
   final bool hasFilter;
@@ -2610,14 +2613,88 @@ class _BoardListView extends StatelessWidget {
     return SaBadgeVariant.neutral;
   }
 
-  int _compareTicketsDesc(TicketSummary a, TicketSummary b) {
-    final aTs = _ticketTimestamp(a, board.activitiesFor(a.id)) ?? 0;
-    final bTs = _ticketTimestamp(b, board.activitiesFor(b.id)) ?? 0;
-    if (aTs != bTs) return bTs.compareTo(aTs);
-    final aCreated = a.createdAt ?? 0;
-    final bCreated = b.createdAt ?? 0;
-    if (aCreated != bCreated) return bCreated.compareTo(aCreated);
-    return a.id.compareTo(b.id);
+  @override
+  State<_BoardListView> createState() => _BoardListViewState();
+}
+
+class _BoardListViewState extends State<_BoardListView> {
+  static const _archivedDividerKey = ValueKey<Object>(
+    'shell.board.list.archivedDivider',
+  );
+
+  late List<TicketSummary> _sortedActive;
+  late List<TicketSummary> _sortedArchived;
+  Map<String, int> _ticketIndexById = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _sortedActive = _sortTicketsDesc(widget.activeTickets);
+    _sortedArchived = _sortTicketsDesc(widget.archivedTickets);
+    _rebuildChildIndexMap();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BoardListView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final activitiesChanged = !identical(
+      widget.board.activities,
+      oldWidget.board.activities,
+    );
+    var changed = false;
+    if (activitiesChanged ||
+        !_sameTicketList(widget.activeTickets, oldWidget.activeTickets)) {
+      _sortedActive = _sortTicketsDesc(widget.activeTickets);
+      changed = true;
+    }
+    if (activitiesChanged ||
+        !_sameTicketList(widget.archivedTickets, oldWidget.archivedTickets)) {
+      _sortedArchived = _sortTicketsDesc(widget.archivedTickets);
+      changed = true;
+    }
+    if (changed) {
+      _rebuildChildIndexMap();
+    }
+  }
+
+  static bool _sameTicketList(List<TicketSummary> a, List<TicketSummary> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  List<TicketSummary> _sortTicketsDesc(List<TicketSummary> source) {
+    if (source.isEmpty) return const <TicketSummary>[];
+    if (source.length == 1) return <TicketSummary>[source.first];
+    debugBoardListSortCount++;
+    final entries = <({TicketSummary ticket, int ts, int created})>[
+      for (final t in source)
+        (
+          ticket: t,
+          ts: _ticketTimestamp(t, widget.board.activitiesFor(t.id)) ?? 0,
+          created: t.createdAt ?? 0,
+        ),
+    ];
+    entries.sort((a, b) {
+      if (a.ts != b.ts) return b.ts.compareTo(a.ts);
+      if (a.created != b.created) return b.created.compareTo(a.created);
+      return a.ticket.id.compareTo(b.ticket.id);
+    });
+    return [for (final e in entries) e.ticket];
+  }
+
+  void _rebuildChildIndexMap() {
+    final hasArchivedDivider =
+        _sortedActive.isNotEmpty && _sortedArchived.isNotEmpty;
+    final archivedStart = _sortedActive.length + (hasArchivedDivider ? 1 : 0);
+    _ticketIndexById = <String, int>{
+      for (var i = 0; i < _sortedActive.length; i++) _sortedActive[i].id: i,
+      for (var i = 0; i < _sortedArchived.length; i++)
+        _sortedArchived[i].id: archivedStart + i,
+    };
   }
 
   Widget _buildTicketRow(
@@ -2641,7 +2718,7 @@ class _BoardListView extends StatelessWidget {
         final activities =
             (selectedActivities != null && selectedActivities.isNotEmpty)
             ? selectedActivities
-            : board.activitiesFor(t.id);
+            : widget.board.activitiesFor(t.id);
         final status = _resolveCardFooterStatus(t, activities, tokens);
         final elapsed = formatCompactElapsed(_ticketTimestamp(t, activities));
         final scope = realProjectScope(t);
@@ -2665,17 +2742,17 @@ class _BoardListView extends StatelessWidget {
           }
         }
         final hoverFill = isDark ? sa.surfaceContainer : sa.surfaceContainerLow;
-        final dotKind = _statusDotKind(t);
-        final badgeVariant = _phaseBadgeVariant(t);
+        final dotKind = _BoardListView._statusDotKind(t);
+        final badgeVariant = _BoardListView._phaseBadgeVariant(t);
 
         return FocusableInteractiveControl(
           key: Key('shell.board.list.row.${t.id}'),
-          onTap: () => onOpenTicket(t),
+          onTap: () => widget.onOpenTicket(t),
           borderRadius: BorderRadius.zero,
           semanticLabel: '${t.title}，${t.phase.label}',
           builder: (rowCtx, hovered, _) => SaAnimatedSurface(
             baseColor: sa.surface,
-            color: t.id == selectedTicketId
+            color: t.id == widget.selectedTicketId
                 ? sa.surfaceContainer
                 : (hovered ? hoverFill : sa.surface),
             borderWidth: 0,
@@ -2766,7 +2843,7 @@ class _BoardListView extends StatelessWidget {
                                         monoMuted: monoMuted,
                                       ),
                                     if (!showMeta &&
-                                        showTokens &&
+                                        widget.showTokens &&
                                         t.usageSummary != null)
                                       Text(
                                         formatTicketUsagePill(t.usageSummary!),
@@ -2895,7 +2972,7 @@ class _BoardListView extends StatelessWidget {
                                       label: '立即开始',
                                       icon: LucideIcons.play,
                                       variant: SaButtonVariant.outline,
-                                      onPress: () => onStartBacklog(t),
+                                      onPress: () => widget.onStartBacklog(t),
                                     ),
                                   ],
                                 ),
@@ -2916,7 +2993,8 @@ class _BoardListView extends StatelessWidget {
                                       monoMeta: monoMuted,
                                       monoMuted: monoMuted,
                                     )
-                                  else if (showTokens && t.usageSummary != null)
+                                  else if (widget.showTokens &&
+                                      t.usageSummary != null)
                                     Text(
                                       formatTicketUsagePill(t.usageSummary!),
                                       key: Key('shell.board.tokens.${t.id}'),
@@ -2952,7 +3030,7 @@ class _BoardListView extends StatelessWidget {
                             label: '立即开始',
                             icon: LucideIcons.play,
                             variant: SaButtonVariant.outline,
-                            onPress: () => onStartBacklog(t),
+                            onPress: () => widget.onStartBacklog(t),
                           ),
                         ],
                       ),
@@ -3029,11 +3107,14 @@ class _BoardListView extends StatelessWidget {
     final tokens = context.visualTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final reducedMotion = !shouldRunRepeatingMotion(context);
-    final visibleActive = List<TicketSummary>.of(activeTickets)
-      ..sort(_compareTicketsDesc);
-    final visibleArchived = List<TicketSummary>.of(archivedTickets)
-      ..sort(_compareTicketsDesc);
+    final visibleActive = _sortedActive;
+    final visibleArchived = _sortedArchived;
     final hasArchived = visibleArchived.isNotEmpty;
+    final hasAnyRow = visibleActive.isNotEmpty || hasArchived;
+    final showArchivedDivider = visibleActive.isNotEmpty && hasArchived;
+    final archivedStartIndex =
+        visibleActive.length + (showArchivedDivider ? 1 : 0);
+    final totalItems = archivedStartIndex + visibleArchived.length;
 
     final monoMuted = buildMonoTextStyle(
       fontSize: 11.5,
@@ -3096,44 +3177,14 @@ class _BoardListView extends StatelessWidget {
           ),
         );
 
-        Widget rowList(List<TicketSummary> list) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final ticket in list)
-              Container(
-                decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: sa.outlineVariant)),
-                ),
-                child: _buildTicketRow(
-                  context,
-                  ticket,
-                  monoMuted: monoMuted,
-                  isCompact: isCompact,
-                  showSource: showSource,
-                  showRole: showRole,
-                  showMeta: showMeta,
-                  isDark: isDark,
-                  reducedMotion: reducedMotion,
-                ),
-              ),
-          ],
-        );
-
         Widget centeredBox({
           required EdgeInsetsGeometry padding,
           required Widget child,
         }) => Padding(
           padding: padding,
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1020),
-              child: child,
-            ),
-          ),
+          child: ListPageScaffold.centered(1020, child),
         );
 
-        final hasAnyRow = visibleActive.isNotEmpty || hasArchived;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -3143,49 +3194,84 @@ class _BoardListView extends StatelessWidget {
                 child: tableHeader(),
               ),
             Expanded(
-              child: ListView(
+              child: ListView.builder(
                 key: const Key('shell.board.listView'),
                 padding: EdgeInsets.fromLTRB(outerPad, 0, outerPad, outerPad),
-                children: [
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1020),
-                      child: !hasAnyRow
-                          ? Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 36,
-                              ),
-                              child: Center(
-                                child: Text(
-                                  hasFilter ? '暂无匹配当前筛选条件的任务' : '暂无工单',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: tokens.textTertiary,
-                                  ),
-                                ),
-                              ),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (visibleActive.isNotEmpty)
-                                  rowList(visibleActive),
-                                if (hasArchived) ...[
-                                  if (visibleActive.isNotEmpty)
-                                    _buildArchivedDivider(
-                                      context,
-                                      count: visibleArchived.length,
-                                    ),
-                                  rowList(visibleArchived),
-                                ],
-                              ],
+                itemCount: hasAnyRow ? totalItems : 1,
+                findChildIndexCallback: hasAnyRow
+                    ? (key) {
+                        if (key == _archivedDividerKey) {
+                          return showArchivedDivider
+                              ? visibleActive.length
+                              : null;
+                        }
+                        if (key is ValueKey<String>) {
+                          return _ticketIndexById[key.value];
+                        }
+                        return null;
+                      }
+                    : null,
+                itemBuilder: (context, index) {
+                  if (!hasAnyRow) {
+                    return ListPageScaffold.centered(
+                      1020,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 36,
+                        ),
+                        child: Center(
+                          child: Text(
+                            widget.hasFilter ? '暂无匹配当前筛选条件的任务' : '暂无工单',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: tokens.textTertiary,
                             ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  if (showArchivedDivider && index == visibleActive.length) {
+                    return KeyedSubtree(
+                      key: _archivedDividerKey,
+                      child: ListPageScaffold.centered(
+                        1020,
+                        _buildArchivedDivider(
+                          context,
+                          count: visibleArchived.length,
+                        ),
+                      ),
+                    );
+                  }
+                  final ticket = index < visibleActive.length
+                      ? visibleActive[index]
+                      : visibleArchived[index - archivedStartIndex];
+                  return KeyedSubtree(
+                    key: ValueKey<String>(ticket.id),
+                    child: ListPageScaffold.centered(
+                      1020,
+                      Container(
+                        decoration: BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(color: sa.outlineVariant),
+                          ),
+                        ),
+                        child: _buildTicketRow(
+                          context,
+                          ticket,
+                          monoMuted: monoMuted,
+                          isCompact: isCompact,
+                          showSource: showSource,
+                          showRole: showRole,
+                          showMeta: showMeta,
+                          isDark: isDark,
+                          reducedMotion: reducedMotion,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
           ],
