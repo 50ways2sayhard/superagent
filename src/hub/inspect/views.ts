@@ -3455,7 +3455,64 @@ export interface DeliverableCountItem {
   at: number
   kind?: DeliverableViewKind
   pr?: string
+  hasBody?: boolean
+  metaKey?: string
+  bodyDigest?: string
   contentKey?: string
+}
+
+function deliverableCountContentKey(item: DeliverableCountItem): string {
+  if (item.contentKey !== undefined) return item.contentKey
+  const bodyKey = item.bodyDigest ?? (item.hasBody ? '__has_body__' : '')
+  return `${item.metaKey ?? ''}|${bodyKey}`
+}
+
+function resolveCollidingDeliverableCountBodyDigests(
+  items: readonly DeliverableCountItem[],
+  db: InspectCtx['db'],
+): void {
+  const groups = new Map<string, DeliverableCountItem[]>()
+  for (const item of items) {
+    if (item.pr || !item.hasBody || item.contentKey !== undefined || !item.metaKey) continue
+    let list = groups.get(item.metaKey)
+    if (!list) {
+      list = []
+      groups.set(item.metaKey, list)
+    }
+    list.push(item)
+  }
+
+  const unresolved: DeliverableCountItem[] = []
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    for (const item of group) {
+      if (item.bodyDigest !== undefined || item.reportId <= 0) continue
+      unresolved.push(item)
+    }
+  }
+  if (unresolved.length === 0) return
+
+  const reportsById = getReportsStatusAndDataByIds(
+    db,
+    unresolved.map((item) => item.reportId),
+  )
+  for (const item of unresolved) {
+    const raw = reportsById.get(item.reportId)
+    let digest = ''
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw.data) as Report
+        const delivBody =
+          typeof parsed.deliverable?.body === 'string' && parsed.deliverable.body.trim()
+            ? parsed.deliverable.body.trim()
+            : undefined
+        if (delivBody) digest = hashDeliverableBody(delivBody)
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+    item.bodyDigest = digest
+  }
 }
 
 function parseDeliverableCountItem(row: DeliverableCountReportRow): DeliverableCountItem | null {
@@ -3465,7 +3522,7 @@ function parseDeliverableCountItem(row: DeliverableCountReportRow): DeliverableC
   } catch {
     return null
   }
-  const fields = parseDeliverableFields(parsed, false)
+  const fields = parseDeliverableFields(parsed, false, true)
   if (!fields) return null
   return {
     reportId: row.id,
@@ -3475,7 +3532,9 @@ function parseDeliverableCountItem(row: DeliverableCountReportRow): DeliverableC
     ...(fields.pr ? { pr: fields.pr } : {}),
     ...(!fields.pr
       ? {
-          contentKey: `${row.ticketId}|${fields.title ?? ''}|${fields.body ?? ''}|${fields.links.join(',')}|${fields.files.length ? fields.files.join(',') : ''}`,
+          hasBody: fields.hasBody,
+          metaKey: `${row.ticketId}|${fields.title ?? ''}|${fields.links.join(',')}|${fields.files.join(',')}`,
+          ...(fields.bodyDigest !== undefined ? { bodyDigest: fields.bodyDigest } : {}),
         }
       : {}),
   }
@@ -3483,6 +3542,7 @@ function parseDeliverableCountItem(row: DeliverableCountReportRow): DeliverableC
 
 export function extractDeliverableCountItemsByTicket(
   rows: readonly DeliverableCountReportRow[],
+  opts?: { db?: InspectCtx['db'] },
 ): Map<string, DeliverableCountItem[]> {
   const byTicket = new Map<string, DeliverableCountReportRow[]>()
   for (const row of rows) {
@@ -3495,21 +3555,10 @@ export function extractDeliverableCountItemsByTicket(
   }
 
   const out = new Map<string, DeliverableCountItem[]>()
+  const allItems: DeliverableCountItem[] = []
   for (const [ticketId, ticketRows] of byTicket) {
-    let hasRole = false
-    if (ticketRows[0].placement) {
-      try {
-        hasRole = Boolean((JSON.parse(ticketRows[0].placement) as { role?: string }).role)
-      } catch {}
-    }
-    let longLived = false
-    if (ticketRows[0].mandate) {
-      try {
-        longLived = Boolean(
-          (JSON.parse(ticketRows[0].mandate) as { longLived?: unknown }).longLived,
-        )
-      } catch {}
-    }
+    const hasRole = ticketRows[0].hasRole
+    const longLived = ticketRows[0].longLived
 
     const seenAssignment = new Set<string>()
     const authoritativeRows: DeliverableCountReportRow[] = []
@@ -3537,6 +3586,9 @@ export function extractDeliverableCountItemsByTicket(
               if (typeof earlier.pr === 'string' && earlier.pr.trim()) {
                 picked.pr = earlier.pr.trim()
                 picked.kind ??= 'pr'
+                delete picked.hasBody
+                delete picked.metaKey
+                delete picked.bodyDigest
                 delete picked.contentKey
                 break
               }
@@ -3549,7 +3601,11 @@ export function extractDeliverableCountItemsByTicket(
     }
     if (items.length > 0) {
       out.set(ticketId, items)
+      for (const item of items) allItems.push(item)
     }
+  }
+  if (opts?.db && allItems.length > 1) {
+    resolveCollidingDeliverableCountBodyDigests(allItems, opts.db)
   }
   return out
 }
@@ -3558,6 +3614,7 @@ export function countPlanExecutionArtifactsFromBatch(
   curatedRows: readonly PlanArtifactCountRow[],
   execTicketIds: readonly string[],
   ticketItemsByTicket: ReadonlyMap<string, readonly DeliverableCountItem[]>,
+  opts?: { db?: InspectCtx['db'] },
 ): number {
   const collected: DeliverableCountItem[] = []
   const seenTickets = new Set<string>()
@@ -3570,6 +3627,9 @@ export function countPlanExecutionArtifactsFromBatch(
     }
   }
   collected.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
+  if (opts?.db && collected.length > 1) {
+    resolveCollidingDeliverableCountBodyDigests(collected, opts.db)
+  }
 
   const dedupedTicketItems: DeliverableCountItem[] = []
   const seenTicketPr = new Set<string>()
@@ -3582,7 +3642,7 @@ export function countPlanExecutionArtifactsFromBatch(
         dedupedTicketItems.push(item)
       }
     } else {
-      const contentKey = item.contentKey ?? ''
+      const contentKey = deliverableCountContentKey(item)
       if (!seenTicketContent.has(contentKey)) {
         seenTicketContent.add(contentKey)
         dedupedTicketItems.push(item)
