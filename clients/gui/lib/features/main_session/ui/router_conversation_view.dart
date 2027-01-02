@@ -636,17 +636,27 @@ class _RouterConversationViewState extends State<RouterConversationView> {
             visibleEntries: visibleEntries,
           )
         : const <MinimapTurn>[];
+    final rightInspectorOpen = context.select<ShellLayoutCubit?, bool>(
+      (c) => c?.state.rightInspectorOpen ?? false,
+    );
     final scrollController = widget.scrollControllerFor(_slotId);
     final viewportWidth = MediaQuery.sizeOf(context).width;
+    final sizeClass = WindowSizeClass.fromWidth(viewportWidth);
+    final scrollbarRightInset =
+        rightInspectorOpen && sizeClass == WindowSizeClass.expanded
+        ? ConversationScrollFrame.resizeHandleClearanceInset
+        : ConversationScrollFrame.defaultScrollbarRightInset;
     final content = ConversationScrollFrame(
       minimapTurns: minimapTurns,
       minimapScrollController: scrollController,
       showScrollToBottom: false,
+      rightEdgeInset: scrollbarRightInset,
       contentBuilder: (context, contentPadding) =>
           LazyConversationList<RouterTimelineEntry>(
             listKey: const Key('shell.routerStage'),
             slotId: _slotId,
             scrollController: scrollController,
+            scrollbarRightInset: scrollbarRightInset,
             measuredExtents: widget.measuredExtentsFor?.call(
               _slotId,
               viewportWidth,
