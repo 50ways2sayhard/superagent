@@ -315,6 +315,59 @@ export function listLatestResolvedProposalsBySourceTicket(
   return out
 }
 
+export function listTicketBoardProposalsBySourceTicket(
+  db: Db,
+  now: number,
+): {
+  pending: Map<string, { id: string; summary: string }>
+  resolved: Map<string, { id: string; status: string; summary: string; at: number }>
+} {
+  const rows = db
+    .prepare(
+      `SELECT id,
+              status,
+              summary,
+              created_at,
+              COALESCE(resolved_at, created_at) AS at,
+              json_extract(diff_json, '$.sourceTicketId') AS source_ticket_id,
+              rowid
+         FROM control_proposal
+        WHERE (
+          (status = 'pending' AND expires_at > ?)
+          OR status IN ('rejected', 'expired', 'stale')
+        )
+          AND json_extract(diff_json, '$.sourceTicketId') IS NOT NULL
+        ORDER BY CASE WHEN status = 'pending' THEN created_at ELSE COALESCE(resolved_at, created_at) END DESC,
+                 rowid DESC`,
+    )
+    .all(now) as unknown as {
+    id: string
+    status: string
+    summary: string
+    created_at: number
+    at: number
+    source_ticket_id: string
+    rowid: number
+  }[]
+  const pending = new Map<string, { id: string; summary: string }>()
+  const resolved = new Map<string, { id: string; status: string; summary: string; at: number }>()
+  for (const r of rows) {
+    if (r.status === 'pending') {
+      if (!pending.has(r.source_ticket_id)) {
+        pending.set(r.source_ticket_id, { id: r.id, summary: r.summary })
+      }
+    } else if (!resolved.has(r.source_ticket_id)) {
+      resolved.set(r.source_ticket_id, {
+        id: r.id,
+        status: r.status,
+        summary: r.summary,
+        at: r.at,
+      })
+    }
+  }
+  return { pending, resolved }
+}
+
 export interface ProposalStatusSnapshot {
   status: ControlProposalStatus
   resolvedAt: number | null

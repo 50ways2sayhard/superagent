@@ -195,6 +195,8 @@ export function loadBulkPhasePreload(
     state?: Map<string, string>
     latestAssignments?: Map<string, LatestAssignmentSummary>
     unmetDeps?: Map<string, string[]>
+    pendingRoleCardTickets?: Set<string>
+    pendingProposals?: Map<string, { id: string; summary: string }>
     phaseOnly?: boolean
   },
 ): BulkPhasePreload {
@@ -202,11 +204,11 @@ export function loadBulkPhasePreload(
   if (liveRows.length === 0) {
     return {
       state: shared?.state ?? new Map(),
-      pendingRoleCardTickets: new Set(),
+      pendingRoleCardTickets: shared?.pendingRoleCardTickets ?? new Set(),
       latestAssignments: shared?.latestAssignments ?? new Map(),
       activeAssignments: { running: new Set(), pending: new Set() },
       queuedHandbackTickets: new Set(),
-      pendingProposals: new Map(),
+      pendingProposals: shared?.pendingProposals ?? new Map(),
       pendingQuestions: new Map(),
       unmetDeps: shared?.unmetDeps ?? new Map(),
       finalReports: new Map(),
@@ -217,7 +219,8 @@ export function loadBulkPhasePreload(
 
   const liveIds = liveRows.map((r) => r.id)
   const state = shared?.state ?? listStateByPrefixes(c.db, PHASE_STATE_PREFIXES)
-  const pendingRoleCardTickets = listPendingRoleCardTicketIds(c.db)
+  const pendingRoleCardTickets =
+    shared?.pendingRoleCardTickets ?? listPendingRoleCardTicketIds(c.db)
   const latestAssignments =
     shared?.latestAssignments ?? listLatestAssignmentSummariesByTicket(c.db, liveIds)
   const activeAssignments = listActiveAssignmentStatusSets(
@@ -251,7 +254,13 @@ export function loadBulkPhasePreload(
         const num = Number(finalVal)
         if (Number.isFinite(num)) finalReportIds.push(num)
       }
-    } else if (a) {
+    } else if (
+      a &&
+      !activeAssignments.running.has(r.id) &&
+      !activeAssignments.pending.has(r.id) &&
+      !state.has(`ticket_stopped:${r.id}`) &&
+      a.endedReason !== 'unplaced'
+    ) {
       nonRoleAssignmentIds.push(a.id)
     }
   }
@@ -260,9 +269,11 @@ export function loadBulkPhasePreload(
   const queuedHandbackTickets = loadRoleSignals
     ? listQueuedHandbackTicketIds(c.db)
     : new Set<string>()
-  const pendingProposals = loadRoleSignals
-    ? listPendingProposalsBySourceTicket(c.db, c.now())
-    : new Map<string, { id: string; summary: string }>()
+  const pendingProposals =
+    shared?.pendingProposals ??
+    (loadRoleSignals
+      ? listPendingProposalsBySourceTicket(c.db, c.now())
+      : new Map<string, { id: string; summary: string }>())
   const pendingQuestions = new Map<string, { id: string; title?: string; firstPrompt: string }>()
   if (loadRoleSignals) {
     const rawQuestions = listLatestPendingQuestionsByTicket(c.db)

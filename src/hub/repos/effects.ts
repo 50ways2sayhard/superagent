@@ -486,6 +486,50 @@ export function listNextPendingRetryEffectsByTicket(
   return out
 }
 
+export function listPendingTicketBoardEffects(db: Db): {
+  pendingRoleCardTickets: Set<string>
+  retryEffects: Map<string, { nextAt: number; afterId: string | null; retryAttempt?: number }>
+} {
+  const rows = db
+    .prepare(
+      `SELECT e.kind,
+              json_extract(e.payload, '$.ticketId') AS ticket_id,
+              e.next_at,
+              json_extract(e.payload, '$.after') AS after_id,
+              a.attempt AS after_attempt
+         FROM effect e
+         LEFT JOIN assignment a ON e.kind = 'retry' AND a.id = json_extract(e.payload, '$.after')
+        WHERE e.kind IN ('role_card', 'retry')
+          AND e.done = 0
+          AND json_extract(e.payload, '$.ticketId') IS NOT NULL
+        ORDER BY e.next_at ASC, e.id ASC`,
+    )
+    .all() as unknown as {
+    kind: string
+    ticket_id: string
+    next_at: number
+    after_id: string | null
+    after_attempt: number | null
+  }[]
+  const pendingRoleCardTickets = new Set<string>()
+  const retryEffects = new Map<
+    string,
+    { nextAt: number; afterId: string | null; retryAttempt?: number }
+  >()
+  for (const r of rows) {
+    if (r.kind === 'role_card') {
+      pendingRoleCardTickets.add(r.ticket_id)
+    } else if (r.kind === 'retry' && !retryEffects.has(r.ticket_id)) {
+      retryEffects.set(r.ticket_id, {
+        nextAt: r.next_at,
+        afterId: r.after_id,
+        ...(typeof r.after_attempt === 'number' ? { retryAttempt: r.after_attempt } : {}),
+      })
+    }
+  }
+  return { pendingRoleCardTickets, retryEffects }
+}
+
 export function hasPendingRetryEffect(db: Db, ticketId: string): boolean {
   return !!db
     .prepare(
