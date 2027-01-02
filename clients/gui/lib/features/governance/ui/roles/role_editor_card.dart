@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/config/model_presets.dart';
 import '../../../../core/models/hub_models.dart';
@@ -14,6 +15,8 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'role_card.dart';
 import '../shared/thinking_level_options.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Validates role editor fields and returns a localized error message, or `null` when valid.
 String? validateRoleForm({
@@ -500,13 +503,11 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
           const SizedBox(height: 10),
         ],
-        FTextField(
+        SaTextField(
           key: const Key('shell.roles.nameField'),
-          control: FTextFieldControl.managed(
-            controller: _nameController,
-            onChange: (_) => setState(() {}),
-          ),
-          label: const Text('角色名称'),
+          controller: _nameController,
+          onChanged: (_) => setState(() {}),
+          labelWidget: const Text('角色名称'),
           hint: '例如：开发工程师 / 调研助理 / 代码审查员',
         ),
         const SizedBox(height: 10),
@@ -525,13 +526,11 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: FTextField(
+              child: SaTextField(
                 key: const Key('shell.roles.avatarField'),
-                control: FTextFieldControl.managed(
-                  controller: _avatarController,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('角色头像（可选）'),
+                controller: _avatarController,
+                onChanged: (_) => setState(() {}),
+                labelWidget: const Text('角色头像（可选）'),
                 hint: '点击下方表情选择，或粘贴表情 / 图片链接',
               ),
             ),
@@ -539,12 +538,12 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
               const SizedBox(width: 6),
               Padding(
                 padding: const EdgeInsets.only(bottom: 2),
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('shell.roles.avatarClear'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() {
+                  onPressed: () => setState(() {
                     _avatarController.clear();
                   }),
                   child: const Text('清除'),
@@ -559,14 +558,14 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           runSpacing: 6,
           children: [
             for (final emoji in kRoleAvatarPresets)
-              FButton(
+              SaButton.custom(
                 key: Key('shell.roles.avatarPreset.$emoji'),
                 variant: _avatarController.text.trim() == emoji
-                    ? FButtonVariant.primary
-                    : FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => setState(() {
+                onPressed: () => setState(() {
                   _avatarController.text = emoji;
                 }),
                 child: Text(emoji),
@@ -577,44 +576,49 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         Row(
           children: [
             Expanded(
-              child: FSelect<String>(
+              child: SaSelect<String>(
                 key: const Key('shell.roles.collabSelect'),
-                label: const Text('协作模式'),
-                hint: '选择协作方式',
-                items: _collabOptionLabels,
-                control: FSelectControl.lifted(
-                  value: _collaboration,
-                  onChange: (v) {
-                    if (v != null) {
-                      setState(() {
-                        _collaboration = v;
-                        if (!_leadFirstCustomized) {
-                          _leadFirstAnswer = v != 'solo';
-                        }
-                      });
-                    }
-                  },
-                ),
+                labelWidget: const Text('协作模式'),
+                placeholder: '选择协作方式',
+                options: [
+                  for (final entry in (_collabOptionLabels).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _collaboration,
+                onChangedNullable: (v) {
+                  if (v != null) {
+                    setState(() {
+                      _collaboration = v;
+                      if (!_leadFirstCustomized) {
+                        _leadFirstAnswer = v != 'solo';
+                      }
+                    });
+                  }
+                },
               ),
             ),
             if (_collaboration != 'solo') ...[
               const SizedBox(width: 8),
               Expanded(
-                child: FSelect<int>(
+                child: SaSelect<int>(
                   key: const Key('shell.roles.maxReworkSelect'),
-                  label: const Text('最大返工次数'),
-                  hint: '选择返工上限',
-                  items: _maxReworkOptions,
-                  control: FSelectControl.lifted(
-                    value: _maxReworkOptions.containsValue(_maxReworkChoice)
-                        ? _maxReworkChoice
-                        : -1,
-                    onChange: (v) {
-                      if (v != null) {
-                        setState(() => _maxReworkChoice = v);
-                      }
-                    },
-                  ),
+                  labelWidget: const Text('最大返工次数'),
+                  placeholder: '选择返工上限',
+                  options: [
+                    for (final entry in (_maxReworkOptions).entries)
+                      SaSelectOption<int>(value: entry.value, label: entry.key),
+                  ],
+                  value: _maxReworkOptions.containsValue(_maxReworkChoice)
+                      ? _maxReworkChoice
+                      : -1,
+                  onChangedNullable: (v) {
+                    if (v != null) {
+                      setState(() => _maxReworkChoice = v);
+                    }
+                  },
                 ),
               ),
             ],
@@ -622,35 +626,24 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         ),
         const SizedBox(height: 10),
         if (workerItems.isNotEmpty)
-          FMultiSelect<String>(
+          SaMultiSelect<String>(
             key: const Key('shell.roles.workersSelect'),
-            label: Text(
+            labelWidget: Text(
               _collaboration == 'solo' ? '可选执行器（留空则由角色直接完成）' : '可用执行器',
             ),
-            hint: Text(
+            hintWidget: Text(
               _collaboration == 'solo' ? '可选：不选则由角色亲自完成' : '点击选择可用执行器',
             ),
             items: workerItems,
-            control: FMultiValueControl.lifted(
-              value: _selectedWorkers,
-              onChange: _onWorkersChanged,
-            ),
-            contentEmptyBuilder: (_, style) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
-              child: Text(
-                '暂无可用执行器',
-                style: style.emptyTextStyle,
-                textAlign: TextAlign.center,
-              ),
-            ),
+            selectedValues: _selectedWorkers,
+            emptyText: '暂无可用执行器',
+            onChanged: _onWorkersChanged,
           )
         else
-          FTextField(
+          SaTextField(
             key: const Key('shell.roles.workersField'),
-            control: FTextFieldControl.managed(
-              controller: _workersFallbackController,
-            ),
-            label: Text(
+            controller: _workersFallbackController,
+            labelWidget: Text(
               _collaboration == 'solo'
                   ? '可选执行器标识（留空则由角色直接完成）'
                   : '执行器标识（多个请用逗号分隔）',
@@ -659,23 +652,14 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
         if (skillItems.isNotEmpty) ...[
           const SizedBox(height: 10),
-          FMultiSelect<String>(
+          SaMultiSelect<String>(
             key: const Key('shell.roles.skillsSelect'),
-            label: const Text('绑定本地技能（可选）'),
-            hint: const Text('选择该角色执行时固定注入的本地 Skill'),
+            labelWidget: const Text('绑定本地技能（可选）'),
+            hintWidget: const Text('选择该角色执行时固定注入的本地 Skill'),
             items: skillItems,
-            control: FMultiValueControl.lifted(
-              value: _selectedSkills,
-              onChange: (next) => setState(() => _selectedSkills = next),
-            ),
-            contentEmptyBuilder: (_, style) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
-              child: Text(
-                '暂无可用的本地技能',
-                style: style.emptyTextStyle,
-                textAlign: TextAlign.center,
-              ),
-            ),
+            selectedValues: _selectedSkills,
+            emptyText: '暂无可用的本地技能',
+            onChanged: (next) => setState(() => _selectedSkills = next),
           ),
         ],
         if (widget.gov.integrations.any((i) => i.isMcp)) ...[
@@ -688,20 +672,23 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
           const SizedBox(height: 4),
           for (final srv in widget.gov.integrations.where((i) => i.isMcp))
-            FCheckbox(
+            SaCheckbox(
               key: Key('shell.roles.mcp.${srv.id}'),
-              label: Text(
+              labelWidget: Text(
                 '${srv.name.isEmpty ? srv.id : srv.name} (${srv.id} · ${srv.accessMode == 'read_write' ? '读写' : '只读'})',
                 style: theme.typography.body.xs,
               ),
               value: _selectedMcpServers.contains(srv.id),
-              onChange: (v) => setState(() {
-                if (v) {
-                  _selectedMcpServers.add(srv.id);
-                } else {
-                  _selectedMcpServers.remove(srv.id);
-                }
-              }),
+              onChanged: (raw) {
+                final v = raw ?? false;
+                setState(() {
+                  if (v) {
+                    _selectedMcpServers.add(srv.id);
+                  } else {
+                    _selectedMcpServers.remove(srv.id);
+                  }
+                });
+              },
             ),
         ],
         if (_collaboration != 'solo' ||
@@ -712,39 +699,48 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: FCheckbox(
+                child: SaCheckbox(
                   key: const Key('shell.roles.leadFirstSwitch'),
-                  label: const Text('优先由角色回答执行器提问'),
-                  description: const Text('执行器遇到上下文内可解答的问题时，先由该角色自动解惑，减少打扰'),
+                  labelWidget: const Text('优先由角色回答执行器提问'),
+                  descriptionWidget: const Text(
+                    '执行器遇到上下文内可解答的问题时，先由该角色自动解惑，减少打扰',
+                  ),
                   value: _leadFirstAnswer,
-                  onChange: (v) => setState(() {
-                    _leadFirstAnswer = v;
-                    _leadFirstCustomized = true;
-                  }),
+                  onChanged: (raw) {
+                    final v = raw ?? false;
+                    setState(() {
+                      _leadFirstAnswer = v;
+                      _leadFirstCustomized = true;
+                    });
+                  },
                 ),
               ),
               if (_leadFirstAnswer) ...[
                 const SizedBox(width: 10),
                 SizedBox(
                   width: 170,
-                  child: FSelect<int>(
+                  child: SaSelect<int>(
                     key: const Key('shell.roles.maxLeadAnswersSelect'),
-                    label: const Text('最大自答次数'),
-                    hint: '选择上限',
-                    items: _maxLeadAnswersOptions,
-                    control: FSelectControl.lifted(
-                      value:
-                          _maxLeadAnswersOptions.containsValue(
-                            _maxLeadAnswersChoice,
-                          )
-                          ? _maxLeadAnswersChoice
-                          : -1,
-                      onChange: (v) {
-                        if (v != null) {
-                          setState(() => _maxLeadAnswersChoice = v);
-                        }
-                      },
-                    ),
+                    labelWidget: const Text('最大自答次数'),
+                    placeholder: '选择上限',
+                    options: [
+                      for (final entry in (_maxLeadAnswersOptions).entries)
+                        SaSelectOption<int>(
+                          value: entry.value,
+                          label: entry.key,
+                        ),
+                    ],
+                    value:
+                        _maxLeadAnswersOptions.containsValue(
+                          _maxLeadAnswersChoice,
+                        )
+                        ? _maxLeadAnswersChoice
+                        : -1,
+                    onChangedNullable: (v) {
+                      if (v != null) {
+                        setState(() => _maxLeadAnswersChoice = v);
+                      }
+                    },
                   ),
                 ),
               ],
@@ -752,10 +748,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
           ),
         ],
         const SizedBox(height: 10),
-        FTextField(
+        SaTextField(
           key: const Key('shell.roles.promptField'),
-          control: FTextFieldControl.managed(controller: _promptController),
-          label: const Text('角色职责说明'),
+          controller: _promptController,
+          labelWidget: const Text('角色职责说明'),
           hint: '描述该角色的职责范围、工作方式与汇报要求…',
           maxLines: 3,
         ),
@@ -802,80 +798,88 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
               Row(
                 children: [
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.roles.providerNameSelect'),
-                      label: const Text('模型服务商'),
-                      hint: '选择服务商',
-                      items: providerItems,
-                      control: FSelectControl.lifted(
-                        value: _providerName,
-                        onChange: _onProviderChanged,
-                      ),
+                      labelWidget: const Text('模型服务商'),
+                      placeholder: '选择服务商',
+                      options: [
+                        for (final entry in (providerItems).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _providerName,
+                      onChangedNullable: _onProviderChanged,
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FSelect<String>(
+                    child: SaSelect<String>(
                       key: const Key('shell.roles.modelIdSelect'),
-                      label: const Text('使用模型'),
-                      hint: '选择模型',
-                      items: modelItems,
-                      control: FSelectControl.lifted(
-                        value: _customModelMode
-                            ? _customModelSentinel
-                            : _modelId,
-                        onChange: (v) {
-                          if (v == null) return;
-                          setState(() {
-                            _advancedModelCustomized = true;
-                            if (v == _customModelSentinel) {
-                              _customModelMode = true;
-                              if (_customModelController.text.isEmpty) {
-                                _customModelController.text = _modelId;
-                              }
-                            } else {
-                              _customModelMode = false;
-                              _modelId = v;
-                              _customModelController.text = v;
+                      labelWidget: const Text('使用模型'),
+                      placeholder: '选择模型',
+                      options: [
+                        for (final entry in (modelItems).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _customModelMode ? _customModelSentinel : _modelId,
+                      onChangedNullable: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _advancedModelCustomized = true;
+                          if (v == _customModelSentinel) {
+                            _customModelMode = true;
+                            if (_customModelController.text.isEmpty) {
+                              _customModelController.text = _modelId;
                             }
-                          });
-                        },
-                      ),
+                          } else {
+                            _customModelMode = false;
+                            _modelId = v;
+                            _customModelController.text = v;
+                          }
+                        });
+                      },
                     ),
                   ),
                 ],
               ),
               if (_customModelMode) ...[
                 const SizedBox(height: 8),
-                FTextField(
+                SaTextField(
                   key: const Key('shell.roles.modelIdField'),
-                  control: FTextFieldControl.managed(
-                    controller: _customModelController,
-                    onChange: (_) => _advancedModelCustomized = true,
-                  ),
-                  label: const Text('自定义模型标识'),
+                  controller: _customModelController,
+                  onChanged: (_) => _advancedModelCustomized = true,
+                  labelWidget: const Text('自定义模型标识'),
                   hint: '输入完整模型名称',
                 ),
               ],
               const SizedBox(height: 8),
-              FSelect<String>(
+              SaSelect<String>(
                 key: const Key('shell.roles.thinkingSelect'),
-                label: const Text('思考强度'),
-                hint: '选择思考强度',
-                items: thinkingLevelSelectItems(
-                  allowedLevels: kAllThinkingLevels,
-                  currentValue: _thinkingLevel == kDefaultThinkingSentinel
-                      ? null
-                      : _thinkingLevel,
-                ),
-                control: FSelectControl.lifted(
-                  value: _thinkingLevel,
-                  onChange: (v) {
-                    if (v != null) {
-                      setState(() => _thinkingLevel = v);
-                    }
-                  },
-                ),
+                labelWidget: const Text('思考强度'),
+                placeholder: '选择思考强度',
+                options: [
+                  for (final entry in (thinkingLevelSelectItems(
+                    allowedLevels: kAllThinkingLevels,
+                    currentValue: _thinkingLevel == kDefaultThinkingSentinel
+                        ? null
+                        : _thinkingLevel,
+                  )).entries)
+                    SaSelectOption<String>(
+                      value: entry.value,
+                      label: entry.key,
+                    ),
+                ],
+                value: _thinkingLevel,
+                onChangedNullable: (v) {
+                  if (v != null) {
+                    setState(() => _thinkingLevel = v);
+                  }
+                },
               ),
             ],
           ),
@@ -890,29 +894,27 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         const SizedBox(height: 10),
         Row(
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.roles.saveButton'),
-              size: FButtonSizeVariant.xs,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              prefix: widget.gov.isSaving
+              leading: widget.gov.isSaving
                   ? const SizedBox(
                       width: 12,
                       height: 12,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
+                      child: SaSpinner(size: SaSpinnerSize.sm),
                     )
                   : null,
-              onPress: widget.gov.isSaving ? null : _save,
+              onPressed: widget.gov.isSaving ? null : _save,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存并应用'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.roles.cancelButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.gov.isSaving ? null : _handleCancel,
+              onPressed: widget.gov.isSaving ? null : _handleCancel,
               child: const Text('取消'),
             ),
           ],
@@ -926,7 +928,8 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         child: formContent,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.roles.editorCard'),
       child: Padding(padding: const EdgeInsets.all(14), child: formContent),
     );

@@ -1,6 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -46,6 +46,8 @@ import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dia
 
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _buildProbeApp({
   required Size size,
   EdgeInsets viewInsets = EdgeInsets.zero,
@@ -55,7 +57,7 @@ Widget _buildProbeApp({
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: MediaQuery(
         data: MediaQueryData(size: size, viewInsets: viewInsets),
@@ -156,14 +158,14 @@ Future<void> _pumpDialogHost(
         theme: ThemeData.light().copyWith(
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: Scaffold(
             body: Builder(
               builder: (context) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('test.openDialog'),
-                  onPress: onOpen(context),
+                  onPressed: onOpen(context),
                   child: const Text('Open'),
                 ),
               ),
@@ -369,7 +371,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'IntegrationEditorDialog',
         );
@@ -405,7 +407,7 @@ void main() {
           expect(tester.takeException(), isNull);
           _expectWithinViewport(
             tester,
-            find.byType(FDialog),
+            find.byType(SaDialog),
             viewport,
             label: 'PlanEditorDialog',
           );
@@ -470,7 +472,7 @@ void main() {
           expect(tester.takeException(), isNull);
           _expectWithinViewport(
             tester,
-            find.byType(FDialog),
+            find.byType(SaDialog),
             viewport,
             label: 'BoardCreateTaskDialog',
           );
@@ -499,7 +501,10 @@ void main() {
                   children: [
                     const Text('Governance Form'),
                     const SizedBox(height: 12),
-                    FButton(onPress: onCancel, child: const Text('取消')),
+                    SaButton.custom(
+                      onPressed: onCancel,
+                      child: const Text('取消'),
+                    ),
                   ],
                 ),
               ),
@@ -615,7 +620,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'DirectoryPickerDialog',
       );
@@ -662,7 +667,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'ConfirmActionDialog',
       );
@@ -713,7 +718,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: HooksStage(
@@ -740,7 +745,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'HooksStage log dialog',
       );
@@ -802,7 +807,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: PluginsStage(
@@ -834,7 +839,7 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectWithinViewport(
         tester,
-        find.byType(FDialog),
+        find.byType(SaDialog),
         reflowViewport,
         label: 'PluginsStage setup dialog',
       );
@@ -903,7 +908,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: QuickSearchOverlay(
@@ -1039,7 +1044,7 @@ void main() {
                 theme: ThemeData.light().copyWith(
                   extensions: const [AppVisualTokens.light],
                 ),
-                home: FTheme(
+                home: AppTheme(
                   data: systemCjkLightDesktopTheme,
                   child: MediaQuery(
                     data: MediaQueryData(
@@ -1117,7 +1122,7 @@ void main() {
         theme: ThemeData.light().copyWith(
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: MediaQuery(
             data: MediaQueryData(
@@ -1461,7 +1466,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: const Scaffold(body: PlanHooksPanel(plan: samplePlan)),
             ),
@@ -1499,7 +1504,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: DecisionsStage(
@@ -1546,7 +1551,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showCommitAndPushDialog',
         );
@@ -1567,7 +1572,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showCreatePrDialog',
         );
@@ -1586,7 +1591,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showMergePrConfirmDialog',
         );
@@ -1675,14 +1680,14 @@ void main() {
               theme: ThemeData.light().copyWith(
                 extensions: const [AppVisualTokens.light],
               ),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Builder(
                     builder: (ctx) => Center(
-                      child: FButton(
+                      child: SaButton.custom(
                         key: const Key('test.openRewind'),
-                        onPress: () => showCheckpointRewindDialog(
+                        onPressed: () => showCheckpointRewindDialog(
                           ctx,
                           ticket: sampleTicket,
                         ),
@@ -1702,7 +1707,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'showCheckpointRewindDialog',
         );
@@ -1718,7 +1723,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'PlanHooksPanel._addCustomHook',
         );
@@ -1737,7 +1742,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'PlanHooksPanel._addTarget',
         );
@@ -1758,7 +1763,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'PlanHooksPanel._showLog',
         );
@@ -1781,7 +1786,7 @@ void main() {
         expect(tester.takeException(), isNull);
         _expectWithinViewport(
           tester,
-          find.byType(FDialog),
+          find.byType(SaDialog),
           viewport,
           label: 'DecisionsStage._openPromoteDialog',
         );
@@ -1792,9 +1797,9 @@ void main() {
       'all eight dialogs preserve desktop min/max widths on 1280x900',
       (tester) async {
         void expectDesktopWidths(double minWidth, double maxWidth) {
-          final dialog = tester.widget<FDialog>(find.byType(FDialog));
-          expect(dialog.constraints.minWidth, minWidth);
-          expect(dialog.constraints.maxWidth, maxWidth);
+          final dialog = tester.widget<SaDialog>(find.byType(SaDialog));
+          expect(dialog.constraints!.minWidth, minWidth);
+          expect(dialog.constraints!.maxWidth, maxWidth);
         }
 
         await _pumpDialogHost(

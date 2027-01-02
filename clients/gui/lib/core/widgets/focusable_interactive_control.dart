@@ -244,7 +244,9 @@ class _FocusableInteractiveControlState
           onVerticalDragUpdate: widget.enabled
               ? widget.onVerticalDragUpdate
               : null,
-          child: content,
+          child: widget.button
+              ? SelectionContainer.disabled(child: content)
+              : content,
         ),
       ),
     );

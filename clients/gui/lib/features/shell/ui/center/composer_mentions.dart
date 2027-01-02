@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
@@ -15,6 +17,8 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/search_result_status.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Removable chips for the contextual @project / @file mentions in the composer.
 /// Role mentions are intentionally represented by the routing selector in the
@@ -51,7 +55,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final s in mentions.skills)
         _ContextChip(
           key: Key('shell.composer.chip.skill.$s'),
-          icon: FLucideIcons.zap,
+          icon: LucideIcons.zap,
           label: '技能: $s',
           tooltip: '调用本地技能 /$s（点击移除）',
           onRemove: () => onRemove(ComposerMentionKind.skill, s),
@@ -59,7 +63,7 @@ class ComposerContextChips extends StatelessWidget {
       if (mentions.includeTodos)
         _ContextChip(
           key: const Key('shell.composer.chip.todos'),
-          icon: FLucideIcons.listTodo,
+          icon: LucideIcons.listTodo,
           label: openTodoCount > 0
               ? '@todos · $openTodoCount 项未完成'
               : '@todos · 全部完成',
@@ -69,7 +73,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final pl in mentions.plans)
         _ContextChip(
           key: Key('shell.composer.chip.plan.$pl'),
-          icon: FLucideIcons.listChecks,
+          icon: LucideIcons.listChecks,
           label: '计划: $pl',
           tooltip: '引用计划 @plan:$pl（点击移除）',
           onRemove: () => onRemove(ComposerMentionKind.plan, pl),
@@ -77,7 +81,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final p in mentions.projects)
         _ContextChip(
           key: Key('shell.composer.chip.project.$p'),
-          icon: FLucideIcons.folderGit2,
+          icon: LucideIcons.folderGit2,
           label: '项目: $p',
           tooltip: '关联项目 $p（点击移除）',
           onRemove: () => onRemove(ComposerMentionKind.project, p),
@@ -85,9 +89,7 @@ class ComposerContextChips extends StatelessWidget {
       for (final f in mentions.files)
         _ContextChip(
           key: Key('shell.composer.chip.file.$f'),
-          icon: _isImageFilePath(f)
-              ? FLucideIcons.image
-              : FLucideIcons.fileText,
+          icon: _isImageFilePath(f) ? LucideIcons.image : LucideIcons.fileText,
           label: _isImageFilePath(f)
               ? '图片: ${_fileBasename(f)}'
               : '文件: ${_fileBasename(f)}',
@@ -115,11 +117,11 @@ class ComposerContextChips extends StatelessWidget {
 
 IconData _slashCommandIcon(BuiltinSlashCommandId id) {
   return switch (id) {
-    BuiltinSlashCommandId.plan => FLucideIcons.listChecks,
-    BuiltinSlashCommandId.compact => FLucideIcons.minimize2,
-    BuiltinSlashCommandId.rewind => FLucideIcons.undo2,
-    BuiltinSlashCommandId.branch => FLucideIcons.gitBranch,
-    BuiltinSlashCommandId.codeReview => FLucideIcons.sparkles,
+    BuiltinSlashCommandId.plan => LucideIcons.listChecks,
+    BuiltinSlashCommandId.compact => LucideIcons.minimize2,
+    BuiltinSlashCommandId.rewind => LucideIcons.undo2,
+    BuiltinSlashCommandId.branch => LucideIcons.gitBranch,
+    BuiltinSlashCommandId.codeReview => LucideIcons.sparkles,
   };
 }
 
@@ -184,7 +186,7 @@ class _ContextChip extends StatelessWidget {
             shape: BoxShape.circle,
             child: MinTargetBox(
               child: Icon(
-                FLucideIcons.x,
+                LucideIcons.x,
                 size: 12,
                 color: theme.colors.mutedForeground,
               ),
@@ -270,7 +272,7 @@ class ComposerMentionPopup extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Icon(FLucideIcons.circleAlert, size: 15, color: tokens.dangerText),
+            Icon(LucideIcons.circleAlert, size: 15, color: tokens.dangerText),
             const SizedBox(width: 8),
             Expanded(
               child: LiveStatusRegion(
@@ -289,12 +291,12 @@ class ComposerMentionPopup extends StatelessWidget {
             ),
             if (onRetryFileSearch != null) ...[
               const SizedBox(width: 8),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.composer.mentionErrorRetry'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: onRetryFileSearch,
+                onPressed: onRetryFileSearch,
                 child: const Text('重试'),
               ),
             ],
@@ -361,10 +363,10 @@ class ComposerMentionPopup extends StatelessWidget {
               children: [
                 Icon(
                   isSlashMode
-                      ? FLucideIcons.terminal
+                      ? LucideIcons.terminal
                       : fileMode
-                      ? FLucideIcons.fileText
-                      : FLucideIcons.atSign,
+                      ? LucideIcons.fileText
+                      : LucideIcons.atSign,
                   size: 13,
                   color: theme.colors.primary,
                 ),
@@ -476,7 +478,7 @@ class _MentionRow extends StatelessWidget {
         final owner = p.ownerRole;
         final ownerAvatar = gov.avatarForRole(owner);
         leading = Icon(
-          p.isGit ? FLucideIcons.gitBranch : FLucideIcons.folder,
+          p.isGit ? LucideIcons.gitBranch : LucideIcons.folder,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
@@ -485,8 +487,8 @@ class _MentionRow extends StatelessWidget {
             ? p.description!.trim()
             : p.location;
         if (owner != null && owner.isNotEmpty) {
-          trailing = FBadge(
-            variant: FBadgeVariant.outline,
+          trailing = SaBadge.custom(
+            variant: SaBadgeVariant.outline,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -497,8 +499,8 @@ class _MentionRow extends StatelessWidget {
             ),
           );
         } else {
-          trailing = FBadge(
-            variant: FBadgeVariant.outline,
+          trailing = SaBadge.custom(
+            variant: SaBadgeVariant.outline,
             child: const Text('项目'),
           );
         }
@@ -507,21 +509,21 @@ class _MentionRow extends StatelessWidget {
         leading = RoleAvatar(roleName: r.name, avatar: r.avatar, size: 16);
         title = formatRoleMentionToken(r.name, allProjects: gov.projects);
         subtitle = r.prompt.trim();
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: const Text('角色'),
         );
       case ComposerMentionKind.plan:
         final pl = item.plan!;
         leading = Icon(
-          FLucideIcons.listChecks,
+          LucideIcons.listChecks,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
         title = '@plan:${pl.slug}';
         subtitle = pl.title;
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: Text(pl.status.label),
         );
       case ComposerMentionKind.slashCommand:
@@ -533,14 +535,14 @@ class _MentionRow extends StatelessWidget {
         );
         title = cmd.token;
         subtitle = cmd.description;
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: const Text('内置'),
         );
       case ComposerMentionKind.skill:
         final s = item.skill!;
         leading = Icon(
-          FLucideIcons.zap,
+          LucideIcons.zap,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
@@ -548,63 +550,63 @@ class _MentionRow extends StatelessWidget {
         subtitle = s.description?.trim().isNotEmpty == true
             ? s.description!.trim()
             : (s.files.isNotEmpty ? '${s.files.length} 个文件' : '本地技能');
-        trailing = FBadge(
+        trailing = SaBadge.custom(
           variant: s.bind == 'always'
-              ? FBadgeVariant.secondary
-              : FBadgeVariant.outline,
+              ? SaBadgeVariant.neutral
+              : SaBadgeVariant.outline,
           child: Text(s.bind == 'always' ? '技能 · 始终' : '技能 · 匹配'),
         );
       case ComposerMentionKind.todos:
         final openCount = item.todoOpenCount ?? 0;
         leading = Icon(
-          FLucideIcons.listTodo,
+          LucideIcons.listTodo,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
         title = '@todos';
         subtitle = '将当前工作区未完成待办清单附加到消息中';
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: Text(openCount > 0 ? '$openCount 项未完成' : '待办'),
         );
       case ComposerMentionKind.file:
         final f = item.file!;
         leading = Icon(
-          FLucideIcons.fileCode2,
+          LucideIcons.fileCode2,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
         title = f.relativePath.isNotEmpty ? f.relativePath : f.name;
         subtitle = f.path;
         if (f.project != null && f.project!.isNotEmpty) {
-          trailing = FBadge(
-            variant: FBadgeVariant.outline,
+          trailing = SaBadge.custom(
+            variant: SaBadgeVariant.outline,
             child: Text(f.project!),
           );
         }
       case ComposerMentionKind.fileTrigger:
         leading = Icon(
-          FLucideIcons.paperclip,
+          LucideIcons.paperclip,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.foreground,
         );
         title = '附加文件… (@file)';
         subtitle = '输入文件名搜索工作区，或输入路径（~/、/、./）逐层浏览';
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: const Text('文件'),
         );
       case ComposerMentionKind.fsEntry:
         final e = item.fsEntry!;
         leading = Icon(
-          e.isDir ? FLucideIcons.folder : FLucideIcons.file,
+          e.isDir ? LucideIcons.folder : LucideIcons.file,
           size: 14,
           color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
         title = e.name;
         subtitle = e.path;
-        trailing = FBadge(
-          variant: FBadgeVariant.outline,
+        trailing = SaBadge.custom(
+          variant: SaBadgeVariant.outline,
           child: Text(e.isDir ? '目录' : '文件'),
         );
     }

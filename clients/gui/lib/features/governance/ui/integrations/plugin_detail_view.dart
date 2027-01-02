@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -24,6 +26,8 @@ import 'plugin_editor_section.dart';
 import 'plugin_entry_model.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class _DetailKvRow {
   final TextEditingController keyCtrl;
@@ -549,12 +553,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 flex: 4,
                 child: Semantics(
                   label: '配置键 ${i + 1}',
-                  child: FTextField(
-                    control: FTextFieldControl.managed(
-                      controller: rows[i].keyCtrl,
-                    ),
-                    hint: '键',
-                  ),
+                  child: SaTextField(controller: rows[i].keyCtrl, hint: '键'),
                 ),
               ),
               const SizedBox(width: 6),
@@ -562,19 +561,14 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 flex: 5,
                 child: Semantics(
                   label: '配置值 ${i + 1}',
-                  child: FTextField(
-                    control: FTextFieldControl.managed(
-                      controller: rows[i].valueCtrl,
-                    ),
-                    hint: '值',
-                  ),
+                  child: SaTextField(controller: rows[i].valueCtrl, hint: '值'),
                 ),
               ),
               const SizedBox(width: 4),
               AppIconButton(
                 semanticLabel: '删除键值行',
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 onPress: () {
                   final removed = rows[i];
                   setState(() {
@@ -584,7 +578,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                     (_) => removed.dispose(),
                   );
                 },
-                child: const Icon(FLucideIcons.x, size: 13),
+                child: const Icon(LucideIcons.x, size: 13),
               ),
             ],
           ),
@@ -592,14 +586,14 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         ],
         Align(
           alignment: Alignment.centerLeft,
-          child: FButton(
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+          child: SaButton.custom(
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: () => setState(() {
+            onPressed: () => setState(() {
               _schemaKvRows.putIfAbsent(key, () => []).add(_DetailKvRow());
             }),
-            prefix: const Icon(FLucideIcons.plus, size: 12),
+            leading: const Icon(LucideIcons.plus, size: 12),
             child: const Text('添加一项'),
           ),
         ),
@@ -683,7 +677,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             if (config != null)
               GovernanceDetailMenuAction(
                 key: const Key('shell.plugins.detail.test'),
-                icon: FLucideIcons.plug,
+                icon: LucideIcons.plug,
                 label: '测试连接',
                 onPress: () {
                   setState(() => _testedHere = true);
@@ -693,35 +687,35 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             if (widget.onSetup != null && manifest != null)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.setup.${manifest.id}'),
-                icon: FLucideIcons.wrench,
+                icon: LucideIcons.wrench,
                 label: '修复环境',
                 onPress: widget.onSetup,
               ),
             if (widget.onUpdate != null && manifest != null && !entry.isLink)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.update.${manifest.id}'),
-                icon: FLucideIcons.arrowUpCircle,
+                icon: LucideIcons.arrowUpCircle,
                 label: '更新插件',
                 onPress: widget.onUpdate,
               ),
             if (widget.onReload != null && manifest != null)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.reload.${manifest.id}'),
-                icon: FLucideIcons.refreshCw,
+                icon: LucideIcons.refreshCw,
                 label: '重新加载',
                 onPress: widget.onReload,
               ),
             if (widget.onViewLogs != null && manifest != null)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.logs.${manifest.id}'),
-                icon: FLucideIcons.scrollText,
+                icon: LucideIcons.scrollText,
                 label: '查看日志',
                 onPress: widget.onViewLogs,
               ),
             GovernanceDetailMenuAction(
               key: Key('shell.plugins.remove.${manifest?.id ?? entry.id}'),
               destructive: true,
-              icon: FLucideIcons.trash2,
+              icon: LucideIcons.trash2,
               label: manifest != null ? '卸载插件' : '删除插件',
               onPress: widget.onRemove,
             ),
@@ -817,12 +811,12 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             message: '插件因高频异常已自动暂停，排查后可重新连接。',
             actions: [
               if (widget.isAdmin)
-                FButton(
+                SaButton.custom(
                   key: Key('shell.integrations.recheck.$cfgId'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onRecheck,
+                  onPressed: widget.isBusy ? null : widget.onRecheck,
                   child: const Text('重新连接'),
                 ),
             ],
@@ -838,30 +832,30 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             commandHint: status?.remediation?.installCommand,
             actions: [
               if (widget.isAdmin && widget.onSetup != null)
-                FButton(
+                SaButton.custom(
                   key: Key('shell.integrations.fixSetup.$cfgId'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onSetup,
+                  onPressed: widget.isBusy ? null : widget.onSetup,
                   child: const Text('修复环境'),
                 ),
               if (widget.isAdmin && widget.onViewLogs != null)
-                FButton(
+                SaButton.custom(
                   key: Key('shell.integrations.viewLogs.$cfgId'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onViewLogs,
+                  onPressed: widget.isBusy ? null : widget.onViewLogs,
                   child: const Text('查看日志'),
                 ),
               if (widget.isAdmin && config != null)
-                FButton(
+                SaButton.custom(
                   key: Key('shell.integrations.recheck.$cfgId'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onRecheck,
+                  onPressed: widget.isBusy ? null : widget.onRecheck,
                   child: const Text('重新检测'),
                 ),
             ],
@@ -875,21 +869,21 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             commandHint: status?.remediation?.loginCommand,
             actions: [
               if (widget.isAdmin && config != null)
-                FButton(
+                SaButton.custom(
                   key: Key('shell.integrations.login.$cfgId'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onLogin,
+                  onPressed: widget.isBusy ? null : widget.onLogin,
                   child: const Text('去登录'),
                 ),
               if (widget.isAdmin && config != null)
-                FButton(
+                SaButton.custom(
                   key: Key('shell.integrations.recheck.$cfgId'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onRecheck,
+                  onPressed: widget.isBusy ? null : widget.onRecheck,
                   child: const Text('重新检测'),
                 ),
             ],
@@ -902,12 +896,12 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             message: status?.lastError ?? '插件连接异常。',
             actions: [
               if (widget.isAdmin)
-                FButton(
+                SaButton.custom(
                   key: Key('shell.integrations.recheck.$cfgId'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onRecheck,
+                  onPressed: widget.isBusy ? null : widget.onRecheck,
                   child: const Text('重新连接'),
                 ),
             ],
@@ -975,25 +969,25 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                   ),
                   if (widget.isAdmin) ...[
                     if (hasVault) ...[
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.integrations.logout.$cfgId'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: widget.isBusy ? null : widget.onLogout,
+                        onPressed: widget.isBusy ? null : widget.onLogout,
                         child: const Text('退出登录'),
                       ),
                       const SizedBox(width: 8),
                     ],
                     if (!showAuthBanner)
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.integrations.login.$cfgId'),
                         variant: alreadyAuthorized && !isExpired
-                            ? FButtonVariant.outline
-                            : FButtonVariant.primary,
-                        size: FButtonSizeVariant.xs,
+                            ? SaButtonVariant.outline
+                            : SaButtonVariant.primary,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: widget.isBusy ? null : widget.onLogin,
+                        onPressed: widget.isBusy ? null : widget.onLogin,
                         child: Text(alreadyAuthorized ? '重新授权' : '登录'),
                       ),
                   ],
@@ -1044,14 +1038,14 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                       const SizedBox(width: 8),
                       AppIconButton(
                         semanticLabel: '复制回调地址',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: () {
                           Clipboard.setData(ClipboardData(text: webhookUrl));
                           ActionToastScope.maybeOf(context)
                               ?.showInfo('已复制回调地址');
                         },
-                        child: const Icon(FLucideIcons.copy, size: 13),
+                        child: const Icon(LucideIcons.copy, size: 13),
                       ),
                     ],
                   ),
@@ -1090,21 +1084,19 @@ class _PluginDetailViewState extends State<PluginDetailView> {
               if (basicSchema.isNotEmpty)
                 for (final f in basicSchema) _buildSchemaField(f)
               else if (manifest == null) ...[
-                FTextField(
-                  control: FTextFieldControl.managed(controller: _commandCtrl),
-                  label: const Text('启动命令'),
+                SaTextField(
+                  controller: _commandCtrl,
+                  labelWidget: const Text('启动命令'),
                 ),
                 const SizedBox(height: 10),
-                FTextField(
-                  control: FTextFieldControl.managed(controller: _argsCtrl),
-                  label: const Text('参数'),
+                SaTextField(
+                  controller: _argsCtrl,
+                  labelWidget: const Text('参数'),
                 ),
                 const SizedBox(height: 10),
-                FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: _rawConfigJsonCtrl,
-                  ),
-                  label: const Text('配置 (JSON)'),
+                SaTextField(
+                  controller: _rawConfigJsonCtrl,
+                  labelWidget: const Text('配置 (JSON)'),
                   maxLines: 4,
                 ),
               ] else
@@ -1166,39 +1158,39 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                     const SizedBox(height: 8),
                     for (final f in advancedSchema) _buildSchemaField(f),
                     if (entry.supportsChannel) ...[
-                      FTextField(
-                        control: FTextFieldControl.managed(
-                          controller: _allowedSendersCtrl,
-                        ),
-                        label: const Text('允许发送者（可选）'),
+                      SaTextField(
+                        controller: _allowedSendersCtrl,
+                        labelWidget: const Text('允许发送者（可选）'),
                         hint: '逗号分隔；留空允许全部',
                       ),
                       const SizedBox(height: 10),
-                      FTextField(
-                        control: FTextFieldControl.managed(
-                          controller: _actorLoginCtrl,
-                        ),
-                        label: const Text('映射登录名（可选）'),
+                      SaTextField(
+                        controller: _actorLoginCtrl,
+                        labelWidget: const Text('映射登录名（可选）'),
                         hint: '将外部账号映射到指定用户名',
                       ),
                       const SizedBox(height: 10),
                     ],
                     if (entry.supportsNotices) ...[
-                      FSelect<String>(
-                        label: const Text('默认消息投递目标'),
-                        items: const {
-                          '仅触发监听': 'watches_only',
-                          '主会话': 'main',
-                          '指定计划': 'plan',
+                      SaSelect<String>(
+                        labelWidget: const Text('默认消息投递目标'),
+                        options: [
+                          for (final entry in (const {
+                            '仅触发监听': 'watches_only',
+                            '主会话': 'main',
+                            '指定计划': 'plan',
+                          }).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: _defaultTargetKind,
+                        onChangedNullable: (v) {
+                          if (v != null) {
+                            setState(() => _defaultTargetKind = v);
+                          }
                         },
-                        control: FSelectControl.lifted(
-                          value: _defaultTargetKind,
-                          onChange: (v) {
-                            if (v != null) {
-                              setState(() => _defaultTargetKind = v);
-                            }
-                          },
-                        ),
                       ),
                       if (_defaultTargetKind == 'plan') ...[
                         const SizedBox(height: 10),
@@ -1233,11 +1225,11 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 GovernanceDetailActionBar(
                   trailing: [
                     if (config != null)
-                      FButton(
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                      SaButton.custom(
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: widget.isBusy || isTesting
+                        onPressed: widget.isBusy || isTesting
                             ? null
                             : () {
                                 setState(() => _testedHere = true);
@@ -1245,12 +1237,12 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                               },
                         child: Text(isTesting ? '测试中…' : '测试连接'),
                       ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.plugins.detail.save'),
-                      variant: FButtonVariant.primary,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.primary,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: widget.isBusy ? null : _handleSave,
+                      onPressed: widget.isBusy ? null : _handleSave,
                       child: Text(
                         widget.isBusy
                             ? '保存中…'

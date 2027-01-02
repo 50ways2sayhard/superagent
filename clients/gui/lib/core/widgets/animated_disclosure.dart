@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Geometry snapshot provided by a reverse-anchored viewport outside layout.
 typedef ReverseViewportSnapshot = ({
@@ -409,8 +409,8 @@ class _AnimatedDisclosureChevronState extends State<AnimatedDisclosureChevron>
   @override
   Widget build(BuildContext context) {
     final iconData = switch (widget.style) {
-      DisclosureChevronStyle.rightToDown => FLucideIcons.chevronRight,
-      DisclosureChevronStyle.downToUp => FLucideIcons.chevronDown,
+      DisclosureChevronStyle.rightToDown => LucideIcons.chevronRight,
+      DisclosureChevronStyle.downToUp => LucideIcons.chevronDown,
     };
     final icon = Icon(
       iconData,

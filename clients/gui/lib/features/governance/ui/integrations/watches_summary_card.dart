@@ -1,12 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/watch_cancel_controls.dart';
 import '../../state/governance_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Shared summary card showing active external watches and scheduled wakeups.
 class WatchesSummaryCard extends StatelessWidget {
@@ -62,11 +66,7 @@ class WatchesSummaryCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
-                FLucideIcons.bellRing,
-                size: 14,
-                color: tokens.textSecondary,
-              ),
+              Icon(LucideIcons.bellRing, size: 14, color: tokens.textSecondary),
               const SizedBox(width: 6),
               Text(
                 heading,
@@ -93,8 +93,8 @@ class WatchesSummaryCard extends StatelessWidget {
                 if (w.canCancel)
                   WatchCancelButton(
                     buttonKey: Key('shell.integrations.watch.cancel.${w.id}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     canCancel: w.canCancel,
                     isCancelling: effectiveCancellingKeys.contains(w.cancelKey),
                     kind: 'watch',
@@ -128,8 +128,8 @@ class WatchesSummaryCard extends StatelessWidget {
                 if (wu.canCancel)
                   WatchCancelButton(
                     buttonKey: Key('shell.integrations.wakeup.cancel.${wu.id}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     canCancel: wu.canCancel,
                     isCancelling: effectiveCancellingKeys.contains(
                       wu.cancelKey,

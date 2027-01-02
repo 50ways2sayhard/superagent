@@ -3,7 +3,9 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -21,7 +23,7 @@ Widget _host(Widget child, {bool disableAnimations = false}) {
     theme: ThemeData(extensions: const [AppVisualTokens.light]),
     home: MediaQuery(
       data: MediaQueryData(disableAnimations: disableAnimations),
-      child: FTheme(
+      child: AppTheme(
         data: systemCjkLightDesktopTheme,
         child: Scaffold(
           body: Align(
@@ -72,13 +74,15 @@ void main() {
                   speaker: 'alice',
                   timeText: '12:00',
                   actions: [
-                    FButton.icon(
+                    SaIconButton(
                       key: replyKey,
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      onPress: () {},
-                      child: const Icon(
-                        FLucideIcons.messageCircleReply,
+                      variant: SaButtonVariant.ghost,
+                      size: 28,
+                      iconSize: 13,
+                      semanticLabel: '回复',
+                      onPressed: () {},
+                      icon: const Icon(
+                        LucideIcons.messageCircleReply,
                         size: 13,
                       ),
                     ),
