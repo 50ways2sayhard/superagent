@@ -3,9 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/platform/system_fonts.dart';
-import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/animated_disclosure.dart';
-import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -37,23 +35,16 @@ DeliverableView resolvePlanArtifactForDialog(
   return deliverable;
 }
 
-/// Inline collapsible side drawer (docked when available pane width >= 940px,
-/// overlay sheet below 940px) displaying core deliverables, collapsible step
-/// reports, and plan tasks inside the `执行` mode of `PlanDetailPane`.
+/// Plan execution pane hosted inside [RightDockPane]'s `plan` tab, displaying
+/// core deliverables, collapsible step reports, and plan tasks.
 class PlanExecutionDrawer extends StatefulWidget {
   final PlanDetailView plan;
-  final bool isSheet;
-  final bool embeddedInDock;
-  final VoidCallback? onClose;
   final ValueChanged<String> onOpenTicket;
   final ValueChanged<TicketSummary> onStartBacklogTicket;
 
   const PlanExecutionDrawer({
     super.key,
     required this.plan,
-    this.isSheet = false,
-    this.embeddedInDock = false,
-    this.onClose,
     required this.onOpenTicket,
     required this.onStartBacklogTicket,
   });
@@ -85,7 +76,6 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
     final sa = context.saTokens;
     final plan = widget.plan;
     final doneCount = plan.tasks
@@ -111,25 +101,14 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
 
     return Container(
       key: const Key('plans.detail.executionDrawer'),
-      decoration: widget.embeddedInDock
-          ? BoxDecoration(color: sa.surface)
-          : BoxDecoration(
-              color: sa.surfaceContainerLow,
-              border: Border(left: BorderSide(color: sa.outlineVariant)),
-              boxShadow: widget.isSheet ? tokens.popoverShadow : null,
-            ),
+      decoration: BoxDecoration(color: sa.surface),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Header
-          if (!widget.embeddedInDock || totalCount > 0)
+          if (totalCount > 0)
             Container(
-              padding: EdgeInsets.fromLTRB(
-                14,
-                widget.embeddedInDock ? 8 : 10,
-                10,
-                widget.embeddedInDock ? 8 : 10,
-              ),
+              padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: sa.outlineVariant)),
               ),
@@ -139,7 +118,7 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                     child: SemanticHeading(
                       level: 2,
                       child: Text(
-                        widget.embeddedInDock ? '计划进度' : '计划产出与任务',
+                        '计划进度',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -150,28 +129,16 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       ),
                     ),
                   ),
-                  if (totalCount > 0)
-                    Text(
-                      '$doneCount/$totalCount',
-                      style:
-                          buildMonoTextStyle(
-                            fontSize: 11.5,
-                            color: sa.onSurfaceVariant,
-                          ).copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                    ),
-                  if (widget.isSheet && widget.onClose != null) ...[
-                    const SizedBox(width: 6),
-                    AppIconButton(
-                      key: const Key('plans.detail.executionDrawer.close'),
-                      semanticLabel: '关闭计划产出与任务抽屉',
-                      variant: SaButtonVariant.ghost,
-                      size: SaButtonSize.xs,
-                      onPress: widget.onClose,
-                      child: const Icon(LucideIcons.x, size: 14),
-                    ),
-                  ],
+                  Text(
+                    '$doneCount/$totalCount',
+                    style:
+                        buildMonoTextStyle(
+                          fontSize: 11.5,
+                          color: sa.onSurfaceVariant,
+                        ).copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                  ),
                 ],
               ),
             ),
