@@ -26,6 +26,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/dock_guardrails.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/search_result_status.dart';
@@ -1812,101 +1813,48 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   }
 
   Widget _buildConflictBanner(AppThemeData theme, FileBrowserState state) {
-    final tokens = context.visualTokens;
-    return Container(
+    return DockStatusBanner.error(
       key: const Key('shell.fileBrowser.conflictBanner'),
+      message: '文件已在外部被修改，保存已中止以防覆盖。',
+      icon: LucideIcons.triangleAlert,
+      flush: true,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: tokens.dangerSurface,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
-      ),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.spaceBetween,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                LucideIcons.triangleAlert,
-                size: 14,
-                color: tokens.dangerText,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  '文件已在外部被修改，保存已中止以防覆盖。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.dangerText,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SaButton.custom(
-                key: const Key('shell.fileBrowser.conflictReload'),
-                size: SaButtonSize.xs,
-                variant: SaButtonVariant.outline,
-                onPressed: state.saving
-                    ? null
-                    : () => unawaited(_reloadFromDisk()),
-                child: const Text('重新加载'),
-              ),
-              const SizedBox(width: 6),
-              SaButton.custom(
-                key: const Key('shell.fileBrowser.conflictOverwrite'),
-                size: SaButtonSize.xs,
-                variant: SaButtonVariant.destructive,
-                onPressed: state.saving
-                    ? null
-                    : () => unawaited(_saveEdit(force: true)),
-                child: const Text('强制覆盖'),
-              ),
-            ],
-          ),
-        ],
-      ),
+      actions: [
+        SaButton.custom(
+          key: const Key('shell.fileBrowser.conflictReload'),
+          size: SaButtonSize.xs,
+          variant: SaButtonVariant.outline,
+          onPressed: state.saving ? null : () => unawaited(_reloadFromDisk()),
+          child: const Text('重新加载'),
+        ),
+        SaButton.custom(
+          key: const Key('shell.fileBrowser.conflictOverwrite'),
+          size: SaButtonSize.xs,
+          variant: SaButtonVariant.destructive,
+          onPressed: state.saving
+              ? null
+              : () => unawaited(_saveEdit(force: true)),
+          child: const Text('强制覆盖'),
+        ),
+      ],
     );
   }
 
   Widget _buildSaveErrorBanner(AppThemeData theme, FileBrowserError error) {
-    final tokens = context.visualTokens;
-    return Container(
+    return DockStatusBanner.error(
       key: const Key('shell.fileBrowser.saveErrorBanner'),
+      message: error.message,
+      icon: error.isPolicyBlocked ? LucideIcons.lock : LucideIcons.circleAlert,
+      flush: true,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      decoration: BoxDecoration(
-        color: tokens.dangerSurface,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            error.isPolicyBlocked ? LucideIcons.lock : LucideIcons.circleAlert,
-            size: 14,
-            color: tokens.dangerText,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              error.message,
-              style: theme.typography.body.xs.copyWith(
-                color: tokens.dangerText,
-              ),
-            ),
-          ),
-          _iconButton(
-            key: const Key('shell.fileBrowser.dismissSaveError'),
-            semanticLabel: '关闭错误提示',
-            icon: LucideIcons.x,
-            onTap: _cubit.clearSaveError,
-          ),
-        ],
-      ),
+      actions: [
+        _iconButton(
+          key: const Key('shell.fileBrowser.dismissSaveError'),
+          semanticLabel: '关闭错误提示',
+          icon: LucideIcons.x,
+          onTap: _cubit.clearSaveError,
+        ),
+      ],
     );
   }
 

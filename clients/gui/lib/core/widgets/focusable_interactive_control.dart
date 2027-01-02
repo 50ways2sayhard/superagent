@@ -23,7 +23,11 @@ import 'min_target_box.dart';
 ///   (WCAG 2.2 SC 4.1.2).
 class FocusableInteractiveControl extends StatefulWidget {
   final VoidCallback? onTap;
+  final GestureTapUpCallback? onTapUp;
+  final GestureDragStartCallback? onVerticalDragStart;
   final GestureDragUpdateCallback? onVerticalDragUpdate;
+  final GestureDragEndCallback? onVerticalDragEnd;
+  final GestureDragCancelCallback? onVerticalDragCancel;
   final Map<ShortcutActivator, Intent>? shortcuts;
   final Map<Type, Action<Intent>>? actions;
   final bool enabled;
@@ -57,7 +61,11 @@ class FocusableInteractiveControl extends StatefulWidget {
   const FocusableInteractiveControl({
     super.key,
     required this.onTap,
+    this.onTapUp,
+    this.onVerticalDragStart,
     this.onVerticalDragUpdate,
+    this.onVerticalDragEnd,
+    this.onVerticalDragCancel,
     this.shortcuts,
     this.actions,
     this.enabled = true,
@@ -133,9 +141,13 @@ class _FocusableInteractiveControlState
 
   bool get _canActivate => widget.enabled && widget.onTap != null;
 
+  bool get _canTapPointer =>
+      widget.enabled && (widget.onTap != null || widget.onTapUp != null);
+
   bool get _canFocusOrHover =>
       widget.enabled &&
       (widget.onTap != null ||
+          widget.onTapUp != null ||
           widget.onVerticalDragUpdate != null ||
           widget.focusableWhenReadOnly);
 
@@ -228,7 +240,7 @@ class _FocusableInteractiveControlState
       enabled: canFocusOrHover,
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
-      mouseCursor: canActivate
+      mouseCursor: _canTapPointer
           ? (widget.mouseCursor ?? SystemMouseCursors.click)
           : (widget.mouseCursor ?? widget.disabledMouseCursor),
       onShowFocusHighlight: _handleFocusHighlight,
@@ -241,8 +253,16 @@ class _FocusableInteractiveControlState
         child: GestureDetector(
           behavior: widget.behavior,
           onTap: canActivate ? widget.onTap : null,
+          onTapUp: widget.enabled ? widget.onTapUp : null,
+          onVerticalDragStart: widget.enabled
+              ? widget.onVerticalDragStart
+              : null,
           onVerticalDragUpdate: widget.enabled
               ? widget.onVerticalDragUpdate
+              : null,
+          onVerticalDragEnd: widget.enabled ? widget.onVerticalDragEnd : null,
+          onVerticalDragCancel: widget.enabled
+              ? widget.onVerticalDragCancel
               : null,
           child: widget.button
               ? SelectionContainer.disabled(child: content)

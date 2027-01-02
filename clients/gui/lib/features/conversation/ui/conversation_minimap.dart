@@ -261,9 +261,30 @@ class _TurnDraft {
 class ConversationMinimap extends StatefulWidget {
   static final RegExp _whitespaceRe = RegExp(r'\s+');
   static const int _maxPreviewSourceCodeUnits = 256;
-  static const double _tickItemExtent = 10.5;
+  static const double _tickItemExtent = AppVisualTokens.minTargetSize;
   static const double _railVerticalPadding = 4.0;
   static const double _maxRailHeight = 420.0;
+
+  /// Resolves the WCAG 2.2 SC 1.4.11 (>= 3.0:1) tick bar color for each
+  /// interactive state using opaque [AppVisualTokens] scroll indicator tokens.
+  static Color tickColorFor(
+    AppVisualTokens tokens, {
+    required bool active,
+    required bool hovered,
+    required bool focused,
+  }) {
+    if (focused || hovered) {
+      return tokens.scrollIndicatorActive;
+    }
+    if (active) {
+      return Color.lerp(
+        tokens.scrollIndicatorIdle,
+        tokens.scrollIndicatorActive,
+        0.55,
+      )!;
+    }
+    return tokens.scrollIndicatorIdle;
+  }
 
   static const double maxPreviewCardWidth = 300.0;
   static const double minPreviewCardWidth = 120.0;
@@ -626,7 +647,6 @@ class _MinimapTickState extends State<_MinimapTick> {
     return FocusableInteractiveControl(
       key: Key('shell.conversation.minimap.${turn.id}'),
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-      enforceMinTargetSize: false,
       selected: isActive,
       semanticLabel: turn.promptPreview.isNotEmpty
           ? turn.promptPreview
@@ -640,13 +660,12 @@ class _MinimapTickState extends State<_MinimapTick> {
             ? 18.0
             : 10.0;
         final height = isHighlighted ? 3.0 : 2.5;
-        final color = focused
-            ? tokens.borderFocus
-            : hovered
-            ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.65)!
-            : isActive
-            ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.55)!
-            : tokens.borderSubtle;
+        final color = ConversationMinimap.tickColorFor(
+          tokens,
+          active: isActive,
+          hovered: hovered,
+          focused: focused,
+        );
         return AccessibleHoverFocusPopover(
           group: widget.popoverGroup,
           triggerHovered: hovered,
@@ -657,9 +676,8 @@ class _MinimapTickState extends State<_MinimapTick> {
           estimatedHeight: 136,
           overlayBuilder: (ctx) =>
               widget.previewCardBuilder(ctx, turn, widget.previewWidth),
-          // Compact 10.5px pitch (4px vertical padding around a 2.5px bar =
-          // 8px gap between adjacent ticks) with fixed slot height so hover
-          // thickening never shifts neighboring ticks; keep 24px hit width.
+          // Keep a full 24x24px hit slot (WCAG 2.2 SC 2.5.8) while painting a
+          // slim right-aligned, vertically centered 2.5px/3.0px indicator bar.
           child: SizedBox(
             width: AppVisualTokens.minTargetSize,
             height: ConversationMinimap._tickItemExtent,

@@ -11,9 +11,19 @@ import 'chat_scroll_coordinator.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/chat_scroll_constants.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
+
+/// Resolves the WCAG 2.2 SC 1.4.11 (>= 3.0:1) scrollbar thumb color using
+/// opaque [AppVisualTokens] scroll indicator tokens.
+Color virtualScrollbarThumbColorFor(
+  AppVisualTokens tokens, {
+  required bool active,
+}) {
+  return active ? tokens.scrollIndicatorActive : tokens.scrollIndicatorIdle;
+}
 
 /// Computes virtual scrollbar geometry for a reverse-anchored (`reverse: true`)
 /// conversation list, remaining invariant as older pages append above
@@ -97,6 +107,7 @@ class LazyConversationList<T> extends StatefulWidget {
     this.padding = const EdgeInsets.all(16),
     this.loadMoreThreshold = ChatScrollConstants.loadMoreThreshold,
     this.maxContentWidth,
+    this.scrollbarRightInset = 2.0,
   });
 
   final Key listKey;
@@ -131,6 +142,10 @@ class LazyConversationList<T> extends StatefulWidget {
   /// items, banner, footer) is centered inside a column capped at this width
   /// while the scroll view and virtual scrollbar stay flush with the stage.
   final double? maxContentWidth;
+
+  /// Right inset for the 24px virtual scrollbar hit track (widened to clear
+  /// `shell.rightResizeHandle` when an inline right dock is open).
+  final double scrollbarRightInset;
 
   @override
   State<LazyConversationList<T>> createState() =>
@@ -414,10 +429,12 @@ class _LazyConversationListState<T> extends State<LazyConversationList<T>> {
           return false;
         },
         child: _VirtualConversationScrollbar(
+          slotId: widget.slotId,
           controller: widget.scrollController,
           remainingOlderCount: widget.remainingOlderCount,
           estimatedItemExtent: widget.defaultItemExtent,
           visible: showContent,
+          rightInset: widget.scrollbarRightInset,
           onUserDrag: _reverseAnchorController.clear,
           onDraggedNearTop: (metrics) => _maybeTriggerLoadMore(metrics),
           child: ScrollConfiguration(
@@ -795,19 +812,23 @@ class _RenderMeasureExtent extends RenderProxyBox {
 
 class _VirtualConversationScrollbar extends StatefulWidget {
   const _VirtualConversationScrollbar({
+    required this.slotId,
     required this.controller,
     required this.remainingOlderCount,
     required this.estimatedItemExtent,
     required this.visible,
+    required this.rightInset,
     this.onUserDrag,
     required this.onDraggedNearTop,
     required this.child,
   });
 
+  final String slotId;
   final ScrollController controller;
   final int remainingOlderCount;
   final double estimatedItemExtent;
   final bool visible;
+  final double rightInset;
   final VoidCallback? onUserDrag;
   final ValueChanged<ScrollMetrics> onDraggedNearTop;
   final Widget child;
@@ -821,6 +842,10 @@ class _VirtualConversationScrollbarState
     extends State<_VirtualConversationScrollbar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _fade;
+  final FocusNode _focusNode = FocusNode(
+    skipTraversal: true,
+    debugLabel: 'conversationScrollbar',
+  );
   Timer? _hideTimer;
   bool _hovered = false;
   bool _dragging = false;
@@ -834,6 +859,15 @@ class _VirtualConversationScrollbarState
       value: 0.0,
     );
     widget.controller.addListener(_onControllerTick);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fade.duration = FocusableInteractiveControl.transitionDuration(
+      context,
+      normal: const Duration(milliseconds: 180),
+    );
   }
 
   @override
@@ -853,6 +887,7 @@ class _VirtualConversationScrollbarState
   void dispose() {
     _hideTimer?.cancel();
     widget.controller.removeListener(_onControllerTick);
+    _focusNode.dispose();
     _fade.dispose();
     super.dispose();
   }
@@ -873,6 +908,45 @@ class _VirtualConversationScrollbarState
           _fade.reverse();
         }
       });
+    }
+  }
+
+  void _handleTrackTapUp(
+    TapUpDetails details,
+    double thumbLength,
+    double traversable,
+    double thumbTop,
+    ({
+      double virtualMinExtent,
+      double virtualMaxExtent,
+      double thumbFractionOffset,
+      double thumbExtentFraction,
+      bool scrollable,
+    })
+    geo,
+  ) {
+    if (!widget.controller.hasClients || traversable <= 0) return;
+    widget.onUserDrag?.call();
+    final position = widget.controller.positions.last;
+    if (!position.hasContentDimensions) return;
+    final range = geo.virtualMaxExtent - geo.virtualMinExtent;
+    if (range <= 0) return;
+
+    final tapY = details.localPosition.dy;
+    final targetThumbTop = (tapY - thumbLength / 2).clamp(0.0, traversable);
+    final targetFraction = (targetThumbTop / traversable).clamp(0.0, 1.0);
+    // In reverse: true, fraction 0.0 is visual top (virtualMaxExtent) and
+    // 1.0 is visual bottom (virtualMinExtent).
+    final targetPixels = geo.virtualMaxExtent - targetFraction * range;
+    final oldPixels = position.pixels;
+    final nextPixels = targetPixels.clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    position.jumpTo(nextPixels);
+    _pingVisibility();
+    if (nextPixels > oldPixels || tapY <= thumbTop || targetFraction <= 0.15) {
+      widget.onDraggedNearTop(position);
     }
   }
 
@@ -927,8 +1001,8 @@ class _VirtualConversationScrollbarState
             Positioned(
               top: 4,
               bottom: 4,
-              right: 2,
-              width: 12,
+              right: widget.rightInset,
+              width: AppVisualTokens.minTargetSize,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   if (!widget.controller.hasClients) {
@@ -955,55 +1029,81 @@ class _VirtualConversationScrollbarState
                   final traversable = math.max(0.0, trackLength - thumbLength);
                   final thumbTop = traversable * geo.thumbFractionOffset;
 
-                  return MouseRegion(
-                    onEnter: (_) {
-                      _hovered = true;
+                  return FocusableInteractiveControl(
+                    key: ValueKey<String>(
+                      'conversation.scrollbar.${widget.slotId}',
+                    ),
+                    focusNode: _focusNode,
+                    button: false,
+                    semanticLabel: '对话滚动条',
+                    semanticHint: '点击轨道或拖动以滚动对话',
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radius2xs,
+                    ),
+                    onTap: null,
+                    onTapUp: (details) => _handleTrackTapUp(
+                      details,
+                      thumbLength,
+                      traversable,
+                      thumbTop,
+                      geo,
+                    ),
+                    onVerticalDragStart: (_) {
+                      if (!_dragging) {
+                        setState(() => _dragging = true);
+                      }
                       _pingVisibility();
                     },
-                    onExit: (_) {
-                      _hovered = false;
+                    onVerticalDragUpdate: (details) =>
+                        _handleDragUpdate(details, traversable, geo),
+                    onVerticalDragEnd: (_) {
+                      if (_dragging) {
+                        setState(() => _dragging = false);
+                      }
                       _pingVisibility();
                     },
-                    child: FadeTransition(
-                      opacity: _fade,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onVerticalDragStart: (_) {
-                          _dragging = true;
-                          _pingVisibility();
-                        },
-                        onVerticalDragUpdate: (details) =>
-                            _handleDragUpdate(details, traversable, geo),
-                        onVerticalDragEnd: (_) {
-                          _dragging = false;
-                          _pingVisibility();
-                        },
-                        onVerticalDragCancel: () {
-                          _dragging = false;
-                          _pingVisibility();
-                        },
-                        child: Stack(
-                          children: [
-                            Positioned(
-                              top: thumbTop,
-                              left: 2,
-                              right: 2,
-                              height: thumbLength,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: _hovered || _dragging
-                                      ? context.visualTokens.borderFocus
-                                      : context.visualTokens.borderSubtle,
-                                  borderRadius: BorderRadius.circular(
-                                    AppVisualTokens.radius2xs,
+                    onVerticalDragCancel: () {
+                      if (_dragging) {
+                        setState(() => _dragging = false);
+                      }
+                      _pingVisibility();
+                    },
+                    onHoverChanged: (hovered) {
+                      _hovered = hovered;
+                      _pingVisibility();
+                    },
+                    builder: (context, hovered, focused) {
+                      final active = hovered || focused || _dragging;
+                      final thumbWidth = active ? 8.0 : 6.0;
+                      return FadeTransition(
+                        opacity: _fade,
+                        child: SizedBox(
+                          width: AppVisualTokens.minTargetSize,
+                          height: trackLength,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                top: thumbTop,
+                                right: 2,
+                                width: thumbWidth,
+                                height: thumbLength,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: virtualScrollbarThumbColorFor(
+                                      context.visualTokens,
+                                      active: active,
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radius2xs,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   );
                 },
               ),

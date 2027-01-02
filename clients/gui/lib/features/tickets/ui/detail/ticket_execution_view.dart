@@ -559,6 +559,7 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                       ),
                     ),
                   if (stats.error > 0)
+                    // live-region-static
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 5,

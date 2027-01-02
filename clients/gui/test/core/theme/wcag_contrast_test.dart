@@ -8,6 +8,8 @@ import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
 import 'package:superagent_gui/core/widgets/status_indicators.dart';
+import 'package:superagent_gui/features/conversation/ui/conversation_minimap.dart';
+import 'package:superagent_gui/features/conversation/ui/lazy_conversation_list.dart';
 import 'package:superagent_gui/features/file_browser/ui/code_syntax_highlighter.dart';
 
 /// WCAG 2.2 relative luminance (https://www.w3.org/TR/WCAG22/#dfn-relative-luminance).
@@ -72,6 +74,82 @@ void main() {
                 '[${mode.name}] borderFocus on $surfaceName: '
                 '${ratio.toStringAsFixed(2)}:1 < 3.0:1',
           );
+        }
+      }
+    });
+
+    test('scrollIndicator tokens, minimap tick states, and scrollbar thumb states meet >= 3.0:1 contrast against canvas', () {
+      for (final mode in modes) {
+        final t = mode.tokens;
+        final surfaces = <(String, Color)>[
+          ('canvas', t.canvas),
+          ('panel', t.panel),
+          ('card', t.card),
+          ('softCard', t.softCard),
+          ('elevated', t.elevated),
+        ];
+
+        // Tokens must be fully opaque so contrast is deterministic.
+        expect(t.scrollIndicatorIdle.a, 1.0);
+        expect(t.scrollIndicatorActive.a, 1.0);
+
+        final indicators = <(String, Color)>[
+          ('scrollIndicatorIdle', t.scrollIndicatorIdle),
+          ('scrollIndicatorActive', t.scrollIndicatorActive),
+          (
+            'minimap.inactive',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: false,
+              hovered: false,
+              focused: false,
+            ),
+          ),
+          (
+            'minimap.active',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: true,
+              hovered: false,
+              focused: false,
+            ),
+          ),
+          (
+            'minimap.hovered',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: false,
+              hovered: true,
+              focused: false,
+            ),
+          ),
+          (
+            'minimap.focused',
+            ConversationMinimap.tickColorFor(
+              t,
+              active: false,
+              hovered: false,
+              focused: true,
+            ),
+          ),
+          ('scrollbar.idle', virtualScrollbarThumbColorFor(t, active: false)),
+          (
+            'scrollbar.hoveredOrDragging',
+            virtualScrollbarThumbColorFor(t, active: true),
+          ),
+        ];
+
+        for (final (name, color) in indicators) {
+          for (final (surfaceName, surface) in surfaces) {
+            final ratio = _contrastRatio(color, surface);
+            expect(
+              ratio,
+              greaterThanOrEqualTo(3.0),
+              reason:
+                  '[${mode.name}] $name on $surfaceName: '
+                  '${ratio.toStringAsFixed(2)}:1 < 3.0:1',
+            );
+          }
         }
       }
     });

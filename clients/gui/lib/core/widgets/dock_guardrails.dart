@@ -82,10 +82,11 @@ enum DockStatusBannerTone {
 }
 
 /// Shared inline recovery banner for Right Dock tabs (context fetch errors,
-/// exited terminal sessions, etc.).
+/// exited terminal sessions, editor conflict/save banners, etc.).
 ///
-/// Keeps the interactive action [FButton] outside [LiveStatusRegion] so screen
-/// readers announce status updates without hiding the recovery control.
+/// Keeps all interactive controls ([actionLabel]/[onAction] and [actions])
+/// outside [LiveStatusRegion] so screen readers announce status updates without
+/// hiding recovery controls.
 class DockStatusBanner extends StatelessWidget {
   final DockStatusBannerTone tone;
   final String message;
@@ -94,6 +95,8 @@ class DockStatusBanner extends StatelessWidget {
   final VoidCallback? onAction;
   final bool actionBusy;
   final Key? actionKey;
+  final List<Widget> actions;
+  final bool flush;
   final EdgeInsetsGeometry? margin;
   final EdgeInsetsGeometry padding;
 
@@ -110,6 +113,8 @@ class DockStatusBanner extends StatelessWidget {
     this.onAction,
     this.actionBusy = false,
     this.actionKey,
+    this.actions = const [],
+    this.flush = false,
     this.margin,
     this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     this.announce = true,
@@ -123,6 +128,8 @@ class DockStatusBanner extends StatelessWidget {
     this.onAction,
     this.actionBusy = false,
     this.actionKey,
+    this.actions = const [],
+    this.flush = false,
     this.margin,
     this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     this.announce = true,
@@ -147,13 +154,82 @@ class DockStatusBanner extends StatelessWidget {
           )
         : null;
 
+    final trailingWidgets = <Widget>[?actionWidget, ...actions];
+
     final messageText = Text(
       message,
       style: theme.typography.body.xs.copyWith(
         color: foregroundColor,
-        fontWeight: FontWeight.w500,
+        fontWeight: flush ? null : FontWeight.w500,
       ),
     );
+
+    Widget buildContent(Widget messageRegion) {
+      final iconSize = flush ? 14.0 : 15.0;
+      final iconGap = flush ? 6.0 : 8.0;
+
+      if (trailingWidgets.length > 1) {
+        return Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: iconSize, color: iconColor),
+                SizedBox(width: iconGap),
+                Flexible(child: messageRegion),
+              ],
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < trailingWidgets.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  trailingWidgets[i],
+                ],
+              ],
+            ),
+          ],
+        );
+      }
+
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(icon, size: iconSize, color: iconColor),
+          SizedBox(width: iconGap),
+          Expanded(child: messageRegion),
+          if (trailingWidgets.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            trailingWidgets.first,
+          ],
+        ],
+      );
+    }
+
+    if (flush) {
+      return Container(
+        width: double.infinity,
+        margin: margin,
+        padding: padding,
+        decoration: BoxDecoration(
+          color: isError ? tokens.dangerSurface : tokens.softCard,
+          border: Border(bottom: BorderSide(color: tokens.hairline)),
+        ),
+        child: buildContent(
+          announce
+              ? LiveStatusRegion(
+                  label: message,
+                  kind: isError ? LiveStatusKind.alert : LiveStatusKind.status,
+                  child: messageText,
+                )
+              : messageText,
+        ),
+      );
+    }
 
     if (isError) {
       return ErrorCallout.custom(
@@ -161,25 +237,14 @@ class DockStatusBanner extends StatelessWidget {
         margin: margin,
         padding: padding,
         borderRadius: AppVisualTokens.radiusSm,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(icon, size: 15, color: iconColor),
-            const SizedBox(width: 8),
-            Expanded(
-              child: announce
-                  ? LiveStatusRegion(
-                      label: message,
-                      kind: LiveStatusKind.alert,
-                      child: messageText,
-                    )
-                  : messageText,
-            ),
-            if (actionWidget != null) ...[
-              const SizedBox(width: 8),
-              actionWidget,
-            ],
-          ],
+        child: buildContent(
+          announce
+              ? LiveStatusRegion(
+                  label: message,
+                  kind: LiveStatusKind.alert,
+                  child: messageText,
+                )
+              : messageText,
         ),
       );
     }
@@ -193,22 +258,14 @@ class DockStatusBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
         border: Border.all(color: tokens.borderSubtle),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Icon(icon, size: 15, color: iconColor),
-          const SizedBox(width: 8),
-          Expanded(
-            child: announce
-                ? LiveStatusRegion(
-                    label: message,
-                    kind: LiveStatusKind.status,
-                    child: messageText,
-                  )
-                : messageText,
-          ),
-          if (actionWidget != null) ...[const SizedBox(width: 8), actionWidget],
-        ],
+      child: buildContent(
+        announce
+            ? LiveStatusRegion(
+                label: message,
+                kind: LiveStatusKind.status,
+                child: messageText,
+              )
+            : messageText,
       ),
     );
   }

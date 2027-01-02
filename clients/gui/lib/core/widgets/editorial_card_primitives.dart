@@ -7,6 +7,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../theme/app_visual_tokens.dart';
 import 'accessible_popover.dart';
 import 'app_tooltip.dart';
+import 'board_shortcut_isolation_scope.dart';
 import 'layout_primitives.dart';
 
 /// Attention-based surface elevation tiers for cards across the workbench and dock:
@@ -322,43 +323,45 @@ class EditorialSnoozeMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      child: AccessiblePopoverMenu(
-        alignEnd: true,
-        popupGap: 4,
-        minWidth: 132,
-        entries: <SaMenuEntry>[
-          SaMenuItem(
-            key: key4h,
-            icon: const Icon(LucideIcons.clock, size: 14),
-            label: '4 小时',
-            onSelected: () => onSnooze(const Duration(hours: 4)),
-          ),
-          SaMenuItem(
-            key: key1d,
-            icon: const Icon(LucideIcons.clock, size: 14),
-            label: '1 天',
-            onSelected: () => onSnooze(const Duration(days: 1)),
-          ),
-          SaMenuItem(
-            key: key3d,
-            icon: const Icon(LucideIcons.clock, size: 14),
-            label: '3 天',
-            onSelected: () => onSnooze(const Duration(days: 3)),
-          ),
-        ],
-        triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
-            EditorialGhostAction(
-              key: triggerKey,
-              focusNode: triggerFocusNode,
-              expanded: expanded,
-              label: label,
-              trailingIcon: LucideIcons.chevronDown,
-              compact: compact,
-              tooltip: '暂缓提醒',
-              onTap: disabled ? null : toggle,
+    return BoardShortcutIsolationScope(
+      child: Semantics(
+        container: true,
+        child: AccessiblePopoverMenu(
+          alignEnd: true,
+          popupGap: 4,
+          minWidth: 132,
+          entries: <SaMenuEntry>[
+            SaMenuItem(
+              key: key4h,
+              icon: const Icon(LucideIcons.clock, size: 14),
+              label: '4 小时',
+              onSelected: () => onSnooze(const Duration(hours: 4)),
             ),
+            SaMenuItem(
+              key: key1d,
+              icon: const Icon(LucideIcons.clock, size: 14),
+              label: '1 天',
+              onSelected: () => onSnooze(const Duration(days: 1)),
+            ),
+            SaMenuItem(
+              key: key3d,
+              icon: const Icon(LucideIcons.clock, size: 14),
+              label: '3 天',
+              onSelected: () => onSnooze(const Duration(days: 3)),
+            ),
+          ],
+          triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+              EditorialGhostAction(
+                key: triggerKey,
+                focusNode: triggerFocusNode,
+                expanded: expanded,
+                label: label,
+                trailingIcon: LucideIcons.chevronDown,
+                compact: compact,
+                tooltip: '暂缓提醒',
+                onTap: disabled ? null : toggle,
+              ),
+        ),
       ),
     );
   }

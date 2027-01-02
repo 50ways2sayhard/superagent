@@ -28,8 +28,10 @@ import 'package:superagent_gui/core/widgets/structured_search_bar.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/conversation/ui/cards/control_action_receipt_strip.dart';
 import 'package:superagent_gui/features/conversation/ui/cards/inline_question_card.dart';
+import 'package:superagent_gui/features/conversation/ui/chat_scroll_coordinator.dart';
 import 'package:superagent_gui/features/conversation/ui/child_report_receipt_tile.dart';
 import 'package:superagent_gui/features/conversation/ui/conversation_minimap.dart';
+import 'package:superagent_gui/features/conversation/ui/lazy_conversation_list.dart';
 import 'package:superagent_gui/features/conversation/ui/main_session_progress.dart';
 import 'package:superagent_gui/features/git_diff/state/review_comment.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
@@ -837,19 +839,145 @@ void main() {
         for (final k in keys) {
           final finder = find.byKey(Key(k));
           final rect = tester.getRect(finder);
-          // Minimap ticks intentionally use a compact 10.5px vertical slot
-          // (4px vertical padding around the 2.5px bar) while keeping >= 24px
-          // horizontal hit width.
           expect(
             rect.width,
             greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
           );
-          expect(rect.height, closeTo(10.5, 0.1));
+          expect(
+            rect.height,
+            greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+          );
           rects.add(rect);
         }
         for (var i = 0; i < rects.length - 1; i++) {
           _expectNonOverlapping(rects[i], rects[i + 1], keys[i], keys[i + 1]);
         }
+
+        // Long conversation (> 420px rail height) keeps every rendered tick at
+        // >= 24x24px with zero overlap via virtualized rail scrolling.
+        await tester.pumpWidget(
+          _wrapTestApp(
+            ConversationMinimap(
+              turns: [
+                for (var i = 0; i < 40; i++)
+                  MinimapTurn(
+                    id: 'long-$i',
+                    targetId: 'msg:$i',
+                    entryIndex: i,
+                    totalEntries: 40,
+                    turnNumber: i + 1,
+                    totalTurns: 40,
+                    promptPreview: 'Long turn $i',
+                    onTap: () {},
+                  ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final longTicks = find.descendant(
+          of: find.byKey(const Key('shell.conversation.minimap')),
+          matching: find.byType(FocusableInteractiveControl),
+        );
+        final longRects = <Rect>[];
+        for (var i = 0; i < longTicks.evaluate().length; i++) {
+          final r = tester.getRect(longTicks.at(i));
+          expect(r.width, greaterThanOrEqualTo(AppVisualTokens.minTargetSize));
+          expect(r.height, greaterThanOrEqualTo(AppVisualTokens.minTargetSize));
+          longRects.add(r);
+        }
+        longRects.sort((a, b) => a.top.compareTo(b.top));
+        for (var i = 0; i < longRects.length - 1; i++) {
+          _expectNonOverlapping(
+            longRects[i],
+            longRects[i + 1],
+            'longTick[$i]',
+            'longTick[${i + 1}]',
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'LazyConversationList virtual scrollbar is >= 24px wide, supports single-pointer track tap-to-scroll, loads older history near top, and retains vertical drag',
+      (tester) async {
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+        ChatPaginationAnchor? anchor;
+        var loadMoreCount = 0;
+        final items = List<int>.generate(30, (i) => i);
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            SizedBox(
+              width: 500,
+              height: 400,
+              child: LazyConversationList<int>(
+                listKey: const Key('test.lazy.list'),
+                slotId: 'test-slot',
+                scrollController: controller,
+                onUserScroll: (_) => false,
+                items: items,
+                sortKeyOf: (i) => i,
+                itemBuilder: (_, item, _) => SizedBox(
+                  height: 80,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Item $item'),
+                  ),
+                ),
+                topHeader: const SizedBox.shrink(),
+                hasMore: true,
+                loadingMore: false,
+                onLoadMore: () => loadMoreCount++,
+                canTriggerLoadMore: () => true,
+                readAnchor: () => anchor,
+                writeAnchor: (next) => anchor = next,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final scrollbarFinder = find.byKey(
+          const ValueKey<String>('conversation.scrollbar.test-slot'),
+        );
+        expect(scrollbarFinder, findsOneWidget);
+        final trackRect = tester.getRect(scrollbarFinder);
+        expect(
+          trackRect.width,
+          greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+        );
+
+        // Initially at bottom (pixels == 0 in reverse list).
+        expect(controller.offset, closeTo(0.0, 1.0));
+
+        // 1. Single-pointer tap near the top of the track scrolls upward and
+        // triggers onLoadMore when landing near the top.
+        await tester.tapAt(Offset(trackRect.center.dx, trackRect.top + 8));
+        await tester.pump();
+        expect(controller.offset, greaterThan(1000.0));
+        expect(loadMoreCount, greaterThanOrEqualTo(1));
+
+        // 2. Single-pointer tap near the bottom of the track scrolls back down.
+        final beforeDownTap = controller.offset;
+        await tester.tapAt(Offset(trackRect.center.dx, trackRect.bottom - 8));
+        await tester.pump();
+        expect(controller.offset, lessThan(beforeDownTap - 500.0));
+
+        // 3. Vertical drag upward on the scrollbar track still scrolls up.
+        final beforeDrag = controller.offset;
+        await tester.dragFrom(
+          Offset(trackRect.center.dx, trackRect.bottom - 20),
+          const Offset(0, -140),
+        );
+        await tester.pump();
+        expect(controller.offset, greaterThan(beforeDrag + 100.0));
+
+        // Let the auto-hide timer settle so no pending timer remains.
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
       },
     );
 
@@ -1558,7 +1686,7 @@ void main() {
             ),
           ],
           initialConversation: [
-            for (var turn = 1; turn <= 4; turn++) ...[
+            for (var turn = 1; turn <= 14; turn++) ...[
               ConversationItemView(
                 id: turn * 2 - 1,
                 speaker: 'person',
@@ -1570,7 +1698,8 @@ void main() {
                 id: turn * 2,
                 speaker: 'router',
                 author: 'router',
-                text: 'Turn $turn response',
+                text:
+                    'Turn $turn response with details for scrollbar verification',
                 at: 1700000030000 + turn * 60000,
               ),
             ],
@@ -1737,15 +1866,39 @@ void main() {
               'shell.rightDock.tab.context left (${contextTabRect.left}) should clear shell.rightResizeHandle right (${rightHandleRect.right})',
         );
 
-        // ConversationMinimap must not overlap shell.rightResizeHandle.
+        // ConversationMinimap, _VirtualConversationScrollbar, and
+        // shell.rightResizeHandle must never overlap each other.
         final minimapFinder = find.byKey(
           const Key('shell.conversation.minimap'),
         );
         expect(minimapFinder, findsOneWidget);
+        final minimapRect = tester.getRect(minimapFinder);
         _expectNonOverlapping(
           rightHandleRect,
-          tester.getRect(minimapFinder),
+          minimapRect,
           'shell.rightResizeHandle',
+          'shell.conversation.minimap',
+        );
+
+        final routerScrollbarFinder = find.byKey(
+          const ValueKey<String>('conversation.scrollbar.shell.scroll.router'),
+        );
+        expect(routerScrollbarFinder, findsOneWidget);
+        final routerScrollbarRect = tester.getRect(routerScrollbarFinder);
+        expect(
+          routerScrollbarRect.width,
+          greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+        );
+        _expectNonOverlapping(
+          rightHandleRect,
+          routerScrollbarRect,
+          'shell.rightResizeHandle',
+          'conversation.scrollbar.router',
+        );
+        _expectNonOverlapping(
+          routerScrollbarRect,
+          minimapRect,
+          'conversation.scrollbar.router',
           'shell.conversation.minimap',
         );
 

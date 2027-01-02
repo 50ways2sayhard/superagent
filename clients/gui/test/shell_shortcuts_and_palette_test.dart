@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/widgets/board_shortcut_isolation_scope.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
@@ -378,10 +379,24 @@ void main() {
             .element(find.byType(LobeShellView))
             .read<TicketBoardCubit>();
 
-        // Press X in production Work stage -> selects first visible ticket and shows bulk bar
+        // Press X without focusing a card -> must not select anything
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.pumpAndSettle();
-        expect(board.state.selectedTicketIds, isNotEmpty);
+        expect(board.state.selectedTicketIds, isEmpty);
+
+        // Focus a Kanban card and press X -> selects that card and shows bulk bar
+        final firstTicketId = board.state.tickets.first.id;
+        final firstCard = tester.widget<FocusableInteractiveControl>(
+          find.byKey(Key('shell.board.card.$firstTicketId')),
+        );
+        firstCard.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(board.state.selectedTicketIds, {firstTicketId});
         expect(
           find.byKey(const Key('shell.board.bulkActionBar')),
           findsOneWidget,
@@ -411,6 +426,7 @@ void main() {
 
         expect(find.byKey(const Key('shell.shortcutsDialog')), findsOneWidget);
         expect(find.text('新建终端标签'), findsNothing);
+        expect(find.text('勾选 / 取消勾选已聚焦的看板工单卡片'), findsOneWidget);
       },
     );
 
@@ -431,9 +447,17 @@ void main() {
             .element(find.byType(LobeShellView))
             .read<TicketBoardCubit>();
 
-        // Pre-select one ticket on the production Work board so both X/Ctrl+A
-        // (mutating selection) and Esc (clearing selection) would visibly fire
-        // if isolation broke.
+        // Pre-select one ticket on the production Work board by focusing a card
+        // and pressing X, so both Ctrl+A (mutating selection) and Esc (clearing
+        // selection) would visibly fire if isolation broke.
+        final firstTicketId = board.state.tickets.first.id;
+        tester
+            .widget<FocusableInteractiveControl>(
+              find.byKey(Key('shell.board.card.$firstTicketId')),
+            )
+            .focusNode!
+            .requestFocus();
+        await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.pumpAndSettle();
         final initialSelection = Set<String>.from(
@@ -547,6 +571,14 @@ void main() {
             .element(find.byType(LobeShellView))
             .read<TicketBoardCubit>();
 
+        final firstTicketId = board.state.tickets.first.id;
+        tester
+            .widget<FocusableInteractiveControl>(
+              find.byKey(Key('shell.board.card.$firstTicketId')),
+            )
+            .focusNode!
+            .requestFocus();
+        await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.pumpAndSettle();
         final initialSelection = Set<String>.from(

@@ -121,6 +121,7 @@ class TicketRunAnalysisPanel extends StatelessWidget {
             runSpacing: 4,
             children: [
               for (final eff in analysis.effects)
+                // live-region-static
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
