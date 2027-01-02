@@ -18,7 +18,6 @@ import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/search_result_status.dart';
-import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/shortcut_keycap.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/artifact_search_query.dart';
@@ -360,19 +359,10 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     };
   }
 
-  String _sectionLabelFor(QuickSearchResultKind kind) {
-    return switch (kind) {
-      QuickSearchResultKind.command => '命令',
-      QuickSearchResultKind.ticket => '工单',
-      QuickSearchResultKind.plan => '计划',
-      QuickSearchResultKind.deliverable => '产物',
-      QuickSearchResultKind.applyToWork => '快捷操作',
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final sa = context.saTokens;
     final tokens = context.visualTokens;
     final navSlice = context.select<ShellLayoutCubit?, (NavSection?, String?)>(
       (cubit) => (cubit?.state.section, cubit?.state.boardViewMode),
@@ -473,7 +463,14 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                 )
               : mediaSize.height - viewInsets.vertical;
           final availableHeight = math.max(0.0, boundedHeight - 16.0);
-          const reservedChromeHeight = 116.0;
+          final showFooter =
+              loadingDeliverables ||
+              searchingDeliverables ||
+              (!isCommandMode &&
+                  remoteQuery != null &&
+                  deliverableSearchError == null) ||
+              (!isCommandMode && deliverablesTruncated);
+          final reservedChromeHeight = showFooter ? 92.0 : 58.0;
           const minListHeight = 88.0;
           final maxListHeight = math.max(
             minListHeight,
@@ -521,25 +518,34 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
                             child: Row(
                               children: [
                                 Icon(
                                   isCommandMode
                                       ? LucideIcons.chevronRight
                                       : LucideIcons.search,
-                                  size: 16,
+                                  size: 14,
                                   color: isCommandMode
-                                      ? tokens.textPrimary
-                                      : tokens.textSecondary,
+                                      ? sa.onSurface
+                                      : sa.onSurfaceVariant,
                                 ),
-                                const SizedBox(width: 10),
+                                const SizedBox(width: 8),
                                 Expanded(
                                   child: Semantics(
                                     label: '快速搜索工单、计划、产物',
                                     child: SaTextField(
                                       key: const Key('shell.quickSearch.input'),
                                       controller: _controller,
+                                      bare: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      textStyle: TextStyle(
+                                        fontSize: 13.5,
+                                        color: sa.onSurface,
+                                      ),
                                       onChanged: (value) {
                                         final nextQuery = value;
                                         _selectedIndexNotifier.value = 0;
@@ -556,7 +562,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                       },
                                       focusNode: _inputFocusNode,
                                       autofocus: true,
-                                      hint: '输入 > 执行命令，或搜索工单、计划、产物…',
+                                      hint: '跳转视图、计划、工单或输入 > 命令…',
                                     ),
                                   ),
                                 ),
@@ -580,21 +586,16 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                     },
                                     child: const Icon(LucideIcons.x, size: 14),
                                   ),
-                                ] else ...[
-                                  const SizedBox(width: 6),
-                                  const ShortcutKeycap(label: 'Esc'),
                                 ],
-                                const SizedBox(width: 4),
-                                AppIconButton(
+                                const SizedBox(width: 8),
+                                FocusableInteractiveControl(
                                   key: const Key('shell.quickSearch.close'),
                                   semanticLabel: '关闭快速搜索',
-                                  variant: SaButtonVariant.ghost,
-                                  size: SaButtonSize.xs,
-                                  onPress: widget.onDismiss,
-                                  child: const Icon(
-                                    LucideIcons.xCircle,
-                                    size: 14,
+                                  onTap: widget.onDismiss,
+                                  borderRadius: BorderRadius.circular(
+                                    SaTokens.radiusXs,
                                   ),
+                                  child: const ShortcutKeycap(label: 'ESC'),
                                 ),
                               ],
                             ),
@@ -607,10 +608,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                             child: SingleChildScrollView(
                               key: const Key('shell.quickSearch.resultsScroll'),
                               controller: _scrollController,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 6,
-                              ),
+                              padding: const EdgeInsets.all(8),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -714,48 +712,41 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                       ),
                                     ),
                                   for (var i = 0; i < items.length; i++) ...[
-                                    if (i == 0 ||
+                                    if (i > 0 &&
                                         items[i].kind != items[i - 1].kind)
-                                      Padding(
+                                      Container(
+                                        height: 1,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 6,
+                                        ),
+                                        color: popupColors.divider,
+                                      ),
+                                    if (items[i].kind ==
+                                            QuickSearchResultKind.deliverable &&
+                                        (i == 0 ||
+                                            items[i].kind !=
+                                                items[i - 1].kind) &&
+                                        (loadingDeliverables ||
+                                            searchingDeliverables))
+                                      const Padding(
                                         padding: EdgeInsets.fromLTRB(
-                                          10,
-                                          i == 0 ? 4 : 10,
-                                          10,
+                                          8,
+                                          2,
+                                          8,
                                           4,
                                         ),
-                                        child: Row(
-                                          children: [
-                                            SemanticHeading(
-                                              level: 3,
-                                              child: Text(
-                                                _sectionLabelFor(items[i].kind),
-                                                style: theme.typography.body.xs
-                                                    .copyWith(
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color:
-                                                          tokens.textSecondary,
-                                                    ),
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: SizedBox(
+                                            width: 10,
+                                            height: 10,
+                                            child: ExcludeSemantics(
+                                              child: SaSpinner(
+                                                size: SaSpinnerSize.sm,
                                               ),
                                             ),
-                                            if (items[i].kind ==
-                                                    QuickSearchResultKind
-                                                        .deliverable &&
-                                                (loadingDeliverables ||
-                                                    searchingDeliverables)) ...[
-                                              const SizedBox(width: 6),
-                                              const SizedBox(
-                                                width: 10,
-                                                height: 10,
-                                                child: ExcludeSemantics(
-                                                  child: SaSpinner(
-                                                    size: SaSpinnerSize.sm,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ],
+                                          ),
                                         ),
                                       ),
                                     ValueListenableBuilder<int>(
@@ -767,22 +758,30 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                                 0,
                                                 items.length - 1,
                                               );
-                                        return _QuickSearchResultRow(
-                                          key: _itemKeys.putIfAbsent(
-                                            items[i].id,
-                                            () => GlobalKey(),
+                                        return Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 2,
                                           ),
-                                          rowKey: _keyForItem(items[i]),
-                                          item: items[i],
-                                          icon: _iconForItem(items[i]),
-                                          selected: i == effectiveIndex,
-                                          onHover: () {
-                                            if (_selectedIndexNotifier.value !=
-                                                i) {
-                                              _selectedIndexNotifier.value = i;
-                                            }
-                                          },
-                                          onTap: () => _activateItem(items[i]),
+                                          child: _QuickSearchResultRow(
+                                            key: _itemKeys.putIfAbsent(
+                                              items[i].id,
+                                              () => GlobalKey(),
+                                            ),
+                                            rowKey: _keyForItem(items[i]),
+                                            item: items[i],
+                                            icon: _iconForItem(items[i]),
+                                            selected: i == effectiveIndex,
+                                            onHover: () {
+                                              if (_selectedIndexNotifier
+                                                      .value !=
+                                                  i) {
+                                                _selectedIndexNotifier.value =
+                                                    i;
+                                              }
+                                            },
+                                            onTap: () =>
+                                                _activateItem(items[i]),
+                                          ),
                                         );
                                       },
                                     ),
@@ -791,102 +790,81 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                               ),
                             ),
                           ),
-                          Container(height: 1, color: popupColors.divider),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '↑↓ 选择 · Enter 执行 · Esc 关闭',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontSize: 11,
-                                      color: tokens.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                                if (loadingDeliverables ||
-                                    searchingDeliverables) ...[
-                                  const SizedBox(width: 8),
-                                  (!hasEntityMatches &&
-                                          _query.trim().isNotEmpty)
-                                      ? Text(
-                                          searchingDeliverables
-                                              ? '正在搜索产物正文…'
-                                              : '正在加载产物…',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontSize: 11,
-                                                color: tokens.textSecondary,
-                                              ),
-                                        )
-                                      : SearchResultStatus(
-                                          message: searchingDeliverables
-                                              ? '正在搜索产物正文…'
-                                              : '正在加载产物…',
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontSize: 11,
-                                                color: tokens.textSecondary,
-                                              ),
+                          if (showFooter) ...[
+                            Container(height: 1, color: popupColors.divider),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 7,
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  if (loadingDeliverables ||
+                                      searchingDeliverables)
+                                    (!hasEntityMatches &&
+                                            _query.trim().isNotEmpty)
+                                        ? Text(
+                                            searchingDeliverables
+                                                ? '正在搜索产物正文…'
+                                                : '正在加载产物…',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.typography.body.xs
+                                                .copyWith(
+                                                  fontSize: 11,
+                                                  color: sa.onSurfaceVariant,
+                                                ),
+                                          )
+                                        : SearchResultStatus(
+                                            message: searchingDeliverables
+                                                ? '正在搜索产物正文…'
+                                                : '正在加载产物…',
+                                            style: theme.typography.body.xs
+                                                .copyWith(
+                                                  fontSize: 11,
+                                                  color: sa.onSurfaceVariant,
+                                                ),
+                                          )
+                                  else if (!isCommandMode &&
+                                      remoteQuery != null &&
+                                      deliverableSearchError == null)
+                                    Flexible(
+                                      child: Text(
+                                        '已包含产物正文搜索',
+                                        key: const Key(
+                                          'shell.quickSearch.bodySearchCoverage',
                                         ),
-                                ] else if (!isCommandMode &&
-                                    remoteQuery != null &&
-                                    deliverableSearchError == null) ...[
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      '已包含产物正文搜索',
-                                      key: const Key(
-                                        'shell.quickSearch.bodySearchCoverage',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontSize: 11,
+                                              color: sa.onSurfaceVariant,
+                                            ),
                                       ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.typography.body.xs.copyWith(
-                                        fontSize: 11,
-                                        color: tokens.textSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ] else if (!isCommandMode &&
-                                    deliverablesTruncated) ...[
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      '产物仅含最近 $loadedDeliverablesCount 条',
-                                      key: const Key(
-                                        'shell.quickSearch.deliverablesTruncated',
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.typography.body.xs.copyWith(
-                                        fontSize: 11,
-                                        color: tokens.textSecondary,
+                                    )
+                                  else if (!isCommandMode &&
+                                      deliverablesTruncated)
+                                    Flexible(
+                                      child: Text(
+                                        '产物仅含最近 $loadedDeliverablesCount 条',
+                                        key: const Key(
+                                          'shell.quickSearch.deliverablesTruncated',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontSize: 11,
+                                              color: sa.onSurfaceVariant,
+                                            ),
                                       ),
                                     ),
-                                  ),
-                                ] else if (cardWidth >= 360) ...[
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'SuperAgent Palette',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: buildMonoTextStyle(
-                                      fontSize: 11,
-                                      color: tokens.textTertiary,
-                                    ),
-                                  ),
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -921,10 +899,12 @@ class _QuickSearchResultRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sa = context.saTokens;
     final theme = context.theme;
     final tokens = context.visualTokens;
     final popupColors = CompletionPopupColors.of(context);
     final bg = selected ? popupColors.selectedFill : Colors.transparent;
+    final isCommand = item.kind == QuickSearchResultKind.command;
 
     return MouseRegion(
       onHover: (_) => onHover(),
@@ -933,13 +913,13 @@ class _QuickSearchResultRow extends StatelessWidget {
         onTap: onTap,
         button: true,
         selected: selected,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
         semanticLabel: item.title,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+            borderRadius: BorderRadius.circular(SaTokens.radiusSm),
             border: Border.all(
               color: selected ? popupColors.selectedBorder : Colors.transparent,
             ),
@@ -949,37 +929,20 @@ class _QuickSearchResultRow extends StatelessWidget {
               Icon(
                 icon,
                 size: 14,
-                color: selected ? theme.colors.primary : tokens.textSecondary,
+                color: selected ? sa.onSurface : sa.onSurfaceVariant,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    if (item.subtitle != null && item.subtitle!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        item.subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11,
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
+                child: Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 13,
+                    height: 1.38,
+                    fontWeight: FontWeight.w500,
+                    color: selected ? sa.onSurface : sa.onSurfaceVariant,
+                  ),
                 ),
               ),
               if (item.matchedByBody) ...[
@@ -987,14 +950,12 @@ class _QuickSearchResultRow extends StatelessWidget {
                 Container(
                   key: Key('${item.id}.bodyMatch'),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
+                    horizontal: 6,
+                    vertical: 1.5,
                   ),
                   decoration: BoxDecoration(
                     color: tokens.statusInfoSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusFull,
-                    ),
+                    borderRadius: BorderRadius.circular(SaTokens.radiusFull),
                     border: Border.all(color: tokens.statusInfoBorder),
                   ),
                   child: Text(
@@ -1010,12 +971,18 @@ class _QuickSearchResultRow extends StatelessWidget {
               ],
               if (item.badge != null && item.badge!.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                if (item.kind == QuickSearchResultKind.command)
+                if (isCommand)
                   ShortcutKeycap(label: item.badge!, active: selected)
                 else
-                  SaBadge.custom(
-                    variant: SaBadgeVariant.neutral,
-                    child: Text(item.badge!),
+                  Text(
+                    item.badge!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
+                      fontSize: 11,
+                      color: sa.outline,
+                    ),
                   ),
               ],
             ],
