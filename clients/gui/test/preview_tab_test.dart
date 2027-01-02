@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart'
-    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
@@ -23,6 +21,7 @@ import 'package:superagent_gui/features/preview/ui/preview_tab.dart';
 import 'package:superagent_gui/features/preview/ui/server_logs_drawer.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/dock/right_dock_pane.dart';
 import 'package:superagent_gui/features/shell/ui/ui_action_coordinator.dart';
 
 import 'support/fake_transport.dart';
@@ -1264,6 +1263,135 @@ void main() {
     },
   );
 
+  testWidgets(
+    'PreviewTab restart prompts for confirmation when unapproved or when Hub returns CONFIRMATION_REQUIRED after env change',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+          servers: [
+            PreviewServerStateView(
+              name: 'web',
+              framework: 'vite',
+              command: 'npm run dev',
+              cwd: '.',
+              port: 3000,
+              url: 'http://localhost:3000',
+              env: {'API_URL': 'http://localhost:4000'},
+              status: 'running',
+              pid: 1234,
+              approved: false,
+            ),
+          ],
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-restart-confirm',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Known unapproved server: clicking Restart opens confirmation dialog showing env.
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('API_URL=http://localhost:4000'),
+        findsOneWidget,
+      );
+
+      // Cancelling does not call preview/restart.
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.cancel')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/restart:')),
+        isEmpty,
+      );
+
+      // Confirming calls preview/restart with confirmed: true.
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(transport.calls, contains('preview/restart:web:true'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+
+      // 2. Stale local state: GUI thinks server is approved, but launch.json env changed on disk.
+      transport.currentPreviewState = const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/web',
+        configPath: '/repo/web/.superagent/launch.json',
+        hasConfig: true,
+        autoVerify: true,
+        servers: [
+          PreviewServerStateView(
+            name: 'web',
+            framework: 'vite',
+            command: 'npm run dev',
+            cwd: '.',
+            port: 3000,
+            url: 'http://localhost:3000',
+            env: {'API_URL': 'http://localhost:9999'},
+            status: 'running',
+            pid: 4243,
+            approved: false,
+          ),
+        ],
+      );
+
+      transport.calls.clear();
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+
+      // First call sent confirmed: false, received CONFIRMATION_REQUIRED, refreshed, and opened dialog with updated env.
+      expect(transport.calls, contains('preview/restart:web:false'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+      expect(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('API_URL=http://localhost:9999'),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(transport.calls, contains('preview/restart:web:true'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+    },
+  );
+
   testWidgets('CopyButton evaluates textBuilder lazily only when tapped', (
     tester,
   ) async {
@@ -1476,9 +1604,8 @@ void main() {
 
   testWidgets(
     'ServerLogsDrawer preserves visual order and newlines on Ctrl+C after scrolling up, handles duplicate seqs, and keeps auto-scroll across wrapped lines',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       await tester.binding.setSurfaceSize(const Size(640, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -1618,4 +1745,368 @@ void main() {
       expect(lines.last, contains(nextExpected.trim()));
     },
   );
+
+  testWidgets(
+    'PreviewTab pauses log transport when isActive becomes false and resumes with backfill when true',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'initial active log',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final activeNotifier = ValueNotifier<bool>(true);
+      addTearDown(activeNotifier.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: activeNotifier,
+            builder: (context, isActive, _) => PreviewTab(
+              key: const ValueKey('preview-visibility'),
+              tabId: 'preview-visibility',
+              isActive: isActive,
+              rootPath: '/repo/web',
+              projectName: 'web-app',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Server Logs drawer while active -> streaming mode starts.
+      await tester.tap(find.byKey(const Key('preview.logs.toggle')));
+      await tester.pumpAndSettle();
+
+      final cubit = tester
+          .element(find.byKey(const Key('preview.toolbar')))
+          .read<PreviewCubit>();
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(find.textContaining('initial active log'), findsOneWidget);
+
+      // Hide tab -> unsubscribes and transitions to idle without losing logs.
+      transport.calls.clear();
+      activeNotifier.value = false;
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(cubit.state.logsOpen, isTrue);
+      expect(transport.calls, contains('preview/logs/unsubscribe'));
+
+      // Pushed WS logs while hidden produce zero RPCs and zero state emissions.
+      transport.calls.clear();
+      var hiddenEmissions = 0;
+      final sub = cubit.stream.listen((_) => hiddenEmissions++);
+      addTearDown(sub.cancel);
+
+      transport.emitPreviewLog(
+        '/repo/web',
+        const PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'missed while hidden',
+          at: 1700000000002,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(hiddenEmissions, 0);
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/logs')),
+        isEmpty,
+      );
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+
+      // Reactivate tab -> resubscribes and backfills missed log via afterSeq.
+      transport.currentPreviewLogs = const [
+        PreviewLogEntryView(
+          seq: 1,
+          server: 'web',
+          stream: 'stdout',
+          line: 'initial active log',
+          at: 1700000000001,
+        ),
+        PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'missed while hidden',
+          at: 1700000000002,
+        ),
+      ];
+      transport.previewLogsAfterSeqs.clear();
+      activeNotifier.value = true;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(transport.previewLogsAfterSeqs, contains(1));
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2]);
+      expect(find.textContaining('missed while hidden'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'RightDockPane propagates isDockVisible to pause and resume active PreviewTab log transport',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'dock open log',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final dockCubit = RightDockCubit(connection: conn);
+      addTearDown(dockCubit.close);
+      dockCubit.openPreviewTab(rootPath: '/repo/web', projectName: 'web-app');
+
+      final layoutCubit = ShellLayoutCubit();
+      addTearDown(layoutCubit.close);
+
+      final dockVisibleNotifier = ValueNotifier<bool>(true);
+      addTearDown(dockVisibleNotifier.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          dockCubit: dockCubit,
+          layoutCubit: layoutCubit,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: dockVisibleNotifier,
+            builder: (context, isDockVisible, _) => RightDockPane(
+              sizeClass: WindowSizeClass.expanded,
+              isDockVisible: isDockVisible,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('preview.logs.toggle')));
+      await tester.pumpAndSettle();
+
+      final cubit = tester
+          .element(find.byKey(const Key('preview.toolbar')))
+          .read<PreviewCubit>();
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+
+      // Collapse/hide dock -> active PreviewTab pauses streaming and unsubscribes.
+      transport.calls.clear();
+      dockVisibleNotifier.value = false;
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(transport.calls, contains('preview/logs/unsubscribe'));
+
+      // Reopen dock -> active PreviewTab resumes streaming.
+      dockVisibleNotifier.value = true;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+    },
+  );
+
+  test('PreviewCubit.fetchLogs derives lastLogSeq monotonically from returned entries and ignores ahead-by-one nextSeq', () async {
+    final transport =
+        _CustomPreviewLogsTransport(
+            user: const HubUser(login: 'admin', admin: true),
+          )
+          ..currentPreviewState = const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+          )
+          ..previewLogStreamingSupported = false;
+
+    final conn = ConnectionBloc(
+      clientFactory: ({required String baseUrl, required String token}) =>
+          transport,
+    );
+    addTearDown(conn.close);
+    conn.add(
+      const ConnectionRequested(
+        hubUrl: 'http://127.0.0.1:4100',
+        token: 'test-token',
+      ),
+    );
+    await conn.stream.firstWhere((s) => s.isConnected);
+
+    final cubit = PreviewCubit(
+      connection: conn,
+      projectName: 'web-app',
+      rootPath: '/repo/web',
+    );
+    addTearDown(cubit.close);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    // 1. Simulate an older Hub returning nextSeq = lastSeq + 1 (ahead by 1).
+    transport.nextLogsHandler = ({int? afterSeq}) async {
+      expect(afterSeq, isNull);
+      return const PreviewLogsResultView(
+        workspaceRoot: '/repo/web',
+        entries: [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 1',
+            at: 1700000000001,
+          ),
+          PreviewLogEntryView(
+            seq: 2,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 2',
+            at: 1700000000002,
+          ),
+        ],
+        nextSeq: 3, // Older Hub off-by-one nextSeq
+      );
+    };
+    await cubit.fetchLogs();
+    expect(cubit.state.lastLogSeq, 2);
+    expect(cubit.state.logs.map((e) => e.seq), [1, 2]);
+
+    // 2. Subsequent poll must pass afterSeq == 2 and receive seq 3 without dropping it.
+    transport.nextLogsHandler = ({int? afterSeq}) async {
+      expect(afterSeq, 2);
+      return const PreviewLogsResultView(
+        workspaceRoot: '/repo/web',
+        entries: [
+          PreviewLogEntryView(
+            seq: 3,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 3',
+            at: 1700000000003,
+          ),
+        ],
+        nextSeq: 4,
+      );
+    };
+    await cubit.fetchLogs();
+    expect(cubit.state.lastLogSeq, 3);
+    expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3]);
+
+    // 3. Overlapping/stale poll returning older seq must not regress lastLogSeq.
+    final slowCompleter = Completer<PreviewLogsResultView>();
+    var callIndex = 0;
+    transport.nextLogsHandler = ({int? afterSeq}) {
+      callIndex++;
+      if (callIndex == 1) {
+        return slowCompleter.future;
+      }
+      return Future.value(
+        const PreviewLogsResultView(
+          workspaceRoot: '/repo/web',
+          entries: [
+            PreviewLogEntryView(
+              seq: 4,
+              server: 'web',
+              stream: 'stdout',
+              line: 'line 4',
+              at: 1700000000004,
+            ),
+            PreviewLogEntryView(
+              seq: 5,
+              server: 'web',
+              stream: 'stdout',
+              line: 'line 5',
+              at: 1700000000005,
+            ),
+          ],
+          nextSeq: 5,
+        ),
+      );
+    };
+
+    final stalePoll = cubit.fetchLogs();
+    await cubit.fetchLogs();
+    expect(cubit.state.lastLogSeq, 5);
+
+    slowCompleter.complete(
+      const PreviewLogsResultView(
+        workspaceRoot: '/repo/web',
+        entries: [
+          PreviewLogEntryView(
+            seq: 4,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 4',
+            at: 1700000000004,
+          ),
+        ],
+        nextSeq: 4,
+      ),
+    );
+    await stalePoll;
+    expect(cubit.state.lastLogSeq, 5);
+    expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3, 4, 5]);
+  });
+}
+
+class _CustomPreviewLogsTransport extends FakeTransport {
+  _CustomPreviewLogsTransport({required super.user});
+
+  Future<PreviewLogsResultView> Function({int? afterSeq})? nextLogsHandler;
+
+  @override
+  Future<PreviewLogsResultView> previewLogs({
+    String? project,
+    String? path,
+    String? server,
+    int? afterSeq,
+    int? limit,
+  }) {
+    final handler = nextLogsHandler;
+    if (handler != null) {
+      return handler(afterSeq: afterSeq);
+    }
+    return super.previewLogs(
+      project: project,
+      path: path,
+      server: server,
+      afterSeq: afterSeq,
+      limit: limit,
+    );
+  }
 }

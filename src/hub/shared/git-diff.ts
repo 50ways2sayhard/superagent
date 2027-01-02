@@ -1,7 +1,7 @@
 // Read-only git status and single-file diff helpers for Hub workspace routes.
 import { execFile } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
+import { access, lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
@@ -125,6 +125,87 @@ export function findGitRepoRootSync(dir: string): string | null {
 
 export function isGitRepoDirSync(dir: string): boolean {
   return findGitRepoRootSync(dir) !== null
+}
+
+/** Walks up parent directories checking for `.git` asynchronously (works for both repos and worktrees). */
+export async function findGitRepoRoot(dir: string): Promise<string | null> {
+  let cur = resolve(dir)
+  for (;;) {
+    try {
+      await access(join(cur, '.git'))
+      return cur
+    } catch {
+      // Keep walking up.
+    }
+    const parent = dirname(cur)
+    if (parent === cur) return null
+    cur = parent
+  }
+}
+
+export async function isGitRepoDir(dir: string): Promise<boolean> {
+  return (await findGitRepoRoot(dir)) !== null
+}
+
+/**
+ * Cleans and verifies candidate GitDiffTarget entries asynchronously:
+ * expands `~`, verifies each repoPath is an existing directory inside a Git repo,
+ * normalizes `repoPath` to its real repo root, and deduplicates.
+ */
+export async function verifyGitDiffTargets(rawTargets: unknown): Promise<{
+  verified: GitDiffTarget[]
+  errors: string[]
+}> {
+  if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+    return { verified: [], errors: [] }
+  }
+  const cleaned = cleanGitDiffTargets(rawTargets)
+  const errors: string[] = []
+  if (cleaned.length === 0) {
+    return {
+      verified: [],
+      errors: ['no valid diff targets (check repoPath, scope, sourceRef, and targetRef)'],
+    }
+  }
+  const home = homedir()
+  const verified: GitDiffTarget[] = []
+  const seen = new Set<string>()
+  for (const t of cleaned) {
+    const resolved = resolveTarget(t.repoPath, home)
+    if (!resolved) {
+      errors.push(`invalid repoPath: ${t.repoPath}`)
+      continue
+    }
+    let realDir: string
+    try {
+      const st = await stat(resolved)
+      if (!st.isDirectory()) {
+        errors.push(`repoPath is not a directory: ${t.repoPath}`)
+        continue
+      }
+      realDir = await realpath(resolved)
+    } catch {
+      errors.push(`repoPath not found: ${t.repoPath}`)
+      continue
+    }
+    const repoRoot = await findGitRepoRoot(realDir)
+    if (!repoRoot) {
+      errors.push(`repoPath is not a git repository: ${t.repoPath}`)
+      continue
+    }
+    let realRoot = repoRoot
+    try {
+      realRoot = await realpath(repoRoot)
+    } catch {
+      // Keep repoRoot if realpath fails unexpectedly.
+    }
+    const normalized: GitDiffTarget = { ...t, repoPath: realRoot }
+    const dedupe = diffTargetDedupeKey(normalized)
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
+    verified.push(normalized)
+  }
+  return { verified, errors }
 }
 
 /**

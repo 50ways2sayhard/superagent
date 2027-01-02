@@ -277,6 +277,23 @@ export interface RedactedIntegrationView {
   status: IntegrationRuntimeStatus
 }
 
+export interface GovernanceSummarySourceDisplay {
+  source: string
+  label: string
+  avatar?: string
+  accentColorHex?: string
+  humanChannel?: boolean
+  integrationId: string
+}
+
+export interface GovernanceSummaryView {
+  cronCount: number
+  pendingWakeupCount: number
+  activeWatchCount: number
+  hooksSupported: boolean
+  pluginSources: GovernanceSummarySourceDisplay[]
+}
+
 export interface IntegrationTestResult {
   ok: boolean
   summary: string

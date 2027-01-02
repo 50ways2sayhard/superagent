@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/models/fs_models.dart';
 import '../../../core/theme/app_theme.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -595,6 +597,448 @@ class StickyReviewBar extends StatelessWidget {
                 ),
         );
       },
+    );
+  }
+}
+
+/// Embedded inline GitHub PR review thread card rendered beneath a diff line.
+/// Supports reading replies, sending to the active agent (all users), and
+/// replying / resolving / unresolving on GitHub (admin-only when [canMutate]).
+class InlinePrReviewThreadCard extends StatefulWidget {
+  final PrReviewThreadView thread;
+  final bool canMutate;
+  final bool isBusy;
+  final bool isSelected;
+  final bool isQueuedForAutoFix;
+  final String? errorText;
+  final String initialReplyText;
+  final ValueChanged<String>? onReplyDraftChanged;
+  final Future<bool> Function(String body, {required bool alsoResolve})?
+  onReply;
+  final Future<bool> Function(bool resolved)? onToggleResolved;
+  final VoidCallback? onSendToAgent;
+  final VoidCallback? onDismissError;
+
+  const InlinePrReviewThreadCard({
+    super.key,
+    required this.thread,
+    this.canMutate = false,
+    this.isBusy = false,
+    this.isSelected = false,
+    this.isQueuedForAutoFix = false,
+    this.errorText,
+    this.initialReplyText = '',
+    this.onReplyDraftChanged,
+    this.onReply,
+    this.onToggleResolved,
+    this.onSendToAgent,
+    this.onDismissError,
+  });
+
+  @override
+  State<InlinePrReviewThreadCard> createState() =>
+      _InlinePrReviewThreadCardState();
+}
+
+class _InlinePrReviewThreadCardState extends State<InlinePrReviewThreadCard> {
+  late final TextEditingController _replyController;
+
+  @override
+  void initState() {
+    super.initState();
+    _replyController = TextEditingController(text: widget.initialReplyText);
+  }
+
+  @override
+  void didUpdateWidget(covariant InlinePrReviewThreadCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.thread.id != widget.thread.id) {
+      _replyController.text = widget.initialReplyText;
+    } else if (widget.initialReplyText != oldWidget.initialReplyText &&
+        widget.initialReplyText != _replyController.text) {
+      _replyController.value = TextEditingValue(
+        text: widget.initialReplyText,
+        selection: TextSelection.collapsed(
+          offset: widget.initialReplyText.length,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _replyController.dispose();
+    super.dispose();
+  }
+
+  String _initials(String author) {
+    final clean = author.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
+    if (clean.isEmpty) return 'GH';
+    if (clean.length == 1) return clean.toUpperCase();
+    return clean.substring(0, 2).toUpperCase();
+  }
+
+  Future<void> _submitReply({required bool alsoResolve}) async {
+    final text = _replyController.text.trim();
+    if (text.isEmpty || widget.isBusy || widget.onReply == null) return;
+    final ok = await widget.onReply!(text, alsoResolve: alsoResolve);
+    if (ok && mounted) {
+      _replyController.clear();
+      widget.onReplyDraftChanged?.call('');
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+    final thread = widget.thread;
+    final root = thread.rootComment;
+    final author = root?.author ?? 'reviewer';
+    final hasReplyText = _replyController.text.trim().isNotEmpty;
+
+    final (statusLabel, statusBg, statusBorder, statusFg) = thread.isResolved
+        ? (
+            '已解决',
+            tokens.statusSuccessSurface,
+            tokens.statusSuccessBorder,
+            tokens.statusSuccess,
+          )
+        : thread.isOutdated
+        ? ('已过时', tokens.hover, tokens.borderSubtle, tokens.textSecondary)
+        : (
+            '未解决',
+            tokens.statusWarningSurface,
+            tokens.statusWarningBorder,
+            tokens.statusWarning,
+          );
+
+    return Container(
+      key: Key('shell.gitDiff.prThreadCard.${thread.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        border: Border.symmetric(
+          horizontal: BorderSide(color: tokens.hairline),
+        ),
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: tokens.canvas,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+              border: Border.all(
+                color: widget.isSelected
+                    ? tokens.borderFocus
+                    : tokens.borderSubtle,
+                width: widget.isSelected ? 1.5 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: tokens.actionBg,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        _initials(author),
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.actionFg,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '@$author',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textPrimary,
+                        ),
+                      ),
+                    ),
+                    if (widget.isQueuedForAutoFix) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.statusInfoSurface,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radius2xs,
+                          ),
+                          border: Border.all(color: tokens.statusInfoBorder),
+                        ),
+                        child: Text(
+                          '已加入自动修复',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.statusInfo,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Container(
+                      key: Key('shell.gitDiff.prThreadStatus.${thread.id}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
+                        border: Border.all(color: statusBorder),
+                      ),
+                      child: Text(
+                        statusLabel,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: statusFg,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (thread.comments.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  for (var i = 0; i < thread.comments.length; i++) ...[
+                    if (i > 0) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.only(left: 10, top: 4),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              color: tokens.borderSubtle,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '@${thread.comments[i].author}',
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              thread.comments[i].body,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 12.5,
+                                color: tokens.textPrimary,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else
+                      Text(
+                        thread.comments[i].body,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12.5,
+                          color: tokens.textPrimary,
+                          height: 1.4,
+                        ),
+                      ),
+                  ],
+                ],
+                if (thread.isOutdated && !thread.isResolved) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(
+                        LucideIcons.info,
+                        size: 12,
+                        color: tokens.textSecondary,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          '此评审关联的代码行已过时',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (widget.errorText != null &&
+                    widget.errorText!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    key: Key('shell.gitDiff.prThreadError.${thread.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.dangerSurface,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                      border: Border.all(color: tokens.alertBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.circleAlert,
+                          size: 13,
+                          color: tokens.dangerText,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            widget.errorText!,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              color: tokens.dangerText,
+                            ),
+                          ),
+                        ),
+                        if (widget.onDismissError != null)
+                          FocusableInteractiveControl(
+                            semanticLabel: '关闭错误提示',
+                            onTap: widget.onDismissError!,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radius2xs,
+                            ),
+                            child: Icon(
+                              LucideIcons.x,
+                              size: 12,
+                              color: tokens.dangerText,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (widget.canMutate && widget.onReply != null) ...[
+                  const SizedBox(height: 10),
+                  Semantics(
+                    label: '回复 GitHub 评审',
+                    child: SaTextField(
+                      key: Key('shell.gitDiff.prThreadReplyField.${thread.id}'),
+                      controller: _replyController,
+                      enabled: !widget.isBusy,
+                      minLines: 1,
+                      maxLines: 3,
+                      hint: '回复 GitHub 评审...',
+                      onChanged: (value) {
+                        widget.onReplyDraftChanged?.call(value);
+                        setState(() {});
+                      },
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (widget.onSendToAgent != null)
+                      SaButton.custom(
+                        key: Key(
+                          'shell.gitDiff.prThreadSendToAgent.${thread.id}',
+                        ),
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPressed: widget.onSendToAgent,
+                        child: const Text('发给 Agent'),
+                      ),
+                    if (widget.canMutate &&
+                        widget.onToggleResolved != null) ...[
+                      if (!thread.isResolved)
+                        SaButton.custom(
+                          key: Key(
+                            'shell.gitDiff.prThreadResolve.${thread.id}',
+                          ),
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPressed: widget.isBusy
+                              ? null
+                              : () => widget.onToggleResolved!(true),
+                          child: const Text('解决'),
+                        )
+                      else
+                        SaButton.custom(
+                          key: Key(
+                            'shell.gitDiff.prThreadUnresolve.${thread.id}',
+                          ),
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPressed: widget.isBusy
+                              ? null
+                              : () => widget.onToggleResolved!(false),
+                          child: const Text('重新打开'),
+                        ),
+                    ],
+                    if (widget.canMutate && widget.onReply != null) ...[
+                      SaButton.custom(
+                        key: Key('shell.gitDiff.prThreadReply.${thread.id}'),
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPressed: hasReplyText && !widget.isBusy
+                            ? () => _submitReply(alsoResolve: false)
+                            : null,
+                        child: const Text('回复'),
+                      ),
+                      if (!thread.isResolved)
+                        SaButton.custom(
+                          key: Key(
+                            'shell.gitDiff.prThreadReplyAndResolve.${thread.id}',
+                          ),
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPressed: hasReplyText && !widget.isBusy
+                              ? () => _submitReply(alsoResolve: true)
+                              : null,
+                          child: const Text('回复并解决'),
+                        ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

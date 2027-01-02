@@ -5,14 +5,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/platform/desktop_notifications.dart';
 import '../../connect/state/connection_bloc.dart';
-import '../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../main_session/state/main_session_bloc.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../tickets/state/ticket_board_cubit.dart';
-import '../../tickets/state/ticket_detail_bloc.dart';
-import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/attention_summary.dart';
 import '../state/shell_layout_cubit.dart';
+import 'shell_target_navigator.dart';
 
 const int _kMaxNotificationBodyChars = 160;
 const int _kMaxNotificationSubtitleChars = 80;
@@ -296,15 +294,6 @@ class _DesktopNotificationCoordinatorState
     }
   }
 
-  Future<bool> _confirmNavigationTo(NavSection targetSection) async {
-    final cubit = context.read<ShellLayoutCubit?>();
-    if (cubit != null && cubit.state.section != targetSection) {
-      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
-      if (!proceed || !mounted) return false;
-    }
-    return mounted;
-  }
-
   Future<void> _handleNotificationClick(DesktopNotificationClick click) async {
     if (!mounted) return;
     widget.onBeforeNavigate?.call();
@@ -330,33 +319,19 @@ class _DesktopNotificationCoordinatorState
     switch (kind) {
       case 'ticket':
         if (targetId != null && targetId.isNotEmpty) {
-          if (!await _confirmNavigationTo(NavSection.work) || !mounted) return;
-          openTicketInRightPanel(context, targetId);
+          await navigateToTicketTarget(context, targetId);
         }
       case 'plan':
         if (targetId != null && targetId.isNotEmpty) {
-          if (!await _confirmNavigationTo(NavSection.work) || !mounted) return;
-          context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-          context.read<ShellLayoutCubit?>()?.openWork(mode: 'plans');
-          final parsedPlanId = int.tryParse(targetId);
-          context.read<PlansBloc?>()?.add(
-            PlanSelected(parsedPlanId ?? targetId),
-          );
+          await navigateToPlanTarget(context, targetId);
         }
       case 'proposal':
       case 'question':
-        if (!await _confirmNavigationTo(NavSection.workbench) || !mounted) {
-          return;
-        }
-        context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-        final convTarget = click.conversationTargetId?.trim();
-        if (convTarget != null && convTarget.isNotEmpty) {
-          context.read<ShellLayoutCubit?>()?.openMainSessionMessage(convTarget);
-        } else {
-          context.read<ShellLayoutCubit?>()?.selectSection(
-            NavSection.workbench,
-          );
-        }
+        await navigateToQuestionTarget(
+          context,
+          questionId: kind == 'question' ? targetId : null,
+          conversationTargetId: click.conversationTargetId,
+        );
       default:
         break;
     }
