@@ -97,6 +97,8 @@ class McpFormSnapshot {
 /// lists, secret-clearing set, transport/access-mode/disclosure state,
 /// hydration, dirty-state snapshotting, and settings validation.
 class McpFormController {
+  final VoidCallback? onFieldChanged;
+
   final TextEditingController nameCtrl = TextEditingController();
   final TextEditingController commandCtrl = TextEditingController();
   final TextEditingController argsCtrl = TextEditingController();
@@ -114,6 +116,30 @@ class McpFormController {
   String transport = 'stdio';
   String accessMode = 'read_only';
   bool advancedOpen = false;
+  bool _hydrating = false;
+
+  McpFormController({this.onFieldChanged}) {
+    if (onFieldChanged != null) {
+      nameCtrl.addListener(_handleControllerChanged);
+      commandCtrl.addListener(_handleControllerChanged);
+      argsCtrl.addListener(_handleControllerChanged);
+      urlCtrl.addListener(_handleControllerChanged);
+      allowedToolsCtrl.addListener(_handleControllerChanged);
+      blockedToolsCtrl.addListener(_handleControllerChanged);
+      timeoutCtrl.addListener(_handleControllerChanged);
+    }
+  }
+
+  void _handleControllerChanged() {
+    if (_hydrating) return;
+    onFieldChanged?.call();
+  }
+
+  void _attachKvRowListeners(McpKvRow row) {
+    if (onFieldChanged == null) return;
+    row.keyCtrl.addListener(_handleControllerChanged);
+    row.valueCtrl.addListener(_handleControllerChanged);
+  }
 
   bool get isStdio => transport == 'stdio';
   List<McpKvRow> get activeKvRows => isStdio ? envRows : headerRows;
@@ -122,34 +148,47 @@ class McpFormController {
 
   /// Hydrates all shared controllers and key-value rows from [item].
   void loadFromIntegration(IntegrationView item) {
-    disposeMcpKvRows(envRows);
-    disposeMcpKvRows(headerRows);
-    clearSecrets.clear();
+    _hydrating = true;
+    try {
+      disposeMcpKvRows(envRows);
+      disposeMcpKvRows(headerRows);
+      clearSecrets.clear();
 
-    final s = item.settings;
-    nameCtrl.text = item.name;
-    transport = item.transport;
-    accessMode = item.accessMode;
-    commandCtrl.text = (s['command'] as String?) ?? '';
-    final args = (s['args'] as List<dynamic>? ?? const [])
-        .map((e) => e.toString())
-        .toList();
-    argsCtrl.text = formatExecutorArgs(args);
-    urlCtrl.text = (s['url'] as String?) ?? '';
-    final allowed = s['allowedTools'] as List<dynamic>? ?? const [];
-    allowedToolsCtrl.text = allowed.map((e) => e.toString()).join(', ');
-    final blocked = s['blockedTools'] as List<dynamic>? ?? const [];
-    blockedToolsCtrl.text = blocked.map((e) => e.toString()).join(', ');
-    final timeout = s['timeoutMs'];
-    timeoutCtrl.text = timeout is num ? '${timeout.toInt()}' : '30000';
+      final s = item.settings;
+      nameCtrl.text = item.name;
+      transport = item.transport;
+      accessMode = item.accessMode;
+      commandCtrl.text = (s['command'] as String?) ?? '';
+      final args = (s['args'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList();
+      argsCtrl.text = formatExecutorArgs(args);
+      urlCtrl.text = (s['url'] as String?) ?? '';
+      final allowed = s['allowedTools'] as List<dynamic>? ?? const [];
+      allowedToolsCtrl.text = allowed.map((e) => e.toString()).join(', ');
+      final blocked = s['blockedTools'] as List<dynamic>? ?? const [];
+      blockedToolsCtrl.text = blocked.map((e) => e.toString()).join(', ');
+      final timeout = s['timeoutMs'];
+      timeoutCtrl.text = timeout is num ? '${timeout.toInt()}' : '30000';
 
-    populateMcpKvRows(envRows, 'env', item);
-    populateMcpKvRows(headerRows, 'headers', item);
+      populateMcpKvRows(envRows, 'env', item);
+      populateMcpKvRows(headerRows, 'headers', item);
+      for (final row in envRows) {
+        _attachKvRowListeners(row);
+      }
+      for (final row in headerRows) {
+        _attachKvRowListeners(row);
+      }
+    } finally {
+      _hydrating = false;
+    }
   }
 
   /// Appends a new empty key-value row to [rows].
   void addKvRow(List<McpKvRow> rows) {
-    rows.add(McpKvRow());
+    final row = McpKvRow();
+    _attachKvRowListeners(row);
+    rows.add(row);
   }
 
   /// Removes the row at [index] from [rows], recording any saved secret key

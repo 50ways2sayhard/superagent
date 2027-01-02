@@ -247,10 +247,33 @@ class GovernanceDetailSaveErrorBanner extends StatelessWidget {
 /// Visual tone for [GovernanceDetailInlineCallout].
 enum GovernanceDetailCalloutTone { danger, success, warning }
 
+/// Formats an integration connection test result with an explicit scope prefix
+/// distinguishing unsaved draft tests from saved configuration tests.
+String formatIntegrationTestCalloutMessage({
+  required bool ok,
+  required String summary,
+  required bool testedDraft,
+}) {
+  final trimmed = summary.trim();
+  if (testedDraft) {
+    if (ok) {
+      return trimmed.isEmpty
+          ? '当前草稿测试通过（尚未保存，点击保存设置生效）'
+          : '当前草稿测试通过 · $trimmed（尚未保存，点击保存设置生效）';
+    }
+    return trimmed.isEmpty ? '当前草稿测试失败' : '当前草稿测试失败 · $trimmed';
+  }
+  if (ok) {
+    return trimmed.isEmpty ? '已保存配置测试通过' : '已保存配置测试通过 · $trimmed';
+  }
+  return trimmed.isEmpty ? '已保存配置测试失败' : '已保存配置测试失败 · $trimmed';
+}
+
 /// Compact inline callout for validation errors, test results, and warnings.
 class GovernanceDetailInlineCallout extends StatelessWidget {
   final String message;
   final GovernanceDetailCalloutTone tone;
+  final IconData? icon;
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
 
@@ -258,6 +281,7 @@ class GovernanceDetailInlineCallout extends StatelessWidget {
     super.key,
     required this.message,
     this.tone = GovernanceDetailCalloutTone.danger,
+    this.icon,
     this.padding = const EdgeInsets.all(10),
     this.margin,
   });
@@ -279,6 +303,10 @@ class GovernanceDetailInlineCallout extends StatelessWidget {
         tokens.statusWarning,
       ),
     };
+    final text = Text(
+      message,
+      style: context.theme.typography.body.xs.copyWith(color: textColor),
+    );
     return Container(
       padding: padding,
       margin: margin,
@@ -286,10 +314,19 @@ class GovernanceDetailInlineCallout extends StatelessWidget {
         color: bgColor,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       ),
-      child: Text(
-        message,
-        style: context.theme.typography.body.xs.copyWith(color: textColor),
-      ),
+      child: icon != null
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(icon, size: 14, color: textColor),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: text),
+              ],
+            )
+          : text,
     );
   }
 }

@@ -386,7 +386,7 @@ void main() {
                     watches: const [],
                     onBack: () {},
                     onToggleEnabled: (_) {},
-                    onTest: () {},
+                    onTest: ({integration, clearSecrets}) {},
                     onRemove: () {},
                     onLogin: () {},
                     onLogout: () {},

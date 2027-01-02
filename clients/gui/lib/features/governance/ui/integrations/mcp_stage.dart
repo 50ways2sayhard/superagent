@@ -211,9 +211,14 @@ class _McpStageState extends State<McpStage> {
               setState(() => _selectedMcpId = null);
             },
             onToggleEnabled: (next) => _handleToggle(context, item, next),
-            onTest: () => context.read<GovernanceBloc>().add(
-              GovernanceIntegrationTested(id: item.id),
-            ),
+            onTest: ({integration, clearSecrets}) =>
+                context.read<GovernanceBloc>().add(
+                  GovernanceIntegrationTested(
+                    id: item.id,
+                    integration: integration,
+                    clearSecrets: clearSecrets,
+                  ),
+                ),
             onRefreshTools: () {
               _feedback.trackPendingAction('integration.sync', '已刷新工具列表');
               context.read<GovernanceBloc>().add(

@@ -1452,7 +1452,7 @@ void main() {
                   watches: const [],
                   onBack: () {},
                   onToggleEnabled: (_) {},
-                  onTest: () {},
+                  onTest: ({integration, clearSecrets}) {},
                   onRefreshTools: () {},
                   onDelete: () {},
                   onSave: (_, _) {
@@ -1687,7 +1687,7 @@ void main() {
                     watches: const [],
                     onBack: () {},
                     onToggleEnabled: (_) {},
-                    onTest: () {},
+                    onTest: ({integration, clearSecrets}) {},
                     onRemove: () {},
                     onLogin: () {},
                     onLogout: () {},
