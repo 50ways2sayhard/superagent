@@ -87,6 +87,7 @@ npm run format:ts                             # 仅格式化 JS/TS（oxfmt src c
 npm run format:ts:check                       # 仅检查 JS/TS 格式（oxfmt --check src clients/cli plugins scripts test）
 npm run typecheck                             # tsc --noEmit 严格类型检查
 npm run lint                                  # oxlint --deny-warnings 静态检查（覆盖 src / clients/cli / plugins / scripts / test，含 import/no-cycle，warning 同样失败）
+npm run audit:deps                            # 审计生产依赖高危/严重漏洞（npm audit --omit=dev --audit-level=high）
 npm test                                      # 全量测试（node --test，含黄金 JSON 契约、package-lock.json 与 clients/gui/pubspec.lock 一致性及 https://pub.dev 源校验、.fvmrc 与 CI/Release 工作流 Flutter SDK 联动校验）
 npm install --package-lock-only               # 修改 package.json 依赖后同步更新 package-lock.json
 npm run verify                                # 双端全量校验（format:check + typecheck + lint + test + gui:analyze + gui:test；自动按 FLUTTER_BIN → fvm → ~/fvm/versions/3.47.9/bin/flutter → flutter 解析，干净检出时自动补跑 pub get --enforce-lockfile）
@@ -136,6 +137,12 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 - **`gui-macos-changes`**（`ubuntu-latest`）：在 `pull_request` 事件上检测 `clients/gui/**`、`.fvmrc`、`scripts/run-flutter.mjs`、`.github/workflows/ci.yml` 路径改动并输出 `should_run`；在 `master` 分支 `push` 上恒定输出 `should_run=true`。
 - **`gui-macos-verify`**（`macos-15`，通过根目录 `working-directory: .` 步骤从 `.fvmrc` 动态读取 Flutter 版本，默认工作目录 `clients/gui`，仅在 `should_run == 'true'` 时运行）：`flutter pub get --enforce-lockfile` → `flutter build macos --debug --no-pub` → 在 `clients/gui/macos` 下运行 `xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO` 执行原生 `RunnerTests` → `flutter build macos --release --no-pub` 并对 `SuperAgent.app`、`App.framework`（Mach-O `arm64`）与 `Release.entitlements` 执行冒烟检查（本地复现可运行 `npm run gui:build:macos` 及上述 `xcodebuild test` 命令）。
 - **`gui-macos-gate`**（`ubuntu-latest`，`if: always()`，依赖 `gui-macos-changes` 与 `gui-macos-verify`）：稳定的分支保护门禁状态检查；当 `gui-macos-verify` 通过或因无 macOS 相关改动被跳过时返回 `0`，若 `gui-macos-changes` 或 `gui-macos-verify` 失败或被取消则返回非零退出码。
+
+### 依赖安全审计（[`.github/workflows/dependency-audit.yml`](.github/workflows/dependency-audit.yml)）
+
+配合 [`.github/dependabot.yml`](.github/dependabot.yml) 以独立定时与手动触发方式运行（每日 UTC 03:00 定时巡检及 `workflow_dispatch` 手动触发，不作为 PR 或 Release 硬门禁，避免 npm audit API 故障/限流或新传递依赖公告阻塞无关 PR、热修与紧急发布）：
+
+- **`npm-audit`**（`ubuntu-latest`，只读 `contents: read`，Node.js `24`）：`npm ci --ignore-scripts` → `npm run audit:deps`（本地复现：`npm run audit:deps`）
 
 ### 发布流水线与本地 Release 校验（[`.github/workflows/release.yml`](.github/workflows/release.yml)）
 
