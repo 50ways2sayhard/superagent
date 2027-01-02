@@ -321,17 +321,26 @@ jobs:
           IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          args=(
-            release create "$RELEASE_TAG"
-            "dist/superagent-macos-arm64-${RELEASE_TAG}.zip"
-            "dist/superagent-web-${RELEASE_TAG}.tar.gz"
-            "dist/SHA256SUMS.txt"
-            --repo "$GITHUB_REPOSITORY"
-            --title "$RELEASE_TAG"
-            --generate-notes
-            --verify-tag
-          )
-          if [[ "$IS_PRERELEASE" == "true" ]]; then
-            args+=(--prerelease)
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            create_args=(
+              release create "$RELEASE_TAG"
+              --draft
+              --repo "$GITHUB_REPOSITORY"
+              --title "$RELEASE_TAG"
+              --generate-notes
+              --verify-tag
+            )
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              create_args+=(--prerelease)
+            fi
+            gh "${create_args[@]}"
           fi
-          gh "${args[@]}"
+          gh release upload "$RELEASE_TAG" \
+            "dist/superagent-macos-arm64-${RELEASE_TAG}.zip" \
+            "dist/superagent-web-${RELEASE_TAG}.tar.gz" \
+            "dist/SHA256SUMS.txt" \
+            --clobber \
+            --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" \
+            --draft=false \
+            --repo "$GITHUB_REPOSITORY"
