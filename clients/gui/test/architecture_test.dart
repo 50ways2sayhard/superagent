@@ -469,6 +469,27 @@ void main() {
     );
   });
 
+  test('raw InkWell( and InkResponse( calls are forbidden in lib/ (use FocusableInteractiveControl)', () {
+    final pattern = RegExp(r'\b(?:InkWell|InkResponse)\s*\(');
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      final lines = file.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        final trimmed = lines[i].trimLeft();
+        if (trimmed.startsWith('//')) continue;
+        if (pattern.hasMatch(lines[i])) {
+          violations.add('$rel:${i + 1}');
+        }
+      }
+    }
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use FocusableInteractiveControl (lib/core/widgets/focusable_interactive_control.dart) instead of raw InkWell( or InkResponse( so every interactive control renders a WCAG 2.2 AA 2px foreground focus ring (SC 2.4.7 / SC 1.4.11).',
+    );
+  });
+
   group('AppTooltip + InkWell and FocusableInteractiveControl semantic guardrails', () {
     int findMatchingParenAware(String s, int openIndex) {
       var depth = 0;

@@ -1018,30 +1018,36 @@ class _PlanDetailPaneState extends State<PlanDetailPane>
           for (final t in needsAttentionTickets)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: InkWell(
+              child: FocusableInteractiveControl(
                 onTap: () => openTicketInRightPanel(context, t.id),
                 borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 6,
+                builder: (context, hovered, _) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: hovered ? sa.hoverOverlay : Colors.transparent,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusXs),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '• ${t.displayTitle} (${t.displayPhaseLabel})',
-                          style: theme.typography.body.xs.copyWith(
-                            color: sa.onSurface,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '• ${t.displayTitle} (${t.displayPhaseLabel})',
+                            style: theme.typography.body.xs.copyWith(
+                              color: sa.onSurface,
+                            ),
                           ),
                         ),
-                      ),
-                      Icon(
-                        LucideIcons.chevronRight,
-                        size: 14,
-                        color: sa.onSurfaceVariant,
-                      ),
-                    ],
+                        Icon(
+                          LucideIcons.chevronRight,
+                          size: 14,
+                          color: sa.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

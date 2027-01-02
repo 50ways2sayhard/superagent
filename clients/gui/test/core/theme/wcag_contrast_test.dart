@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
 import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -64,6 +65,7 @@ void main() {
           ('card', t.card),
           ('softCard', t.softCard),
           ('elevated', t.elevated),
+          ('active', t.active),
         ];
         for (final (surfaceName, surface) in surfaces) {
           final ratio = _contrastRatio(t.borderFocus, surface);
@@ -73,6 +75,53 @@ void main() {
             reason:
                 '[${mode.name}] borderFocus on $surfaceName: '
                 '${ratio.toStringAsFixed(2)}:1 < 3.0:1',
+          );
+        }
+      }
+    });
+
+    test('buildAppMaterialTheme sets an explicit focusColor meeting >= 3.0:1 non-text contrast in light and dark themes', () {
+      final themes =
+          <({String name, AppThemeData theme, AppVisualTokens tokens})>[
+            (
+              name: 'light',
+              theme: systemCjkLightDesktopTheme,
+              tokens: AppVisualTokens.light,
+            ),
+            (
+              name: 'dark',
+              theme: systemCjkDarkDesktopTheme,
+              tokens: AppVisualTokens.dark,
+            ),
+          ];
+
+      for (final entry in themes) {
+        final materialTheme = buildAppMaterialTheme(entry.theme);
+        final focusColor = materialTheme.focusColor;
+        expect(
+          focusColor,
+          equals(entry.tokens.borderFocus),
+          reason:
+              '[${entry.name}] buildAppMaterialTheme must explicitly set '
+              'focusColor to AppVisualTokens.borderFocus instead of falling '
+              'back to Flutter\'s 12% opacity default.',
+        );
+        final surfaces = <(String, Color)>[
+          ('canvas', entry.tokens.canvas),
+          ('panel', entry.tokens.panel),
+          ('card', entry.tokens.card),
+          ('softCard', entry.tokens.softCard),
+          ('elevated', entry.tokens.elevated),
+          ('active', entry.tokens.active),
+        ];
+        for (final (surfaceName, surface) in surfaces) {
+          final ratio = _contrastRatio(focusColor, surface);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(3.0),
+            reason:
+                '[${entry.name}] buildAppMaterialTheme.focusColor on '
+                '$surfaceName: ${ratio.toStringAsFixed(2)}:1 < 3.0:1',
           );
         }
       }

@@ -27,6 +27,7 @@ import 'package:superagent_gui/features/shell/ui/center/project_mention.dart';
 import 'package:superagent_gui/features/shell/ui/center/workbench_composer.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/core/widgets/editorial_card_primitives.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
 import 'package:superagent_gui/features/plans/ui/plan_conversation_tab.dart'
     show planSessionSummaryLine, splitPlanActivitiesByReply;
@@ -1770,18 +1771,20 @@ void main() {
       );
       expect(rowText, findsOneWidget);
 
-      final inkFinder = find.ancestor(
+      final controlFinder = find.ancestor(
         of: rowText,
-        matching: find.byType(InkWell),
+        matching: find.byType(FocusableInteractiveControl),
       );
-      final inkwell = tester.widget<InkWell>(inkFinder.first);
-      expect(inkwell.borderRadius, isNotNull);
+      final control = tester.widget<FocusableInteractiveControl>(
+        controlFinder.first,
+      );
+      expect(control.borderRadius, isNotNull);
 
       // The hover hit area must breathe around the glyphs instead of hugging
       // the bare text line height.
-      final inkSize = tester.getSize(inkFinder.first);
+      final controlSize = tester.getSize(controlFinder.first);
       final textSize = tester.getSize(rowText);
-      expect(inkSize.height, greaterThan(textSize.height + 8));
+      expect(controlSize.height, greaterThan(textSize.height + 8));
     },
   );
 

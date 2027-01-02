@@ -230,6 +230,7 @@ class EditorialGhostAction extends StatelessWidget {
     final tokens = context.visualTokens;
     final enabled = onTap != null;
     final hasLabel = label.isNotEmpty;
+    final hasTooltip = tooltip != null && tooltip!.isNotEmpty;
     final explicitSemantic = semanticLabel?.trim();
     final trimmedLabel = label.trim();
     final trimmedTooltip = tooltip?.trim();
@@ -237,60 +238,64 @@ class EditorialGhostAction extends StatelessWidget {
         (explicitSemantic != null && explicitSemantic.isNotEmpty)
         ? explicitSemantic
         : (trimmedLabel.isNotEmpty ? trimmedLabel : trimmedTooltip);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusXs);
 
     return FocusableInteractiveControl(
-      onTap: onTap,
-      enabled: enabled,
       focusNode: focusNode,
       expanded: expanded,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+      onTap: onTap,
+      enabled: enabled,
+      disabledMouseCursor: MouseCursor.defer,
+      borderRadius: radius,
       semanticLabel: effectiveSemanticLabel,
       builder: (context, hovered, _) {
         final fg =
             foregroundColor ??
             (enabled && hovered ? tokens.textPrimary : tokens.textSecondary);
         final effectiveFg = enabled ? fg : AppVisualTokens.disabledOf(fg);
-        Widget body = Container(
+        Widget inner = DecoratedBox(
           decoration: BoxDecoration(
             color: enabled && hovered ? tokens.hover : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            borderRadius: radius,
           ),
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 5 : 6,
-            vertical: compact ? 3 : 4,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 12.5, color: effectiveFg),
-                if (hasLabel) SizedBox(width: compact ? 3.5 : 4.5),
-              ],
-              if (hasLabel)
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: compact ? 11.5 : 12,
-                    fontWeight: FontWeight.w500,
-                    color: effectiveFg,
-                    height: 1.2,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 5 : 6,
+              vertical: compact ? 3 : 4,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 12.5, color: effectiveFg),
+                  if (hasLabel) SizedBox(width: compact ? 3.5 : 4.5),
+                ],
+                if (hasLabel)
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: compact ? 11.5 : 12,
+                      fontWeight: FontWeight.w500,
+                      color: effectiveFg,
+                      height: 1.2,
+                    ),
                   ),
-                ),
-              if (trailingIcon != null) ...[
-                const SizedBox(width: 2.5),
-                Icon(trailingIcon, size: 12, color: effectiveFg),
+                if (trailingIcon != null) ...[
+                  const SizedBox(width: 2.5),
+                  Icon(trailingIcon, size: 12, color: effectiveFg),
+                ],
               ],
-            ],
+            ),
           ),
         );
-        if (tooltip != null && tooltip!.isNotEmpty) {
-          body = AppTooltip(
+        if (hasTooltip) {
+          inner = AppTooltip(
             message: tooltip!,
             excludeFromSemantics: true,
-            child: body,
+            child: inner,
           );
         }
-        return body;
+        return inner;
       },
     );
   }

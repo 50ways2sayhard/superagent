@@ -14,6 +14,7 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/role_avatar.dart';
@@ -470,105 +471,101 @@ class TicketListTile extends StatelessWidget {
     );
 
     if (density == TicketTileDensity.compact) {
+      final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
       return Padding(
         padding: const EdgeInsets.only(bottom: 2),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: Material(
-            color: selected ? tokens.active : Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+        child: FocusableInteractiveControl(
+          key: Key('shell.ticketTile.${ticket.id}'),
+          borderRadius: radius,
+          selected: selected,
+          excludeSemantics: false,
+          onTap: onTap,
+          builder: (context, hovered, _) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: selected
+                  ? tokens.active
+                  : (hovered ? tokens.hover : Colors.transparent),
+              borderRadius: radius,
             ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: Key('shell.ticketTile.${ticket.id}'),
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              hoverColor: tokens.hover,
-              onTap: onTap,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 34),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6.5,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      TicketStatusIcon(ticket: ticket, size: 13),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          ticket.displayTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 13,
-                            fontWeight: selected
-                                ? FontWeight.w500
-                                : FontWeight.w400,
-                            color: selected
-                                ? tokens.textPrimary
-                                : tokens.textSecondary,
-                            height: 1.25,
-                          ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 34),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6.5,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    TicketStatusIcon(ticket: ticket, size: 13),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        ticket.displayTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 13,
+                          fontWeight: selected
+                              ? FontWeight.w500
+                              : FontWeight.w400,
+                          color: selected
+                              ? tokens.textPrimary
+                              : tokens.textSecondary,
+                          height: 1.25,
                         ),
                       ),
-                      if (onUnsnooze != null) ...[
-                        const SizedBox(width: 6),
-                        if (ticket.snoozedUntil != null) ...[
-                          Text(
-                            _formatRemainingSnoozeShort(ticket.snoozedUntil),
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11,
-                              color: tokens.textTertiary,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
+                    ),
+                    if (onUnsnooze != null) ...[
+                      const SizedBox(width: 6),
+                      if (ticket.snoozedUntil != null) ...[
+                        Text(
+                          _formatRemainingSnoozeShort(ticket.snoozedUntil),
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textTertiary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
-                          const SizedBox(width: 6),
-                        ],
-                        EditorialGhostAction(
-                          key: Key('shell.ticketTile.unsnooze.${ticket.id}'),
-                          label: '恢复提醒',
-                          compact: true,
-                          foregroundColor: tokens.textPrimary,
-                          onTap: onUnsnooze,
                         ),
-                      ] else ...[
-                        if (elapsed != null) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            elapsed,
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 12,
-                              color: tokens.textTertiary,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                              height: 1.2,
-                            ),
+                        const SizedBox(width: 6),
+                      ],
+                      EditorialGhostAction(
+                        key: Key('shell.ticketTile.unsnooze.${ticket.id}'),
+                        label: '恢复提醒',
+                        compact: true,
+                        foregroundColor: tokens.textPrimary,
+                        onTap: onUnsnooze,
+                      ),
+                    ] else ...[
+                      if (elapsed != null) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          elapsed,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 12,
+                            color: tokens.textTertiary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            height: 1.2,
                           ),
-                        ],
-                        if (onArchive != null) ...[
-                          const SizedBox(width: 4),
-                          AppIconButton(
-                            key: Key('shell.ticketTile.archive.${ticket.id}'),
-                            semanticLabel: '归档',
-                            variant: SaButtonVariant.ghost,
-                            size: SaButtonSize.xs,
-                            onPress: onArchive,
-                            child: Icon(
-                              LucideIcons.archive,
-                              size: 12,
-                              color: tokens.textTertiary,
-                            ),
+                        ),
+                      ],
+                      if (onArchive != null) ...[
+                        const SizedBox(width: 4),
+                        AppIconButton(
+                          key: Key('shell.ticketTile.archive.${ticket.id}'),
+                          semanticLabel: '归档',
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          onPress: onArchive,
+                          child: Icon(
+                            LucideIcons.archive,
+                            size: 12,
+                            color: tokens.textTertiary,
                           ),
-                        ],
+                        ),
                       ],
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),
@@ -591,6 +588,7 @@ class TicketListTile extends StatelessWidget {
     final hasRightFooter =
         activityCount > 0 || onQuote != null || showSnoozeActions;
 
+    final cardRadius = BorderRadius.circular(AppVisualTokens.radiusLg);
     return EditorialCardSurface(
       variant: ticket.phase.needsPerson
           ? EditorialCardVariant.elevated
@@ -598,267 +596,264 @@ class TicketListTile extends StatelessWidget {
       selected: selected,
       radius: AppVisualTokens.radiusLg,
       margin: const EdgeInsets.only(bottom: 10),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: Material(
-          type: MaterialType.transparency,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: Key('shell.ticketTile.${ticket.id}'),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            hoverColor: tokens.hover,
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  EditorialMetaHeader(
-                    leading: TicketStatusIcon(ticket: ticket, size: 13.5),
-                    statusLabel: visual.label,
-                    statusMuted: ticket.phase.isInactive,
-                    elapsed: elapsed,
-                    metaSegments: [if (projectScope != null) '#$projectScope'],
-                    trailing: onArchive != null
-                        ? AppIconButton(
-                            key: Key('shell.ticketTile.archive.${ticket.id}'),
-                            semanticLabel: '归档',
-                            variant: SaButtonVariant.ghost,
-                            size: SaButtonSize.xs,
-                            onPress: onArchive,
-                            child: Icon(
-                              LucideIcons.archive,
-                              size: 13,
-                              color: tokens.textTertiary,
-                            ),
-                          )
-                        : null,
+      child: FocusableInteractiveControl(
+        key: Key('shell.ticketTile.${ticket.id}'),
+        borderRadius: cardRadius,
+        selected: selected,
+        excludeSemantics: false,
+        onTap: onTap,
+        builder: (context, hovered, _) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: hovered ? tokens.hover : Colors.transparent,
+            borderRadius: cardRadius,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EditorialMetaHeader(
+                  leading: TicketStatusIcon(ticket: ticket, size: 13.5),
+                  statusLabel: visual.label,
+                  statusMuted: ticket.phase.isInactive,
+                  elapsed: elapsed,
+                  metaSegments: [if (projectScope != null) '#$projectScope'],
+                  trailing: onArchive != null
+                      ? AppIconButton(
+                          key: Key('shell.ticketTile.archive.${ticket.id}'),
+                          semanticLabel: '归档',
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          onPress: onArchive,
+                          child: Icon(
+                            LucideIcons.archive,
+                            size: 13,
+                            color: tokens.textTertiary,
+                          ),
+                        )
+                      : null,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  ticket.displayTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textPrimary,
+                    height: 1.35,
                   ),
+                ),
+                if (preview != null) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    ticket.displayTitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.sm.copyWith(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
-                      height: 1.35,
-                    ),
-                  ),
-                  if (preview != null) ...[
-                    const SizedBox(height: 6),
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          if (actorLabel != null) ...[
-                            TextSpan(
-                              text: actorLabel,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: tokens.textPrimary,
-                              ),
-                            ),
-                            TextSpan(
-                              text: ticket.phase.isWorking
-                                  ? ' · 进展 · '
-                                  : ' · 说明 · ',
-                              style: TextStyle(color: tokens.textTertiary),
-                            ),
-                          ],
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        if (actorLabel != null) ...[
                           TextSpan(
-                            text: preview,
-                            style: TextStyle(color: tokens.textSecondary),
+                            text: actorLabel,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                          TextSpan(
+                            text: ticket.phase.isWorking
+                                ? ' · 进展 · '
+                                : ' · 说明 · ',
+                            style: TextStyle(color: tokens.textTertiary),
                           ),
                         ],
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5, height: 1.45),
+                        TextSpan(
+                          text: preview,
+                          style: TextStyle(color: tokens.textSecondary),
+                        ),
+                      ],
                     ),
-                  ],
-                  if (hasLeftFooter || hasRightFooter) ...[
-                    const SizedBox(height: 10),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final condensed = constraints.maxWidth < 260;
-                        final forceTwoRowFooter =
-                            hasLeftFooter &&
-                            hasRightFooter &&
-                            constraints.maxWidth <
-                                ((worker != null || planId != null)
-                                    ? 310.0
-                                    : 245.0);
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, height: 1.45),
+                  ),
+                ],
+                if (hasLeftFooter || hasRightFooter) ...[
+                  const SizedBox(height: 10),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final condensed = constraints.maxWidth < 260;
+                      final forceTwoRowFooter =
+                          hasLeftFooter &&
+                          hasRightFooter &&
+                          constraints.maxWidth <
+                              ((worker != null || planId != null)
+                                  ? 310.0
+                                  : 245.0);
 
-                        Widget buildLeftFooter() {
-                          return _YieldingRow(
-                            children: [
-                              if (hasRole)
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    KeyedSubtree(
-                                      key: Key(
-                                        'shell.ticketTile.role.${ticket.id}',
-                                      ),
-                                      child: RoleAvatar(
-                                        roleName: role,
-                                        avatar: roleAvatar,
-                                        size: 14,
+                      Widget buildLeftFooter() {
+                        return _YieldingRow(
+                          children: [
+                            if (hasRole)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  KeyedSubtree(
+                                    key: Key(
+                                      'shell.ticketTile.role.${ticket.id}',
+                                    ),
+                                    child: RoleAvatar(
+                                      roleName: role,
+                                      avatar: roleAvatar,
+                                      size: 14,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      role,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: metaStyle.copyWith(
+                                        fontWeight: FontWeight.w500,
+                                        color: tokens.textSecondary,
                                       ),
                                     ),
-                                    const SizedBox(width: 5),
-                                    Flexible(
-                                      child: Text(
-                                        role,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: metaStyle.copyWith(
-                                          fontWeight: FontWeight.w500,
-                                          color: tokens.textSecondary,
-                                        ),
+                                  ),
+                                ],
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            if (worker != null)
+                              TicketWorkerChip(
+                                key: Key(
+                                  'shell.ticketTile.worker.${ticket.id}',
+                                ),
+                                worker: worker,
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            if (planId != null)
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 120,
+                                ),
+                                child: _PlanRefChip(
+                                  ticketId: ticket.id,
+                                  planId: planId,
+                                ),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                          ],
+                        );
+                      }
+
+                      Widget buildRightFooter() {
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (activityCount > 0) ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 3,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      LucideIcons.listTree,
+                                      size: 12,
+                                      color: tokens.textTertiary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      condensed
+                                          ? '$activityCount'
+                                          : '$activityCount 条动态',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: tokens.textTertiary,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
                                       ),
                                     ),
                                   ],
-                                )
-                              else
-                                const SizedBox.shrink(),
-                              if (worker != null)
-                                TicketWorkerChip(
-                                  key: Key(
-                                    'shell.ticketTile.worker.${ticket.id}',
-                                  ),
-                                  worker: worker,
-                                )
-                              else
-                                const SizedBox.shrink(),
-                              if (planId != null)
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 120,
-                                  ),
-                                  child: _PlanRefChip(
-                                    ticketId: ticket.id,
-                                    planId: planId,
-                                  ),
-                                )
-                              else
-                                const SizedBox.shrink(),
-                            ],
-                          );
-                        }
-
-                        Widget buildRightFooter() {
-                          return Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (activityCount > 0) ...[
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 3,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        LucideIcons.listTree,
-                                        size: 12,
-                                        color: tokens.textTertiary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        condensed
-                                            ? '$activityCount'
-                                            : '$activityCount 条动态',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: tokens.textTertiary,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
                                 ),
-                              ],
-                              if (onQuote != null) ...[
-                                if (activityCount > 0) const SizedBox(width: 4),
-                                EditorialGhostAction(
-                                  key: Key(
-                                    'shell.ticketTile.quote.${ticket.id}',
-                                  ),
-                                  icon: LucideIcons.quote,
-                                  label: condensed ? '' : '引用',
-                                  semanticLabel: '引用到主会话输入框',
-                                  tooltip: '引用到主会话输入框',
-                                  compact: true,
-                                  onTap: onQuote,
-                                ),
-                              ],
-                              if (showSnoozeActions) ...[
-                                if (activities.isNotEmpty || onQuote != null)
-                                  const SizedBox(width: 4),
-                                EditorialSnoozeMenu(
-                                  triggerKey: Key(
-                                    'shell.ticketTile.snoozeTrigger.${ticket.id}',
-                                  ),
-                                  key4h: Key(
-                                    'shell.ticketTile.snooze.4h.${ticket.id}',
-                                  ),
-                                  key1d: Key(
-                                    'shell.ticketTile.snooze.1d.${ticket.id}',
-                                  ),
-                                  key3d: Key(
-                                    'shell.ticketTile.snooze.3d.${ticket.id}',
-                                  ),
-                                  compact: true,
-                                  onSnooze: onSnooze!,
-                                ),
-                              ],
-                            ],
-                          );
-                        }
-
-                        if (!hasLeftFooter) {
-                          return Align(
-                            alignment: Alignment.centerRight,
-                            child: buildRightFooter(),
-                          );
-                        }
-                        if (!hasRightFooter) {
-                          return buildLeftFooter();
-                        }
-                        if (forceTwoRowFooter) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              buildLeftFooter(),
-                              const SizedBox(height: 6),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: buildRightFooter(),
                               ),
                             ],
-                          );
-                        }
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(child: buildLeftFooter()),
-                            const SizedBox(width: 8),
-                            buildRightFooter(),
+                            if (onQuote != null) ...[
+                              if (activityCount > 0) const SizedBox(width: 4),
+                              EditorialGhostAction(
+                                key: Key('shell.ticketTile.quote.${ticket.id}'),
+                                icon: LucideIcons.quote,
+                                label: condensed ? '' : '引用',
+                                semanticLabel: '引用到主会话输入框',
+                                tooltip: '引用到主会话输入框',
+                                compact: true,
+                                onTap: onQuote,
+                              ),
+                            ],
+                            if (showSnoozeActions) ...[
+                              if (activities.isNotEmpty || onQuote != null)
+                                const SizedBox(width: 4),
+                              EditorialSnoozeMenu(
+                                triggerKey: Key(
+                                  'shell.ticketTile.snoozeTrigger.${ticket.id}',
+                                ),
+                                key4h: Key(
+                                  'shell.ticketTile.snooze.4h.${ticket.id}',
+                                ),
+                                key1d: Key(
+                                  'shell.ticketTile.snooze.1d.${ticket.id}',
+                                ),
+                                key3d: Key(
+                                  'shell.ticketTile.snooze.3d.${ticket.id}',
+                                ),
+                                compact: true,
+                                onSnooze: onSnooze!,
+                              ),
+                            ],
                           ],
                         );
-                      },
-                    ),
-                  ],
+                      }
+
+                      if (!hasLeftFooter) {
+                        return Align(
+                          alignment: Alignment.centerRight,
+                          child: buildRightFooter(),
+                        );
+                      }
+                      if (!hasRightFooter) {
+                        return buildLeftFooter();
+                      }
+                      if (forceTwoRowFooter) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            buildLeftFooter(),
+                            const SizedBox(height: 6),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: buildRightFooter(),
+                            ),
+                          ],
+                        );
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: buildLeftFooter()),
+                          const SizedBox(width: 8),
+                          buildRightFooter(),
+                        ],
+                      );
+                    },
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),

@@ -193,106 +193,116 @@ class _ActivePlanRow extends StatelessWidget {
       );
     }
 
-    // Nearest Material is the rounded, clipped pill itself so row hover/ripple
-    // ink stays clipped inside the chip border (matches `.plan-chip`).
+    final radius = BorderRadius.circular(AppVisualTokens.radiusLg);
     return Material(
       color: sa.surfaceContainerLow,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+        borderRadius: radius,
         side: BorderSide(color: sa.outlineVariant),
       ),
-      child: InkWell(
+      child: FocusableInteractiveControl(
         key: Key('shell.composer.activePlan.${plan.slug}'),
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-        hoverColor: sa.surfaceContainer,
+        borderRadius: radius,
+        excludeSemantics: false,
         onTap: onOpen,
-        child: AppTooltip(
-          message: '${plan.title} · ${plan.status.label}',
-          excludeFromSemantics: true,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 28),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  StatusDot(tone: tone, size: 7),
-                  const SizedBox(width: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 120),
-                    child: Text(
-                      plan.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: sa.onSurface,
-                        height: 1.15,
-                        leadingDistribution: TextLeadingDistribution.even,
-                      ),
-                    ),
-                  ),
-                  if (pendingQuestions > 0) ...[
+        builder: (context, hovered, _) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: hovered ? sa.surfaceContainer : Colors.transparent,
+            borderRadius: radius,
+          ),
+          child: AppTooltip(
+            message: '${plan.title} · ${plan.status.label}',
+            excludeFromSemantics: true,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 28),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StatusDot(tone: tone, size: 7),
                     const SizedBox(width: 6),
-                    Container(
-                      key: Key(
-                        'shell.composer.activePlan.pendingQuestion.${plan.slug}',
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sa.badgeErrorBg,
-                        borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-                      ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 120),
                       child: Text(
-                        '待你回答',
+                        plan.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 10,
-                          height: 1.2,
-                          fontWeight: FontWeight.w600,
-                          color: sa.badgeErrorFg,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: sa.onSurface,
+                          height: 1.15,
+                          leadingDistribution: TextLeadingDistribution.even,
                         ),
                       ),
                     ),
-                  ],
-                  if (progressText != null) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      progressText,
-                      style: TextStyle(
-                        fontSize: 11,
+                    if (pendingQuestions > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        key: Key(
+                          'shell.composer.activePlan.pendingQuestion.${plan.slug}',
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: sa.badgeErrorBg,
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusXs,
+                          ),
+                        ),
+                        child: Text(
+                          '待你回答',
+                          style: TextStyle(
+                            fontSize: 10,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                            color: sa.badgeErrorFg,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (progressText != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        progressText,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: sa.onSurfaceVariant,
+                          height: 1.15,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 4),
+                    AppIconButton.compact(
+                      key: Key('shell.composer.activePlan.cite.${plan.slug}'),
+                      semanticLabel: '在输入框引用 @plan:${plan.slug}',
+                      borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 24,
+                        height: 24,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPress: onCite,
+                      child: Icon(
+                        LucideIcons.atSign,
+                        size: 12,
                         color: sa.onSurfaceVariant,
-                        height: 1.15,
-                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
+                    if (actionWidget != null) ...[
+                      const SizedBox(width: 4),
+                      actionWidget,
+                    ],
                   ],
-                  const SizedBox(width: 4),
-                  AppIconButton.compact(
-                    key: Key('shell.composer.activePlan.cite.${plan.slug}'),
-                    semanticLabel: '在输入框引用 @plan:${plan.slug}',
-                    borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-                    constraints: const BoxConstraints.tightFor(
-                      width: 24,
-                      height: 24,
-                    ),
-                    padding: EdgeInsets.zero,
-                    onPress: onCite,
-                    child: Icon(
-                      LucideIcons.atSign,
-                      size: 12,
-                      color: sa.onSurfaceVariant,
-                    ),
-                  ),
-                  if (actionWidget != null) ...[
-                    const SizedBox(width: 4),
-                    actionWidget,
-                  ],
-                ],
+                ),
               ),
             ),
           ),
