@@ -75,6 +75,10 @@ class FakeTransport implements SuperAgentTransport {
   bool previewLogStreamingSupported = true;
   Future<bool> Function({String? project, String? path})?
   onPreviewSubscribeLogs;
+  String? activePreviewLogSubToken;
+  int _previewSubEpoch = 0;
+  final List<String?> previewSubscribeTokens = [];
+  final List<String?> previewUnsubscribeTokens = [];
   final List<int?> previewLogsAfterSeqs = [];
   Object? previewStateError;
   Object? previewStartError;
@@ -5558,17 +5562,37 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
-  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  }) async {
     calls.add('preview/logs/subscribe:${project ?? path ?? ''}');
+    previewSubscribeTokens.add(token);
+    final epoch = ++_previewSubEpoch;
+    activePreviewLogSubToken = token;
     if (onPreviewSubscribeLogs != null) {
-      return onPreviewSubscribeLogs!(project: project, path: path);
+      final ok = await onPreviewSubscribeLogs!(project: project, path: path);
+      if (!ok && epoch == _previewSubEpoch) {
+        activePreviewLogSubToken = null;
+      }
+      return ok;
     }
-    return previewLogStreamingSupported && isWebSocketConnected;
+    final ok = previewLogStreamingSupported && isWebSocketConnected;
+    if (!ok && epoch == _previewSubEpoch) {
+      activePreviewLogSubToken = null;
+    }
+    return ok;
   }
 
   @override
-  Future<void> previewUnsubscribeLogs() async {
+  Future<void> previewUnsubscribeLogs({String? token}) async {
     calls.add('preview/logs/unsubscribe');
+    previewUnsubscribeTokens.add(token);
+    if (token == null || token == activePreviewLogSubToken) {
+      _previewSubEpoch++;
+      activePreviewLogSubToken = null;
+    }
   }
 
   @override
