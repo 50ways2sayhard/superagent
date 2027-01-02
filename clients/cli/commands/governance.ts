@@ -156,24 +156,6 @@ function parseNonNegativeInt(raw: string | undefined, flag: string): number {
   return n
 }
 
-async function confirmPrompt(question: string): Promise<boolean> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    const answer = await rl.question(question)
-    return /^y(es)?$/i.test(answer.trim())
-  } catch (err) {
-    if (
-      (err instanceof Error && err.name === 'AbortError') ||
-      (err as NodeJS.ErrnoException)?.code === 'ERR_USE_AFTER_CLOSE'
-    ) {
-      return false
-    }
-    throw err
-  } finally {
-    rl.close()
-  }
-}
-
 function parseCsv(raw: string | undefined): string[] | undefined {
   if (raw === undefined) return undefined
   const items = raw
@@ -442,17 +424,17 @@ export async function plan(api: Client, o: Opts, rest: string[]): Promise<number
       throw new UsageError('superagent plan delete <id|slug> [--yes] [--json]')
     }
     const rawRef = args[0]
-    if (process.stdin.isTTY && !o.yes && !o.force) {
-      const ok = await confirmPrompt(
-        `Delete plan ${rawRef} permanently? This cannot be undone. [y/N] `,
-      )
-      if (!ok) {
-        console.log('cancelled')
-        return 1
-      }
-    }
+    const planId = normalizePlanRef(rawRef)
+    const confirmed = await confirmAction({
+      yes: Boolean(o.yes || o.force),
+      json: o.json,
+      prompt: `Delete plan ${rawRef} permanently? This cannot be undone.`,
+      nonInteractiveMessage: `Refusing to permanently delete plan ${rawRef} without confirmation; re-run with --yes to proceed.`,
+      jsonData: { planId },
+    })
+    if (!confirmed) return 1
     const res = await api.call<{ deleted: true; planId: number; slug: string }>('plans/delete', {
-      planId: normalizePlanRef(rawRef),
+      planId,
     })
     if (o.json) return print(res)
     console.log(line([`plan ${res.planId}`, 'deleted', res.slug], {}))
