@@ -11,13 +11,19 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   /// Deferred [GovernanceSlice]s required while this widget is mounted.
   Set<GovernanceSlice> get requiredGovernanceSlices;
 
+  /// Whether [didChangeDependencies] subscribes to the ancestor
+  /// [GovernanceBloc] via `context.watch`.
+  ///
+  /// Widgets with strict rebuild-isolation guarantees can override this to
+  /// `false` and call [syncGovernanceBlocFromBuild] inside `build` so they
+  /// only react to [GovernanceBloc] instance replacement via `context.select`
+  /// without rebuilding on unrelated state emissions.
+  bool get watchGovernanceBlocInDependencies => true;
+
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation({required bool listen}) {
-    final nextBloc = listen
-        ? context.watch<GovernanceBloc?>()
-        : context.read<GovernanceBloc?>();
+  void _applyGovernanceSliceActivation(GovernanceBloc? nextBloc) {
     final nextSlices = Set<GovernanceSlice>.unmodifiable(
       requiredGovernanceSlices,
     );
@@ -44,10 +50,26 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  void _syncGovernanceSliceActivation({required bool listen}) {
+    final nextBloc = listen
+        ? context.watch<GovernanceBloc?>()
+        : context.read<GovernanceBloc?>();
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
+  /// Subscribes narrowly to the ancestor [GovernanceBloc] instance identity
+  /// inside `build` and transfers slice activations if the instance changes.
+  void syncGovernanceBlocFromBuild(BuildContext context) {
+    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
+      (bloc) => bloc,
+    );
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncGovernanceSliceActivation(listen: true);
+    _syncGovernanceSliceActivation(listen: watchGovernanceBlocInDependencies);
   }
 
   @override
@@ -66,76 +88,5 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
       bloc.add(GovernanceSlicesDeactivated(slices));
     }
     super.dispose();
-  }
-}
-
-/// Activates [slices] on the nearest ancestor [GovernanceBloc] without
-/// subscribing the host widget to unrelated [GovernanceBloc] state emissions.
-///
-/// Only reacts when the ancestor [GovernanceBloc] instance itself is replaced
-/// or removed, or when [slices] changes.
-class GovernanceSliceActivator extends StatefulWidget {
-  final Set<GovernanceSlice> slices;
-  final Widget child;
-
-  const GovernanceSliceActivator({
-    super.key,
-    required this.slices,
-    required this.child,
-  });
-
-  @override
-  State<GovernanceSliceActivator> createState() =>
-      _GovernanceSliceActivatorState();
-}
-
-class _GovernanceSliceActivatorState extends State<GovernanceSliceActivator> {
-  GovernanceBloc? _activatedGovernanceBloc;
-  Set<GovernanceSlice> _activatedSlices = const {};
-
-  void _sync(GovernanceBloc? nextBloc) {
-    final nextSlices = Set<GovernanceSlice>.unmodifiable(widget.slices);
-    final sameBloc = identical(_activatedGovernanceBloc, nextBloc);
-    final sameSlices =
-        _activatedSlices.length == nextSlices.length &&
-        _activatedSlices.containsAll(nextSlices);
-    if (sameBloc && sameSlices) return;
-
-    final previousBloc = _activatedGovernanceBloc;
-    final previousSlices = _activatedSlices;
-    if (previousBloc != null &&
-        previousSlices.isNotEmpty &&
-        !previousBloc.isClosed) {
-      previousBloc.add(GovernanceSlicesDeactivated(previousSlices));
-    }
-    if (nextBloc != null && nextSlices.isNotEmpty && !nextBloc.isClosed) {
-      _activatedGovernanceBloc = nextBloc;
-      _activatedSlices = nextSlices;
-      nextBloc.add(GovernanceSlicesActivated(nextSlices));
-    } else {
-      _activatedGovernanceBloc = null;
-      _activatedSlices = const {};
-    }
-  }
-
-  @override
-  void dispose() {
-    final bloc = _activatedGovernanceBloc;
-    final slices = _activatedSlices;
-    _activatedGovernanceBloc = null;
-    _activatedSlices = const {};
-    if (bloc != null && slices.isNotEmpty && !bloc.isClosed) {
-      bloc.add(GovernanceSlicesDeactivated(slices));
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
-      (bloc) => bloc,
-    );
-    _sync(nextBloc);
-    return widget.child;
   }
 }
