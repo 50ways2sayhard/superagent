@@ -73,6 +73,7 @@ class SaTokens {
   static const double space2xl = 32;
   static const double spaceSection = 48;
   static const double pageMargin = 24;
+  static const double minTargetSize = 24;
   static const double sidebarWidth = 240;
   static const double sidebarRailWidth = 56;
 
