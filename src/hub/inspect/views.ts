@@ -50,11 +50,12 @@ import {
   getLatestResolvedProposalForSourceTicket,
   getPendingProposalForSourceTicket,
   listLatestResolvedProposalsBySourceTicket,
+  listTicketBoardProposalsBySourceTicket,
 } from '../repos/control-proposals.ts'
 import {
   getNextPendingRetryEffect,
   hasPendingRoleCardEffect,
-  listNextPendingRetryEffectsByTicket,
+  listPendingTicketBoardEffects,
 } from '../repos/effects.ts'
 import {
   getLatestPlacementWaitingData,
@@ -81,9 +82,11 @@ import {
   getTicketInspectRow,
   listFirstTicketInputSummaries,
   listLiveTicketPhaseRows,
+  listTicketBoardRowsByLifecycle,
   listTicketDependencyGraph,
   listTicketInspectRowsByIds,
   listTicketInspectRowsByLifecycle,
+  type TicketBoardSummaryPreload,
   type TicketDependencyGraph,
   type TicketInspectRow,
   type TicketLifecycleScope,
@@ -252,6 +255,9 @@ interface TicketViewPreload {
   >
   resolvedProposals: Map<string, { id: string; status: string; summary: string; at: number }>
   todoCounts?: Map<string, { open: number; total: number }>
+  projectIndex?: ProjectLookupIndex
+  titles?: Map<string, string>
+  parsedPlacements?: Map<string, ParsedTicketPlacement | undefined>
 }
 
 interface ParsedTicketPlacement {
@@ -354,18 +360,25 @@ function ticketRowToView(
   activityMap?: ReadonlyMap<string, { latest: ActivityView; count: number }>,
   preloaded?: TicketViewPreload,
 ): TicketView {
-  const follows = (JSON.parse(r.follows) as FollowedThread[]).map(({ url, closed }) => ({
-    url,
-    closed,
-  }))
-  const placement = r.placement ? (JSON.parse(r.placement) as ParsedTicketPlacement) : undefined
+  const follows =
+    r.follows === '[]'
+      ? []
+      : (JSON.parse(r.follows) as FollowedThread[]).map(({ url, closed }) => ({
+          url,
+          closed,
+        }))
+  const placement = preloaded?.parsedPlacements
+    ? preloaded.parsedPlacements.get(r.id)
+    : r.placement
+      ? (JSON.parse(r.placement) as ParsedTicketPlacement)
+      : undefined
   const {
     projectId: effectiveProjectId,
     project: effectiveProjectName,
     scope: inferredScope,
-  } = resolveTicketProjectScope(c.projects, placement, follows[0]?.url)
+  } = resolveTicketProjectScope(c.projects, placement, follows[0]?.url, preloaded?.projectIndex)
   const titled = preloaded
-    ? preloaded.phasePreload.state.get(`ticket_title:${r.id}`)
+    ? (preloaded.titles?.get(r.id) ?? preloaded.phasePreload.state.get(`ticket_title:${r.id}`))
     : getState(c.db, `ticket_title:${r.id}`)
   const firstInput = !titled
     ? preloaded
@@ -565,47 +578,54 @@ function ticketRowToView(
   const todoCounts = preloaded?.todoCounts
     ? preloaded.todoCounts.get(r.id)
     : countTicketTodos(c.db, r.id)
-  return {
+  // Build with exact canonical key ordering matching the previous object-spread literal.
+  const ordered = {
     id: r.id,
     shortName: r.shortName,
     title,
-    ...(inferredScope ? { scope: inferredScope } : {}),
-    ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
-    ...(effectiveProjectName ? { project: effectiveProjectName } : {}),
-    ...(placement?.source ? { source: placement.source } : {}),
-    ...(placement?.role ? { role: placement.role } : {}),
-    ...(placement?.permissionMode ? { permissionMode: placement.permissionMode } : {}),
-    ...(placement?.sandboxPolicy ? { sandboxPolicy: placement.sandboxPolicy } : {}),
-    ...(placement?.effort ? { effort: placement.effort } : {}),
-    ...(externalIssue ? { externalIssue } : {}),
-    ...(worker ? { worker } : {}),
-    phase,
-    ...(statusReason ? { statusReason } : {}),
-    ...(statusDetail ? { statusDetail } : {}),
-    ...(canRetry ? { canRetry: true } : {}),
-    ...(retryRow
-      ? { retryAt: retryRow.nextAt, ...(retryAttempt !== undefined ? { retryAttempt } : {}) }
-      : {}),
-    ...(dependsOn.length ? { dependsOn } : {}),
-    ...(blocks.length ? { blocks } : {}),
-    ...(usageSummary ? { usageSummary } : {}),
-    ...(actSummary ? { latestActivity: actSummary.latest, activityCount: actSummary.count } : {}),
-    ...(todoCounts && todoCounts.total > 0
-      ? { openTodoCount: todoCounts.open, totalTodoCount: todoCounts.total }
-      : {}),
-    ...(typeof r.planId === 'number' ? { planId: r.planId } : {}),
-    ...(typeof r.planStepId === 'number' ? { planStepId: r.planStepId } : {}),
-    ...(placement?.parentTicketId ? { parentTicketId: placement.parentTicketId } : {}),
-    ...(placement?.branchedFromCheckpointId
-      ? { branchedFromCheckpointId: placement.branchedFromCheckpointId }
-      : {}),
-    createdAt: r.createdAt,
-    updatedAt,
-    ...(typeof snoozedUntil === 'number' ? { snoozedUntil } : {}),
-    follows,
-    ended: r.ended ? JSON.parse(r.ended) : null,
-    archived: archivedParsed,
+  } as TicketView
+  if (inferredScope) ordered.scope = inferredScope
+  if (effectiveProjectId) ordered.projectId = effectiveProjectId
+  if (effectiveProjectName) ordered.project = effectiveProjectName
+  if (placement?.source) ordered.source = placement.source
+  if (placement?.role) ordered.role = placement.role
+  if (placement?.permissionMode) ordered.permissionMode = placement.permissionMode
+  if (placement?.sandboxPolicy) ordered.sandboxPolicy = placement.sandboxPolicy
+  if (placement?.effort) ordered.effort = placement.effort
+  if (externalIssue) ordered.externalIssue = externalIssue
+  if (worker) ordered.worker = worker
+  ordered.phase = phase
+  if (statusReason) ordered.statusReason = statusReason
+  if (statusDetail) ordered.statusDetail = statusDetail
+  if (canRetry) ordered.canRetry = true
+  if (retryRow) {
+    ordered.retryAt = retryRow.nextAt
+    if (retryAttempt !== undefined) ordered.retryAttempt = retryAttempt
   }
+  if (dependsOn.length) ordered.dependsOn = dependsOn
+  if (blocks.length) ordered.blocks = blocks
+  if (usageSummary) ordered.usageSummary = usageSummary
+  if (actSummary) {
+    ordered.latestActivity = actSummary.latest
+    ordered.activityCount = actSummary.count
+  }
+  if (todoCounts && todoCounts.total > 0) {
+    ordered.openTodoCount = todoCounts.open
+    ordered.totalTodoCount = todoCounts.total
+  }
+  if (typeof r.planId === 'number') ordered.planId = r.planId
+  if (typeof r.planStepId === 'number') ordered.planStepId = r.planStepId
+  if (placement?.parentTicketId) ordered.parentTicketId = placement.parentTicketId
+  if (placement?.branchedFromCheckpointId) {
+    ordered.branchedFromCheckpointId = placement.branchedFromCheckpointId
+  }
+  ordered.createdAt = r.createdAt
+  ordered.updatedAt = updatedAt
+  if (typeof snoozedUntil === 'number') ordered.snoozedUntil = snoozedUntil
+  ordered.follows = follows
+  ordered.ended = r.ended ? JSON.parse(r.ended) : null
+  ordered.archived = archivedParsed
+  return ordered
 }
 
 function placementInitiator(placementRaw: string | null | undefined): string | undefined {
@@ -628,7 +648,13 @@ interface BuildTicketViewsHints {
   firstInputsFetchedIds?: ReadonlySet<string>
   phasePreload?: BulkPhasePreload
   phases?: Map<string, Phase>
+  boardSummary?: TicketBoardSummaryPreload
+  retryEffects?: Map<string, { nextAt: number; afterId: string | null; retryAttempt?: number }>
+  projectIndex?: ProjectLookupIndex
+  preferKeyLookup?: boolean
 }
+
+const SMALL_EXPLICIT_STATE_LOOKUP_LIMIT = 32
 
 function loadScopedTicketState(
   db: InspectCtx['db'],
@@ -638,20 +664,52 @@ function loadScopedTicketState(
     includePhaseKeys: boolean
     titleFetchedIds?: ReadonlySet<string>
     phaseKeysFetchedIds?: ReadonlySet<string>
+    preferKeyLookup?: boolean
   },
 ): Map<string, string> {
-  const keys: string[] = []
-  for (const r of rows) {
-    if (opts.includeTitles && !opts.titleFetchedIds?.has(r.id)) {
-      keys.push(`ticket_title:${r.id}`)
-    }
-    if (opts.includePhaseKeys && !r.ended && !r.archived && !opts.phaseKeysFetchedIds?.has(r.id)) {
-      for (const prefix of PHASE_STATE_PREFIXES) {
-        keys.push(`${prefix}${r.id}`)
+  if (opts.preferKeyLookup && rows.length <= SMALL_EXPLICIT_STATE_LOOKUP_LIMIT) {
+    const keys: string[] = []
+    for (const r of rows) {
+      if (opts.includeTitles && !opts.titleFetchedIds?.has(r.id)) {
+        keys.push(`ticket_title:${r.id}`)
+      }
+      if (
+        opts.includePhaseKeys &&
+        !r.ended &&
+        !r.archived &&
+        !opts.phaseKeysFetchedIds?.has(r.id)
+      ) {
+        for (const prefix of PHASE_STATE_PREFIXES) {
+          keys.push(`${prefix}${r.id}`)
+        }
       }
     }
+    return keys.length > 0 ? getStatesByKeys(db, keys) : new Map()
   }
-  return keys.length > 0 ? getStatesByKeys(db, keys) : new Map()
+
+  let needTitles = false
+  let needPhaseKeys = false
+  for (const r of rows) {
+    if (!needTitles && opts.includeTitles && !opts.titleFetchedIds?.has(r.id)) {
+      needTitles = true
+    }
+    if (
+      !needPhaseKeys &&
+      opts.includePhaseKeys &&
+      !r.ended &&
+      !r.archived &&
+      !opts.phaseKeysFetchedIds?.has(r.id)
+    ) {
+      needPhaseKeys = true
+    }
+    if (needTitles && needPhaseKeys) break
+  }
+
+  if (!needTitles && !needPhaseKeys) return new Map()
+  const prefixes: string[] = []
+  if (needTitles) prefixes.push('ticket_title:')
+  if (needPhaseKeys) prefixes.push(...PHASE_STATE_PREFIXES)
+  return listStateByPrefixes(db, prefixes)
 }
 
 function buildTicketViewsFromRows(
@@ -661,17 +719,22 @@ function buildTicketViewsFromRows(
   hints?: BuildTicketViewsHints,
 ): TicketView[] {
   if (rows.length === 0) return []
+  const boardSummary = hints?.boardSummary
   const usageMap = usageSummaryByTicket(c, scopedTicketIds)
   const activeSnoozes = activeSnoozeMap(c.db, c.now())
-  const activityMap = listTicketActivitySummaries(c.db, scopedTicketIds)
+  const activityMap =
+    boardSummary?.activityMap ?? listTicketActivitySummaries(c.db, scopedTicketIds)
+  const hasLiveRows = rows.some((r) => !r.ended && !r.archived)
+
   let state: Map<string, string>
-  if (scopedTicketIds !== undefined) {
+  if (scopedTicketIds !== undefined || boardSummary !== undefined || hints?.state !== undefined) {
     state = hints?.state ? new Map(hints.state) : new Map<string, string>()
     const fetched = loadScopedTicketState(c.db, rows, {
       includeTitles: true,
       includePhaseKeys: true,
-      titleFetchedIds: hints?.titleFetchedIds,
+      titleFetchedIds: boardSummary?.titleFetchedIds ?? hints?.titleFetchedIds,
       phaseKeysFetchedIds: hints?.phaseKeysFetchedIds,
+      preferKeyLookup: hints?.preferKeyLookup,
     })
     for (const [k, v] of fetched) {
       state.set(k, v)
@@ -680,7 +743,24 @@ function buildTicketViewsFromRows(
     state = listStateByPrefixes(c.db, ['ticket_title:', ...PHASE_STATE_PREFIXES])
   }
 
+  const parsedPlacements = new Map<string, ParsedTicketPlacement | undefined>()
+  const phaseInputs = rows.map((r) => {
+    const parsed = r.placement ? (JSON.parse(r.placement) as ParsedTicketPlacement) : undefined
+    parsedPlacements.set(r.id, parsed)
+    return {
+      id: r.id,
+      ended: r.ended,
+      archived: r.archived,
+      placement: parsed ?? null,
+      longLived: r.longLived,
+    }
+  })
+
   const deps = listTicketDependencyGraph(c.db)
+  let retryEffects: Map<string, { nextAt: number; afterId: string | null; retryAttempt?: number }>
+  let preloadedResolvedProposals:
+    | Map<string, { id: string; status: string; summary: string; at: number }>
+    | undefined
   let phasePreload: BulkPhasePreload
   let phases: Map<string, Phase>
   if (hints?.phasePreload && hints.phases) {
@@ -690,25 +770,47 @@ function buildTicketViewsFromRows(
     }
     const nonLiveIds = rows.filter((r) => Boolean(r.ended || r.archived)).map((r) => r.id)
     if (nonLiveIds.length > 0) {
-      const nonLiveAssignments = listLatestAssignmentSummariesByTicket(c.db, nonLiveIds)
-      for (const [id, summary] of nonLiveAssignments) {
-        phasePreload.latestAssignments.set(id, summary)
+      if (boardSummary) {
+        for (const id of nonLiveIds) {
+          const summary = boardSummary.latestAssignments.get(id)
+          if (summary) phasePreload.latestAssignments.set(id, summary)
+        }
+      } else {
+        const nonLiveAssignments = listLatestAssignmentSummariesByTicket(c.db, nonLiveIds)
+        for (const [id, summary] of nonLiveAssignments) {
+          phasePreload.latestAssignments.set(id, summary)
+        }
       }
     }
     phases = hints.phases
+    retryEffects = hasLiveRows
+      ? (hints.retryEffects ?? listPendingTicketBoardEffects(c.db).retryEffects)
+      : new Map()
   } else {
-    const latestAssignments = listLatestAssignmentSummariesByTicket(c.db, scopedTicketIds)
-    phasePreload = loadBulkPhasePreload(c, rows, {
+    const latestAssignments =
+      boardSummary?.latestAssignments ??
+      listLatestAssignmentSummariesByTicket(c.db, scopedTicketIds)
+    const boardEffects = hasLiveRows ? listPendingTicketBoardEffects(c.db) : undefined
+    const boardProposals = hasLiveRows
+      ? listTicketBoardProposalsBySourceTicket(c.db, c.now())
+      : undefined
+    preloadedResolvedProposals = boardProposals?.resolved
+    retryEffects = boardEffects?.retryEffects ?? new Map()
+    phasePreload = loadBulkPhasePreload(c, phaseInputs, {
       state,
       latestAssignments,
       unmetDeps: deps.unmet,
+      pendingRoleCardTickets: boardEffects?.pendingRoleCardTickets,
+      pendingProposals: boardProposals?.pending,
     })
-    phases = phasesOf(c, rows, phasePreload)
+    phases = phasesOf(c, phaseInputs, phasePreload)
   }
 
   const latestAssignments = phasePreload.latestAssignments
-  const hasLiveRows = rows.some((r) => !r.ended && !r.archived)
-  const missingTitleIds = rows.filter((r) => !state.get(`ticket_title:${r.id}`)).map((r) => r.id)
+  const titles = boardSummary?.titles
+  const missingTitleIds = rows
+    .filter((r) => !(titles?.has(r.id) || state.has(`ticket_title:${r.id}`)))
+    .map((r) => r.id)
   const firstInputs = new Map<string, { title: string | null; text: string | null }>(
     hints?.firstInputs,
   )
@@ -720,11 +822,10 @@ function buildTicketViewsFromRows(
       firstInputs.set(id, summary)
     }
   }
-  const maxJournalAt = maxJournalAtByTicket(c.db, scopedTicketIds)
-  const retryEffects = hasLiveRows
-    ? listNextPendingRetryEffectsByTicket(c.db)
-    : new Map<string, { nextAt: number; afterId: string | null; retryAttempt?: number }>()
-  const latestStartedAssignees = listLatestStartedAssigneesByTicket(c.db, scopedTicketIds)
+  const maxJournalAt = boardSummary?.maxJournalAt ?? maxJournalAtByTicket(c.db, scopedTicketIds)
+  const latestStartedAssignees =
+    boardSummary?.latestStartedAssignees ??
+    listLatestStartedAssigneesByTicket(c.db, scopedTicketIds)
 
   const unplacedAssignmentIds: string[] = []
   let needsResolvedProposals = false
@@ -747,12 +848,16 @@ function buildTicketViewsFromRows(
       ? listLatestPlacementWaitingDataByAssignments(c.db, unplacedAssignmentIds)
       : new Map()
   const resolvedProposals = needsResolvedProposals
-    ? listLatestResolvedProposalsBySourceTicket(c.db)
+    ? (preloadedResolvedProposals ?? listLatestResolvedProposalsBySourceTicket(c.db))
     : new Map()
-  const todoCounts = countTodosByTicketIds(
-    c.db,
-    rows.map((r) => r.id),
-  )
+  const todoCounts =
+    boardSummary?.todoCounts ??
+    countTodosByTicketIds(
+      c.db,
+      rows.map((r) => r.id),
+    )
+  const projectIndex =
+    hints?.projectIndex ?? (c.projects?.length ? buildProjectLookupIndex(c.projects) : undefined)
 
   const preloaded: TicketViewPreload = {
     phases,
@@ -765,6 +870,9 @@ function buildTicketViewsFromRows(
     placementWaitingByAssignment,
     resolvedProposals,
     todoCounts,
+    projectIndex,
+    titles,
+    parsedPlacements,
   }
   return rows.map((r) => ticketRowToView(c, r, usageMap, activeSnoozes, activityMap, preloaded))
 }
@@ -809,8 +917,16 @@ export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
   const searchQuery = opts?.search?.trim().toLowerCase() || undefined
 
   let rows: TicketInspectRow[]
-  if (opts?.ticketIds !== undefined) {
-    const uniqueIds = [...new Set(opts.ticketIds.filter(Boolean))]
+  let boardSummary: TicketBoardSummaryPreload | undefined
+  const isExplicitTicketIds = opts?.ticketIds !== undefined
+  const hasPreHydrationFilters =
+    scopedInitiator !== undefined ||
+    Boolean(projectTarget) ||
+    Boolean(requestedPhases && requestedPhases.size > 0) ||
+    Boolean(searchQuery) ||
+    opts?.limit !== undefined
+  if (isExplicitTicketIds) {
+    const uniqueIds = [...new Set(opts.ticketIds!.filter(Boolean))]
     if (uniqueIds.length === 0) return []
     const rawRows = listTicketInspectRowsByIds(c.db, uniqueIds)
     const byId = new Map(rawRows.map((r) => [r.id, r]))
@@ -822,7 +938,13 @@ export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
   } else {
     const lifecycle = lifecycleScopeForFilter(requestedPhases, opts?.includeArchived === true)
     if (lifecycle === 'none') return []
-    rows = listTicketInspectRowsByLifecycle(c.db, lifecycle)
+    if (!hasPreHydrationFilters) {
+      const loaded = listTicketBoardRowsByLifecycle(c.db, lifecycle)
+      rows = loaded.rows
+      boardSummary = loaded.boardSummary
+    } else {
+      rows = listTicketInspectRowsByLifecycle(c.db, lifecycle)
+    }
   }
 
   if (rows.length === 0) return []
@@ -834,9 +956,15 @@ export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
     if (rows.length === 0) return []
   }
 
+  const hints: BuildTicketViewsHints = {
+    ...(boardSummary ? { boardSummary } : {}),
+    ...(isExplicitTicketIds ? { preferKeyLookup: true } : {}),
+  }
+
   // 2. Filter by project / scope before hydration using the shared resolver.
   if (projectTarget) {
     const projectIndex = buildProjectLookupIndex(c.projects)
+    hints.projectIndex = projectIndex
     const canStopAtLimit =
       (!requestedPhases || requestedPhases.size === 0) && !searchQuery && opts?.limit !== undefined
     if (canStopAtLimit) {
@@ -854,8 +982,6 @@ export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
     }
     if (rows.length === 0) return []
   }
-
-  const hints: BuildTicketViewsHints = {}
 
   // 3. Filter by phase before hydration, computing phasesOf only for live candidates.
   if (requestedPhases && requestedPhases.size > 0) {
@@ -876,8 +1002,14 @@ export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
       const liveState = loadScopedTicketState(c.db, liveRows, {
         includeTitles: false,
         includePhaseKeys: true,
+        preferKeyLookup: isExplicitTicketIds,
       })
-      const phasePreload = loadBulkPhasePreload(c, liveRows, { state: liveState })
+      const boardEffects = listPendingTicketBoardEffects(c.db)
+      const phasePreload = loadBulkPhasePreload(c, liveRows, {
+        state: liveState,
+        latestAssignments: boardSummary?.latestAssignments,
+        pendingRoleCardTickets: boardEffects.pendingRoleCardTickets,
+      })
       const livePhases = phasesOf(c, liveRows, phasePreload)
       for (const [id, phase] of livePhases) {
         resolvedPhases.set(id, phase)
@@ -886,6 +1018,7 @@ export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
       hints.phaseKeysFetchedIds = new Set(liveRows.map((r) => r.id))
       hints.phasePreload = phasePreload
       hints.phases = resolvedPhases
+      hints.retryEffects = boardEffects.retryEffects
     }
 
     rows = rows.filter((r) => {
@@ -1099,6 +1232,7 @@ export function ticketsByIds(
     c,
     rows,
     rows.map((r) => r.id),
+    { preferKeyLookup: true },
   )
   const byId = new Map(views.map((v) => [v.id, v]))
   const ordered: TicketView[] = []

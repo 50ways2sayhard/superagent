@@ -1900,6 +1900,23 @@ export function listRecentTicketActivities(db: Db, ticketId: string, limit = 5):
   return rows.reverse().map(mapActivityRow)
 }
 
+export function mapSlimActivitySummary(r: {
+  id: number
+  assignment_id: string
+  kind: string
+  text: string
+  meta: string | null
+  at: number
+}): ActivityView {
+  const mapped = mapActivityRow(r)
+  if (mapped.meta) {
+    const { output: _, inputSummary: __, thinkingText: ___, ...slimMeta } = mapped.meta
+    mapped.meta = Object.keys(slimMeta).length > 0 ? slimMeta : undefined
+  }
+  if (!mapped.meta) delete mapped.meta
+  return mapped
+}
+
 export function listTicketActivitySummaries(
   db: Db,
   ticketIds?: string | readonly string[],
@@ -1908,14 +1925,8 @@ export function listTicketActivitySummaries(
   const out = new Map<string, { latest: ActivityView; count: number }>()
   const addRows = (rows: RawSummaryRow[]) => {
     for (const r of rows) {
-      const mapped = mapActivityRow(r)
-      if (mapped.meta) {
-        const { output: _, inputSummary: __, thinkingText: ___, ...slimMeta } = mapped.meta
-        mapped.meta = Object.keys(slimMeta).length > 0 ? slimMeta : undefined
-      }
-      if (!mapped.meta) delete mapped.meta
       out.set(r.ticket_id, {
-        latest: mapped,
+        latest: mapSlimActivitySummary(r),
         count: r.cnt,
       })
     }

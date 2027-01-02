@@ -10,6 +10,11 @@ import {
   markAssignmentEnded,
   markAssignmentRunning,
 } from '../../src/hub/repos/assignments.ts'
+import {
+  listLatestStartedAssigneesByTicket,
+  maxJournalAtByTicket,
+} from '../../src/hub/repos/journal.ts'
+import { listTicketBoardRowsByLifecycle } from '../../src/hub/repos/tickets.ts'
 import { ticket, tickets } from '../../src/hub/inspect/views.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -734,6 +739,358 @@ test('missing ticket_summary fallback does not swallow unrelated SQLite errors w
       () => listLatestAssignmentSummariesByTicket(db, undefined),
       (err: unknown) =>
         err instanceof Error && (err as Error & { code?: unknown }).code === 'ERR_SQLITE_ERROR',
+    )
+  } finally {
+    db.close()
+  }
+})
+
+function referenceMaxJournalAt(db: Db): Map<string, number> {
+  const rows = db
+    .prepare(
+      'SELECT ticket_id, MAX(at) AS at FROM journal WHERE ticket_id IS NOT NULL GROUP BY ticket_id',
+    )
+    .all() as { ticket_id: string; at: number | null }[]
+  const map = new Map<string, number>()
+  for (const r of rows) {
+    if (typeof r.at === 'number') map.set(r.ticket_id, r.at)
+  }
+  return map
+}
+
+function referenceLatestStartedAssignees(
+  db: Db,
+): Map<string, { assigneeJson: string; kind: string }> {
+  const rows = db
+    .prepare(
+      `SELECT j.ticket_id,
+              json_extract(j.data, '$.assignee') AS assignee,
+              x.role AS kind
+         FROM (
+           SELECT ticket_id, MAX(seq) AS max_seq
+             FROM journal
+            WHERE kind = 'assignment.started'
+              AND ticket_id IS NOT NULL
+              AND json_extract(data, '$.assignee') IS NOT NULL
+            GROUP BY ticket_id
+         ) latest
+         JOIN journal j ON j.seq = latest.max_seq
+         JOIN assignment x ON x.id = j.assignment_id`,
+    )
+    .all() as { ticket_id: string; assignee: string; kind: string }[]
+  const map = new Map<string, { assigneeJson: string; kind: string }>()
+  for (const r of rows) {
+    map.set(r.ticket_id, { assigneeJson: r.assignee, kind: r.kind })
+  }
+  return map
+}
+
+test('upgrading an existing ticket_summary table without journal columns backfills accurately and falls back cleanly on readOnly openStore', () => {
+  const dir = tempDir('sa-ticket-summary-journal-upgrade-')
+  const dbPath = join(dir, 'hub.db')
+
+  // 1. Seed a pre-upgrade DB that has the original 6-column ticket_summary table without journal columns/triggers
+  const preUpgrade = openStore(dbPath)
+  try {
+    preUpgrade.exec(`
+      DROP TRIGGER IF EXISTS ticket_summary_journal_after_insert;
+      DROP TRIGGER IF EXISTS ticket_summary_journal_after_delete;
+      DROP TRIGGER IF EXISTS ticket_summary_journal_after_update;
+      DROP TRIGGER IF EXISTS ticket_summary_activity_after_delete;
+      DROP TRIGGER IF EXISTS ticket_summary_activity_after_update;
+      DROP TRIGGER IF EXISTS ticket_summary_assignment_after_delete;
+      DROP TRIGGER IF EXISTS ticket_summary_assignment_after_update;
+      DROP TABLE IF EXISTS ticket_summary;
+      CREATE TABLE ticket_summary (
+        ticket_id TEXT PRIMARY KEY,
+        activity_count INTEGER NOT NULL DEFAULT 0,
+        latest_activity_id INTEGER,
+        latest_assignment_id TEXT,
+        latest_assignment_created_at INTEGER,
+        latest_assignment_rowid INTEGER
+      );
+    `)
+    tx(preUpgrade, () => {
+      insertTicket(preUpgrade, 'T-1', 1_000, false)
+      insertTicket(preUpgrade, 'T-2', 1_001, false)
+      insertTicket(preUpgrade, 'T-3', 1_002, true)
+      insertAssignmentWithDepth(preUpgrade, {
+        id: 'A-1',
+        ticketId: 'T-1',
+        role: 'work',
+        prompt: 'p1',
+        context: [],
+        attempt: 1,
+        createdAt: 2_000,
+        depth: 0,
+      })
+      insertAssignmentWithDepth(preUpgrade, {
+        id: 'A-1-rev',
+        ticketId: 'T-1',
+        role: 'review',
+        prompt: 'p2',
+        context: [],
+        attempt: 1,
+        createdAt: 2_500,
+        depth: 0,
+      })
+      preUpgrade
+        .prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(
+          2_100,
+          'assignment.started',
+          'T-1',
+          'A-1',
+          JSON.stringify({ assignee: { profile: 'p-work', agent: 'claude-code' } }),
+        )
+      preUpgrade
+        .prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(
+          2_600,
+          'assignment.started',
+          'T-1',
+          'A-1-rev',
+          JSON.stringify({ assignee: { profile: 'p-rev', agent: 'codex' } }),
+        )
+      // Out-of-order timestamp and non-assignee journal entries
+      preUpgrade
+        .prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(4_000, 'assignment.ended', 'T-1', 'A-1-rev', JSON.stringify({ durationMs: 500 }))
+      preUpgrade
+        .prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(3_000, 'ticket.note', 'T-2', null, JSON.stringify({ msg: 'hi' }))
+      // Global journal entry with NULL ticket_id must be ignored
+      preUpgrade
+        .prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(9_999, 'hub.started', null, null, JSON.stringify({}))
+    })
+  } finally {
+    preUpgrade.close()
+  }
+
+  // 2. Read-only open on pre-upgrade DB: must not mutate schema and must fall back cleanly
+  const ro = openStore(dbPath, { readOnly: true })
+  let roViews: ReturnType<typeof tickets>
+  let roMaxJournal: Map<string, number>
+  let roStarted: Map<string, { assigneeJson: string; kind: string }>
+  try {
+    const cols = ro.prepare('PRAGMA table_info(ticket_summary)').all() as { name: string }[]
+    assert.equal(
+      cols.some((c) => c.name === 'max_journal_at'),
+      false,
+    )
+    assert.equal(
+      cols.some((c) => c.name === 'latest_started_journal_seq'),
+      false,
+    )
+
+    roMaxJournal = maxJournalAtByTicket(ro)
+    assert.deepStrictEqual(roMaxJournal, referenceMaxJournalAt(ro))
+    assert.deepStrictEqual(maxJournalAtByTicket(ro, ['T-1', 'T-2', 'T-3']), roMaxJournal)
+
+    roStarted = listLatestStartedAssigneesByTicket(ro)
+    assert.deepStrictEqual(roStarted, referenceLatestStartedAssignees(ro))
+    assert.deepStrictEqual(listLatestStartedAssigneesByTicket(ro, ['T-1', 'T-2']), roStarted)
+
+    const boardFallback = listTicketBoardRowsByLifecycle(ro, 'all')
+    assert.equal(boardFallback.boardSummary, undefined)
+    assert.equal(boardFallback.rows.length, 3)
+
+    roViews = tickets({ db: ro, now: () => 10_000, projects: [] }, { includeArchived: true })
+    assert.equal(roViews.length, 3)
+  } finally {
+    ro.close()
+  }
+
+  // 3. Writable open: adds columns, backfills in one transaction, upgrades triggers
+  const upgraded = openStore(dbPath)
+  try {
+    const cols = upgraded.prepare('PRAGMA table_info(ticket_summary)').all() as { name: string }[]
+    assert.ok(cols.some((c) => c.name === 'max_journal_at'))
+    assert.ok(cols.some((c) => c.name === 'latest_started_journal_seq'))
+
+    assert.deepStrictEqual(maxJournalAtByTicket(upgraded), roMaxJournal)
+    assert.deepStrictEqual(listLatestStartedAssigneesByTicket(upgraded), roStarted)
+
+    const boardLoaded = listTicketBoardRowsByLifecycle(upgraded, 'all')
+    assert.ok(boardLoaded.boardSummary)
+    assert.deepStrictEqual(boardLoaded.boardSummary.maxJournalAt, roMaxJournal)
+    assert.deepStrictEqual(boardLoaded.boardSummary.latestStartedAssignees, roStarted)
+
+    const upgradedViews = tickets(
+      { db: upgraded, now: () => 10_000, projects: [] },
+      { includeArchived: true },
+    )
+    assert.deepStrictEqual(upgradedViews, roViews)
+
+    // Verify upgraded activity/assignment delete triggers preserve rows with journal summaries
+    upgraded.prepare('DELETE FROM assignment WHERE ticket_id = ?').run('T-1')
+    assert.equal(maxJournalAtByTicket(upgraded).get('T-1'), 4_000)
+  } finally {
+    upgraded.close()
+  }
+
+  // 4. Re-opening writable is idempotent
+  const reopened = openStore(dbPath)
+  try {
+    assert.equal(maxJournalAtByTicket(reopened).get('T-1'), 4_000)
+    assert.equal(maxJournalAtByTicket(reopened).get('T-2'), 3_000)
+  } finally {
+    reopened.close()
+  }
+})
+
+test('ticket_summary stays in sync across journal INSERT, UPDATE, and DELETE and preserves rows with journal data when activity/assignment are deleted', () => {
+  const db = openStore(':memory:')
+  try {
+    const assertJournalParity = (label: string) => {
+      assert.deepStrictEqual(
+        maxJournalAtByTicket(db),
+        referenceMaxJournalAt(db),
+        `${label}: maxJournalAtByTicket mismatch`,
+      )
+      assert.deepStrictEqual(
+        listLatestStartedAssigneesByTicket(db),
+        referenceLatestStartedAssignees(db),
+        `${label}: listLatestStartedAssigneesByTicket mismatch`,
+      )
+    }
+
+    let j1 = 0
+    let j2 = 0
+    let j3 = 0
+    let j4 = 0
+    tx(db, () => {
+      insertTicket(db, 'TJ-1', 1_000)
+      insertTicket(db, 'TJ-2', 1_001)
+      insertAssignmentWithDepth(db, {
+        id: 'AJ-1',
+        ticketId: 'TJ-1',
+        role: 'work',
+        prompt: 'p1',
+        context: [],
+        attempt: 1,
+        createdAt: 2_000,
+        depth: 0,
+      })
+      insertAssignmentWithDepth(db, {
+        id: 'AJ-2',
+        ticketId: 'TJ-1',
+        role: 'review',
+        prompt: 'p2',
+        context: [],
+        attempt: 1,
+        createdAt: 2_500,
+        depth: 0,
+      })
+      insertAssignmentWithDepth(db, {
+        id: 'AJ-3',
+        ticketId: 'TJ-2',
+        role: 'work',
+        prompt: 'p3',
+        context: [],
+        attempt: 1,
+        createdAt: 2_600,
+        depth: 0,
+      })
+
+      j1 = Number(
+        db
+          .prepare(
+            'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+          )
+          .run(
+            3_000,
+            'assignment.started',
+            'TJ-1',
+            'AJ-1',
+            JSON.stringify({ assignee: { profile: 'p1', agent: 'claude-code' } }),
+          ).lastInsertRowid,
+      )
+      // Out-of-order earlier timestamp must not lower max_journal_at
+      j2 = Number(
+        db
+          .prepare(
+            'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+          )
+          .run(
+            2_900,
+            'assignment.started',
+            'TJ-1',
+            'AJ-2',
+            JSON.stringify({ assignee: { profile: 'p2', agent: 'codex' } }),
+          ).lastInsertRowid,
+      )
+      // assignment.started without $.assignee must not overwrite latest_started_journal_seq
+      j3 = Number(
+        db
+          .prepare(
+            'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+          )
+          .run(3_500, 'assignment.started', 'TJ-1', 'AJ-2', JSON.stringify({ note: 'no assignee' }))
+          .lastInsertRowid,
+      )
+      // NULL ticket_id row must be ignored
+      j4 = Number(
+        db
+          .prepare(
+            'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+          )
+          .run(9_000, 'hub.tick', null, null, JSON.stringify({})).lastInsertRowid,
+      )
+    })
+    assertJournalParity('initial inserts')
+
+    // 1. Delete latest started journal row (j2) -> rolls back to j1
+    db.prepare('DELETE FROM journal WHERE seq = ?').run(j2)
+    assertJournalParity('after deleting j2')
+
+    // 2. Update j3 timestamp and add assignee -> updates both max_journal_at and latest_started_journal_seq
+    db.prepare('UPDATE journal SET at = ?, data = ? WHERE seq = ?').run(
+      4_200,
+      JSON.stringify({ assignee: { profile: 'p3', agent: 'pi' } }),
+      j3,
+    )
+    assertJournalParity('after updating j3 at and data')
+
+    // 3. Reparent j3 to TJ-2 and point assignment_id to AJ-3
+    db.prepare('UPDATE journal SET ticket_id = ?, assignment_id = ? WHERE seq = ?').run(
+      'TJ-2',
+      'AJ-3',
+      j3,
+    )
+    assertJournalParity('after reparenting j3 to TJ-2')
+
+    // 4. Attach previously NULL-ticket row j4 to TJ-2
+    db.prepare('UPDATE journal SET ticket_id = ? WHERE seq = ?').run('TJ-2', j4)
+    assertJournalParity('after attaching j4 to TJ-2')
+
+    // 5. Detach j4 back to NULL ticket_id
+    db.prepare('UPDATE journal SET ticket_id = NULL WHERE seq = ?').run(j4)
+    assertJournalParity('after detaching j4 to NULL')
+
+    // 6. Deleting all activities and assignments on TJ-1 must NOT delete its ticket_summary row while j1 exists
+    db.prepare('DELETE FROM activity WHERE ticket_id = ?').run('TJ-1')
+    db.prepare('DELETE FROM assignment WHERE ticket_id = ?').run('TJ-1')
+    assert.equal(maxJournalAtByTicket(db).get('TJ-1'), 3_000)
+
+    // 7. Deleting j1 (last journal row on TJ-1 with no activity/assignment) cleans up TJ-1's ticket_summary row
+    db.prepare('DELETE FROM journal WHERE seq = ?').run(j1)
+    assertJournalParity('after deleting last journal row on TJ-1')
+    assert.equal(
+      db.prepare('SELECT 1 FROM ticket_summary WHERE ticket_id = ?').get('TJ-1'),
+      undefined,
+      'empty ticket_summary row should be cleaned up once activity, assignment, and journal are all empty',
     )
   } finally {
     db.close()

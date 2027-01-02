@@ -1,5 +1,6 @@
 import type { ChannelAddress } from '../../domain/trigger.ts'
 import type {
+  ActivityView,
   ClaudePermissionMode,
   CodexSandboxPolicy,
   ContextItem,
@@ -8,6 +9,8 @@ import type {
 } from '../../protocol/assignment.ts'
 import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { Db } from '../store/db.ts'
+import { mapSlimActivitySummary, type LatestAssignmentSummary } from './assignments.ts'
+import { getLatestStartedAssignee, isMissingTicketSummaryJournalColsError } from './journal.ts'
 import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
 
 // What Placement needs to know about a Ticket (§8.5); stored on the Ticket at accept.
@@ -999,16 +1002,242 @@ export type TicketLifecycleScope = 'all' | 'non_archived' | 'live' | 'ended' | '
 const TICKET_INSPECT_SELECT =
   "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket"
 
+export interface TicketBoardSummaryPreload {
+  activityMap: Map<string, { latest: ActivityView; count: number }>
+  latestAssignments: Map<string, LatestAssignmentSummary>
+  maxJournalAt: Map<string, number>
+  latestStartedAssignees: Map<string, { assigneeJson: string; kind: string }>
+  titles: Map<string, string>
+  titleFetchedIds: Set<string>
+  todoCounts: Map<string, { open: number; total: number }>
+}
+
+type RawTicketBoardTuple = [
+  id: string,
+  shortName: string,
+  placement: string | null,
+  follows: string,
+  ended: string | null,
+  archived: string | null,
+  planId: number | null,
+  planStepId: number | null,
+  createdAt: number,
+  longLived: string | null,
+  activityCount: number | null,
+  latestActivityId: number | null,
+  latestActivityAssignmentId: string | null,
+  latestActivityKind: string | null,
+  latestActivityText: string | null,
+  latestActivityMeta: string | null,
+  latestActivityAt: number | null,
+  latestAssignmentId: string | null,
+  latestAssignmentStatus: string | null,
+  latestAssignmentRole: string | null,
+  latestAssignmentEndedReason: string | null,
+  latestAssignmentFailure: string | null,
+  latestAssignmentCreatedAt: number | null,
+  maxJournalAt: number | null,
+  latestStartedJournalSeq: number | null,
+  startedAssignee: string | null,
+  startedAssigneeKind: string | null,
+  ticketTitle: string | null,
+  todoTotal: number | null,
+  todoOpen: number | null,
+]
+
+const TICKET_BOARD_SELECT = `SELECT
+  t.id,
+  t.short_name,
+  t.placement,
+  t.follows,
+  t.ended,
+  t.archived,
+  t.plan_id,
+  t.plan_step_id,
+  t.created_at,
+  json_extract(t.mandate, '$.longLived') AS long_lived,
+  s.activity_count,
+  a.id AS latest_activity_id,
+  a.assignment_id AS latest_activity_assignment_id,
+  a.kind AS latest_activity_kind,
+  a.text AS latest_activity_text,
+  a.meta AS latest_activity_meta,
+  a.at AS latest_activity_at,
+  asg.id AS latest_assignment_id,
+  asg.status AS latest_assignment_status,
+  asg.role AS latest_assignment_role,
+  asg.ended_reason AS latest_assignment_ended_reason,
+  asg.failure AS latest_assignment_failure,
+  asg.created_at AS latest_assignment_created_at,
+  s.max_journal_at,
+  s.latest_started_journal_seq,
+  json_extract(j.data, '$.assignee') AS started_assignee,
+  jasg.role AS started_assignee_kind,
+  hs_title.value AS ticket_title,
+  td.todo_total,
+  td.todo_open
+FROM ticket t
+LEFT JOIN ticket_summary s ON s.ticket_id = t.id
+LEFT JOIN activity a ON a.id = s.latest_activity_id
+LEFT JOIN assignment asg ON asg.id = s.latest_assignment_id
+LEFT JOIN journal j ON j.seq = s.latest_started_journal_seq
+LEFT JOIN assignment jasg ON jasg.id = j.assignment_id
+LEFT JOIN hub_state hs_title ON hs_title.key = 'ticket_title:' || t.id
+LEFT JOIN (
+  SELECT ticket_id,
+         COUNT(*) AS todo_total,
+         SUM(CASE WHEN status != 'completed' THEN 1 ELSE 0 END) AS todo_open
+    FROM ticket_todo
+   GROUP BY ticket_id
+) td ON td.ticket_id = t.id`
+
+function ticketLifecycleWhere(scope: TicketLifecycleScope, alias = ''): string {
+  const col = (name: string) => (alias ? `${alias}.${name}` : name)
+  if (scope === 'non_archived') return ` WHERE ${col('archived')} IS NULL`
+  if (scope === 'live') return ` WHERE ${col('ended')} IS NULL AND ${col('archived')} IS NULL`
+  if (scope === 'ended') return ` WHERE ${col('ended')} IS NOT NULL AND ${col('archived')} IS NULL`
+  if (scope === 'archived') return ` WHERE ${col('archived')} IS NOT NULL`
+  if (scope === 'closed')
+    return ` WHERE ${col('archived')} IS NOT NULL OR ${col('ended')} IS NOT NULL`
+  return ''
+}
+
+const TICKET_BOARD_SQL_BY_SCOPE: Record<TicketLifecycleScope, string> = {
+  all: `${TICKET_BOARD_SELECT} ORDER BY t.created_at, t.id`,
+  non_archived: `${TICKET_BOARD_SELECT}${ticketLifecycleWhere('non_archived', 't')} ORDER BY t.created_at, t.id`,
+  live: `${TICKET_BOARD_SELECT}${ticketLifecycleWhere('live', 't')} ORDER BY t.created_at, t.id`,
+  ended: `${TICKET_BOARD_SELECT}${ticketLifecycleWhere('ended', 't')} ORDER BY t.created_at, t.id`,
+  archived: `${TICKET_BOARD_SELECT}${ticketLifecycleWhere('archived', 't')} ORDER BY t.created_at, t.id`,
+  closed: `${TICKET_BOARD_SELECT}${ticketLifecycleWhere('closed', 't')} ORDER BY t.created_at, t.id`,
+}
+
+export function listTicketBoardRowsByLifecycle(
+  db: Db,
+  scope: TicketLifecycleScope,
+): { rows: TicketInspectRow[]; boardSummary?: TicketBoardSummaryPreload } {
+  try {
+    const stmt = db.prepare(TICKET_BOARD_SQL_BY_SCOPE[scope])
+    stmt.setReturnArrays(true)
+    const rawRows = stmt.all() as unknown as RawTicketBoardTuple[]
+    const rows: TicketInspectRow[] = new Array<TicketInspectRow>(rawRows.length)
+    const activityMap = new Map<string, { latest: ActivityView; count: number }>()
+    const latestAssignments = new Map<string, LatestAssignmentSummary>()
+    const maxJournalAt = new Map<string, number>()
+    const latestStartedAssignees = new Map<string, { assigneeJson: string; kind: string }>()
+    const titles = new Map<string, string>()
+    const titleFetchedIds = new Set<string>()
+    const todoCounts = new Map<string, { open: number; total: number }>()
+
+    for (let i = 0; i < rawRows.length; i++) {
+      const r = rawRows[i]!
+      const id = r[0]
+      rows[i] = {
+        id,
+        shortName: r[1],
+        placement: r[2],
+        follows: r[3],
+        ended: r[4],
+        archived: r[5],
+        planId: r[6],
+        planStepId: r[7],
+        createdAt: r[8],
+        longLived: Boolean(r[9]),
+      }
+      titleFetchedIds.add(id)
+      const ticketTitle = r[27]
+      if (ticketTitle !== null) {
+        titles.set(id, ticketTitle)
+      }
+      const actCount = r[10]
+      const actId = r[11]
+      const actAsgId = r[12]
+      const actKind = r[13]
+      const actText = r[14]
+      const actAt = r[16]
+      if (
+        actId !== null &&
+        actAsgId !== null &&
+        actKind !== null &&
+        actText !== null &&
+        actAt !== null &&
+        actCount !== null
+      ) {
+        activityMap.set(id, {
+          latest: mapSlimActivitySummary({
+            id: actId,
+            assignment_id: actAsgId,
+            kind: actKind,
+            text: actText,
+            meta: r[15],
+            at: actAt,
+          }),
+          count: actCount,
+        })
+      }
+      const asgId = r[17]
+      const asgStatus = r[18]
+      const asgRole = r[19]
+      const asgCreatedAt = r[22]
+      if (asgId !== null && asgStatus !== null && asgRole !== null && asgCreatedAt !== null) {
+        latestAssignments.set(id, {
+          id: asgId,
+          status: asgStatus,
+          role: asgRole,
+          endedReason: r[20],
+          failure: r[21],
+          createdAt: asgCreatedAt,
+        })
+      }
+      const maxAt = r[23]
+      if (typeof maxAt === 'number') {
+        maxJournalAt.set(id, maxAt)
+      }
+      if (r[24] !== null) {
+        const startedAssignee = r[25]
+        const startedKind = r[26]
+        if (startedAssignee !== null && startedKind !== null) {
+          latestStartedAssignees.set(id, {
+            assigneeJson: startedAssignee,
+            kind: startedKind,
+          })
+        } else {
+          // Rare edge case: latest assignment.started references a missing assignment row.
+          const fallback = getLatestStartedAssignee(db, id)
+          if (fallback) latestStartedAssignees.set(id, fallback)
+        }
+      }
+      const todoTotal = r[28]
+      if (typeof todoTotal === 'number' && todoTotal > 0) {
+        todoCounts.set(id, {
+          total: Number(todoTotal),
+          open: Number(r[29] ?? 0),
+        })
+      }
+    }
+
+    return {
+      rows,
+      boardSummary: {
+        activityMap,
+        latestAssignments,
+        maxJournalAt,
+        latestStartedAssignees,
+        titles,
+        titleFetchedIds,
+        todoCounts,
+      },
+    }
+  } catch (err) {
+    if (!isMissingTicketSummaryJournalColsError(db, err)) throw err
+    return { rows: listTicketInspectRowsByLifecycle(db, scope) }
+  }
+}
+
 export function listTicketInspectRowsByLifecycle(
   db: Db,
   scope: TicketLifecycleScope,
 ): TicketInspectRow[] {
-  let where = ''
-  if (scope === 'non_archived') where = ' WHERE archived IS NULL'
-  else if (scope === 'live') where = ' WHERE ended IS NULL AND archived IS NULL'
-  else if (scope === 'ended') where = ' WHERE ended IS NOT NULL AND archived IS NULL'
-  else if (scope === 'archived') where = ' WHERE archived IS NOT NULL'
-  else if (scope === 'closed') where = ' WHERE archived IS NOT NULL OR ended IS NOT NULL'
+  const where = ticketLifecycleWhere(scope)
   const rows = db
     .prepare(`${TICKET_INSPECT_SELECT}${where} ORDER BY created_at, id`)
     .all() as unknown as RawInspectTicketRow[]

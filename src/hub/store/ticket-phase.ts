@@ -195,17 +195,19 @@ export function loadBulkPhasePreload(
     state?: Map<string, string>
     latestAssignments?: Map<string, LatestAssignmentSummary>
     unmetDeps?: Map<string, string[]>
+    pendingRoleCardTickets?: Set<string>
+    pendingProposals?: Map<string, { id: string; summary: string }>
   },
 ): BulkPhasePreload {
   const liveRows = rows.filter((r) => !r.archived && !r.ended)
   if (liveRows.length === 0) {
     return {
       state: shared?.state ?? new Map(),
-      pendingRoleCardTickets: new Set(),
+      pendingRoleCardTickets: shared?.pendingRoleCardTickets ?? new Set(),
       latestAssignments: shared?.latestAssignments ?? new Map(),
       activeAssignments: { running: new Set(), pending: new Set() },
       queuedHandbackTickets: new Set(),
-      pendingProposals: new Map(),
+      pendingProposals: shared?.pendingProposals ?? new Map(),
       pendingQuestions: new Map(),
       unmetDeps: shared?.unmetDeps ?? new Map(),
       finalReports: new Map(),
@@ -216,12 +218,14 @@ export function loadBulkPhasePreload(
 
   const liveIds = liveRows.map((r) => r.id)
   const state = shared?.state ?? listStateByPrefixes(c.db, PHASE_STATE_PREFIXES)
-  const pendingRoleCardTickets = listPendingRoleCardTicketIds(c.db)
+  const pendingRoleCardTickets =
+    shared?.pendingRoleCardTickets ?? listPendingRoleCardTicketIds(c.db)
   const latestAssignments =
     shared?.latestAssignments ?? listLatestAssignmentSummariesByTicket(c.db, liveIds)
   const activeAssignments = listActiveAssignmentStatusSets(c.db)
   const queuedHandbackTickets = listQueuedHandbackTicketIds(c.db)
-  const pendingProposals = listPendingProposalsBySourceTicket(c.db, c.now())
+  const pendingProposals =
+    shared?.pendingProposals ?? listPendingProposalsBySourceTicket(c.db, c.now())
   const rawQuestions = listLatestPendingQuestionsByTicket(c.db)
   const pendingQuestions = new Map<string, { id: string; title?: string; firstPrompt: string }>()
   for (const [ticketId, q] of rawQuestions) {
@@ -254,7 +258,15 @@ export function loadBulkPhasePreload(
       }
     } else {
       const a = latestAssignments.get(r.id)
-      if (a) nonRoleAssignmentIds.push(a.id)
+      if (
+        a &&
+        !activeAssignments.running.has(r.id) &&
+        !activeAssignments.pending.has(r.id) &&
+        !state.has(`ticket_stopped:${r.id}`) &&
+        a.endedReason !== 'unplaced'
+      ) {
+        nonRoleAssignmentIds.push(a.id)
+      }
     }
   }
 

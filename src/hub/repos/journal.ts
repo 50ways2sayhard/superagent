@@ -1,5 +1,22 @@
 import type { Db } from '../store/db.ts'
+import { tableExists } from './kv.ts'
 import { forEachStringIdChunk } from './sql.ts'
+
+const SQLITE_ERROR_CODE = 1
+
+export function isMissingTicketSummaryJournalColsError(db: Db, err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  const sqliteErr = err as Error & { code?: unknown; errcode?: unknown }
+  if (sqliteErr.code !== 'ERR_SQLITE_ERROR' || sqliteErr.errcode !== SQLITE_ERROR_CODE) {
+    return false
+  }
+  if (!tableExists(db, 'ticket_summary')) return true
+  const cols = db.prepare('PRAGMA table_info(ticket_summary)').all() as { name: string }[]
+  return (
+    !cols.some((c) => c.name === 'max_journal_at') ||
+    !cols.some((c) => c.name === 'latest_started_journal_seq')
+  )
+}
 
 export type FeedbackLabel = 'correct' | 'false_wake' | 'missed_wake' | 'bad_output'
 
@@ -102,32 +119,57 @@ export function insertJournalEntry(
 
 export function maxJournalAtByTicket(db: Db, ticketIds?: readonly string[]): Map<string, number> {
   const map = new Map<string, number>()
-  if (ticketIds !== undefined) {
-    const unique = [...new Set(ticketIds.filter(Boolean))]
-    if (unique.length === 0) return map
-    for (let i = 0; i < unique.length; i += 500) {
-      const chunk = unique.slice(i, i + 500)
-      const placeholders = chunk.map(() => '?').join(', ')
-      const rows = db
-        .prepare(
-          `SELECT ticket_id, MAX(at) AS at FROM journal WHERE ticket_id IN (${placeholders}) GROUP BY ticket_id`,
-        )
-        .all(...chunk) as unknown as { ticket_id: string; at: number | null }[]
-      for (const r of rows) {
-        if (typeof r.at === 'number') map.set(r.ticket_id, r.at)
-      }
+  const addRows = (rows: { ticket_id: string; at: number | null }[]) => {
+    for (const r of rows) {
+      if (typeof r.at === 'number') map.set(r.ticket_id, r.at)
     }
+  }
+  if (ticketIds !== undefined) {
+    try {
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT ticket_id, max_journal_at AS at
+               FROM ticket_summary
+              WHERE ticket_id IN (${placeholders})
+                AND max_journal_at IS NOT NULL`,
+          )
+          .all(...chunk) as unknown as { ticket_id: string; at: number | null }[]
+        addRows(rows)
+      })
+      return map
+    } catch (err) {
+      if (!isMissingTicketSummaryJournalColsError(db, err)) throw err
+      map.clear()
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT ticket_id, MAX(at) AS at FROM journal WHERE ticket_id IN (${placeholders}) GROUP BY ticket_id`,
+          )
+          .all(...chunk) as unknown as { ticket_id: string; at: number | null }[]
+        addRows(rows)
+      })
+      return map
+    }
+  }
+  try {
+    const rows = db
+      .prepare(
+        'SELECT ticket_id, max_journal_at AS at FROM ticket_summary WHERE max_journal_at IS NOT NULL',
+      )
+      .all() as unknown as { ticket_id: string; at: number | null }[]
+    addRows(rows)
+    return map
+  } catch (err) {
+    if (!isMissingTicketSummaryJournalColsError(db, err)) throw err
+    const rows = db
+      .prepare(
+        'SELECT ticket_id, MAX(at) AS at FROM journal WHERE ticket_id IS NOT NULL GROUP BY ticket_id',
+      )
+      .all() as unknown as { ticket_id: string; at: number | null }[]
+    addRows(rows)
     return map
   }
-  const rows = db
-    .prepare(
-      'SELECT ticket_id, MAX(at) AS at FROM journal WHERE ticket_id IS NOT NULL GROUP BY ticket_id',
-    )
-    .all() as unknown as { ticket_id: string; at: number | null }[]
-  for (const r of rows) {
-    if (typeof r.at === 'number') map.set(r.ticket_id, r.at)
-  }
-  return map
 }
 
 export function listTicketJournalSince(
@@ -476,11 +518,11 @@ export function listLatestStartedAssigneesByTicket(
   db: Db,
   ticketIds?: readonly string[],
 ): Map<string, { assigneeJson: string; kind: string }> {
-  type RawAssigneeRow = { ticket_id: string; assignee: string; kind: string | null }
+  type RawAssigneeRow = { ticket_id: string; assignee: string | null; kind: string | null }
   const out = new Map<string, { assigneeJson: string; kind: string }>()
   const addRows = (rows: RawAssigneeRow[]) => {
     for (const r of rows) {
-      if (r.kind !== null) {
+      if (r.assignee !== null && r.kind !== null) {
         out.set(r.ticket_id, { assigneeJson: r.assignee, kind: r.kind })
       } else {
         // Rare edge case: latest assignment.started references a missing assignment row.
@@ -491,48 +533,86 @@ export function listLatestStartedAssigneesByTicket(
     }
   }
   if (ticketIds !== undefined) {
-    forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
-      const rows = db
-        .prepare(
-          `SELECT j.ticket_id,
-                  json_extract(j.data, '$.assignee') AS assignee,
-                  x.role AS kind
-             FROM (
-               SELECT ticket_id, MAX(seq) AS max_seq
-                 FROM journal
-                WHERE kind = 'assignment.started'
-                  AND ticket_id IS NOT NULL
-                  AND ticket_id IN (${placeholders})
-                  AND json_extract(data, '$.assignee') IS NOT NULL
-                GROUP BY ticket_id
-             ) latest
-             JOIN journal j ON j.seq = latest.max_seq
-             LEFT JOIN assignment x ON x.id = j.assignment_id`,
-        )
-        .all(...chunk) as unknown as RawAssigneeRow[]
-      addRows(rows)
-    })
+    try {
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT s.ticket_id,
+                    json_extract(j.data, '$.assignee') AS assignee,
+                    x.role AS kind
+               FROM ticket_summary s
+               LEFT JOIN journal j ON j.seq = s.latest_started_journal_seq
+               LEFT JOIN assignment x ON x.id = j.assignment_id
+              WHERE s.ticket_id IN (${placeholders})
+                AND s.latest_started_journal_seq IS NOT NULL`,
+          )
+          .all(...chunk) as unknown as RawAssigneeRow[]
+        addRows(rows)
+      })
+      return out
+    } catch (err) {
+      if (!isMissingTicketSummaryJournalColsError(db, err)) throw err
+      out.clear()
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT j.ticket_id,
+                    json_extract(j.data, '$.assignee') AS assignee,
+                    x.role AS kind
+               FROM (
+                 SELECT ticket_id, MAX(seq) AS max_seq
+                   FROM journal
+                  WHERE kind = 'assignment.started'
+                    AND ticket_id IS NOT NULL
+                    AND ticket_id IN (${placeholders})
+                    AND json_extract(data, '$.assignee') IS NOT NULL
+                  GROUP BY ticket_id
+               ) latest
+               JOIN journal j ON j.seq = latest.max_seq
+               LEFT JOIN assignment x ON x.id = j.assignment_id`,
+          )
+          .all(...chunk) as unknown as RawAssigneeRow[]
+        addRows(rows)
+      })
+      return out
+    }
+  }
+  try {
+    const rows = db
+      .prepare(
+        `SELECT s.ticket_id,
+                json_extract(j.data, '$.assignee') AS assignee,
+                x.role AS kind
+           FROM ticket_summary s
+           LEFT JOIN journal j ON j.seq = s.latest_started_journal_seq
+           LEFT JOIN assignment x ON x.id = j.assignment_id
+          WHERE s.latest_started_journal_seq IS NOT NULL`,
+      )
+      .all() as unknown as RawAssigneeRow[]
+    addRows(rows)
+    return out
+  } catch (err) {
+    if (!isMissingTicketSummaryJournalColsError(db, err)) throw err
+    const rows = db
+      .prepare(
+        `SELECT j.ticket_id,
+                json_extract(j.data, '$.assignee') AS assignee,
+                x.role AS kind
+           FROM (
+             SELECT ticket_id, MAX(seq) AS max_seq
+               FROM journal
+              WHERE kind = 'assignment.started'
+                AND ticket_id IS NOT NULL
+                AND json_extract(data, '$.assignee') IS NOT NULL
+              GROUP BY ticket_id
+           ) latest
+           JOIN journal j ON j.seq = latest.max_seq
+           LEFT JOIN assignment x ON x.id = j.assignment_id`,
+      )
+      .all() as unknown as RawAssigneeRow[]
+    addRows(rows)
     return out
   }
-  const rows = db
-    .prepare(
-      `SELECT j.ticket_id,
-              json_extract(j.data, '$.assignee') AS assignee,
-              x.role AS kind
-         FROM (
-           SELECT ticket_id, MAX(seq) AS max_seq
-             FROM journal
-            WHERE kind = 'assignment.started'
-              AND ticket_id IS NOT NULL
-              AND json_extract(data, '$.assignee') IS NOT NULL
-            GROUP BY ticket_id
-         ) latest
-         JOIN journal j ON j.seq = latest.max_seq
-         LEFT JOIN assignment x ON x.id = j.assignment_id`,
-    )
-    .all() as unknown as RawAssigneeRow[]
-  addRows(rows)
-  return out
 }
 
 export function getPlanEarliestExecJournalAt(db: Db, planId: number): number | undefined {

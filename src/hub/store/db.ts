@@ -791,7 +791,9 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
        WHERE ticket_id = OLD.ticket_id
          AND activity_count = 0
          AND latest_activity_id IS NULL
-         AND latest_assignment_id IS NULL;
+         AND latest_assignment_id IS NULL
+         AND max_journal_at IS NULL
+         AND latest_started_journal_seq IS NULL;
     END;
     CREATE TRIGGER IF NOT EXISTS ticket_summary_activity_after_update
     AFTER UPDATE OF ticket_id, id ON activity
@@ -804,7 +806,9 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
        WHERE ticket_id = OLD.ticket_id
          AND activity_count = 0
          AND latest_activity_id IS NULL
-         AND latest_assignment_id IS NULL;
+         AND latest_assignment_id IS NULL
+         AND max_journal_at IS NULL
+         AND latest_started_journal_seq IS NULL;
       INSERT INTO ticket_summary (ticket_id, activity_count, latest_activity_id)
       SELECT NEW.ticket_id, COUNT(*), MAX(id)
         FROM activity
@@ -850,7 +854,9 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
        WHERE ticket_id = OLD.ticket_id
          AND activity_count = 0
          AND latest_activity_id IS NULL
-         AND latest_assignment_id IS NULL;
+         AND latest_assignment_id IS NULL
+         AND max_journal_at IS NULL
+         AND latest_started_journal_seq IS NULL;
     END;
     CREATE TRIGGER IF NOT EXISTS ticket_summary_assignment_after_update
     AFTER UPDATE OF ticket_id, id, created_at ON assignment
@@ -868,7 +874,9 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
        WHERE ticket_id = OLD.ticket_id
          AND activity_count = 0
          AND latest_activity_id IS NULL
-         AND latest_assignment_id IS NULL;
+         AND latest_assignment_id IS NULL
+         AND max_journal_at IS NULL
+         AND latest_started_journal_seq IS NULL;
       INSERT INTO ticket_summary (
         ticket_id,
         latest_assignment_id,
@@ -885,6 +893,133 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
         latest_assignment_created_at = excluded.latest_assignment_created_at,
         latest_assignment_rowid = excluded.latest_assignment_rowid;
     END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_journal_after_insert
+    AFTER INSERT ON journal
+    WHEN NEW.ticket_id IS NOT NULL
+    BEGIN
+      INSERT INTO ticket_summary (
+        ticket_id,
+        max_journal_at,
+        latest_started_journal_seq
+      )
+      VALUES (
+        NEW.ticket_id,
+        NEW.at,
+        CASE
+          WHEN NEW.kind = 'assignment.started' AND json_extract(NEW.data, '$.assignee') IS NOT NULL
+          THEN NEW.seq
+          ELSE NULL
+        END
+      )
+      ON CONFLICT(ticket_id) DO UPDATE SET
+        max_journal_at = CASE
+          WHEN ticket_summary.max_journal_at IS NULL OR excluded.max_journal_at > ticket_summary.max_journal_at
+          THEN excluded.max_journal_at
+          ELSE ticket_summary.max_journal_at
+        END,
+        latest_started_journal_seq = CASE
+          WHEN excluded.latest_started_journal_seq IS NOT NULL
+               AND (
+                 ticket_summary.latest_started_journal_seq IS NULL
+                 OR excluded.latest_started_journal_seq > ticket_summary.latest_started_journal_seq
+               )
+          THEN excluded.latest_started_journal_seq
+          ELSE ticket_summary.latest_started_journal_seq
+        END;
+    END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_journal_after_delete
+    AFTER DELETE ON journal
+    WHEN OLD.ticket_id IS NOT NULL
+    BEGIN
+      UPDATE ticket_summary
+         SET max_journal_at = (SELECT MAX(at) FROM journal WHERE ticket_id = OLD.ticket_id),
+             latest_started_journal_seq = (
+               SELECT MAX(seq)
+                 FROM journal
+                WHERE kind = 'assignment.started'
+                  AND ticket_id = OLD.ticket_id
+                  AND json_extract(data, '$.assignee') IS NOT NULL
+             )
+       WHERE ticket_id = OLD.ticket_id;
+      DELETE FROM ticket_summary
+       WHERE ticket_id = OLD.ticket_id
+         AND activity_count = 0
+         AND latest_activity_id IS NULL
+         AND latest_assignment_id IS NULL
+         AND max_journal_at IS NULL
+         AND latest_started_journal_seq IS NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS ticket_summary_journal_after_update
+    AFTER UPDATE OF ticket_id, seq, at, kind, data ON journal
+    WHEN OLD.ticket_id IS NOT NULL OR NEW.ticket_id IS NOT NULL
+    BEGIN
+      UPDATE ticket_summary
+         SET max_journal_at = (SELECT MAX(at) FROM journal WHERE ticket_id = OLD.ticket_id),
+             latest_started_journal_seq = (
+               SELECT MAX(seq)
+                 FROM journal
+                WHERE kind = 'assignment.started'
+                  AND ticket_id = OLD.ticket_id
+                  AND json_extract(data, '$.assignee') IS NOT NULL
+             )
+       WHERE OLD.ticket_id IS NOT NULL
+         AND ticket_id = OLD.ticket_id;
+      DELETE FROM ticket_summary
+       WHERE OLD.ticket_id IS NOT NULL
+         AND ticket_id = OLD.ticket_id
+         AND activity_count = 0
+         AND latest_activity_id IS NULL
+         AND latest_assignment_id IS NULL
+         AND max_journal_at IS NULL
+         AND latest_started_journal_seq IS NULL;
+      INSERT INTO ticket_summary (
+        ticket_id,
+        max_journal_at,
+        latest_started_journal_seq
+      )
+      SELECT NEW.ticket_id,
+             (SELECT MAX(at) FROM journal WHERE ticket_id = NEW.ticket_id),
+             (
+               SELECT MAX(seq)
+                 FROM journal
+                WHERE kind = 'assignment.started'
+                  AND ticket_id = NEW.ticket_id
+                  AND json_extract(data, '$.assignee') IS NOT NULL
+             )
+       WHERE NEW.ticket_id IS NOT NULL
+      ON CONFLICT(ticket_id) DO UPDATE SET
+        max_journal_at = excluded.max_journal_at,
+        latest_started_journal_seq = excluded.latest_started_journal_seq;
+    END;
+  `
+  const backfillTicketSummaryJournalSql = `
+    INSERT INTO ticket_summary (ticket_id, max_journal_at)
+    SELECT ticket_id, MAX(at)
+      FROM journal
+     WHERE ticket_id IS NOT NULL
+     GROUP BY ticket_id
+    ON CONFLICT(ticket_id) DO UPDATE SET
+      max_journal_at = excluded.max_journal_at;
+    INSERT INTO ticket_summary (ticket_id, latest_started_journal_seq)
+    SELECT ticket_id, MAX(seq)
+      FROM journal
+     WHERE kind = 'assignment.started'
+       AND ticket_id IS NOT NULL
+       AND json_extract(data, '$.assignee') IS NOT NULL
+     GROUP BY ticket_id
+    ON CONFLICT(ticket_id) DO UPDATE SET
+      latest_started_journal_seq = excluded.latest_started_journal_seq;
+  `
+  const dropTicketSummaryTriggersSql = `
+    DROP TRIGGER IF EXISTS ticket_summary_activity_after_insert;
+    DROP TRIGGER IF EXISTS ticket_summary_activity_after_delete;
+    DROP TRIGGER IF EXISTS ticket_summary_activity_after_update;
+    DROP TRIGGER IF EXISTS ticket_summary_assignment_after_insert;
+    DROP TRIGGER IF EXISTS ticket_summary_assignment_after_delete;
+    DROP TRIGGER IF EXISTS ticket_summary_assignment_after_update;
+    DROP TRIGGER IF EXISTS ticket_summary_journal_after_insert;
+    DROP TRIGGER IF EXISTS ticket_summary_journal_after_delete;
+    DROP TRIGGER IF EXISTS ticket_summary_journal_after_update;
   `
   const hadTicketSummary = Boolean(
     db
@@ -900,7 +1035,9 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
           latest_activity_id INTEGER,
           latest_assignment_id TEXT,
           latest_assignment_created_at INTEGER,
-          latest_assignment_rowid INTEGER
+          latest_assignment_rowid INTEGER,
+          max_journal_at INTEGER,
+          latest_started_journal_seq INTEGER
         );
         INSERT INTO ticket_summary (ticket_id, activity_count, latest_activity_id)
         SELECT ticket_id, COUNT(*), MAX(id)
@@ -926,11 +1063,39 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
           latest_assignment_id = excluded.latest_assignment_id,
           latest_assignment_created_at = excluded.latest_assignment_created_at,
           latest_assignment_rowid = excluded.latest_assignment_rowid;
+        ${backfillTicketSummaryJournalSql}
         ${ticketSummaryTriggersSql}
       `)
     })
   } else {
-    db.exec(ticketSummaryTriggersSql)
+    const summaryCols = db.prepare('PRAGMA table_info(ticket_summary)').all() as { name: string }[]
+    const missingMaxJournalAt = !summaryCols.some((c) => c.name === 'max_journal_at')
+    const missingLatestStartedSeq = !summaryCols.some(
+      (c) => c.name === 'latest_started_journal_seq',
+    )
+    const hasJournalTrigger = Boolean(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'ticket_summary_journal_after_insert'",
+        )
+        .get(),
+    )
+    if (missingMaxJournalAt || missingLatestStartedSeq || !hasJournalTrigger) {
+      tx(db, () => {
+        if (missingMaxJournalAt) {
+          db.exec('ALTER TABLE ticket_summary ADD COLUMN max_journal_at INTEGER')
+        }
+        if (missingLatestStartedSeq) {
+          db.exec('ALTER TABLE ticket_summary ADD COLUMN latest_started_journal_seq INTEGER')
+        }
+        if (missingMaxJournalAt || missingLatestStartedSeq) {
+          db.exec(backfillTicketSummaryJournalSql)
+        }
+        db.exec(`${dropTicketSummaryTriggersSql}${ticketSummaryTriggersSql}`)
+      })
+    } else {
+      db.exec(ticketSummaryTriggersSql)
+    }
   }
   tightenDbFilePermissions(path)
   return db

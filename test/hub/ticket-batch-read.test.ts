@@ -1767,3 +1767,206 @@ test('ticketPhaseCounts() matches legacy hub.ts loop counts and skips hydrating 
     db.close()
   }
 })
+
+test('default inspect.tickets() executes zero dynamic IN queries over hub_state, ticket_summary, or journal and stays within 11 SQLite queries', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 10_000_000
+    const projects = Array.from({ length: 20 }, (_, i) => ({
+      id: `proj-${i}`,
+      name: `project-${i}`,
+      kind: 'local' as const,
+      path: `/tmp/project-${i}`,
+    }))
+    tx(db, () => {
+      for (let i = 0; i < 300; i++) {
+        const id = `T-BOARD-${String(i + 1).padStart(4, '0')}`
+        const isLive = i < 40
+        const isEnded = i >= 40 && i < 80
+        const isArchived = i >= 80
+        const createdAt = 1_000_000 + i * 100
+        insertTicketRow(db, {
+          id,
+          shortName: `task-${i + 1}`,
+          createdAt,
+          ended: isEnded || isArchived ? { reason: 'done' } : null,
+          archived: isArchived ? { by: 'alice', at: createdAt + 500 } : null,
+          placement: {
+            capability: 'default',
+            dataClass: 'internal',
+            initiator: 'alice',
+            source: 'cli',
+            project: `project-${i % 20}`,
+          },
+        })
+        setState(db, `ticket_title:${id}`, `Title ${id}`)
+        const aid = `A-${id}`
+        insertAssignmentRow(db, {
+          id: aid,
+          ticketId: id,
+          status: isLive && i % 2 === 0 ? 'running' : 'ended',
+          createdAt: createdAt + 10,
+        })
+        insertReportRow(db, {
+          ticketId: id,
+          assignmentId: aid,
+          status: 'ready',
+          data: { summary: 'ok' },
+          at: createdAt + 15,
+        })
+        db.prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        ).run(
+          createdAt + 11,
+          'assignment.started',
+          id,
+          aid,
+          JSON.stringify({ assignee: { profile: 'local-claude', agent: 'claude-code' } }),
+        )
+        db.prepare(
+          'INSERT INTO activity (ticket_id, assignment_id, kind, text, at) VALUES (?, ?, ?, ?, ?)',
+        ).run(id, aid, 'text', `step ${id}`, createdAt + 12)
+      }
+    })
+
+    const c = { db, now: () => now, roles: [], projects }
+    // Warm up one-time tableExists cache
+    tickets(c)
+
+    const run = countPrepares(db, () => tickets(c))
+    assert.equal(run.result.length, 80)
+    assert.ok(
+      run.queries <= 11,
+      `Expected default inspect.tickets() <= 11 queries, got ${run.queries}: ${run.sqls.join(' ; ')}`,
+    )
+    const forbiddenInSqls = run.sqls.filter((sql) =>
+      /\b(?:FROM|JOIN)\s+(?:hub_state|ticket_summary|journal)\b[\s\S]*\bIN\s*\(/i.test(sql),
+    )
+    assert.deepStrictEqual(
+      forbiddenInSqls,
+      [],
+      `Expected zero dynamic IN queries over hub_state, ticket_summary, or journal, got: ${forbiddenInSqls.join(' ; ')}`,
+    )
+
+    // Verify exact parity with single-ticket ticket(c, id) across every hydrated board row
+    const singleViews = run.result.map((v) => ticket(c, v.id)!)
+    assert.deepStrictEqual(run.result, singleViews)
+  } finally {
+    db.close()
+  }
+})
+
+test('inspect.tickets() matches single-ticket ticket() across all filters and preserves missing-assignment journal fallback', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 11_000_000
+    const projects = [
+      { id: 'p-alpha', name: 'alpha', kind: 'local' as const, path: '/tmp/alpha' },
+      { id: 'p-beta', name: 'beta', kind: 'local' as const, path: '/tmp/beta' },
+    ]
+    tx(db, () => {
+      insertTicketRow(db, {
+        id: 'T-MISS-ASG',
+        shortName: 'missing-asg',
+        createdAt: 1_000,
+        placement: { initiator: 'alice', projectId: 'p-alpha' },
+      })
+      setState(db, 'ticket_title:T-MISS-ASG', 'Missing assignment fallback')
+      insertAssignmentRow(db, {
+        id: 'A-VALID',
+        ticketId: 'T-MISS-ASG',
+        status: 'ended',
+        role: 'work',
+        createdAt: 1_100,
+      })
+      // Earlier valid assignment.started
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        1_110,
+        'assignment.started',
+        'T-MISS-ASG',
+        'A-VALID',
+        JSON.stringify({ assignee: { profile: 'valid-prof', agent: 'claude-code' } }),
+      )
+      // Later assignment.started referencing a missing/deleted assignment row
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        1_200,
+        'assignment.started',
+        'T-MISS-ASG',
+        'A-DELETED',
+        JSON.stringify({ assignee: { profile: 'ghost-prof', agent: 'codex' } }),
+      )
+
+      insertTicketRow(db, {
+        id: 'T-BETA-RUN',
+        shortName: 'beta-run',
+        createdAt: 2_000,
+        placement: { initiator: 'bob', project: 'beta' },
+      })
+      setState(db, 'ticket_title:T-BETA-RUN', 'Beta running task')
+      insertAssignmentRow(db, {
+        id: 'A-BETA',
+        ticketId: 'T-BETA-RUN',
+        status: 'running',
+        role: 'review',
+        createdAt: 2_100,
+      })
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        2_110,
+        'assignment.started',
+        'T-BETA-RUN',
+        'A-BETA',
+        JSON.stringify({ assignee: { profile: 'beta-rev', agent: 'codex' } }),
+      )
+
+      insertTicketRow(db, {
+        id: 'T-ARCH',
+        shortName: 'archived-alpha',
+        createdAt: 3_000,
+        ended: { reason: 'done' },
+        archived: { by: 'alice', at: 3_500 },
+        placement: { initiator: 'alice', project: 'alpha' },
+      })
+      setState(db, 'ticket_title:T-ARCH', 'Archived alpha')
+    })
+
+    const c = { db, now: () => now, roles: [], projects }
+
+    const filterCases = [
+      undefined,
+      { includeArchived: true },
+      { phase: 'working' },
+      { project: 'alpha', includeArchived: true },
+      { search: 'fallback' },
+      { limit: 1 },
+      { ticketIds: ['T-MISS-ASG', 'T-ARCH'] },
+    ]
+    for (const opts of filterCases) {
+      const batch = tickets(c, opts)
+      const singles = batch.map((v) => ticket(c, v.id)!)
+      assert.deepStrictEqual(
+        batch,
+        singles,
+        `tickets(${JSON.stringify(opts)}) diverged from single-ticket ticket()`,
+      )
+    }
+
+    // Explicitly verify the missing-assignment fallback resolved to A-VALID ('valid-prof')
+    const missView = tickets(c).find((v) => v.id === 'T-MISS-ASG')
+    assert.deepStrictEqual(missView?.worker, {
+      profile: 'valid-prof',
+      agent: 'claude-code',
+      kind: 'work',
+    })
+    assert.equal(missView?.updatedAt, 1_200)
+    assert.equal(missView?.project, 'alpha')
+    assert.equal(missView?.projectId, 'p-alpha')
+  } finally {
+    db.close()
+  }
+})
