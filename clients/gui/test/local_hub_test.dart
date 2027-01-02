@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/local_hub/local_hub_supervisor.dart';
 import 'package:superagent_gui/core/local_hub/local_hub_supervisor_io.dart';
@@ -1103,5 +1104,169 @@ void main() {
       expect(afterRestart.localOwnership, LocalHubOwnership.external);
       expect(afterRestart.errorMessage, contains('外部启动'));
     });
+
+    test('post-connect inspection targets the active override port instead of the previous conflicting port', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final supervisor = _FakeLocalHubSupervisor(
+        inspection: const LocalHubInspection(
+          supported: true,
+          initialized: true,
+          running: false,
+          port: 8787,
+          hubUrl: 'http://127.0.0.1:8787',
+          dataDir: '/tmp/.superagent',
+          logFile: '/tmp/.superagent/hub.log',
+        ),
+        ensureResult: const LocalHubActionResult(
+          ok: true,
+          hubUrl: 'http://127.0.0.1:8788',
+          port: 8788,
+          pid: 7788,
+          ownership: LocalHubOwnership.managedByClient,
+          dataDir: '/tmp/.superagent',
+          logFile: '/tmp/.superagent/hub.log',
+        ),
+      );
+      final bloc = ConnectionBloc(
+        storage: storage,
+        localHubSupervisor: supervisor,
+        clientFactory: ({required baseUrl, required token}) => FakeTransport(),
+      );
+      addTearDown(bloc.close);
+
+      bloc.add(const LocalHubConnectRequested(portOverride: 8788));
+      final connected = await _waitFor(bloc, (s) => s.isConnected);
+
+      expect(connected.hubUrl, 'http://127.0.0.1:8788');
+      expect(connected.localInspection?.running, isTrue);
+      expect(connected.localInspection?.port, 8788);
+      expect(supervisor.calls.where((c) => c.startsWith('inspect:')).toList(), [
+        'inspect:8788',
+        'inspect:8788',
+      ]);
+    });
+
+    testWidgets(
+      'port conflict recovery validates override port inline and disables retry while invalid',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final supervisor = _FakeLocalHubSupervisor(
+          inspection: const LocalHubInspection(
+            supported: true,
+            initialized: true,
+            running: false,
+            portOccupiedByOther: true,
+            port: 8787,
+            hubUrl: 'http://127.0.0.1:8787',
+            dataDir: '/tmp/.superagent',
+            logFile: '/tmp/.superagent/hub.log',
+            errorMessage: '本机端口 8787 已被其他非 SuperAgent 程序占用。',
+          ),
+          ensureResult: const LocalHubActionResult(
+            ok: true,
+            hubUrl: 'http://127.0.0.1:8788',
+            port: 8788,
+            pid: 8899,
+            ownership: LocalHubOwnership.managedByClient,
+            dataDir: '/tmp/.superagent',
+            logFile: '/tmp/.superagent/hub.log',
+          ),
+        );
+        final bloc = ConnectionBloc(
+          storage: storage,
+          localHubSupervisor: supervisor,
+          clientFactory: ({required baseUrl, required token}) =>
+              FakeTransport(),
+        );
+        final layout = ShellLayoutCubit();
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layout.close();
+        });
+
+        bloc.add(const ConnectionBootstrapped());
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layout),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('connect.localPortOverrideField')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('connect.localPortOverrideHelper')),
+          findsOneWidget,
+        );
+        expect(find.text('启动成功后将自动保存新端口到 hub.yaml'), findsOneWidget);
+        expect(find.text('请输入 1 到 65535 之间的有效端口号'), findsNothing);
+
+        final retryFinder = find.byKey(const Key('connect.localRetryButton'));
+        expect(tester.widget<SaButton>(retryFinder).onPressed, isNotNull);
+
+        final callsBeforeInvalid = supervisor.calls.length;
+        for (final invalid in ['0', '70000', 'abc']) {
+          await tester.enterText(
+            find.byKey(const Key('connect.localPortOverrideField')),
+            invalid,
+          );
+          await tester.pump();
+          expect(find.text('请输入 1 到 65535 之间的有效端口号'), findsOneWidget);
+          expect(find.text('启动成功后将自动保存新端口到 hub.yaml'), findsOneWidget);
+          expect(tester.widget<SaButton>(retryFinder).onPressed, isNull);
+
+          await tester.tap(retryFinder);
+          await tester.pump();
+          expect(supervisor.calls.length, callsBeforeInvalid);
+        }
+
+        // Clearing invalid text removes the error and re-enables retrying configured port.
+        await tester.enterText(
+          find.byKey(const Key('connect.localPortOverrideField')),
+          '',
+        );
+        await tester.pump();
+        expect(find.text('请输入 1 到 65535 之间的有效端口号'), findsNothing);
+        expect(tester.widget<SaButton>(retryFinder).onPressed, isNotNull);
+
+        await tester.tap(retryFinder);
+        await tester.pumpAndSettle();
+        expect(supervisor.calls.last, 'inspect:');
+
+        // Entering a valid override port 8788 enables retry and connects on 8788.
+        supervisor.inspection = const LocalHubInspection(
+          supported: true,
+          initialized: true,
+          running: false,
+          port: 8788,
+          hubUrl: 'http://127.0.0.1:8788',
+          dataDir: '/tmp/.superagent',
+          logFile: '/tmp/.superagent/hub.log',
+        );
+        await tester.enterText(
+          find.byKey(const Key('connect.localPortOverrideField')),
+          '8788',
+        );
+        await tester.pump();
+        expect(find.text('请输入 1 到 65535 之间的有效端口号'), findsNothing);
+        expect(tester.widget<SaButton>(retryFinder).onPressed, isNotNull);
+
+        await tester.tap(retryFinder);
+        await tester.pumpAndSettle();
+
+        expect(bloc.state.isConnected, isTrue);
+        expect(bloc.state.hubUrl, 'http://127.0.0.1:8788');
+        expect(supervisor.calls, contains('ensureRunning:8788'));
+        expect(supervisor.calls.last, 'inspect:8788');
+      },
+    );
   });
 }

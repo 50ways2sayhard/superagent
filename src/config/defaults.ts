@@ -79,6 +79,7 @@ export interface ProjectConfig {
   description?: string
   githubRepo?: string
   linearTeamKey?: string
+  env?: Record<string, string>
 }
 
 export interface Settings {

@@ -87,11 +87,13 @@ npm run format:ts                             # 仅格式化 JS/TS（oxfmt src c
 npm run format:ts:check                       # 仅检查 JS/TS 格式（oxfmt --check src clients/cli plugins scripts test）
 npm run typecheck                             # tsc --noEmit 严格类型检查
 npm run lint                                  # oxlint --deny-warnings 静态检查（覆盖 src / clients/cli / plugins / scripts / test，含 import/no-cycle，warning 同样失败）
+npm run audit:deps                            # 审计生产依赖高危/严重漏洞（npm audit --omit=dev --audit-level=high）
 npm test                                      # 全量测试（node --test，含黄金 JSON 契约、package-lock.json 与 clients/gui/pubspec.lock 一致性及 https://pub.dev 源校验、.fvmrc 与 CI/Release 工作流 Flutter SDK 联动校验）
 npm install --package-lock-only               # 修改 package.json 依赖后同步更新 package-lock.json
 npm run verify                                # 双端全量校验（format:check + typecheck + lint + test + gui:analyze + gui:test；自动按 FLUTTER_BIN → fvm → ~/fvm/versions/3.47.9/bin/flutter → flutter 解析，干净检出时自动补跑 pub get --enforce-lockfile）
 node --test test/hub/hub.test.ts              # 运行单个测试文件
 node --test --test-name-pattern="xxx" test/hub/hub.test.ts  # 过滤单个用例
+node --test --test-timeout=10000 --test-reporter=spec --test-shard=1/3 'test/**/*.test.ts'  # 运行单个 CI 分片（1/3、2/3、3/3）
 npm run superagent -- <args>                  # 从源码直接运行 CLI
 actionlint                                    # 校验 GitHub Actions 工作流语法、表达式与内联 Shell（需本机安装 actionlint 与 shellcheck）
 sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit  # 校验 .githooks/pre-commit 的 POSIX sh 语法与 ShellCheck 规范
@@ -123,7 +125,10 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 对 `master` 的每次 `pull_request` 和 `push` 都会并行运行工作流与脚本静态检查、后端、拆分的 GUI 检查以及按路径触发的 macOS 检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
 
 - **`ci-lint`**（`ubuntu-latest`）：运行 `raven-actions/actionlint`（启用 `shellcheck`）校验 `.github/workflows/*.yml`（含本地复合 Action 引用）的语法、表达式与内联 Shell，并执行 `sh -n .githooks/pre-commit` 与 `shellcheck .githooks/pre-commit`（本地复现：`actionlint`、`sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit`）
-- **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`
+- **后端并行作业**（`ubuntu-latest`，共享复合 Action [`.github/actions/setup-node/action.yml`](.github/actions/setup-node/action.yml) 配置 Node.js `24`、启用 `npm` 缓存并执行 `npm ci`）：
+  - **`backend-static`**：`npm run format:ts:check` → `npm run typecheck` → `npm run lint`（本地复现：`npm run format:ts:check && npm run typecheck && npm run lint`）
+  - **`backend-test (1/3)` / `backend-test (2/3)` / `backend-test (3/3)`**（`fail-fast: false`，使用 Node.js 原生 `--test-shard` 将 `test/**/*.test.ts` 拆分为 3 个并行分片）：`node --test --test-timeout=10000 --test-reporter=spec --test-shard="${SHARD_INDEX}/${SHARD_TOTAL}" 'test/**/*.test.ts'`（本地复现全量：`npm test`；复现单个分片：`node --test --test-timeout=10000 --test-reporter=spec --test-shard=1/3 'test/**/*.test.ts'`）
+- **`backend-verify`**（轻量聚合门禁，`needs: [backend-static, backend-test]`，`if: always()`）：仅当 `backend-static` 与全部 `backend-test` 分片均为 `success` 时通过，否则失败，保持对外统一状态检查名称。
 - **GUI 并行作业**（`ubuntu-latest`，默认工作目录 `clients/gui`，共享复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml) 从根目录 `.fvmrc` 动态读取 Flutter 版本 / Dart `^3.13.7`、启用 `subosito/flutter-action` 内置缓存并执行 `flutter pub get --enforce-lockfile`）：
   - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test tool` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
   - **`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按 `find test -type f -name '*_test.dart' | sort` 索引取模确定性分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`（本地复现：`npm run gui:test`）
@@ -133,14 +138,24 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 - **`gui-macos-verify`**（`macos-15`，通过根目录 `working-directory: .` 步骤从 `.fvmrc` 动态读取 Flutter 版本，默认工作目录 `clients/gui`，仅在 `should_run == 'true'` 时运行）：`flutter pub get --enforce-lockfile` → `flutter build macos --debug --no-pub` → 在 `clients/gui/macos` 下运行 `xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO` 执行原生 `RunnerTests` → `flutter build macos --release --no-pub` 并对 `SuperAgent.app`、`App.framework`（Mach-O `arm64`）与 `Release.entitlements` 执行冒烟检查（本地复现可运行 `npm run gui:build:macos` 及上述 `xcodebuild test` 命令）。
 - **`gui-macos-gate`**（`ubuntu-latest`，`if: always()`，依赖 `gui-macos-changes` 与 `gui-macos-verify`）：稳定的分支保护门禁状态检查；当 `gui-macos-verify` 通过或因无 macOS 相关改动被跳过时返回 `0`，若 `gui-macos-changes` 或 `gui-macos-verify` 失败或被取消则返回非零退出码。
 
+### 依赖安全审计（[`.github/workflows/dependency-audit.yml`](.github/workflows/dependency-audit.yml)）
+
+配合 [`.github/dependabot.yml`](.github/dependabot.yml) 以独立定时与手动触发方式运行（每日 UTC 03:00 定时巡检及 `workflow_dispatch` 手动触发，不作为 PR 或 Release 硬门禁，避免 npm audit API 故障/限流或新传递依赖公告阻塞无关 PR、热修与紧急发布）：
+
+- **`npm-audit`**（`ubuntu-latest`，只读 `contents: read`，Node.js `24`）：`npm ci --ignore-scripts` → `npm run audit:deps`（本地复现：`npm run audit:deps`）
+
 ### 发布流水线与本地 Release 校验（[`.github/workflows/release.yml`](.github/workflows/release.yml)）
 
 推送符合严格 SemVer 的版本标签（`v*.*.*`）会自动触发发布流水线；手动触发 `workflow_dispatch` 会执行完整干跑校验与打包并在 `package-checksums` 上传产物后结束、跳过 `publish`（默认只读 `contents: read`，仅标签触发的 `publish` 作业持有 `contents: write`、`id-token: write` 与 `attestations: write`）：
 
-1. **`verify`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`，从 `.fvmrc` 动态读取并输出 `flutter_version`，运行 `npm ci` → `npm run gui:pub-get -- --enforce-lockfile` → `npm run verify`。
-2. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建：复用 `verify` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version`（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号及 Release 校验门禁），先执行 `flutter pub get --enforce-lockfile` 锁定依赖；其中 `build-macos` 会先执行 `flutter build macos --debug --no-pub` 并在 `clients/gui/macos` 运行原生 `xcodebuild test`（`RunnerTests`），再以 `--no-pub` 构建 macOS Release（`build-web` 同样以 `--no-pub` 构建 Web Release），注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）、`plutil -lint "$APP_BUNDLE/Contents/Info.plist"` 与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
-3. **`package-checksums`**（`ubuntu-latest`，继承只读 `contents: read`）：在标签触发与 `workflow_dispatch` 干跑中均运行，汇总产物生成并自检 `SHA256SUMS.txt`，上传 `release-checksums-<tag>` 产物。
-4. **`publish`**（`ubuntu-latest`，仅在 `should_publish == 'true'` 的标签触发时运行，独占 `contents: write`、`id-token: write` 与 `attestations: write`）：重新下载产物与 `SHA256SUMS.txt` 并再次执行 `sha256sum -c SHA256SUMS.txt` 校验，随后调用 `actions/attest-build-provenance` 生成 SLSA 构建溯源证明并发布 GitHub Release（附带自动生成的发布说明）。
+1. **`prepare`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`、`is_prerelease` 与 `should_publish`，并从 `.fvmrc` 动态读取与输出 `flutter_version`（非法标签在此阶段秒级失败，不启动后续校验与构建 Runner）。
+2. **并行校验门禁**（`needs: [prepare]`，`ubuntu-latest`，各 `timeout-minutes: 15`，与 `.github/workflows/ci.yml` 对齐）：
+   - **`verify-backend`**：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`。
+   - **`verify-gui-static`**（复用复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml)）：`dart format --output=none --set-exit-if-changed lib test tool` → `flutter analyze --no-pub`。
+   - **`verify-gui-test (1/2)` / `verify-gui-test (2/2)`**（`fail-fast: false`，复用 `./.github/actions/setup-flutter`，按 `LC_ALL=C` 排序索引取模确定性 2 分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`。
+3. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建（`needs: [prepare, verify-backend, verify-gui-static, verify-gui-test]`）：复用 `prepare` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version` 与发布元数据（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号及 Release 校验门禁），先执行 `flutter pub get --enforce-lockfile` 锁定依赖；其中 `build-macos` 会先执行 `flutter build macos --debug --no-pub` 并在 `clients/gui/macos` 运行原生 `xcodebuild test`（`RunnerTests`），再以 `--no-pub` 构建 macOS Release（`build-web` 同样以 `--no-pub` 构建 Web Release），注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）、`plutil -lint "$APP_BUNDLE/Contents/Info.plist"` 与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。
+4. **`package-checksums`**（`ubuntu-latest`，`needs: [prepare, build-macos, build-web]`，继承只读 `contents: read`）：在标签触发与 `workflow_dispatch` 干跑中均运行，汇总产物生成并自检 `SHA256SUMS.txt`，上传 `release-checksums-<tag>` 产物。
+5. **`publish`**（`ubuntu-latest`，`needs: [prepare, package-checksums]`，仅在 `needs.prepare.outputs.should_publish == 'true'` 的标签触发时运行，独占 `contents: write`、`id-token: write` 与 `attestations: write`）：重新下载产物与 `SHA256SUMS.txt` 并再次执行 `sha256sum -c SHA256SUMS.txt` 校验，随后调用 `actions/attest-build-provenance` 生成 SLSA 构建溯源证明并发布 GitHub Release（附带自动生成的发布说明）。
 
 本地复现与验证发布产物（与 `.github/workflows/release.yml` 保持完全一致）：
 

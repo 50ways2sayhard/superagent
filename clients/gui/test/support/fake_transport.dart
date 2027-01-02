@@ -75,6 +75,10 @@ class FakeTransport implements SuperAgentTransport {
   bool previewLogStreamingSupported = true;
   Future<bool> Function({String? project, String? path})?
   onPreviewSubscribeLogs;
+  String? activePreviewLogSubToken;
+  int _previewSubEpoch = 0;
+  final List<String?> previewSubscribeTokens = [];
+  final List<String?> previewUnsubscribeTokens = [];
   final List<int?> previewLogsAfterSeqs = [];
   Object? previewStateError;
   Object? previewStartError;
@@ -147,7 +151,10 @@ class FakeTransport implements SuperAgentTransport {
   final Map<String, SessionContextView> contextSnapshots = {};
   List<DeliverableView> currentDeliverables = [];
   List<ExternalIssueItem> currentExternalIssues = [];
+  Map<String, ExternalIssueItem> externalIssueDetails = {};
   List<ExternalIssueProviderStatus> currentExternalIssueProviders = const [];
+  Object? nextListExternalIssuesError;
+  Object? nextGetExternalIssueError;
   ExternalIssueRef? lastInstructExternalIssue;
   int externalIssuesListCalls = 0;
   bool lastExternalIssuesRefresh = false;
@@ -856,8 +863,32 @@ class FakeTransport implements SuperAgentTransport {
     calls.add(
       'issues/list:$source:${query ?? ""}:${refresh ? "refresh" : "cache"}',
     );
+    final injectedError = nextListExternalIssuesError;
+    if (injectedError != null) {
+      nextListExternalIssuesError = null;
+      throw injectedError;
+    }
     var items = currentExternalIssues.where((item) {
       if (source != 'all' && item.provider != source) return false;
+      if (project != null && project.trim().isNotEmpty) {
+        final target = currentProjects
+            .where((p) => p.name == project.trim())
+            .firstOrNull;
+        if (target != null) {
+          final targetRepo = (target.resolvedGithubRepo ?? target.githubRepo)
+              ?.toLowerCase();
+          final targetTeam = target.linearTeamKey?.toUpperCase();
+          final repoMatch =
+              item.isGithub &&
+              targetRepo != null &&
+              item.repo?.toLowerCase() == targetRepo;
+          final teamMatch =
+              item.isLinear &&
+              targetTeam != null &&
+              item.teamKey?.toUpperCase() == targetTeam;
+          if (!repoMatch && !teamMatch) return false;
+        }
+      }
       if (query != null && query.trim().isNotEmpty) {
         final q = query.trim().toLowerCase();
         final matches =
@@ -922,6 +953,13 @@ class FakeTransport implements SuperAgentTransport {
     bool refresh = false,
   }) async {
     calls.add('issues/detail:$ref');
+    final injectedError = nextGetExternalIssueError;
+    if (injectedError != null) {
+      nextGetExternalIssueError = null;
+      throw injectedError;
+    }
+    final override = externalIssueDetails[ref];
+    if (override != null) return override;
     for (final item in currentExternalIssues) {
       if (item.identifier.toLowerCase() == ref.toLowerCase() ||
           '${item.repo ?? ''}${item.identifier}'.toLowerCase() ==
@@ -1774,6 +1812,21 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   final Map<String, PrStatusView> prStatuses = {};
+  final Map<String, PrReviewThreadsView> prReviewThreadsByPath = {};
+  Future<PrReviewThreadsView> Function(String path, int? prNumber)?
+  onPrReviewThreads;
+  Future<PrReviewReplyResultView> Function(
+    String path,
+    String threadId,
+    String body,
+  )?
+  onPrReviewReply;
+  Future<PrReviewResolveResultView> Function(
+    String path,
+    String threadId,
+    bool resolved,
+  )?
+  onPrReviewResolve;
   Future<GitMutationResultView> Function(
     String path,
     List<String>? filePaths,
@@ -1995,6 +2048,125 @@ class FakeTransport implements SuperAgentTransport {
       repoRoot: path,
       merged: true,
       message: 'Merged pull request',
+    );
+  }
+
+  int _fakeReviewReplySeq = 0;
+
+  @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) async {
+    calls.add('prReviewThreads:$path:${prNumber ?? ''}');
+    if (onPrReviewThreads != null) return onPrReviewThreads!(path, prNumber);
+    final hit = prReviewThreadsByPath[path];
+    if (hit != null) return hit;
+    return PrReviewThreadsView(
+      isGitRepo: true,
+      repoRoot: path,
+      branch: 'main',
+      ghAvailable: true,
+      ghAuthenticated: true,
+      prNumber: prNumber,
+      threads: const [],
+    );
+  }
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) async {
+    calls.add('prReviewReply:$path:$threadId:$body');
+    if (onPrReviewReply != null) return onPrReviewReply!(path, threadId, body);
+    final comment = PrReviewCommentView(
+      id: 'fake_reply_${++_fakeReviewReplySeq}',
+      author: 'alice',
+      authorAssociation: 'OWNER',
+      body: body,
+      createdAt: '2026-12-31T00:00:00Z',
+    );
+    final existing = prReviewThreadsByPath[path];
+    if (existing != null) {
+      final updatedThreads = [
+        for (final t in existing.threads)
+          if (t.id == threadId)
+            t.copyWith(comments: [...t.comments, comment])
+          else
+            t,
+      ];
+      prReviewThreadsByPath[path] = PrReviewThreadsView(
+        isGitRepo: existing.isGitRepo,
+        repoRoot: existing.repoRoot,
+        branch: existing.branch,
+        ghAvailable: existing.ghAvailable,
+        ghAuthenticated: existing.ghAuthenticated,
+        prNumber: existing.prNumber,
+        prUrl: existing.prUrl,
+        threads: updatedThreads,
+        unresolvedCount: updatedThreads
+            .where((t) => t.isUnresolvedActive)
+            .length,
+        outdatedCount: updatedThreads
+            .where((t) => !t.isResolved && t.isOutdated)
+            .length,
+        resolvedCount: updatedThreads.where((t) => t.isResolved).length,
+      );
+    }
+    return PrReviewReplyResultView(
+      repoRoot: path,
+      threadId: threadId,
+      comment: comment,
+    );
+  }
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) async {
+    calls.add('prReviewResolve:$path:$threadId:$resolved');
+    if (onPrReviewResolve != null) {
+      return onPrReviewResolve!(path, threadId, resolved);
+    }
+    final existing = prReviewThreadsByPath[path];
+    if (existing != null) {
+      final updatedThreads = [
+        for (final t in existing.threads)
+          if (t.id == threadId)
+            t.copyWith(
+              isResolved: resolved,
+              resolvedBy: resolved ? 'alice' : null,
+              clearResolvedBy: !resolved,
+            )
+          else
+            t,
+      ];
+      prReviewThreadsByPath[path] = PrReviewThreadsView(
+        isGitRepo: existing.isGitRepo,
+        repoRoot: existing.repoRoot,
+        branch: existing.branch,
+        ghAvailable: existing.ghAvailable,
+        ghAuthenticated: existing.ghAuthenticated,
+        prNumber: existing.prNumber,
+        prUrl: existing.prUrl,
+        threads: updatedThreads,
+        unresolvedCount: updatedThreads
+            .where((t) => t.isUnresolvedActive)
+            .length,
+        outdatedCount: updatedThreads
+            .where((t) => !t.isResolved && t.isOutdated)
+            .length,
+        resolvedCount: updatedThreads.where((t) => t.isResolved).length,
+      );
+    }
+    return PrReviewResolveResultView(
+      repoRoot: path,
+      threadId: threadId,
+      isResolved: resolved,
     );
   }
 
@@ -3481,12 +3653,55 @@ class FakeTransport implements SuperAgentTransport {
     return (removed: list.length != existing.targets.length, targets: list);
   }
 
+  int? governanceSummaryStatusCode;
+  GovernanceSummaryView? governanceSummaryOverride;
+
   @override
   Future<({List<CronJobView> jobs, bool configurable})> cronJobs() async {
     calls.add('cron');
     return (
       jobs: List<CronJobView>.unmodifiable(currentCronJobs),
       configurable: cronConfigurable,
+    );
+  }
+
+  @override
+  Future<GovernanceSummaryView> governanceSummary() async {
+    calls.add('governance/summary');
+    if (governanceSummaryStatusCode != null) {
+      throw SuperAgentApiException(
+        governanceSummaryStatusCode!,
+        'no such endpoint',
+      );
+    }
+    if (governanceSummaryOverride != null) {
+      return governanceSummaryOverride!;
+    }
+    final bySource = <String, GovernancePluginSourceDisplayView>{};
+    for (final intg in currentIntegrations) {
+      if (!intg.isPlugin) continue;
+      final src = intg.pluginSourceName?.toLowerCase();
+      if (src == null || src.isEmpty) continue;
+      final display = intg.effectiveDisplay;
+      bySource[src] = GovernancePluginSourceDisplayView(
+        source: src,
+        label: display?.label ?? intg.name,
+        avatar: display?.avatar,
+        accentColorHex: display?.accentColor,
+        humanChannel: intg.status.pluginMeta?.humanChannel,
+        integrationId: intg.id,
+      );
+    }
+    return GovernanceSummaryView(
+      cronCount: currentCronJobs.length,
+      pendingWakeupCount: currentWakeups
+          .where((w) => w.status == 'pending')
+          .length,
+      activeWatchCount: currentWatches
+          .where((w) => w.status == 'active')
+          .length,
+      hooksSupported: hooksStatusCode != 404 && hooksStatusCode != 501,
+      pluginSources: bySource.values.toList(growable: false),
     );
   }
 
@@ -5615,14 +5830,46 @@ class FakeTransport implements SuperAgentTransport {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) async {
-    calls.add('preview/restart:$server');
-    return previewStartServer(
-      project: project,
-      path: path,
-      server: server,
-      confirmed: true,
+    calls.add('preview/restart:$server:$confirmed');
+    final cur = await previewState(project: project, path: path);
+    final target = cur.servers.where((s) => s.name == server).firstOrNull;
+    if (!confirmed && target != null && !target.approved) {
+      throw const SuperAgentApiException(
+        400,
+        'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+        {'code': 'CONFIRMATION_REQUIRED'},
+      );
+    }
+    final updated = [
+      for (final s in cur.servers)
+        if (s.name == server)
+          PreviewServerStateView(
+            name: s.name,
+            framework: s.framework,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            env: s.env,
+            status: 'running',
+            pid: 4243,
+            approved: true,
+            requiresConfirmation: false,
+          )
+        else
+          s,
+    ];
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      autoVerify: cur.autoVerify,
+      servers: updated,
+      verification: cur.verification,
     );
+    return currentPreviewState!;
   }
 
   @override
@@ -5652,17 +5899,37 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
-  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  }) async {
     calls.add('preview/logs/subscribe:${project ?? path ?? ''}');
+    previewSubscribeTokens.add(token);
+    final epoch = ++_previewSubEpoch;
+    activePreviewLogSubToken = token;
     if (onPreviewSubscribeLogs != null) {
-      return onPreviewSubscribeLogs!(project: project, path: path);
+      final ok = await onPreviewSubscribeLogs!(project: project, path: path);
+      if (!ok && epoch == _previewSubEpoch) {
+        activePreviewLogSubToken = null;
+      }
+      return ok;
     }
-    return previewLogStreamingSupported && isWebSocketConnected;
+    final ok = previewLogStreamingSupported && isWebSocketConnected;
+    if (!ok && epoch == _previewSubEpoch) {
+      activePreviewLogSubToken = null;
+    }
+    return ok;
   }
 
   @override
-  Future<void> previewUnsubscribeLogs() async {
+  Future<void> previewUnsubscribeLogs({String? token}) async {
     calls.add('preview/logs/unsubscribe');
+    previewUnsubscribeTokens.add(token);
+    if (token == null || token == activePreviewLogSubToken) {
+      _previewSubEpoch++;
+      activePreviewLogSubToken = null;
+    }
   }
 
   @override

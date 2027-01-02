@@ -20,9 +20,12 @@ import {
   createPr,
   getPrStatus,
   listGithubRepos,
+  listPrReviewThreads,
   mergePr,
   pushGitBranch,
+  replyToPrReviewThread,
   revertGitFile,
+  setPrReviewThreadResolved,
   stageGitFiles,
   unstageGitFiles,
   type ExecCommandFn,
@@ -976,4 +979,584 @@ test('workspace/github-repos route requires admin and validates limit matrix', a
     })
     assert.equal((res as { status?: number }).status, 400, `expected 400 for limit=${String(bad)}`)
   }
+})
+
+test('listPrReviewThreads paginates GraphQL review threads, detects bots, counts states, and handles errors', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-pr-threads-')
+  initRepo(repoDir)
+
+  const recorded: string[][] = []
+  const paginatedExec: ExecCommandFn = async (binary, _cwd, args) => {
+    assert.equal(binary, 'gh')
+    recorded.push(args)
+    if (args[0] === 'pr' && args[1] === 'view') {
+      return {
+        stdout: JSON.stringify({
+          number: 142,
+          url: 'https://github.com/50ways2sayhard/superagent/pull/142',
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }
+    if (args[0] === 'api' && args[1] === 'graphql') {
+      const hasCursor = args.includes('after=CURSOR_1')
+      if (!hasCursor) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  number: 142,
+                  url: 'https://github.com/50ways2sayhard/superagent/pull/142',
+                  reviewThreads: {
+                    pageInfo: { hasNextPage: true, endCursor: 'CURSOR_1' },
+                    nodes: [
+                      {
+                        id: 'PRRT_kwDO_1',
+                        path: 'src/hub/shared/git-actions.ts',
+                        line: 854,
+                        originalLine: 854,
+                        diffSide: 'RIGHT',
+                        isResolved: false,
+                        isOutdated: false,
+                        comments: {
+                          nodes: [
+                            {
+                              id: 'PRRC_1',
+                              databaseId: 101,
+                              body: 'Handle empty reviewThreads nodes safely.',
+                              url: 'https://github.com/50ways2sayhard/superagent/pull/142#discussion_r101',
+                              createdAt: '2026-12-30T10:00:00Z',
+                              authorAssociation: 'COLLABORATOR',
+                              author: { __typename: 'User', login: 'alex-chen' },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        id: 'PRRT_kwDO_2',
+                        path: 'src/api/routes/workspace.ts',
+                        line: null,
+                        originalLine: 142,
+                        diffSide: 'LEFT',
+                        isResolved: false,
+                        isOutdated: true,
+                        comments: {
+                          nodes: [
+                            {
+                              id: 'PRRC_2',
+                              body: 'Automated lint check note.',
+                              createdAt: '2026-12-30T10:05:00Z',
+                              author: { __typename: 'Bot', login: 'github-actions' },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 142,
+                url: 'https://github.com/50ways2sayhard/superagent/pull/142',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [
+                    {
+                      id: 'PRRT_kwDO_3',
+                      path: 'src/hub/shared/git-actions.ts',
+                      line: 871,
+                      originalLine: 871,
+                      diffSide: 'RIGHT',
+                      isResolved: true,
+                      isOutdated: false,
+                      resolvedBy: { login: 'maya-lin' },
+                      comments: {
+                        nodes: [
+                          {
+                            id: 'PRRC_3',
+                            body: 'Preserve cursor pagination token.',
+                            createdAt: '2026-12-30T09:00:00Z',
+                            authorAssociation: 'MEMBER',
+                            author: { __typename: 'User', login: 'maya-lin' },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }
+    throw new Error(`Unexpected gh args: ${args.join(' ')}`)
+  }
+
+  const res = await listPrReviewThreads({
+    path: repoDir,
+    allowHostPaths: true,
+    exec: paginatedExec,
+  })
+  assert.ok(!('error' in res))
+  assert.equal(res.prNumber, 142)
+  assert.equal(res.threads.length, 3)
+  assert.equal(res.unresolvedCount, 1)
+  assert.equal(res.outdatedCount, 1)
+  assert.equal(res.resolvedCount, 1)
+  assert.equal(res.threads[0]?.comments[0]?.author, 'alex-chen')
+  assert.equal(res.threads[0]?.comments[0]?.isBot, false)
+  assert.equal(res.threads[1]?.diffSide, 'LEFT')
+  assert.equal(res.threads[1]?.comments[0]?.isBot, true)
+  assert.equal(res.threads[2]?.resolvedBy, 'maya-lin')
+  assert.equal(recorded.length, 3)
+  assert.ok(recorded[2]?.includes('after=CURSOR_1'))
+
+  // Invalid prNumber rejected with 400.
+  const badPr = await listPrReviewThreads({ path: repoDir, prNumber: 0, allowHostPaths: true })
+  assert.ok('error' in badPr)
+  assert.equal(badPr.status, 400)
+
+  // Missing gh (ENOENT) returns structured non-500 response.
+  const missingGh = await listPrReviewThreads({
+    path: repoDir,
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: '',
+      stderr: 'spawn gh ENOENT',
+      exitCode: 1,
+      timedOut: false,
+      enoent: true,
+    }),
+  })
+  assert.ok(!('error' in missingGh))
+  assert.equal(missingGh.ghAvailable, false)
+  assert.deepEqual(missingGh.threads, [])
+
+  // GraphQL error array is surfaced and redacted.
+  const gqlErr = await listPrReviewThreads({
+    path: repoDir,
+    allowHostPaths: true,
+    exec: async (_bin, _cwd, args) => {
+      if (args[0] === 'pr') {
+        return {
+          stdout: JSON.stringify({
+            number: 142,
+            url: 'https://github.com/50ways2sayhard/superagent/pull/142',
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          errors: [{ message: 'Resource not accessible with ghp_secret123456' }],
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok(!('error' in gqlErr))
+  assert.match(gqlErr.ghNotice ?? '', /\[REDACTED\]/)
+  assert.equal((gqlErr.ghNotice ?? '').includes('ghp_secret123456'), false)
+})
+
+test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutations, validate inputs, and classify scope errors', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-pr-mutations-')
+  initRepo(repoDir)
+
+  // Validation checks
+  const badId = await replyToPrReviewThread({
+    path: repoDir,
+    threadId: '--bad-flag',
+    body: 'hello',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in badId)
+  assert.equal(badId.status, 400)
+
+  const emptyBody = await replyToPrReviewThread({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    body: '   ',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in emptyBody)
+  assert.equal(emptyBody.status, 400)
+
+  const badResolved = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    resolved: undefined,
+    allowHostPaths: true,
+  })
+  assert.ok('error' in badResolved)
+  assert.equal(badResolved.status, 400)
+
+  // Reply mutation success
+  const capturedReplyArgs: string[][] = []
+  const replyRes = await replyToPrReviewThread({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    body: 'Fixed in latest commit!',
+    allowHostPaths: true,
+    exec: async (binary, _cwd, args) => {
+      assert.equal(binary, 'gh')
+      capturedReplyArgs.push(args)
+      return {
+        stdout: JSON.stringify({
+          data: {
+            addPullRequestReviewThreadReply: {
+              comment: {
+                id: 'PRRC_new',
+                databaseId: 202,
+                body: 'Fixed in latest commit!',
+                createdAt: '2026-12-30T11:00:00Z',
+                author: { __typename: 'User', login: 'alice' },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok(!('error' in replyRes))
+  assert.equal(replyRes.ok, true)
+  assert.equal(replyRes.threadId, 'PRRT_kwDO_1')
+  assert.equal(replyRes.comment.id, 'PRRC_new')
+  assert.equal(replyRes.comment.author, 'alice')
+  assert.ok(capturedReplyArgs[0]?.includes('threadId=PRRT_kwDO_1'))
+  assert.ok(capturedReplyArgs[0]?.includes('body=Fixed in latest commit!'))
+
+  // Resolve and unresolve mutations
+  const capturedResolveQueries: string[] = []
+  const resolveExec: ExecCommandFn = async (_bin, _cwd, args) => {
+    const queryArg = args.find((a) => a.startsWith('query=')) ?? ''
+    capturedResolveQueries.push(queryArg)
+    const isUnresolve = queryArg.includes('unresolveReviewThread')
+    return {
+      stdout: JSON.stringify({
+        data: isUnresolve
+          ? { unresolveReviewThread: { thread: { id: 'PRRT_kwDO_1', isResolved: false } } }
+          : { resolveReviewThread: { thread: { id: 'PRRT_kwDO_1', isResolved: true } } },
+      }),
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      enoent: false,
+    }
+  }
+
+  const resolvedRes = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    resolved: true,
+    allowHostPaths: true,
+    exec: resolveExec,
+  })
+  assert.ok(!('error' in resolvedRes))
+  assert.equal(resolvedRes.isResolved, true)
+  assert.match(capturedResolveQueries[0] ?? '', /resolveReviewThread/)
+
+  const unresolvedRes = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    resolved: false,
+    allowHostPaths: true,
+    exec: resolveExec,
+  })
+  assert.ok(!('error' in unresolvedRes))
+  assert.equal(unresolvedRes.isResolved, false)
+  assert.match(capturedResolveQueries[1] ?? '', /unresolveReviewThread/)
+
+  // Insufficient write scope returns 403 GH_INSUFFICIENT_SCOPE
+  const scopeErr = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    resolved: true,
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: JSON.stringify({
+        errors: [{ message: 'Resource not accessible by personal access token (HTTP 403)' }],
+      }),
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in scopeErr)
+  assert.equal(scopeErr.status, 403)
+  assert.equal(scopeErr.code, 'GH_INSUFFICIENT_SCOPE')
+
+  // `missing required scopes` must classify as 403 GH_INSUFFICIENT_SCOPE, not 401 GH_UNAUTHENTICATED
+  const missingScopeReplyErr = await replyToPrReviewThread({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    body: 'Thanks!',
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: '',
+      stderr: 'Your authentication token is missing required scopes [repo]',
+      exitCode: 1,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in missingScopeReplyErr)
+  assert.equal(missingScopeReplyErr.status, 403)
+  assert.equal(missingScopeReplyErr.code, 'GH_INSUFFICIENT_SCOPE')
+
+  const missingScopeResolveErr = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_kwDO_1',
+    resolved: true,
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: '',
+      stderr: 'missing required scopes: write:discussion',
+      exitCode: 1,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in missingScopeResolveErr)
+  assert.equal(missingScopeResolveErr.status, 403)
+  assert.equal(missingScopeResolveErr.code, 'GH_INSUFFICIENT_SCOPE')
+
+  // Verify route admin gating & readonly_debug exclusion
+  assert.equal(workspaceRoutes['fs/pr-review-threads']?.admin, undefined)
+  assert.equal(workspaceRoutes['fs/pr-review-reply']?.admin, true)
+  assert.equal(workspaceRoutes['fs/pr-review-resolve']?.admin, true)
+  assert.equal(READONLY_DEBUG_ALLOWED_ROUTES.has('fs/pr-review-threads'), false)
+  assert.equal(READONLY_DEBUG_ALLOWED_ROUTES.has('fs/pr-review-reply'), false)
+  assert.equal(READONLY_DEBUG_ALLOWED_ROUTES.has('fs/pr-review-resolve'), false)
+})
+
+test('listPrReviewThreads enforces project repo boundary and surfaces truncation flags', async (t) => {
+  const parentRepo = makeTempDir(t, 'sa-git-pr-parent-')
+  initRepo(parentRepo)
+  const subProject = join(parentRepo, 'packages', 'subapp')
+  mkdirSync(subProject, { recursive: true })
+
+  // Non-admin user whose registered project is a subdirectory of a parent git repo
+  // must be rejected with 403 CUSTOM_PATH_FORBIDDEN.
+  const boundaryRes = await listPrReviewThreads({
+    path: subProject,
+    projects: [{ name: 'subapp', kind: 'local', path: subProject }],
+    allowHostPaths: false,
+    exec: async () => {
+      throw new Error('gh should not be invoked when repo boundary check fails')
+    },
+  })
+  assert.ok('error' in boundaryRes)
+  assert.equal(boundaryRes.status, 403)
+  assert.equal(boundaryRes.code, 'CUSTOM_PATH_FORBIDDEN')
+
+  // Truncated comments and 5-page cap surface truncated=true
+  let gqlCalls = 0
+  const truncRes = await listPrReviewThreads({
+    path: parentRepo,
+    allowHostPaths: true,
+    exec: async (_bin, _cwd, args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 99,
+            url: 'https://github.com/acme/repo/pull/99',
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      gqlCalls++
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 99,
+                url: 'https://github.com/acme/repo/pull/99',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: true, endCursor: `CUR_${gqlCalls}` },
+                  nodes: [
+                    {
+                      id: `PRRT_${gqlCalls}`,
+                      path: 'src/a.ts',
+                      line: gqlCalls,
+                      isResolved: false,
+                      isOutdated: false,
+                      comments: {
+                        pageInfo: { hasNextPage: gqlCalls === 1 },
+                        nodes: [
+                          {
+                            id: `C_${gqlCalls}`,
+                            body: 'Needs fix',
+                            createdAt: '2026-12-30T10:00:00Z',
+                            author: { __typename: 'User', login: 'alice' },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok(!('error' in truncRes))
+  assert.equal(gqlCalls, 5)
+  assert.equal(truncRes.truncated, true)
+  assert.equal(truncRes.threads[0]?.commentsTruncated, true)
+  assert.equal(truncRes.threads[1]?.commentsTruncated, undefined)
+})
+
+test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo and PR ownership', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-pr-ownership-')
+  initRepo(repoDir)
+  git(repoDir, ['remote', 'add', 'origin', 'https://github.com/acme/superagent.git'])
+
+  // Mismatched repository is rejected with 403 THREAD_REPO_MISMATCH
+  const mismatchRepo = await replyToPrReviewThread({
+    path: repoDir,
+    threadId: 'PRRT_other_repo',
+    body: 'Hello',
+    prNumber: 12,
+    allowHostPaths: true,
+    exec: async (_bin, _cwd, args) => {
+      const query = args.find((a) => a.startsWith('query=')) ?? ''
+      assert.match(query, /PullRequestReviewThread/)
+      return {
+        stdout: JSON.stringify({
+          data: {
+            node: {
+              id: 'PRRT_other_repo',
+              pullRequest: {
+                number: 12,
+                repository: { nameWithOwner: 'evil/other-repo' },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok('error' in mismatchRepo)
+  assert.equal(mismatchRepo.status, 403)
+  assert.equal(mismatchRepo.code, 'THREAD_REPO_MISMATCH')
+
+  // Mismatched PR number is rejected with 403 THREAD_REPO_MISMATCH
+  const mismatchPr = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_other_pr',
+    resolved: true,
+    prNumber: 12,
+    allowHostPaths: true,
+    exec: async () => ({
+      stdout: JSON.stringify({
+        data: {
+          node: {
+            id: 'PRRT_other_pr',
+            pullRequest: {
+              number: 999,
+              repository: { nameWithOwner: 'acme/superagent' },
+            },
+          },
+        },
+      }),
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in mismatchPr)
+  assert.equal(mismatchPr.status, 403)
+  assert.equal(mismatchPr.code, 'THREAD_REPO_MISMATCH')
+
+  // Matching repository and PR number proceeds to mutation
+  let callIdx = 0
+  const matched = await setPrReviewThreadResolved({
+    path: repoDir,
+    threadId: 'PRRT_ok',
+    resolved: true,
+    prNumber: 12,
+    allowHostPaths: true,
+    exec: async () => {
+      callIdx++
+      if (callIdx === 1) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              node: {
+                id: 'PRRT_ok',
+                pullRequest: {
+                  number: 12,
+                  repository: { nameWithOwner: 'acme/superagent' },
+                },
+              },
+            },
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: { resolveReviewThread: { thread: { id: 'PRRT_ok', isResolved: true } } },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok(!('error' in matched))
+  assert.equal(matched.isResolved, true)
+  assert.equal(callIdx, 2)
 })

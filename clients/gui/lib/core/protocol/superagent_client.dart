@@ -262,6 +262,23 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? ticketId,
   });
 
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  });
+
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  });
+
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  });
+
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 
   @override
@@ -387,6 +404,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Future<QuestionCardMeta> dismissQuestion(String questionId);
   Future<List<QuestionCardMeta>> questions({String status = 'pending'});
   Future<({List<CronJobView> jobs, bool configurable})> cronJobs();
+  Future<GovernanceSummaryView> governanceSummary();
   Future<List<CronJobView>> saveCronJob(CronJobView job, {String? renameFrom});
   Future<List<CronJobView>> deleteCronJob(String job);
   Future<({String triggerId, String job})> runCronJobNow(String job);
@@ -723,6 +741,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   });
   Future<PreviewLogsResultView> previewLogs({
     String? project,
@@ -731,8 +750,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     int? afterSeq,
     int? limit,
   });
-  Future<bool> previewSubscribeLogs({String? project, String? path});
-  Future<void> previewUnsubscribeLogs();
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  });
+  Future<void> previewUnsubscribeLogs({String? token});
   Future<PreviewVerifyResultView> previewVerify({
     String? project,
     String? path,
@@ -1880,6 +1903,46 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) async {
+    final data = await call('fs/pr-review-threads', {
+      'path': path.trim(),
+      'prNumber': ?prNumber,
+    });
+    return PrReviewThreadsView.fromJson(data);
+  }
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) async {
+    final data = await call('fs/pr-review-reply', {
+      'path': path.trim(),
+      'threadId': threadId.trim(),
+      'body': body,
+    });
+    return PrReviewReplyResultView.fromJson(data);
+  }
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) async {
+    final data = await call('fs/pr-review-resolve', {
+      'path': path.trim(),
+      'threadId': threadId.trim(),
+      'resolved': resolved,
+    });
+    return PrReviewResolveResultView.fromJson(data);
+  }
+
+  @override
   Future<GithubRepoListView> listGithubRepos({
     String? query,
     int limit = 30,
@@ -2381,6 +2444,12 @@ class SuperAgentClient implements SuperAgentTransport {
           .toList(),
       configurable: data['configurable'] as bool? ?? false,
     );
+  }
+
+  @override
+  Future<GovernanceSummaryView> governanceSummary() async {
+    final data = await call('governance/summary');
+    return GovernanceSummaryView.fromJson(data);
   }
 
   @override
@@ -3594,10 +3663,12 @@ class SuperAgentClient implements SuperAgentTransport {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) async {
     final data = await call('preview/restart', {
       ..._previewWorkspaceArgs(project: project, path: path),
       'server': server,
+      'confirmed': confirmed,
     });
     return WorkspacePreviewStateView.fromJson(data);
   }
@@ -3620,13 +3691,19 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+  Future<bool> previewSubscribeLogs({
+    String? project,
+    String? path,
+    String? token,
+  }) async {
     if (!isWebSocketConnected) return false;
     try {
-      final data = await _callWs(
-        'preview/logs/subscribe',
-        _previewWorkspaceArgs(project: project, path: path),
-      );
+      final trimmedToken = token?.trim();
+      final data = await _callWs('preview/logs/subscribe', {
+        ..._previewWorkspaceArgs(project: project, path: path),
+        if (trimmedToken != null && trimmedToken.isNotEmpty)
+          'token': trimmedToken,
+      });
       return data['subscribed'] == true;
     } on SuperAgentApiException catch (e) {
       if (e.status == 404 || e.status == 501 || e.status == 503) {
@@ -3639,10 +3716,16 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<void> previewUnsubscribeLogs() async {
+  Future<void> previewUnsubscribeLogs({String? token}) async {
     if (!isWebSocketConnected) return;
     try {
-      await _callWs('preview/logs/unsubscribe', const {});
+      final trimmedToken = token?.trim();
+      await _callWs(
+        'preview/logs/unsubscribe',
+        trimmedToken != null && trimmedToken.isNotEmpty
+            ? {'token': trimmedToken}
+            : const {},
+      );
     } catch (_) {
       // Non-fatal cleanup.
     }

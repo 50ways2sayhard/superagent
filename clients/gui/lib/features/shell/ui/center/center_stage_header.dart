@@ -157,7 +157,16 @@ class CenterStageHeader extends StatelessWidget {
     final ticketNeedsYouCount = nonArchivedTickets
         .where((t) => t.phase.needsPerson && !t.isSnoozed)
         .length;
-    final cronEnabledCount = gov.cronJobs.where((j) => j.enabled).length;
+    final cronLoaded = gov.cronJobsSlice.hasLoaded || gov.cronJobs.isNotEmpty;
+    final cronEnabledCount =
+        cronLoaded && gov.cronJobs.length == gov.effectiveCronCount
+        ? gov.cronJobs.where((j) => j.enabled).length
+        : 0;
+    final integrationsLoaded =
+        gov.integrationsSlice.hasLoaded ||
+        gov.integrations.isNotEmpty ||
+        gov.installedPlugins.isNotEmpty;
+    final hooksLoaded = gov.hooksSlice.hasLoaded || gov.hooks.isNotEmpty;
     final activeMemoryCount = insights.memories
         .where((m) => m.status == 'active')
         .length;
@@ -172,11 +181,18 @@ class CenterStageHeader extends StatelessWidget {
       NavSection.fleet => '设置 · 角色管理 (${gov.roles.length})',
       NavSection.executors => '设置 · 本机执行器 (${gov.profiles.length})',
       NavSection.mcps =>
-        '设置 · MCP 工具 (${gov.integrations.where((i) => i.isMcp).length})',
+        integrationsLoaded
+            ? '设置 · MCP 工具 (${gov.integrations.where((i) => i.isMcp).length})'
+            : '设置 · MCP 工具',
       NavSection.plugins =>
-        '设置 · 插件 (${buildUnifiedPluginEntries(gov.installedPlugins, gov.integrations).length})',
+        integrationsLoaded
+            ? '设置 · 插件 (${buildUnifiedPluginEntries(gov.installedPlugins, gov.integrations).length})'
+            : '设置 · 插件',
       NavSection.skills => '设置 · 本地技能 (${gov.skills.length})',
-      NavSection.hooks => '设置 · $lifecycleHooksLabel (${gov.hooks.length})',
+      NavSection.hooks =>
+        hooksLoaded
+            ? '设置 · $lifecycleHooksLabel (${gov.hooks.length})'
+            : '设置 · $lifecycleHooksLabel',
       NavSection.decisions => '记忆',
       NavSection.cron => '定时任务',
       NavSection.observability => '健康与用量',
@@ -215,10 +231,10 @@ class CenterStageHeader extends StatelessWidget {
       NavSection.artifacts =>
         deliverablesCount > 0 ? '$deliverablesCount 项产物' : '交付产物库',
       NavSection.cron => [
-        '${gov.cronJobs.length} 个定时任务',
+        '${gov.effectiveCronCount} 个定时任务',
         if (cronEnabledCount > 0) '$cronEnabledCount 启用',
-        if (gov.watches.where((w) => w.status == 'active').isNotEmpty)
-          '${gov.watches.where((w) => w.status == 'active').length} 个监听',
+        if (gov.effectiveActiveWatchCount > 0)
+          '${gov.effectiveActiveWatchCount} 个监听',
       ].join(' · '),
       NavSection.decisions => [
         '$activeMemoryCount 条记忆',

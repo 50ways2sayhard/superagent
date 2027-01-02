@@ -22,6 +22,7 @@ import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
 import '../cron/cron_job_detail_view.dart';
 import '../cron/cron_watches_tab.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import '../shared/plan_selector_field.dart';
 
 /// Top-level sub-tabs within [CronStage] (Option A: separate recurring Cron jobs
@@ -178,7 +179,12 @@ class CronStage extends StatefulWidget {
   State<CronStage> createState() => _CronStageState();
 }
 
-class _CronStageState extends State<CronStage> {
+class _CronStageState extends State<CronStage>
+    with GovernanceSliceActivationMixin<CronStage> {
+  static const _requiredSlices = {
+    GovernanceSlice.cron,
+    GovernanceSlice.watches,
+  };
   late CronStageTab _activeTab;
   String _searchQuery = '';
   String _watchSearchQuery = '';
@@ -187,6 +193,9 @@ class _CronStageState extends State<CronStage> {
   String? _pendingFormSaveTargetId;
   bool _creatingNew = false;
   late final CronStageFeedbackTracker _feedbackTracker;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   @override
   void initState() {

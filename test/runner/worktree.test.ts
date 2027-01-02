@@ -728,7 +728,18 @@ async function withGitShim<T>(
 ): Promise<T> {
   mkdirSync(binDir, { recursive: true })
   const shimPath = join(binDir, 'git')
-  writeFileSync(shimPath, `#!/usr/bin/env bash\nset -euo pipefail\n${scriptBody}\n`, 'utf8')
+  writeFileSync(
+    shimPath,
+    `#!/usr/bin/env bash
+set -euo pipefail
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ $# -ge 2 ]; do
+  shift 2
+done
+${scriptBody}
+`,
+    'utf8',
+  )
   chmodSync(shimPath, 0o755)
   const prevPath = process.env.PATH ?? ''
   process.env.PATH = `${binDir}:${prevPath}`
