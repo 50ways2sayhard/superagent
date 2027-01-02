@@ -1,7 +1,7 @@
 // Loads capabilities.yaml (§8.3 / §8.7) into Hub Settings. The file uses the documented
 // snake_case keys; anything left out falls back to the defaults.
-import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parse, stringify } from 'yaml'
 import { parseThinkingLevel } from '../protocol/assignment.ts'
@@ -358,15 +358,27 @@ export function saveProjects(path: string, projects: ProjectConfig[]): void {
     })),
   }
   const hasEnv = normalized.some((p) => p.env && Object.keys(p.env).length > 0)
+  const content = stringify(doc)
   if (hasEnv) {
-    writeFileSync(path, stringify(doc), { mode: 0o600 })
+    const tmpPath = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
     try {
-      chmodSync(path, 0o600)
-    } catch {
-      // Ignore on filesystems without POSIX modes.
+      writeFileSync(tmpPath, content, { mode: 0o600 })
+      try {
+        chmodSync(tmpPath, 0o600)
+      } catch {
+        // Ignore on filesystems without POSIX modes.
+      }
+      renameSync(tmpPath, path)
+    } catch (err) {
+      try {
+        unlinkSync(tmpPath)
+      } catch {
+        // Best-effort cleanup of temp file.
+      }
+      throw err
     }
   } else {
-    writeFileSync(path, stringify(doc))
+    writeFileSync(path, content)
   }
 }
 

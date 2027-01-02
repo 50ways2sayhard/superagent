@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { loadProjectsWithMeta, saveProjects } from '../../src/config/hub-files.ts'
@@ -10,8 +11,15 @@ import { Runner } from '../../src/adapters/runner/runner.ts'
 import { ClaudeCodeAdapter } from '../../src/adapters/runner/agents/claude-code.ts'
 import { CodexAdapter } from '../../src/adapters/runner/agents/codex.ts'
 import { PiAdapter } from '../../src/adapters/runner/agents/pi.ts'
+import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
+import { openHub } from '../../src/hub/hub.ts'
 import { clientHub } from '../support/client-hub.ts'
-import { ScriptedAgent, tempDbPath } from '../support/fakes.ts'
+import {
+  AcceptAllMainSession,
+  defaultClientSources,
+  ScriptedAgent,
+  tempDbPath,
+} from '../support/fakes.ts'
 import { tempDir } from '../support/tmp.ts'
 
 function makeFakeCli(body: string, name: string): string {
@@ -23,7 +31,7 @@ function makeFakeCli(body: string, name: string): string {
 
 const READY_REPORT = '```superagent-report\n{"status":"ready","summary":"ok"}\n```'
 
-test('validateProjects validates project env keys/values and projectWorkspaceOf copies env', () => {
+test('validateProjects validates project env keys/values and projectWorkspaceOf omits env', () => {
   const valid = validateProjects([
     {
       name: 'billing-api',
@@ -49,17 +57,14 @@ test('validateProjects validates project env keys/values and projectWorkspaceOf 
     STAGING_API_URL: 'https://staging.billing.internal',
   })
 
+  // projectWorkspaceOf must NOT embed env so ticket.placement never persists plaintext secrets.
   const localWs = projectWorkspaceOf(valid[0])
-  assert.deepEqual(localWs.env, {
-    STRIPE_SECRET_KEY: 'sk_test_123',
-    STAGING_API_URL: 'https://staging.billing.internal',
-  })
-  // Mutating the workspace copy must not mutate ProjectConfig.
-  localWs.env!.STRIPE_SECRET_KEY = 'mutated'
-  assert.equal(valid[0].env!.STRIPE_SECRET_KEY, 'sk_test_123')
+  assert.equal(localWs.env, undefined)
+  assert.equal('env' in localWs, false)
 
   const gitWs = projectWorkspaceOf(valid[1])
-  assert.deepEqual(gitWs.env, { DOCS_ENV: 'staging' })
+  assert.equal(gitWs.env, undefined)
+  assert.equal('env' in gitWs, false)
 
   assert.throws(
     () =>
@@ -68,13 +73,48 @@ test('validateProjects validates project env keys/values and projectWorkspaceOf 
       ]),
     /reserved prefix SA_/,
   )
-  assert.throws(
-    () =>
-      validateProjects([
-        { name: 'bad2', kind: 'local', path: '/tmp/a', env: { LD_PRELOAD: '/tmp/evil.so' } },
-      ]),
-    /restricted/,
-  )
+  for (const blocked of [
+    'PATH',
+    'HOME',
+    'ELECTRON_RUN_AS_NODE',
+    'LD_PRELOAD',
+    'LD_LIBRARY_PATH',
+    'LD_AUDIT',
+    'DYLD_INSERT_LIBRARIES',
+    'NODE_OPTIONS',
+    'NODE_PATH',
+    'NPM_CONFIG_SCRIPT_SHELL',
+    'BASH_ENV',
+    'ENV',
+    'IFS',
+    'CDPATH',
+    'ZDOTDIR',
+    'SHELLOPTS',
+    'BASHOPTS',
+    'GIT_SSH_COMMAND',
+    'GIT_EXEC_PATH',
+    'GIT_ASKPASS',
+    'SSH_ASKPASS',
+    'GIT_EXTERNAL_DIFF',
+    'GIT_PAGER',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_CONFIG_SYSTEM',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_KEY_0',
+    'PYTHONSTARTUP',
+    'PYTHONPATH',
+    'RUBYOPT',
+    'PERL5OPT',
+  ]) {
+    assert.throws(
+      () =>
+        validateProjects([
+          { name: 'bad-key', kind: 'local', path: '/tmp/a', env: { [blocked]: 'x' } },
+        ]),
+      /restricted/,
+      `expected ${blocked} to be rejected`,
+    )
+  }
   assert.throws(
     () =>
       validateProjects([
@@ -490,4 +530,202 @@ test('Runner.runPrepareScript receives project env overriding profileEnv while b
     SA_CUSTOM: 'blocked',
     LD_PRELOAD: '/tmp/evil.so',
   })
+})
+
+test('control engine masks delete proposal diff.before and strips env from upsert proposal payload while preserving live env on confirm', async (t) => {
+  const secretVal = 'sk_live_super_secret_987654'
+  let persisted: ProjectConfig[] = [
+    {
+      id: 'prj_billing',
+      name: 'billing-api',
+      kind: 'local',
+      path: '/tmp/billing-api',
+      env: { STRIPE_SECRET_KEY: secretVal },
+    },
+  ]
+  const dbPath = tempDbPath()
+  const hub = openHub({
+    clientSources: defaultClientSources(),
+    dbPath,
+    allowlist: ['alice'],
+    sources: [],
+    mainSession: new AcceptAllMainSession(),
+    executor: new Runner({
+      agent: new ScriptedAgent(() => []),
+      workRoot: dbPath + '.work',
+    }),
+    projects: persisted,
+    onProjectsChanged: (next) => {
+      persisted = next
+    },
+  })
+  const db = new DatabaseSync(dbPath)
+  t.after(async () => {
+    db.close()
+    await hub.close()
+  })
+
+  hub.users.add('alice', { admin: true })
+  // Register a real admin GUI trigger (pump not started, so trigger remains queued).
+  const guiEvt: GuiEvent = {
+    source: 'gui',
+    kind: 'instruct',
+    requestId: 'req-proj-prop',
+    login: 'alice',
+    text: '管理项目配置',
+  }
+  hub.receive(guiEvt)
+  const tid = (
+    db
+      .prepare(
+        "SELECT id FROM trigger WHERE disposition = 'queued' ORDER BY received_at DESC LIMIT 1",
+      )
+      .get() as { id: string }
+  ).id
+
+  // 1. Delete proposal (always L2) must mask env in response, SQLite control_proposal, and listProposals.
+  const delRes = hub.control.projects(tid, {
+    action: 'delete',
+    name: 'billing-api',
+  }) as {
+    ok: boolean
+    error?: string
+    status?: string
+    proposalId?: string
+    diff?: { before?: ProjectConfig }
+  }
+  assert.equal(delRes.ok, true, `delRes failed: ${JSON.stringify(delRes)}`)
+  assert.equal(delRes.status, 'proposal_created')
+  assert.deepEqual(delRes.diff?.before?.env, {
+    STRIPE_SECRET_KEY: PROFILE_ENV_MASK,
+  })
+  assert.ok(!JSON.stringify(delRes).includes(secretVal))
+
+  assert.ok(delRes.proposalId)
+  const delRow = db
+    .prepare('SELECT diff_json, payload_json FROM control_proposal WHERE id = ?')
+    .get(delRes.proposalId) as { diff_json: string; payload_json: string }
+  assert.ok(!delRow.diff_json.includes(secretVal), 'delete proposal diff_json leaked plaintext env')
+  assert.ok(
+    !delRow.payload_json.includes(secretVal),
+    'delete proposal payload_json leaked plaintext env',
+  )
+
+  const listedProposals = hub.control.listProposals({ status: 'pending' })
+  assert.ok(!JSON.stringify(listedProposals).includes(secretVal))
+
+  // 2. Force L1 proposals (strict mode) so projects upsert creates a proposal.
+  //    Verify payload omits env, SQLite has no plaintext, and confirm preserves live existing.env.
+  hub.setControlConfirmMode('alice', 'strict')
+  const upsertRes = hub.control.projects(tid, {
+    action: 'upsert',
+    name: 'billing-api',
+    description: 'Updated via proposal',
+  }) as {
+    ok: boolean
+    error?: string
+    status?: string
+    proposalId?: string
+    diff?: { before?: ProjectConfig; after?: ProjectConfig }
+  }
+  assert.equal(upsertRes.ok, true, `upsertRes failed: ${JSON.stringify(upsertRes)}`)
+  assert.equal(upsertRes.status, 'proposal_created')
+  assert.deepEqual(upsertRes.diff?.before?.env, { STRIPE_SECRET_KEY: PROFILE_ENV_MASK })
+  assert.deepEqual(upsertRes.diff?.after?.env, { STRIPE_SECRET_KEY: PROFILE_ENV_MASK })
+  assert.ok(!JSON.stringify(upsertRes).includes(secretVal))
+
+  assert.ok(upsertRes.proposalId)
+  const upsertRow = db
+    .prepare('SELECT diff_json, payload_json FROM control_proposal WHERE id = ?')
+    .get(upsertRes.proposalId) as { diff_json: string; payload_json: string }
+  assert.ok(
+    !upsertRow.diff_json.includes(secretVal),
+    'upsert proposal diff_json leaked plaintext env',
+  )
+  assert.ok(
+    !upsertRow.payload_json.includes(secretVal),
+    'upsert proposal payload_json leaked plaintext env',
+  )
+  const parsedPayload = JSON.parse(upsertRow.payload_json) as { project?: ProjectConfig }
+  assert.equal(parsedPayload.project?.env, undefined)
+
+  const confirmed = await hub.control.confirmProposal(upsertRes.proposalId!, {
+    login: 'alice',
+    admin: true,
+  })
+  assert.equal(confirmed.ok, true)
+  assert.ok(!JSON.stringify(confirmed).includes(secretVal))
+  assert.equal(persisted[0]?.description, 'Updated via proposal')
+  assert.deepEqual(persisted[0]?.env, { STRIPE_SECRET_KEY: secretVal })
+})
+
+test('ticket.placement never persists plaintext project.env and assignments.ts injects live project env only', async (t) => {
+  const secretVal = 'sk_live_ticket_placement_secret'
+  const projDir = tempDir('sa-placement-proj-')
+  const launchedWorkspaces: Array<{ env?: Record<string, string> } | undefined> = []
+  const agent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'done' }])
+  const runner = new Runner({
+    agents: { 'w-coder': agent },
+    profiles: [
+      {
+        id: 'w-coder',
+        agent: 'claude_code',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+      },
+    ],
+    workRoot: tempDbPath() + '.work',
+  })
+  const origLaunch = runner.launch.bind(runner)
+  runner.launch = (spec) => {
+    launchedWorkspaces.push(spec.workspace)
+    origLaunch(spec)
+  }
+
+  const h = await clientHub(t, {
+    overrides: {
+      executor: runner,
+      projects: [
+        {
+          id: 'prj_billing',
+          name: 'billing-api',
+          kind: 'local',
+          path: projDir,
+          env: { STRIPE_SECRET_KEY: secretVal },
+        },
+      ],
+    },
+  })
+
+  // Create a ticket scoped to billing-api via /api/v1/ask.
+  const created = await h.call('/api/v1/ask', {
+    text: '@billing-api inspect billing',
+    requestId: 'req-placement-1',
+  })
+  assert.equal(created.status, 200)
+  // Wait for pump to create ticket and launch assignment.
+  const deadline = Date.now() + 5000
+  while (launchedWorkspaces.length === 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  await runner.idle()
+
+  // 1. SQLite ticket.placement must NEVER contain plaintext secretVal.
+  const db = new DatabaseSync(h.dbPath)
+  t.after(() => db.close())
+  const placementRows = db.prepare('SELECT placement FROM ticket').all() as Array<{
+    placement: string
+  }>
+  assert.ok(placementRows.length > 0)
+  for (const row of placementRows) {
+    assert.ok(
+      !row.placement.includes(secretVal),
+      'ticket.placement must not persist plaintext project.env',
+    )
+  }
+
+  // 2. The launched assignment workspace must have received live project.env.
+  assert.ok(launchedWorkspaces.length > 0)
+  assert.deepEqual(launchedWorkspaces[0]?.env, { STRIPE_SECRET_KEY: secretVal })
 })

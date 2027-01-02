@@ -489,14 +489,41 @@ export const INHERITED_SESSION_VARS = [
 
 const BLOCKED_PROFILE_ENV_VARS = new Set<string>([
   ...INHERITED_SESSION_VARS,
+  'PATH',
+  'HOME',
+  'ELECTRON_RUN_AS_NODE',
   'LD_PRELOAD',
   'NODE_OPTIONS',
+  'NODE_PATH',
+  'NPM_CONFIG_SCRIPT_SHELL',
+  'BASH_ENV',
+  'ENV',
+  'IFS',
+  'CDPATH',
+  'ZDOTDIR',
+  'SHELLOPTS',
+  'BASHOPTS',
+  'GIT_SSH_COMMAND',
+  'GIT_EXEC_PATH',
+  'GIT_ASKPASS',
+  'SSH_ASKPASS',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_PAGER',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_COUNT',
+  'PYTHONSTARTUP',
+  'PYTHONPATH',
+  'RUBYOPT',
+  'PERL5OPT',
 ])
 
 export function isBlockedProfileEnvKey(key: string): boolean {
   const upper = key.toUpperCase()
   if (upper.startsWith('SA_')) return true
   if (upper.startsWith('DYLD_')) return true
+  if (upper.startsWith('LD_')) return true
+  if (upper.startsWith('GIT_CONFIG_KEY_')) return true
   return BLOCKED_PROFILE_ENV_VARS.has(upper)
 }
 

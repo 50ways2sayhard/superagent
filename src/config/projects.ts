@@ -142,7 +142,6 @@ export function validateProjects(
 }
 
 export function projectWorkspaceOf(project: ProjectConfig): ProjectWorkspace {
-  const env = project.env && Object.keys(project.env).length > 0 ? { ...project.env } : undefined
   if (project.kind === 'local') {
     return {
       kind: 'local',
@@ -150,7 +149,6 @@ export function projectWorkspaceOf(project: ProjectConfig): ProjectWorkspace {
       path: project.path!,
       ...(project.isolation ? { isolation: project.isolation } : {}),
       ...(project.baseBranch ? { baseBranch: project.baseBranch } : {}),
-      ...(env ? { env } : {}),
     }
   }
   return {
@@ -160,7 +158,6 @@ export function projectWorkspaceOf(project: ProjectConfig): ProjectWorkspace {
     ...(project.branch ? { branch: project.branch } : {}),
     ...(project.isolation ? { isolation: project.isolation } : {}),
     ...(project.baseBranch ? { baseBranch: project.baseBranch } : {}),
-    ...(env ? { env } : {}),
   }
 }
 

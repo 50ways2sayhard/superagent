@@ -1039,11 +1039,16 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             error: 'project editing is not enabled',
           }
         if (prop.action === 'upsert') {
-          const entry = p.project as ProjectConfig
+          const { env: _ignoredEnv, ...rawEntry } = p.project as ProjectConfig
           const current = c.projects
-          const idx = entry.id
-            ? current.findIndex((x) => x.id === entry.id)
-            : current.findIndex((x) => x.name === entry.name)
+          const idx = rawEntry.id
+            ? current.findIndex((x) => x.id === rawEntry.id)
+            : current.findIndex((x) => x.name === rawEntry.name)
+          const existing = idx >= 0 ? current[idx] : undefined
+          const entry: ProjectConfig =
+            existing?.env && Object.keys(existing.env).length > 0
+              ? { ...rawEntry, env: { ...existing.env } }
+              : rawEntry
           const next =
             idx >= 0 ? current.map((x, i) => (i === idx ? entry : x)) : [...current, entry]
           const updated = deps.setProjects(by, next)
@@ -2455,6 +2460,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             const maskedAfter = savedEntry.env
               ? { ...savedEntry, env: maskProfileEnv(savedEntry.env) }
               : savedEntry
+            const { env: _strippedEnv, ...payloadProject } = savedEntry
             return createProposalResponse(auth.caller, triggerId, {
               domain: 'projects',
               action: 'upsert',
@@ -2466,7 +2472,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
                 before: maskedBefore,
                 after: maskedAfter,
               },
-              payload: { project: savedEntry },
+              payload: { project: payloadProject },
               baseHash: currentDomainHash('projects') ?? undefined,
             })
           }
@@ -2575,6 +2581,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (activeTickets.length > 0)
           warnings.push(`该项目仍有 ${activeTickets.length} 个未结束工单`)
         if (activePlans.length > 0) warnings.push(`该项目仍有 ${activePlans.length} 个活跃计划`)
+        const maskedExisting = existing.env
+          ? { ...existing, env: maskProfileEnv(existing.env) }
+          : existing
         return createProposalResponse(auth.caller, triggerId, {
           domain: 'projects',
           action: 'delete',
@@ -2586,7 +2595,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               { field: 'location', before: projectLocation(existing) },
             ],
             ...(warnings.length ? { warnings } : {}),
-            before: existing,
+            before: maskedExisting,
             after: null,
           },
           payload: { name: existing.name },

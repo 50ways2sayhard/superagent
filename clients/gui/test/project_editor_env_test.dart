@@ -10,6 +10,7 @@ import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/projects/project_editor_card.dart';
 import 'package:superagent_gui/features/governance/ui/shared/governance_unsaved_guard.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import 'support/fake_transport.dart';
 
@@ -141,6 +142,11 @@ void main() {
           find.byKey(const Key('shell.projects.envMasked.1')),
           findsOneWidget,
         );
+        // Saved masked rows must lock key editing to prevent accidental secret clearing.
+        final savedKeyField = tester.widget<SaTextField>(
+          find.byKey(const Key('shell.projects.envKey.0')),
+        );
+        expect(savedKeyField.enabled, isFalse);
         expect(ctx.dirtyRegistry.isDirty, isFalse);
 
         // Edit unrelated description field and save.
@@ -184,13 +190,21 @@ void main() {
       );
       expect(ctx.dirtyRegistry.isDirty, isFalse);
 
-      // Replace first masked secret.
+      // Replace first masked secret -> value field defaults to obscured.
       await tester.tap(find.byKey(const Key('shell.projects.envReplace.0')));
       await tester.pump();
       expect(find.byKey(const Key('shell.projects.envMasked.0')), findsNothing);
       expect(
         find.byKey(const Key('shell.projects.envValue.0')),
         findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<SaTextField>(
+              find.byKey(const Key('shell.projects.envValue.0')),
+            )
+            .obscureText,
+        isTrue,
       );
       expect(ctx.dirtyRegistry.isDirty, isTrue);
 
@@ -204,9 +218,17 @@ void main() {
       await tester.tap(find.byKey(const Key('shell.projects.envRemove.1')));
       await tester.pumpAndSettle();
 
-      // Add a new variable row.
+      // Add a new variable row -> value field defaults to obscured.
       await tester.tap(find.byKey(const Key('shell.projects.addEnvButton')));
       await tester.pump();
+      expect(
+        tester
+            .widget<SaTextField>(
+              find.byKey(const Key('shell.projects.envValue.1')),
+            )
+            .obscureText,
+        isTrue,
+      );
       await tester.enterText(
         find.byKey(const Key('shell.projects.envKey.1')),
         'FEATURE_ASYNC_LEDGER',
@@ -288,6 +310,60 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('脱敏占位符'), findsOneWidget);
+      },
+    );
+
+    test(
+      'validateProjectForm rejects expanded dangerous env var blacklist',
+      () {
+        for (final blocked in const [
+          'PATH',
+          'HOME',
+          'ELECTRON_RUN_AS_NODE',
+          'LD_PRELOAD',
+          'LD_LIBRARY_PATH',
+          'LD_AUDIT',
+          'DYLD_INSERT_LIBRARIES',
+          'NODE_OPTIONS',
+          'NODE_PATH',
+          'NPM_CONFIG_SCRIPT_SHELL',
+          'BASH_ENV',
+          'ENV',
+          'IFS',
+          'CDPATH',
+          'ZDOTDIR',
+          'SHELLOPTS',
+          'BASHOPTS',
+          'GIT_SSH_COMMAND',
+          'GIT_EXEC_PATH',
+          'GIT_ASKPASS',
+          'SSH_ASKPASS',
+          'GIT_EXTERNAL_DIFF',
+          'GIT_PAGER',
+          'GIT_CONFIG_GLOBAL',
+          'GIT_CONFIG_SYSTEM',
+          'GIT_CONFIG_COUNT',
+          'GIT_CONFIG_KEY_0',
+          'PYTHONSTARTUP',
+          'PYTHONPATH',
+          'RUBYOPT',
+          'PERL5OPT',
+        ]) {
+          final err = validateProjectForm(
+            name: 'billing-api',
+            kind: 'local',
+            path: '/tmp/billing-api',
+            gitUrl: '',
+            branch: '',
+            existingProjectNames: const [],
+            envEntries: [(key: blocked, value: 'x')],
+          );
+          expect(
+            err,
+            contains('受限变量'),
+            reason: 'Expected $blocked to be blocked',
+          );
+        }
       },
     );
   });

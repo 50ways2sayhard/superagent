@@ -420,15 +420,14 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       ? findProjectByRef(c.projects, { id: p.projectId, name: p.project })
       : undefined
   const baseWorkspace = p?.workspace ?? (project ? projectWorkspaceOf(project) : undefined)
-  const workspace =
-    baseWorkspace && project
-      ? {
-          ...baseWorkspace,
-          ...(project.env && Object.keys(project.env).length > 0
-            ? { env: { ...project.env } }
-            : { env: undefined }),
-        }
-      : baseWorkspace
+  const workspace = baseWorkspace
+    ? (() => {
+        const { env: _staleEnv, ...cleanWorkspace } = baseWorkspace
+        return project?.env && Object.keys(project.env).length > 0
+          ? { ...cleanWorkspace, env: { ...project.env } }
+          : cleanWorkspace
+      })()
+    : undefined
   const isReadOnly = a.role === 'review' || p?.mode === 'plan'
   const dataClass = p?.dataClass ?? c.settings.placement.dataClasses.levels[0]
   const redactVerbose = isSecretDataClass(dataClass)

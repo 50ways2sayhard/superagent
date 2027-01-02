@@ -19,6 +19,7 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/semantic_heading.dart';
+import '../shared/env_var_validation.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'github_repo_picker_panel.dart';
 
@@ -28,18 +29,6 @@ enum _ProjectSourceMode { local, github, git }
 
 /// Pattern for valid POSIX environment variable names.
 final RegExp kProjectEnvKeyPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
-
-const Set<String> _kBlockedProjectEnvVars = {
-  'CLAUDECODE',
-  'CLAUDE_CODE_ENTRYPOINT',
-  'CLAUDE_CODE_SSE_PORT',
-  'CODEX_THREAD_ID',
-  'PI_SESSION_ID',
-  'SUPERAGENT_CONFIG',
-  'GITHUB_WEBHOOK_SECRET',
-  'LD_PRELOAD',
-  'NODE_OPTIONS',
-};
 
 /// Validates project editor fields and returns a localized error message, or `null` when valid.
 String? validateProjectForm({
@@ -95,7 +84,7 @@ String? validateProjectForm({
     if (upper.startsWith('SA_')) {
       return '环境变量「$k」使用了系统保留前缀 SA_，不允许覆盖';
     }
-    if (upper.startsWith('DYLD_') || _kBlockedProjectEnvVars.contains(upper)) {
+    if (isRestrictedEnvKey(k)) {
       return '环境变量「$k」为系统受限变量，不允许在项目中配置';
     }
     if (v == kProfileEnvMask && !savedEnvKeys.contains(k)) {
@@ -114,14 +103,13 @@ class _ProjectEnvRow {
   final FocusNode valueFocusNode;
   final String? originalSavedKey;
   bool isReplacing;
-  bool obscure;
+  bool obscure = true;
 
   _ProjectEnvRow({
     String key = '',
     String value = '',
     this.originalSavedKey,
     this.isReplacing = false,
-    this.obscure = false,
   }) : keyCtrl = TextEditingController(text: key),
        valueCtrl = TextEditingController(text: value),
        valueFocusNode = FocusNode();
@@ -226,7 +214,6 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             value: isMasked ? '' : entry.value,
             originalSavedKey: isMasked ? entry.key : null,
             isReplacing: false,
-            obscure: false,
           ),
         );
       }
@@ -720,6 +707,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                           child: SaTextField(
                             key: Key('shell.projects.envKey.$i'),
                             controller: _envRows[i].keyCtrl,
+                            enabled: !_envRows[i].hasUnchangedSavedValue,
                             onChanged: (_) => setState(() {
                               if (_formError != null) _formError = null;
                             }),
