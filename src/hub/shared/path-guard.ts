@@ -80,6 +80,8 @@ function isSensitiveSegment(seg: string, allowSourceExt: boolean): boolean {
   return false
 }
 
+const PROTECTED_METADATA_DIRS = new Set(['.git', '.superagent'])
+
 export function isSensitiveFilePath(filePath: string, baseDir?: string): boolean {
   if (isSuperAgentDbFilePath(filePath)) return true
   const isDirHint = /[\\/]$/.test(filePath)
@@ -92,4 +94,22 @@ export function isSensitiveFilePath(filePath: string, baseDir?: string): boolean
   const normalized = candidate.replace(/\\/g, '/')
   const segments = normalized.split('/').filter(Boolean)
   return segments.some((seg, i) => isSensitiveSegment(seg, !isDirHint && i === segments.length - 1))
+}
+
+/**
+ * Returns true if `filePath` (relative to `baseDir` when inside it) traverses
+ * or targets protected repository/launch metadata directories (`.git`, `.superagent`).
+ * Used by write paths so `.git/config`, `.git/hooks/*`, and `.superagent/launch.json`
+ * cannot be overwritten via `fs/write` while keeping read workflows functional.
+ */
+export function isProtectedMetadataPath(filePath: string, baseDir?: string): boolean {
+  let candidate = filePath
+  if (baseDir && isPathInside(filePath, baseDir)) {
+    const rel = relative(baseDir, filePath)
+    if (!rel) return false
+    candidate = rel
+  }
+  const normalized = candidate.replace(/\\/g, '/')
+  const segments = normalized.split('/').filter(Boolean)
+  return segments.some((seg) => PROTECTED_METADATA_DIRS.has(seg.toLowerCase()))
 }
