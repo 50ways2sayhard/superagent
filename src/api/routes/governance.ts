@@ -115,7 +115,11 @@ function parseProfileInput(raw: any): ProfileInfo {
     raw?.maxConcurrent ?? raw?.max_concurrent,
     'maxConcurrent',
   )
-  const maxCostUsd = parseMaxCostUsd(raw?.maxCostUsd ?? raw?.max_cost_usd, 'maxCostUsd')
+  const maxCostUsd = parseMaxCostUsd(
+    raw?.maxCostUsd ?? raw?.max_cost_usd,
+    'maxCostUsd',
+    agent || undefined,
+  )
   const maxTurns = parseMaxTurns(raw?.maxTurns ?? raw?.max_turns, 'maxTurns')
   const env = parseProfileEnv(raw?.env, 'env')
   return {

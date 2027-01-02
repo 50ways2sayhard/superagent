@@ -28,6 +28,7 @@ import { githubSource } from '../../src/adapters/sources/github/index.ts'
 import { clientHub, type ClientHub } from '../support/client-hub.ts'
 import { resolveRequestId } from '../../src/api/routes/types.ts'
 import { DEFAULT_SETTINGS, type ProjectConfig, type RoleConfig } from '../../src/config/defaults.ts'
+import { validateProfiles } from '../../src/hub/hub.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { appendConversation } from '../../src/hub/store/conversation.ts'
@@ -3816,6 +3817,143 @@ test('profiles API masks env secrets on read and preserves unchanged masked entr
   assert.equal(cleared.status, 200)
   const storedCleared = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded-renamed')
   assert.equal(storedCleared?.env, undefined)
+
+  // Rejects maxCostUsd on codex profiles via Governance API.
+  const codexWithCost = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'codex-guarded',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxCostUsd: 5,
+      maxTurns: 40,
+    },
+  })
+  assert.equal(codexWithCost.status, 400)
+  assert.match(codexWithCost.body.error, /only supported for claude_code and pi/)
+
+  // Allows codex profiles without maxCostUsd (e.g. using maxTurns instead).
+  const codexWithoutCost = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'codex-guarded',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxCostUsd: null,
+      maxTurns: 40,
+    },
+  })
+  assert.equal(codexWithoutCost.status, 200)
+  const savedCodex = persistedProfiles.at(-1)?.find((p) => p.id === 'codex-guarded')
+  assert.equal(savedCodex?.maxCostUsd, undefined)
+  assert.equal(savedCodex?.maxTurns, 40)
+
+  // Continues to allow maxCostUsd on pi profiles.
+  const piWithCost = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'pi-guarded',
+      agent: 'pi',
+      piProvider: 'corp-llm',
+      provider: { name: 'corp-llm', kind: 'private' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxCostUsd: 3.5,
+      maxTurns: 30,
+    },
+  })
+  assert.equal(piWithCost.status, 200)
+  const savedPi = persistedProfiles.at(-1)?.find((p) => p.id === 'pi-guarded')
+  assert.equal(savedPi?.maxCostUsd, 3.5)
+  assert.equal(savedPi?.maxTurns, 30)
+})
+
+test('validateProfiles and setProfiles reject new or modified codex maxCostUsd while tolerating untouched legacy codex profiles', async (t) => {
+  const claudeProfile: ProfileInfo = {
+    id: 'claude-main',
+    agent: 'claude_code',
+    provider: { name: 'anthropic', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    capabilities: ['tools:write'],
+    maxCostUsd: 5,
+  }
+  const legacyCodex: ProfileInfo = {
+    id: 'codex-legacy',
+    agent: 'codex',
+    provider: { name: 'openai', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    capabilities: ['tools:write'],
+    maxCostUsd: 5,
+    maxTurns: 40,
+  }
+
+  // Direct validateProfiles without existing legacy profile rejects codex maxCostUsd.
+  assert.throws(
+    () => validateProfiles([legacyCodex], DEFAULT_SETTINGS),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
+
+  const persisted: ProfileInfo[][] = []
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: {
+          'claude-main': new ScriptedAgent(() => []),
+          'codex-legacy': new ScriptedAgent(() => []),
+        },
+        profiles: [claudeProfile, legacyCodex],
+        workRoot: tempDbPath() + '.work',
+      }),
+      onProfilesChanged: (next) => persisted.push(next),
+    },
+  })
+
+  // Direct setProfiles rejects newly added codex maxCostUsd.
+  assert.throws(
+    () =>
+      h.hub.setProfiles('alice', [
+        claudeProfile,
+        legacyCodex,
+        {
+          id: 'codex-new',
+          agent: 'codex',
+          provider: { name: 'openai', kind: 'approved_saas' },
+          satisfies: ['coder.high'],
+          capabilities: ['tools:write'],
+          maxCostUsd: 3,
+        },
+      ]),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
+
+  // Direct setProfiles rejects modifying an existing legacy codex maxCostUsd.
+  assert.throws(
+    () => h.hub.setProfiles('alice', [claudeProfile, { ...legacyCodex, maxCostUsd: 9 }]),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
+
+  // Direct setProfiles rejects switching claude_code -> codex while keeping maxCostUsd.
+  assert.throws(
+    () => h.hub.setProfiles('alice', [{ ...claudeProfile, agent: 'codex' }, legacyCodex]),
+    /max_cost_usd is only supported for claude_code and pi profiles/,
+  )
+
+  // Saving an unrelated profile via REST or setProfiles tolerates the untouched legacy codex profile.
+  const saveUnrelated = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-main',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxCostUsd: 7.5,
+    },
+  })
+  assert.equal(saveUnrelated.status, 200)
+  const latest = persisted.at(-1)
+  assert.equal(latest?.find((p) => p.id === 'claude-main')?.maxCostUsd, 7.5)
+  assert.equal(latest?.find((p) => p.id === 'codex-legacy')?.maxCostUsd, 5)
 })
 
 test('main-session and main-session/save read and hot-switch main session model with validation', async (t) => {

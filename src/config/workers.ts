@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import {
+  agentSupportsMaxCostUsd,
   allowedEffortsForAgent,
   assertNoBudgetArgConflicts,
   assertNoPermissionArgConflicts,
@@ -116,6 +117,11 @@ function parseRunnerConfig(
       p.max_cost_usd ?? p.maxCostUsd,
       `${path}: profile ${p.id}: max_cost_usd`,
     )
+    if (maxCostUsd !== undefined && !agentSupportsMaxCostUsd(p.agent)) {
+      console.warn(
+        `warning: ${path}: profile ${p.id}: max_cost_usd (${maxCostUsd}) is not enforced for ${p.agent} profiles; remove max_cost_usd and use max_turns instead`,
+      )
+    }
     const maxTurns = parseMaxTurns(p.max_turns ?? p.maxTurns, `${path}: profile ${p.id}: max_turns`)
     const env = parseProfileEnv(p.env, `${path}: profile ${p.id}: env`)
     assertNoBudgetArgConflicts({
@@ -209,12 +215,36 @@ export function saveRunnerProfiles(
   fallbackWorkRoot?: string,
 ): void {
   const path = expandHome(rawPath)
+  const existing = existsSync(path)
+    ? ((parse(readFileSync(path, 'utf8')) ?? {}) as Record<string, unknown>)
+    : {}
+  const existingProfilesById = new Map<string, Record<string, unknown>>()
+  if (Array.isArray(existing.profiles)) {
+    for (const raw of existing.profiles) {
+      if (raw && typeof raw === 'object' && typeof (raw as { id?: unknown }).id === 'string') {
+        existingProfilesById.set((raw as { id: string }).id.trim(), raw as Record<string, unknown>)
+      }
+    }
+  }
   const serializedProfiles = profiles.map((p) => {
     const maxConcurrent = parseMaxConcurrent(
       p.maxConcurrent,
       `${path}: profile ${p.id}: max_concurrent`,
     )
-    const maxCostUsd = parseMaxCostUsd(p.maxCostUsd, `${path}: profile ${p.id}: max_cost_usd`)
+    const prev = existingProfilesById.get(p.id)
+    const prevAgent = typeof prev?.agent === 'string' ? prev.agent.trim() : ''
+    const prevMaxCostUsd = prev?.max_cost_usd ?? prev?.maxCostUsd
+    const isUnchangedLegacyMaxCostUsd =
+      prev !== undefined &&
+      !agentSupportsMaxCostUsd(p.agent) &&
+      prevAgent === p.agent &&
+      prevMaxCostUsd !== undefined &&
+      p.maxCostUsd === prevMaxCostUsd
+    const maxCostUsd = parseMaxCostUsd(
+      p.maxCostUsd,
+      `${path}: profile ${p.id}: max_cost_usd`,
+      isUnchangedLegacyMaxCostUsd ? undefined : p.agent,
+    )
     const maxTurns = parseMaxTurns(p.maxTurns, `${path}: profile ${p.id}: max_turns`)
     const env = parseProfileEnv(p.env, `${path}: profile ${p.id}: env`)
     assertNoPermissionArgConflicts({
@@ -251,9 +281,6 @@ export function saveRunnerProfiles(
     }
   })
   mkdirSync(dirname(path), { recursive: true })
-  const existing = existsSync(path)
-    ? ((parse(readFileSync(path, 'utf8')) ?? {}) as Record<string, unknown>)
-    : {}
   const doc: Record<string, unknown> = { ...existing }
   if (!doc.workspace || typeof doc.workspace !== 'object') {
     doc.workspace = { root: fallbackWorkRoot ?? join(dirname(path), 'work') }
