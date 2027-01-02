@@ -156,7 +156,8 @@ class CenterStageHeader extends StatelessWidget {
         .where((t) => t.phase.needsPerson && !t.isSnoozed)
         .length;
     final cronLoaded = gov.cronJobsSlice.hasLoaded || gov.cronJobs.isNotEmpty;
-    final cronEnabledCount = cronLoaded
+    final cronEnabledCount =
+        cronLoaded && gov.cronJobs.length == gov.effectiveCronCount
         ? gov.cronJobs.where((j) => j.enabled).length
         : 0;
     final integrationsLoaded =

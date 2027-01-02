@@ -772,6 +772,35 @@ void main() {
         await pumpHeader(NavSection.cron, loadedState);
         expect(find.text('2 个定时任务 · 1 启用 · 1 个监听'), findsOneWidget);
 
+        // After reconnect updates summaryCronCount while cronJobs is still
+        // stale (length 2 != effectiveCronCount 1), omit the enabled count so
+        // it cannot briefly exceed the total.
+        const staleReconnectState = GovernanceState(
+          cronJobsSlice: AsyncDataSlice<List<CronJobView>>(
+            data: [
+              CronJobView(
+                job: 'nightly',
+                cron: '0 2 * * *',
+                prompt: 'Audit',
+                enabled: true,
+              ),
+              CronJobView(
+                job: 'hourly',
+                cron: '0 * * * *',
+                prompt: 'Check',
+                enabled: true,
+              ),
+            ],
+            hasLoaded: true,
+          ),
+          summaryCronCount: 1,
+          summaryActiveWatchCount: 1,
+          hasLoaded: true,
+        );
+        await pumpHeader(NavSection.cron, staleReconnectState);
+        expect(find.text('1 个定时任务 · 1 个监听'), findsOneWidget);
+        expect(find.text('1 个定时任务 · 2 启用 · 1 个监听'), findsNothing);
+
         await tester.pumpWidget(const SizedBox.shrink());
         unawaited(layoutCubit.close());
         unawaited(gov.close());
@@ -865,6 +894,45 @@ void main() {
         transportB.emitHubChange('hooks');
         await tester.pump(const Duration(milliseconds: 100));
         expect(_govRpcCalls(transportB), isEmpty);
+
+        // 4. In-place BlocProvider.value swap above a const subtree (no
+        // didUpdateWidget on HooksStage) must still trigger
+        // didChangeDependencies via Inherited dependency and transfer refcounts.
+        transportA.calls.clear();
+        transportB.calls.clear();
+        const constHost = _ConstHooksStageHost();
+        Future<void> mountConstWith(
+          ConnectionBloc conn,
+          GovernanceBloc gov,
+        ) async {
+          await tester.pumpWidget(
+            _wrapWithTheme(govBloc: gov, connBloc: conn, child: constHost),
+          );
+          await tester.pump();
+        }
+
+        await mountConstWith(connA, govA);
+        await _until(govA, (s) => s.hooksSlice.hasLoaded);
+        transportA.calls.clear();
+        transportB.calls.clear();
+
+        await mountConstWith(connB, govB);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // govA must be deactivated even though HooksStage never got didUpdateWidget.
+        transportA.calls.clear();
+        transportA.emitHubChange('hooks');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(_govRpcCalls(transportA), isEmpty);
+
+        // govB must be active and refetch on remote hooks change.
+        transportB.calls.clear();
+        transportB.emitHubChange('hooks');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(transportB.calls, contains('hooks'));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
 
         sc.dispose();
         unawaited(govA.close());
@@ -981,4 +1049,30 @@ void main() {
       },
     );
   });
+}
+
+class _ConstHooksStageHost extends StatefulWidget {
+  const _ConstHooksStageHost();
+
+  @override
+  State<_ConstHooksStageHost> createState() => _ConstHooksStageHostState();
+}
+
+class _ConstHooksStageHostState extends State<_ConstHooksStageHost> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return HooksStage(
+      conn: const HubConnectionState(),
+      gov: const GovernanceState(),
+      scrollController: _scrollController,
+    );
+  }
 }

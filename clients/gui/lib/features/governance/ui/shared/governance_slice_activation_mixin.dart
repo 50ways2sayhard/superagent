@@ -12,40 +12,58 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   Set<GovernanceSlice> get requiredGovernanceSlices;
 
   GovernanceBloc? _activatedGovernanceBloc;
+  Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation() {
-    final nextBloc = context.read<GovernanceBloc?>();
-    if (identical(_activatedGovernanceBloc, nextBloc)) return;
+  void _syncGovernanceSliceActivation({required bool listen}) {
+    final nextBloc = listen
+        ? context.watch<GovernanceBloc?>()
+        : context.read<GovernanceBloc?>();
+    final nextSlices = Set<GovernanceSlice>.unmodifiable(
+      requiredGovernanceSlices,
+    );
+    final sameBloc = identical(_activatedGovernanceBloc, nextBloc);
+    final sameSlices =
+        _activatedSlices.length == nextSlices.length &&
+        _activatedSlices.containsAll(nextSlices);
+    if (sameBloc && sameSlices) return;
+
     final previousBloc = _activatedGovernanceBloc;
-    if (previousBloc != null && !previousBloc.isClosed) {
-      previousBloc.add(GovernanceSlicesDeactivated(requiredGovernanceSlices));
+    final previousSlices = _activatedSlices;
+    if (previousBloc != null &&
+        previousSlices.isNotEmpty &&
+        !previousBloc.isClosed) {
+      previousBloc.add(GovernanceSlicesDeactivated(previousSlices));
     }
-    if (nextBloc != null && !nextBloc.isClosed) {
+    if (nextBloc != null && nextSlices.isNotEmpty && !nextBloc.isClosed) {
       _activatedGovernanceBloc = nextBloc;
-      nextBloc.add(GovernanceSlicesActivated(requiredGovernanceSlices));
+      _activatedSlices = nextSlices;
+      nextBloc.add(GovernanceSlicesActivated(nextSlices));
     } else {
       _activatedGovernanceBloc = null;
+      _activatedSlices = const {};
     }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncGovernanceSliceActivation();
+    _syncGovernanceSliceActivation(listen: true);
   }
 
   @override
   void didUpdateWidget(covariant T oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncGovernanceSliceActivation();
+    _syncGovernanceSliceActivation(listen: false);
   }
 
   @override
   void dispose() {
     final bloc = _activatedGovernanceBloc;
+    final slices = _activatedSlices;
     _activatedGovernanceBloc = null;
-    if (bloc != null && !bloc.isClosed) {
-      bloc.add(GovernanceSlicesDeactivated(requiredGovernanceSlices));
+    _activatedSlices = const {};
+    if (bloc != null && slices.isNotEmpty && !bloc.isClosed) {
+      bloc.add(GovernanceSlicesDeactivated(slices));
     }
     super.dispose();
   }
