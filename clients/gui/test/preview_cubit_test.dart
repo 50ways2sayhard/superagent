@@ -670,11 +670,22 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3]);
 
-      // 3. All servers stop -> stops polling while drawer remains open.
-      transport.currentPreviewState = makeWorkspace('stopped');
-      await cubit.refresh(silent: true);
+      // 3. Stopping the server via stopServer backfills shutdown tail logs
+      //    while logsOpen is true, then stops periodic polling.
+      transport.currentPreviewLogs = [
+        ...transport.currentPreviewLogs,
+        const PreviewLogEntryView(
+          seq: 4,
+          server: 'web',
+          stream: 'stdout',
+          line: 'shutdown tail log',
+          at: 1700000000004,
+        ),
+      ];
+      await cubit.stopServer('web');
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3, 4]);
       transport.previewLogsAfterSeqs.clear();
       await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(transport.previewLogsAfterSeqs, isEmpty);

@@ -775,7 +775,7 @@ class PreviewCubit extends Cubit<PreviewState> {
             clearFailure: true,
           ),
         );
-        unawaited(_syncLogTransport(backfill: false));
+        unawaited(_syncLogTransport(backfill: state.logsOpen));
       }
     } catch (e) {
       _emitActionFailure(
