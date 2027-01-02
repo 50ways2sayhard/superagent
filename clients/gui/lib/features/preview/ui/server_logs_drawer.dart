@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,6 +71,8 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     ServerLogsDrawer.defaultPaneHeight,
   );
   bool _autoScroll = true;
+  bool _isProgrammaticScroll = false;
+  int _autoScrollGeneration = 0;
   List<PreviewLogEntryView>? _cachedServerScanLogs;
   List<String>? _cachedServerScanInputNames;
   List<String> _cachedAvailableServers = const [];
@@ -105,6 +108,10 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
   void _handleScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
+    if (_isProgrammaticScroll &&
+        pos.userScrollDirection == ScrollDirection.idle) {
+      return;
+    }
     final distanceFromBottom = pos.maxScrollExtent - pos.pixels;
     if (distanceFromBottom > 24 && _autoScroll) {
       setState(() => _autoScroll = false);
@@ -113,22 +120,37 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     }
   }
 
-  void _scrollToBottomDeferred({int remainingPasses = 2}) {
+  void _scrollToBottomDeferred({int remainingPasses = 2, int? generation}) {
+    final activeGeneration = generation ?? ++_autoScrollGeneration;
+    _isProgrammaticScroll = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients || !_autoScroll) return;
+      if (!mounted || activeGeneration != _autoScrollGeneration) return;
+      if (!_scrollController.hasClients || !_autoScroll) {
+        _isProgrammaticScroll = false;
+        return;
+      }
       final pos = _scrollController.position;
       final target = pos.maxScrollExtent;
       if ((target - pos.pixels).abs() > 0.5) {
         _scrollController.jumpTo(target);
         if (remainingPasses > 1) {
-          _scrollToBottomDeferred(remainingPasses: remainingPasses - 1);
+          _scrollToBottomDeferred(
+            remainingPasses: remainingPasses - 1,
+            generation: activeGeneration,
+          );
+          return;
         }
       }
+      _isProgrammaticScroll = false;
     });
   }
 
   void _toggleAutoScroll() {
     final next = !_autoScroll;
+    if (!next) {
+      _autoScrollGeneration += 1;
+      _isProgrammaticScroll = false;
+    }
     setState(() => _autoScroll = next);
     if (next) {
       _scrollToBottomDeferred();
@@ -456,9 +478,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
               final entry = filtered[index];
               final row = Text.rich(
                 _buildLogLineSpan(entry, tokens, baseStyle),
-                key: entry.seq > 0
-                    ? ValueKey<int>(entry.seq)
-                    : ValueKey<String>('preview.logs.row.$index'),
+                key: ValueKey<String>('preview.logs.row.${entry.seq}.$index'),
               );
               return registrar == null
                   ? row

@@ -298,78 +298,89 @@ class _UniformSelectionAreaState extends State<UniformSelectionArea> {
         },
       ),
     );
-    // `contextMenuBuilder` is non-nullable once passed, so build the whole
-    // SelectionArea in two branches rather than passing a null builder
-    // (the framework dereferences it unconditionally when it is provided).
-    if (quoteScope == null) {
-      return SelectionArea(child: host());
-    }
-    return SelectionArea(
-      contextMenuBuilder: (menuContext, selectableRegionState) {
-        // The floating drag-selection chip is redundant once the context
-        // menu is open; drop it so the two never overlap.
-        _removeQuoteBubble();
-        final buttonItems = <ContextMenuButtonItem>[
-          for (final item in selectableRegionState.contextMenuButtonItems)
-            // The framework copy item concatenates leaf texts with no line
-            // separators, so a cross-line selection copies as one glued
-            // string. Replace its handler with the registrar's
-            // geometry-aware plain text — verbatim, never the quote
-            // normalization: copying code must preserve blank lines and
-            // whitespace. Kind and label stay the framework's, and the
-            // post-copy UX mirrors the platform behavior of the original
-            // item. (Keyboard copy shortcuts go through the framework's
-            // internal SelectableRegion action and cannot be intercepted
-            // from here — a known framework-level limitation.)
-            if (item.type == ContextMenuButtonType.copy)
-              item.copyWith(
-                onPressed: () {
-                  final text = _registrar.selectedPlainText();
-                  if (text.isNotEmpty) {
-                    Clipboard.setData(ClipboardData(text: text));
-                  }
-                  switch (defaultTargetPlatform) {
-                    case TargetPlatform.android:
-                    case TargetPlatform.fuchsia:
-                      selectableRegionState.clearSelection();
-                    case TargetPlatform.iOS:
-                      selectableRegionState.hideToolbar(false);
-                    case TargetPlatform.linux:
-                    case TargetPlatform.macOS:
-                    case TargetPlatform.windows:
-                      selectableRegionState.hideToolbar();
-                  }
-                },
-              )
-            else
-              item,
-        ];
-        // Only offer 引用 when there is a non-empty selection. The
-        // selection cannot change while this toolbar is up, so reading
-        // it once at build time is safe.
-        final selectedText = normalizeQuotedSelection(
-          _registrar.selectedPlainText(),
-        );
-        if (selectedText.isNotEmpty) {
-          buttonItems.add(
-            ContextMenuButtonItem(
-              label: '引用',
-              onPressed: () {
-                quoteScope.handleQuote(
-                  selectedText,
-                  target: _quoteSource?.target,
-                );
-                selectableRegionState.hideToolbar();
-              },
-            ),
-          );
-        }
-        return AdaptiveTextSelectionToolbar.buttonItems(
-          buttonItems: buttonItems,
-          anchors: selectableRegionState.contextMenuAnchors,
-        );
+    // Intercept keyboard CopySelectionTextIntent (Cmd/Ctrl+C) via Actions so
+    // Flutter's overridable SelectableRegion copy action delegates to our
+    // geometry-aware, visually ordered plain-text copy instead of gluing
+    // separate selectable leaves onto one line.
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        CopySelectionTextIntent: CallbackAction<CopySelectionTextIntent>(
+          onInvoke: (intent) {
+            final text = _registrar.selectedPlainText();
+            if (text.isNotEmpty) {
+              Clipboard.setData(ClipboardData(text: text));
+            }
+            return null;
+          },
+        ),
       },
-      child: host(),
+      child: SelectionArea(
+        contextMenuBuilder: (menuContext, selectableRegionState) {
+          // The floating drag-selection chip is redundant once the context
+          // menu is open; drop it so the two never overlap.
+          _removeQuoteBubble();
+          final buttonItems = <ContextMenuButtonItem>[
+            for (final item in selectableRegionState.contextMenuButtonItems)
+              // The framework copy item concatenates leaf texts with no line
+              // separators, so a cross-line selection copies as one glued
+              // string. Replace its handler with the registrar's
+              // geometry-aware, visually ordered plain text — verbatim, never
+              // the quote normalization: copying code or logs must preserve
+              // blank lines and whitespace. Kind and label stay the
+              // framework's, and the post-copy UX mirrors the platform
+              // behavior of the original item.
+              if (item.type == ContextMenuButtonType.copy)
+                item.copyWith(
+                  onPressed: () {
+                    final text = _registrar.selectedPlainText();
+                    if (text.isNotEmpty) {
+                      Clipboard.setData(ClipboardData(text: text));
+                    }
+                    switch (defaultTargetPlatform) {
+                      case TargetPlatform.android:
+                      case TargetPlatform.fuchsia:
+                        selectableRegionState.clearSelection();
+                      case TargetPlatform.iOS:
+                        selectableRegionState.hideToolbar(false);
+                      case TargetPlatform.linux:
+                      case TargetPlatform.macOS:
+                      case TargetPlatform.windows:
+                        selectableRegionState.hideToolbar();
+                    }
+                  },
+                )
+              else
+                item,
+          ];
+          if (quoteScope != null) {
+            // Only offer 引用 when there is a non-empty selection. The
+            // selection cannot change while this toolbar is up, so reading
+            // it once at build time is safe.
+            final selectedText = normalizeQuotedSelection(
+              _registrar.selectedPlainText(),
+            );
+            if (selectedText.isNotEmpty) {
+              buttonItems.add(
+                ContextMenuButtonItem(
+                  label: '引用',
+                  onPressed: () {
+                    quoteScope.handleQuote(
+                      selectedText,
+                      target: _quoteSource?.target,
+                    );
+                    selectableRegionState.hideToolbar();
+                  },
+                ),
+              );
+            }
+          }
+          return AdaptiveTextSelectionToolbar.buttonItems(
+            buttonItems: buttonItems,
+            anchors: selectableRegionState.contextMenuAnchors,
+          );
+        },
+        child: host(),
+      ),
     );
   }
 }
@@ -507,8 +518,14 @@ class UniformSelectionRegistrar extends ChangeNotifier
   void notifyNow() => _notify();
 
   /// The currently selected plain text across all registered selectables,
-  /// joined in registration order, or an empty string when nothing is
+  /// ordered by visual/geometric position (top-to-bottom, then left-to-right
+  /// within the same visual line), or an empty string when nothing is
   /// selected.
+  ///
+  /// Virtualized lists (such as `ListView.builder`) can mount earlier rows
+  /// after later rows when scrolling upward, so registration order does not
+  /// necessarily match visual order. Sorting geometric fragments by global
+  /// rect coordinates before joining preserves reading order.
   ///
   /// The framework concatenates leaf texts with no separator at all, so a
   /// cross-line selection pastes as one glued string. Joining blindly with
@@ -526,16 +543,72 @@ class UniformSelectionRegistrar extends ChangeNotifier
     if (debugSimulateTransientEmpty) {
       return '';
     }
-    final buffer = StringBuffer();
-    double? previousEndCenterY;
-    var hasPrevious = false;
-    for (final selectable in _selectables) {
+    final geometric =
+        <({String plainText, List<Rect> rects, int registrationIndex})>[];
+    final nonGeometric =
+        <({String plainText, List<Rect> rects, int registrationIndex})>[];
+    for (var i = 0; i < _selectables.length; i++) {
+      final selectable = _selectables[i];
       final content = selectable.getSelectedContent();
       if (content == null || content.plainText.isEmpty) {
         continue;
       }
       final rects = _globalSelectionRects(selectable);
-      final startCenterY = rects.isEmpty ? null : rects.first.center.dy;
+      final fragment = (
+        plainText: content.plainText,
+        rects: rects,
+        registrationIndex: i,
+      );
+      if (rects.isEmpty) {
+        nonGeometric.add(fragment);
+      } else {
+        geometric.add(fragment);
+      }
+    }
+    if (geometric.length > 1) {
+      geometric.sort((a, b) {
+        final dy = a.rects.first.center.dy.compareTo(b.rects.first.center.dy);
+        if (dy != 0) {
+          return dy;
+        }
+        final dx = a.rects.first.left.compareTo(b.rects.first.left);
+        if (dx != 0) {
+          return dx;
+        }
+        return a.registrationIndex.compareTo(b.registrationIndex);
+      });
+      var lineStart = 0;
+      while (lineStart < geometric.length) {
+        final anchorY = geometric[lineStart].rects.first.center.dy;
+        var lineEnd = lineStart + 1;
+        while (lineEnd < geometric.length &&
+            geometric[lineEnd].rects.first.center.dy - anchorY <= 1.0) {
+          lineEnd += 1;
+        }
+        if (lineEnd - lineStart > 1) {
+          final lineSlice = geometric.sublist(lineStart, lineEnd)
+            ..sort((a, b) {
+              final dx = a.rects.first.left.compareTo(b.rects.first.left);
+              if (dx != 0) {
+                return dx;
+              }
+              return a.registrationIndex.compareTo(b.registrationIndex);
+            });
+          geometric.setRange(lineStart, lineEnd, lineSlice);
+        }
+        lineStart = lineEnd;
+      }
+    }
+    final ordered = nonGeometric.isEmpty
+        ? geometric
+        : [...geometric, ...nonGeometric];
+    final buffer = StringBuffer();
+    double? previousEndCenterY;
+    var hasPrevious = false;
+    for (final fragment in ordered) {
+      final startCenterY = fragment.rects.isEmpty
+          ? null
+          : fragment.rects.first.center.dy;
       if (hasPrevious) {
         final newline =
             previousEndCenterY == null ||
@@ -545,8 +618,10 @@ class UniformSelectionRegistrar extends ChangeNotifier
           buffer.write('\n');
         }
       }
-      buffer.write(content.plainText);
-      previousEndCenterY = rects.isEmpty ? null : rects.last.center.dy;
+      buffer.write(fragment.plainText);
+      previousEndCenterY = fragment.rects.isEmpty
+          ? null
+          : fragment.rects.last.center.dy;
       hasPrevious = true;
     }
     return buffer.toString();

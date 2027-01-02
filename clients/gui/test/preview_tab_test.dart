@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -12,6 +15,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/copy_button.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/preview/state/preview_cubit.dart';
 import 'package:superagent_gui/features/preview/ui/detect_servers_dialog.dart';
@@ -1467,6 +1471,151 @@ void main() {
 
       // Drain the 2s CopyButton feedback timer cleanly.
       await tester.pump(const Duration(seconds: 3));
+    },
+  );
+
+  testWidgets(
+    'ServerLogsDrawer preserves visual order and newlines on Ctrl+C after scrolling up, handles duplicate seqs, and keeps auto-scroll across wrapped lines',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await tester.binding.setSurfaceSize(const Size(640, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      // Include duplicate seq values and long wrapped lines to verify both
+      // composite row keys and auto-scroll convergence guard.
+      List<PreviewLogEntryView> makeLogs(int count) =>
+          List<PreviewLogEntryView>.generate(
+            count,
+            (i) => PreviewLogEntryView(
+              seq: i < 2 ? 1 : i + 1,
+              server: 'web',
+              stream: 'stdout',
+              line: i >= count - 4
+                  ? 'wrapped-entry-${i.toString().padLeft(3, '0')} '
+                        '${'abcdef0123456789 ' * 8}'
+                  : 'entry-${i.toString().padLeft(3, '0')}',
+              at: 0,
+            ),
+          );
+
+      Widget buildDrawer(List<PreviewLogEntryView> entries) => MaterialApp(
+        theme: ThemeData(
+          brightness: Brightness.light,
+          useMaterial3: true,
+          extensions: const [AppVisualTokens.light],
+        ),
+        builder: (context, widget) =>
+            AppTheme(data: systemCjkLightDesktopTheme, child: widget!),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: ServerLogsDrawer(
+              open: true,
+              logs: entries,
+              filteredLogs: entries,
+              serverNames: const ['web'],
+              runningCount: 1,
+              maxViewportHeight: 700,
+              onToggle: () {},
+              onClear: () {},
+              onServerFilterChanged: (_) {},
+              onToggleStreamFilter: (_) {},
+            ),
+          ),
+        ),
+      );
+
+      final initialLogs = makeLogs(60);
+      await tester.pumpWidget(buildDrawer(initialLogs));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Append more wrapped logs; _scrollToBottomDeferred should converge to
+      // the bottom without falsely turning _autoScroll off.
+      final updatedLogs = makeLogs(75);
+      await tester.pumpWidget(buildDrawer(updatedLogs));
+      await tester.pumpAndSettle();
+      final autoScrollBtn = tester.widget<FocusableInteractiveControl>(
+        find.byKey(const Key('preview.logs.autoScroll')),
+      );
+      expect(autoScrollBtn.selected, isTrue);
+
+      // Scroll up so earlier rows mount after already-mounted later rows.
+      final listView = tester.widget<ListView>(
+        find.descendant(
+          of: find.byKey(const Key('preview.logs.selectableText')),
+          matching: find.byType(ListView),
+        ),
+      );
+      final controller = listView.controller!;
+      controller.jumpTo(
+        (controller.position.maxScrollExtent - 320).clamp(0, double.infinity),
+      );
+      await tester.pumpAndSettle();
+
+      // Find two visible rows in top-to-bottom order and drag-select across them.
+      final visibleTexts = find
+          .descendant(
+            of: find.byKey(const Key('preview.logs.selectableText')),
+            matching: find.byType(Text),
+          )
+          .evaluate()
+          .where((e) => e.widget.key is ValueKey<String>)
+          .toList();
+      expect(visibleTexts.length, greaterThanOrEqualTo(3));
+      visibleTexts.sort((a, b) {
+        final ra = tester.getRect(find.byWidget(a.widget));
+        final rb = tester.getRect(find.byWidget(b.widget));
+        return ra.top.compareTo(rb.top);
+      });
+      final topRowFinder = find.byWidget(visibleTexts[1].widget);
+      final nextRowFinder = find.byWidget(visibleTexts[2].widget);
+      final topRect = tester.getRect(topRowFinder);
+      final nextRect = tester.getRect(nextRowFinder);
+
+      final gesture = await tester.startGesture(
+        Offset(topRect.left + 2, topRect.center.dy),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await gesture.moveTo(Offset(nextRect.right - 2, nextRect.center.dy));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(copiedText, isNotNull);
+      final lines = copiedText!.split('\n');
+      expect(lines.length, greaterThanOrEqualTo(2));
+      final topExpected = (visibleTexts[1].widget as Text).textSpan!
+          .toPlainText();
+      final nextExpected = (visibleTexts[2].widget as Text).textSpan!
+          .toPlainText();
+      expect(lines.first, contains(topExpected.trim()));
+      expect(lines.last, contains(nextExpected.trim()));
+      debugDefaultTargetPlatformOverride = null;
     },
   );
 }
