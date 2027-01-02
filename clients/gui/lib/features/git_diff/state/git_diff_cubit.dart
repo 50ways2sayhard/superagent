@@ -984,7 +984,15 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   final int autoFixMaxDispatchesPerPr;
   final Duration autoFixCooldown;
   AutoFixDispatchCallback? _autoFixDispatcher;
+  StreamSubscription<HubConnectionSession>? _sessionSub;
   Timer? _autoFixTimer;
+  bool _wasSessionPollable = false;
+  bool _closing = false;
+  bool _autoFixPollInFlight = false;
+  bool _autoFixPollQueued = false;
+  final Map<String, Completer<void>> _autoFixDispatchInFlight = {};
+  final Map<String, (String entryId, PrReviewThreadsView view)>
+  _autoFixDispatchPending = {};
   final Map<String, int> _statusReqIds = {};
   final Map<String, int> _prReqIds = {};
   final Map<String, int> _reviewThreadsReqIds = {};
@@ -1011,10 +1019,67 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }) : _autoFixStore = autoFixStore ?? MemoryAutoFixDispatchStore(),
        _clock = clock ?? DateTime.now,
        _autoFixDispatcher = onAutoFixDispatch,
-       super(const GitDiffState._({}, {}, 0, 0, {}, {}));
+       super(const GitDiffState._({}, {}, 0, 0, {}, {})) {
+    _wasSessionPollable = _isSessionPollable(sessionPort.currentSession);
+    _sessionSub = sessionPort.sessionStream.listen(_handleSessionChange);
+  }
 
   void setAutoFixDispatcher(AutoFixDispatchCallback? callback) {
     _autoFixDispatcher = callback;
+  }
+
+  bool get _isClosingOrClosed => _closing || isClosed;
+
+  bool _isSessionPollable(HubConnectionSession session) =>
+      session.isConnected && session.isForeground && session.isAdmin;
+
+  bool _canAutoFixPollActiveEntry() {
+    if (_isClosingOrClosed || !_isSessionPollable(sessionPort.currentSession)) {
+      return false;
+    }
+    final active = state.activeEntry;
+    return active != null &&
+        active.autoFixEnabled &&
+        !active.isCrossBranchReadOnly;
+  }
+
+  void _disableAutoFixForAllEntries() {
+    if (_isClosingOrClosed) return;
+    final hasEnabled = state.entries.any((e) => e.autoFixEnabled);
+    if (!hasEnabled) return;
+    final nextEntries = [
+      for (final entry in state.entries)
+        entry.autoFixEnabled
+            ? entry.copyWith(autoFixEnabled: false, clearAutoFixPrNumber: true)
+            : entry,
+    ];
+    emit(state.copyWith(entries: nextEntries));
+  }
+
+  void _handleSessionChange(HubConnectionSession session) {
+    if (_isClosingOrClosed) return;
+    final prevPollable = _wasSessionPollable;
+    final pollable = _isSessionPollable(session);
+    _wasSessionPollable = pollable;
+    if (session.isConnected && !session.isAdmin) {
+      _autoFixPollQueued = false;
+      _autoFixDispatchPending.clear();
+      _stopAutoFixTimer();
+      _disableAutoFixForAllEntries();
+      return;
+    }
+    if (!pollable) {
+      _autoFixPollQueued = false;
+      _stopAutoFixTimer();
+      return;
+    }
+    if (!prevPollable) {
+      if (_canAutoFixPollActiveEntry()) {
+        unawaited(pollAutoFixNow());
+      }
+      return;
+    }
+    _syncAutoFixTimer();
   }
 
   void _stopAutoFixTimer() {
@@ -1023,23 +1088,38 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }
 
   void _syncAutoFixTimer() {
-    _stopAutoFixTimer();
     final interval = autoFixPollInterval;
-    if (isClosed ||
+    if (_isClosingOrClosed ||
         interval == null ||
         interval <= Duration.zero ||
-        !state.autoFixEnabled) {
+        !state.autoFixEnabled ||
+        !_isSessionPollable(sessionPort.currentSession)) {
+      if (!state.autoFixEnabled) {
+        _autoFixPollQueued = false;
+      }
+      _stopAutoFixTimer();
       return;
     }
-    _autoFixTimer = Timer.periodic(interval, (_) {
+    if (_autoFixPollInFlight || _autoFixTimer != null) {
+      return;
+    }
+    _autoFixTimer = Timer(interval, () {
+      _autoFixTimer = null;
+      if (!_canAutoFixPollActiveEntry()) return;
       unawaited(pollAutoFixNow());
     });
   }
 
   @override
-  Future<void> close() {
+  Future<void> close() async {
+    _closing = true;
+    _autoFixPollQueued = false;
+    _autoFixDispatchPending.clear();
     _stopAutoFixTimer();
-    return super.close();
+    await _sessionSub?.cancel();
+    _sessionSub = null;
+    _stopAutoFixTimer();
+    await super.close();
   }
 
   WorkspaceFsRepository? get _fs =>
@@ -1376,6 +1456,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       for (final kv in state.viewedFilesByScope.entries)
         if (kv.key.$1 != active.id) kv.key: kv.value,
     };
+    _autoFixPollQueued = false;
     _stopAutoFixTimer();
     emit(
       state.copyWith(
@@ -1913,7 +1994,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     }
   }
 
-  Future<void> loadPrStatus({String? targetId}) async {
+  Future<void> loadPrStatus({String? targetId}) =>
+      _loadPrStatus(targetId: targetId);
+
+  Future<void> _loadPrStatus({
+    String? targetId,
+    bool skipReviewThreadsWhenClosed = false,
+  }) async {
     final fs = _fs;
     final entry = targetId != null
         ? state.entryById(targetId)
@@ -1930,14 +2017,16 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     );
     try {
       final result = await fs.prStatus(path: root);
-      if (isClosed || _prReqIds[entry.id] != reqId) return;
+      if (_isClosingOrClosed || _prReqIds[entry.id] != reqId) return;
       final current = state.entryById(entry.id);
       final hasPr = result.pr != null;
+      final prOpen = result.pr?.isOpen ?? false;
       final nextPrNumber = result.pr?.number;
       final prChanged =
           current != null &&
           current.autoFixEnabled &&
           (nextPrNumber == null || current.autoFixPrNumber != nextPrNumber);
+      final disableAutoFix = prChanged || !hasPr || !prOpen;
       _updateEntry(
         entry.id,
         (e) => e.copyWith(
@@ -1945,18 +2034,20 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           prStatus: result,
           clearReviewThreads: !hasPr,
           clearReviewThreadsError: !hasPr,
-          autoFixEnabled: prChanged || !hasPr ? false : e.autoFixEnabled,
-          clearAutoFixPrNumber: prChanged || !hasPr,
+          autoFixEnabled: disableAutoFix ? false : e.autoFixEnabled,
+          clearAutoFixPrNumber: disableAutoFix,
         ),
       );
-      if (prChanged || !hasPr) {
+      if (disableAutoFix) {
         _syncAutoFixTimer();
       }
-      if (hasPr && !isClosed) {
+      if (hasPr &&
+          !_isClosingOrClosed &&
+          (!skipReviewThreadsWhenClosed || prOpen)) {
         await loadPrReviewThreads(targetId: entry.id, prNumber: nextPrNumber);
       }
     } catch (e) {
-      if (isClosed || _prReqIds[entry.id] != reqId) return;
+      if (_isClosingOrClosed || _prReqIds[entry.id] != reqId) return;
       _updateEntry(
         entry.id,
         (ent) => ent.copyWith(
@@ -2021,7 +2112,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         path: root,
         prNumber: prNumber ?? entry.prStatus?.pr?.number,
       );
-      if (isClosed || _reviewThreadsReqIds[entry.id] != reqId) return;
+      if (_isClosingOrClosed || _reviewThreadsReqIds[entry.id] != reqId) return;
       _updateEntry(
         entry.id,
         (e) => e.copyWith(
@@ -2033,11 +2124,12 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       final updated = state.entryById(entry.id);
       if (updated != null &&
           updated.autoFixEnabled &&
-          updated.id == state.activeEntry?.id) {
+          updated.id == state.activeEntry?.id &&
+          sessionPort.currentSession.isAdmin) {
         await _dispatchAutoFixForNewThreads(updated, result);
       }
     } catch (e) {
-      if (isClosed || _reviewThreadsReqIds[entry.id] != reqId) return;
+      if (_isClosingOrClosed || _reviewThreadsReqIds[entry.id] != reqId) return;
       _updateEntry(
         entry.id,
         (ent) => ent.copyWith(
@@ -2415,11 +2507,21 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }
 
   void setAutoFixEnabled(bool enabled) {
+    if (_isClosingOrClosed) return;
     final active = state.activeEntry;
     if (active == null) return;
-    final prNumber = active.prStatus?.pr?.number;
-    if (enabled && (prNumber == null || active.isCrossBranchReadOnly)) {
+    final pr = active.prStatus?.pr;
+    final prNumber = pr?.number;
+    if (enabled &&
+        (!sessionPort.currentSession.isAdmin ||
+            pr == null ||
+            !pr.isOpen ||
+            prNumber == null ||
+            active.isCrossBranchReadOnly)) {
       return;
+    }
+    if (!enabled) {
+      _autoFixPollQueued = false;
     }
     _updateEntry(
       active.id,
@@ -2440,31 +2542,102 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   }
 
   Future<void> pollAutoFixNow() async {
-    final active = state.activeEntry;
-    if (isClosed ||
-        active == null ||
-        !active.autoFixEnabled ||
-        active.isCrossBranchReadOnly) {
+    if (!_canAutoFixPollActiveEntry()) return;
+    if (_autoFixPollInFlight) {
+      _autoFixPollQueued = true;
       return;
     }
-    await loadPrReviewThreads(
-      targetId: active.id,
-      prNumber: active.autoFixPrNumber ?? active.prStatus?.pr?.number,
-    );
+    _stopAutoFixTimer();
+    _autoFixPollInFlight = true;
+    try {
+      while (!_isClosingOrClosed) {
+        _autoFixPollQueued = false;
+        if (!_canAutoFixPollActiveEntry()) break;
+        final active = state.activeEntry!;
+        final existingPr = active.prStatus?.pr;
+        if (existingPr != null && !existingPr.isOpen) {
+          _updateEntry(
+            active.id,
+            (e) =>
+                e.copyWith(autoFixEnabled: false, clearAutoFixPrNumber: true),
+          );
+          _syncAutoFixTimer();
+          break;
+        }
+        try {
+          await _loadPrStatus(
+            targetId: active.id,
+            skipReviewThreadsWhenClosed: true,
+          );
+        } catch (_) {
+          // Keep polling alive even if a single poll fails unexpectedly.
+        }
+        if (!_autoFixPollQueued) break;
+      }
+    } finally {
+      _autoFixPollInFlight = false;
+      if (!_isClosingOrClosed) {
+        _syncAutoFixTimer();
+      }
+    }
   }
 
   Future<void> _dispatchAutoFixForNewThreads(
     GitDiffTargetEntry entry,
     PrReviewThreadsView view,
   ) async {
-    if (isClosed || !entry.autoFixEnabled || entry.isCrossBranchReadOnly) {
+    if (_isClosingOrClosed ||
+        !entry.autoFixEnabled ||
+        entry.isCrossBranchReadOnly ||
+        !sessionPort.currentSession.isAdmin) {
       return;
     }
     final prNumber = view.prNumber ?? entry.prStatus?.pr?.number;
     final prKey = _autoFixPrKey(entry.effectiveRepoPath, prNumber);
+    final inFlight = _autoFixDispatchInFlight[prKey];
+    if (inFlight != null) {
+      _autoFixDispatchPending[prKey] = (entry.id, view);
+      await inFlight.future;
+      return;
+    }
+
+    final completer = Completer<void>();
+    _autoFixDispatchInFlight[prKey] = completer;
+    try {
+      var currentEntryId = entry.id;
+      var currentView = view;
+      while (!_isClosingOrClosed) {
+        await _dispatchAutoFixOnce(prKey, currentEntryId, currentView);
+        final pending = _autoFixDispatchPending.remove(prKey);
+        if (pending == null) break;
+        currentEntryId = pending.$1;
+        currentView = pending.$2;
+      }
+    } finally {
+      _autoFixDispatchPending.remove(prKey);
+      _autoFixDispatchInFlight.remove(prKey);
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
+  }
+
+  Future<void> _dispatchAutoFixOnce(
+    String prKey,
+    String entryId,
+    PrReviewThreadsView view,
+  ) async {
+    if (_isClosingOrClosed || !sessionPort.currentSession.isAdmin) return;
+    final initialEntry = state.entryById(entryId);
+    if (initialEntry == null ||
+        !initialEntry.autoFixEnabled ||
+        initialEntry.isCrossBranchReadOnly) {
+      return;
+    }
+    final prNumber = view.prNumber ?? initialEntry.prStatus?.pr?.number;
     final record = await _loadAutoFixRecord(prKey);
-    if (isClosed) return;
-    final currentEntry = state.entryById(entry.id);
+    if (_isClosingOrClosed || !sessionPort.currentSession.isAdmin) return;
+    final currentEntry = state.entryById(entryId);
     if (currentEntry == null ||
         !currentEntry.autoFixEnabled ||
         currentEntry.isCrossBranchReadOnly) {
@@ -2477,7 +2650,8 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       final hydratedIds = <String>{
         ...state.autoFixDispatchedThreadIds,
         for (final t in view.threads)
-          if (t.comments.isNotEmpty &&
+          if (!t.commentsTruncated &&
+              t.comments.isNotEmpty &&
               record.threadWatermarks[t.id] ==
                   _commentWatermark(t.comments.last))
             t.id,
@@ -2490,6 +2664,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     final eligible = <PrReviewThreadView>[];
     for (final thread in view.threads) {
       if (!thread.isUnresolvedActive) continue;
+      if (thread.commentsTruncated) continue;
       if (thread.comments.isEmpty) continue;
       final latest = thread.comments.last;
       if (!_isTrustedAutoFixComment(latest)) continue;
@@ -2536,15 +2711,21 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     );
     _autoFixRecordsByPr[prKey] = nextRecord;
     await _autoFixStore.save(prKey, nextRecord);
-    if (isClosed) return;
+    if (_isClosingOrClosed || !sessionPort.currentSession.isAdmin) return;
+    final postSaveEntry = state.entryById(entryId);
+    if (postSaveEntry == null ||
+        !postSaveEntry.autoFixEnabled ||
+        postSaveEntry.isCrossBranchReadOnly) {
+      return;
+    }
 
     emit(state.copyWith(autoFixDispatchedThreadIds: nextDispatched));
 
     final prompt = formatPrReviewBatchPrompt(
       eligible,
-      repoPath: currentEntry.effectiveRepoPath,
+      repoPath: postSaveEntry.effectiveRepoPath,
       prNumber: prNumber,
-      prUrl: view.prUrl ?? currentEntry.prStatus?.pr?.url,
+      prUrl: view.prUrl ?? postSaveEntry.prStatus?.pr?.url,
       autoFix: true,
     );
     if (prompt.isNotEmpty) {
@@ -2552,7 +2733,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         eligible,
         prompt: prompt,
         prNumber: prNumber,
-        repoPath: currentEntry.effectiveRepoPath,
+        repoPath: postSaveEntry.effectiveRepoPath,
       );
     }
   }
