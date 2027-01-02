@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -7,17 +6,24 @@ import '../../state/governance_bloc.dart';
 /// Activates [requiredGovernanceSlices] on the nearest ancestor
 /// [GovernanceBloc] for the lifetime of this [State], safely transferring
 /// reference counts when the ancestor [GovernanceBloc] instance is replaced or
-/// removed, without rebuilding on unrelated [GovernanceState] emissions.
-///
-/// Subclasses implement [buildWithGovernanceSlices] instead of [build].
+/// removed.
 mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   /// Deferred [GovernanceSlice]s required while this widget is mounted.
   Set<GovernanceSlice> get requiredGovernanceSlices;
 
+  /// Whether [didChangeDependencies] subscribes to the ancestor
+  /// [GovernanceBloc] via `context.watch`.
+  ///
+  /// Widgets with strict rebuild-isolation guarantees can override this to
+  /// `false` and call [syncGovernanceBlocFromBuild] inside `build` so they
+  /// only react to [GovernanceBloc] instance replacement via `context.select`
+  /// without rebuilding on unrelated state emissions.
+  bool get watchGovernanceBlocInDependencies => true;
+
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation(GovernanceBloc? nextBloc) {
+  void _applyGovernanceSliceActivation(GovernanceBloc? nextBloc) {
     final nextSlices = Set<GovernanceSlice>.unmodifiable(
       requiredGovernanceSlices,
     );
@@ -44,21 +50,32 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
-  /// Builds the widget subtree after synchronizing governance slice activation.
-  @protected
-  Widget buildWithGovernanceSlices(BuildContext context);
+  void _syncGovernanceSliceActivation({required bool listen}) {
+    final nextBloc = listen
+        ? context.watch<GovernanceBloc?>()
+        : context.read<GovernanceBloc?>();
+    _applyGovernanceSliceActivation(nextBloc);
+  }
 
-  @override
-  @nonVirtual
-  Widget build(BuildContext context) {
-    // Select the GovernanceBloc instance itself (not its state) so we rebuild
-    // and transfer slice refcounts when an ancestor BlocProvider swaps the
-    // bloc instance, without rebuilding on unrelated GovernanceState emissions.
+  /// Subscribes narrowly to the ancestor [GovernanceBloc] instance identity
+  /// inside `build` and transfers slice activations if the instance changes.
+  void syncGovernanceBlocFromBuild(BuildContext context) {
     final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
       (bloc) => bloc,
     );
-    _syncGovernanceSliceActivation(nextBloc);
-    return buildWithGovernanceSlices(context);
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncGovernanceSliceActivation(listen: watchGovernanceBlocInDependencies);
+  }
+
+  @override
+  void didUpdateWidget(covariant T oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncGovernanceSliceActivation(listen: false);
   }
 
   @override
