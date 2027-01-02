@@ -1422,46 +1422,34 @@ export function listLatestTicketIdsByInputAuthorTextPairs(
   pairs: readonly ActorTextPair[],
 ): Map<string, string> {
   const out = new Map<string, string>()
-  const bestIdByKey = new Map<string, number>()
   forEachActorTextPairChunk(pairs, (_chunk, valuesSql, params) => {
     const rows = db
       .prepare(
         `WITH pairs(author, text) AS (VALUES ${valuesSql})
-         SELECT pairs.author, pairs.text, input.ticket_id, input.id
-           FROM pairs
-           JOIN input
-             ON json_extract(input.item, '$.author') = pairs.author
-            AND json_extract(input.item, '$.text') = pairs.text`,
+         SELECT pairs.author,
+                pairs.text,
+                (
+                  SELECT input.ticket_id
+                    FROM input
+                   WHERE json_extract(input.item, '$.author') = pairs.author
+                     AND json_extract(input.item, '$.text') = pairs.text
+                   ORDER BY input.id DESC
+                   LIMIT 1
+                ) AS ticket_id
+           FROM pairs`,
       )
       .all(...params) as unknown as {
       author: string
       text: string
-      ticket_id: string
-      id: number
+      ticket_id: string | null
     }[]
     for (const r of rows) {
-      const key = actorTextPairKey(r.author, r.text)
-      const prevId = bestIdByKey.get(key)
-      if (prevId === undefined || r.id > prevId) {
-        bestIdByKey.set(key, r.id)
-        out.set(key, r.ticket_id)
+      if (r.ticket_id !== null) {
+        out.set(actorTextPairKey(r.author, r.text), r.ticket_id)
       }
     }
   })
   return out
-}
-
-export function findTicketIdByInputAuthorText(
-  db: Db,
-  author: string,
-  text: string,
-): string | undefined {
-  const row = db
-    .prepare(
-      "SELECT ticket_id FROM input WHERE json_extract(item, '$.author') = ? AND json_extract(item, '$.text') = ? ORDER BY id DESC LIMIT 1",
-    )
-    .get(author, text) as { ticket_id: string } | undefined
-  return row?.ticket_id
 }
 
 export function getTicketScopeRow(

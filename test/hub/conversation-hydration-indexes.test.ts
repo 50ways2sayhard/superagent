@@ -1849,54 +1849,77 @@ test('EXPLAIN QUERY PLAN uses decision_actor_text_ticket and input_author_text_t
     }
     db.exec('COMMIT')
 
-    const decisionBatchPlan = explainDetails(
-      db,
-      `WITH pairs(author, text) AS (VALUES (?, ?), (?, ?))
-       SELECT pairs.author, pairs.text, decision.ticket_id, decision.id
-         FROM pairs
-         JOIN decision
-           ON decision.ticket_id IS NOT NULL
-          AND json_extract(decision.candidate, '$.actor') = pairs.author
-          AND json_extract(decision.candidate, '$.text') = pairs.text`,
-      ['alice', 'dec-1', 'alice', 'dec-2'],
-    )
-    assert.equal(
-      hasUnindexedTableScan(decisionBatchPlan, 'decision'),
-      false,
-      decisionBatchPlan.join(' | '),
-    )
-    assert.ok(
-      decisionBatchPlan.some((d) =>
-        d.includes('SEARCH decision USING INDEX decision_actor_text_ticket'),
-      ),
-      `expected SEARCH decision USING INDEX decision_actor_text_ticket, got: ${decisionBatchPlan.join(' | ')}`,
-    )
-    assert.equal(
-      decisionBatchPlan.some((d) => d.includes('USE TEMP B-TREE')),
-      false,
-      decisionBatchPlan.join(' | '),
-    )
+    const decisionBatchSql = `WITH pairs(author, text) AS (VALUES (?, ?), (?, ?))
+       SELECT pairs.author,
+              pairs.text,
+              (
+                SELECT decision.ticket_id
+                  FROM decision
+                 WHERE decision.ticket_id IS NOT NULL
+                   AND json_extract(decision.candidate, '$.actor') = pairs.author
+                   AND json_extract(decision.candidate, '$.text') = pairs.text
+                 ORDER BY decision.id DESC
+                 LIMIT 1
+              ) AS ticket_id
+         FROM pairs`
 
-    const inputBatchPlan = explainDetails(
-      db,
-      `WITH pairs(author, text) AS (VALUES (?, ?), (?, ?))
-       SELECT pairs.author, pairs.text, input.ticket_id, input.id
-         FROM pairs
-         JOIN input
-           ON json_extract(input.item, '$.author') = pairs.author
-          AND json_extract(input.item, '$.text') = pairs.text`,
-      ['alice', 'inp-1', 'alice', 'inp-2'],
-    )
-    assert.equal(hasUnindexedTableScan(inputBatchPlan, 'input'), false, inputBatchPlan.join(' | '))
-    assert.ok(
-      inputBatchPlan.some((d) => d.includes('SEARCH input USING INDEX input_author_text_ticket')),
-      `expected SEARCH input USING INDEX input_author_text_ticket, got: ${inputBatchPlan.join(' | ')}`,
-    )
-    assert.equal(
-      inputBatchPlan.some((d) => d.includes('USE TEMP B-TREE')),
-      false,
-      inputBatchPlan.join(' | '),
-    )
+    const inputBatchSql = `WITH pairs(author, text) AS (VALUES (?, ?), (?, ?))
+       SELECT pairs.author,
+              pairs.text,
+              (
+                SELECT input.ticket_id
+                  FROM input
+                 WHERE json_extract(input.item, '$.author') = pairs.author
+                   AND json_extract(input.item, '$.text') = pairs.text
+                 ORDER BY input.id DESC
+                 LIMIT 1
+              ) AS ticket_id
+         FROM pairs`
+
+    const assertIndexedPlans = (phase: string) => {
+      const decisionBatchPlan = explainDetails(db, decisionBatchSql, [
+        'alice',
+        'dec-1',
+        'alice',
+        'dec-2',
+      ])
+      assert.equal(
+        hasUnindexedTableScan(decisionBatchPlan, 'decision'),
+        false,
+        `${phase}: ${decisionBatchPlan.join(' | ')}`,
+      )
+      assert.ok(
+        decisionBatchPlan.some((d) =>
+          d.includes('SEARCH decision USING INDEX decision_actor_text_ticket'),
+        ),
+        `${phase}: expected SEARCH decision USING INDEX decision_actor_text_ticket, got: ${decisionBatchPlan.join(' | ')}`,
+      )
+      assert.equal(
+        decisionBatchPlan.some((d) => d.includes('USE TEMP B-TREE')),
+        false,
+        `${phase}: ${decisionBatchPlan.join(' | ')}`,
+      )
+
+      const inputBatchPlan = explainDetails(db, inputBatchSql, ['alice', 'inp-1', 'alice', 'inp-2'])
+      assert.equal(
+        hasUnindexedTableScan(inputBatchPlan, 'input'),
+        false,
+        `${phase}: ${inputBatchPlan.join(' | ')}`,
+      )
+      assert.ok(
+        inputBatchPlan.some((d) => d.includes('SEARCH input USING INDEX input_author_text_ticket')),
+        `${phase}: expected SEARCH input USING INDEX input_author_text_ticket, got: ${inputBatchPlan.join(' | ')}`,
+      )
+      assert.equal(
+        inputBatchPlan.some((d) => d.includes('USE TEMP B-TREE')),
+        false,
+        `${phase}: ${inputBatchPlan.join(' | ')}`,
+      )
+    }
+
+    assertIndexedPlans('before ANALYZE')
+    db.exec('ANALYZE')
+    assertIndexedPlans('after ANALYZE')
   } finally {
     db.close()
   }

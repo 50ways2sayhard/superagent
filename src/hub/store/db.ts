@@ -641,7 +641,10 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
     db.exec('ALTER TABLE input ADD COLUMN role_claimed_at INTEGER')
   }
   const decisionCols = db.prepare('PRAGMA table_info(decision)').all() as { name: string }[]
-  if (decisionCols.some((c) => c.name === 'candidate')) {
+  if (
+    decisionCols.some((c) => c.name === 'candidate') &&
+    decisionCols.some((c) => c.name === 'ticket_id')
+  ) {
     db.exec(
       "CREATE INDEX IF NOT EXISTS decision_actor_text_ticket ON decision (json_extract(candidate, '$.actor'), json_extract(candidate, '$.text'), id DESC) WHERE ticket_id IS NOT NULL",
     )

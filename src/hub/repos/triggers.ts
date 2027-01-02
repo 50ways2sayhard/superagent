@@ -206,30 +206,31 @@ export function listLatestTicketIdsByDecisionActorTextPairs(
   pairs: readonly ActorTextPair[],
 ): Map<string, string> {
   const out = new Map<string, string>()
-  const bestIdByKey = new Map<string, number>()
   forEachActorTextPairChunk(pairs, (_chunk, valuesSql, params) => {
     const rows = db
       .prepare(
         `WITH pairs(author, text) AS (VALUES ${valuesSql})
-         SELECT pairs.author, pairs.text, decision.ticket_id, decision.id
-           FROM pairs
-           JOIN decision
-             ON decision.ticket_id IS NOT NULL
-            AND json_extract(decision.candidate, '$.actor') = pairs.author
-            AND json_extract(decision.candidate, '$.text') = pairs.text`,
+         SELECT pairs.author,
+                pairs.text,
+                (
+                  SELECT decision.ticket_id
+                    FROM decision
+                   WHERE decision.ticket_id IS NOT NULL
+                     AND json_extract(decision.candidate, '$.actor') = pairs.author
+                     AND json_extract(decision.candidate, '$.text') = pairs.text
+                   ORDER BY decision.id DESC
+                   LIMIT 1
+                ) AS ticket_id
+           FROM pairs`,
       )
       .all(...params) as unknown as {
       author: string
       text: string
-      ticket_id: string
-      id: number
+      ticket_id: string | null
     }[]
     for (const r of rows) {
-      const key = actorTextPairKey(r.author, r.text)
-      const prevId = bestIdByKey.get(key)
-      if (prevId === undefined || r.id > prevId) {
-        bestIdByKey.set(key, r.id)
-        out.set(key, r.ticket_id)
+      if (r.ticket_id !== null) {
+        out.set(actorTextPairKey(r.author, r.text), r.ticket_id)
       }
     }
   })
@@ -344,19 +345,6 @@ export function listAllDecisionRows(db: Db): {
     candidate: JSON.parse(r.candidate) as unknown,
     at: r.at,
   }))
-}
-
-export function findTicketIdByDecisionActorText(
-  db: Db,
-  author: string,
-  text: string,
-): string | undefined {
-  const row = db
-    .prepare(
-      "SELECT ticket_id FROM decision WHERE ticket_id IS NOT NULL AND json_extract(candidate, '$.actor') = ? AND json_extract(candidate, '$.text') = ? ORDER BY id DESC LIMIT 1",
-    )
-    .get(author, text) as { ticket_id: string } | undefined
-  return row?.ticket_id
 }
 
 export function getLatestDecisionNoteForTicket(db: Db, ticketId: string): string | undefined {
