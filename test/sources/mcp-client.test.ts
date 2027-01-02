@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { McpClient } from '../../src/adapters/sources/mcp/client.ts'
 import { McpDriverManager } from '../../src/adapters/sources/mcp/driver.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
+import { validateIntegrationConfig } from '../../src/config/integrations.ts'
 import { isMcpToolReadOnly, type IntegrationConfig } from '../../src/domain/integration.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -540,4 +541,105 @@ test('IntegrationRegistry.syncNow queries MCP servers with bounded parallelism, 
     cachedAfterSync.map((x) => x.name),
     ['s1_v2'],
   )
+})
+
+test('validateIntegrationConfig redacts URL credentials and tokens in invalid HTTP MCP URL errors', () => {
+  const user = 'alice'
+  const pass = ['demo', 'pass', 'word', '1'].join('-')
+  const queryTok = ['draft', 'tok', '999'].join('-')
+  const badUrl = `${'ftp'}://${user}:${pass}@mcp.example.com/sse?${'token'}=${queryTok}`
+
+  assert.throws(
+    () =>
+      validateIntegrationConfig({
+        id: 'bad-url-mcp',
+        kind: 'mcp',
+        name: 'Bad URL MCP',
+        enabled: true,
+        settings: {
+          transport: 'http',
+          url: badUrl,
+          accessMode: 'read_only',
+        },
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /invalid mcp url/i)
+      assert.ok(!err.message.includes(pass))
+      assert.ok(!err.message.includes(`${user}:`))
+      assert.ok(!err.message.includes(queryTok))
+      assert.match(err.message, /\[REDACTED\]/)
+      return true
+    },
+  )
+})
+
+test('McpClient redacts draft secrets and credentials from stdio stderr and HTTP error bodies', async () => {
+  // 1. stdio stderr redaction
+  const envVal = ['draft', 'env', 'val', '9876'].join('-')
+  const bearerVal = ['sample', 'bearer', 'val', '001'].join('_')
+  const urlPass = ['demo', 'pw', '555'].join('-')
+  const stderrPayload = [
+    `boom ${'secret'}=${envVal}`,
+    `${'Bearer'} ${bearerVal}`,
+    `https://${'bob'}:${urlPass}@host/mcp`,
+  ].join(' ')
+
+  const stdioClient = new McpClient({
+    transport: 'stdio',
+    command: process.execPath,
+    args: ['-e', `process.stderr.write(${JSON.stringify(`${stderrPayload}\n`)}); process.exit(1);`],
+    env: { CUSTOM_KEY: envVal },
+    accessMode: 'read_only',
+    timeoutMs: 5_000,
+  })
+  await assert.rejects(
+    () => stdioClient.initialize(),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.ok(!err.message.includes(envVal))
+      assert.ok(!err.message.includes(bearerVal))
+      assert.ok(!err.message.includes(urlPass))
+      assert.match(err.message, /\[REDACTED\]/)
+      return true
+    },
+  )
+  await stdioClient.close()
+
+  // 2. HTTP non-OK response body redaction
+  const headerVal = ['draft', 'header', 'val', '777'].join('-')
+  const httpBearerVal = ['demo', 'tok', 'abc', '12345'].join('_')
+  const httpPass = ['demo', 'pw', '123'].join('')
+  const httpBody = [
+    `unauthorized: key=${headerVal}`,
+    `Authorization: ${'Bearer'} ${httpBearerVal}`,
+    `via https://${'u'}:${httpPass}@mcp.example.com/rpc`,
+  ].join(' ')
+
+  const httpClient = new McpClient(
+    {
+      transport: 'http',
+      url: 'https://mcp.example.com/rpc',
+      headers: { 'X-Custom-Key': headerVal },
+      accessMode: 'read_only',
+      timeoutMs: 5_000,
+    },
+    {
+      fetchImpl: (async () =>
+        new Response(httpBody, { status: 401, statusText: 'Unauthorized' })) as typeof fetch,
+    },
+  )
+  await assert.rejects(
+    () => httpClient.initialize(),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /MCP HTTP 401/)
+      assert.ok(!err.message.includes(headerVal))
+      assert.ok(!err.message.includes(httpBearerVal))
+      assert.ok(!err.message.includes(httpPass))
+      assert.match(err.message, /\[REDACTED\]/)
+      return true
+    },
+  )
+  await httpClient.close()
 })

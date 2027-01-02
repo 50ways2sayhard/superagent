@@ -557,10 +557,14 @@ class _PluginsStageState extends State<PluginsStage>
               });
             },
             onToggleEnabled: (next) => _handleToggle(context, selected!, next),
-            onTest: () {
-              if (cfg == null) return;
+            onTest: ({integration, clearSecrets}) {
+              if (cfg == null && integration == null) return;
               context.read<GovernanceBloc>().add(
-                GovernanceIntegrationTested(id: cfg.id),
+                GovernanceIntegrationTested(
+                  id: cfg?.id,
+                  integration: integration,
+                  clearSecrets: clearSecrets,
+                ),
               );
             },
             onSetup: selected.manifest == null

@@ -5,6 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import type { PluginIntegrationSettings } from '../../../domain/integration.ts'
 import { SA_EXT_PROTOCOL_VERSION, type JsonRpcResponse } from '../../../protocol/extension.ts'
+import { redactSensitiveText } from '../../../protocol/text.ts'
 import {
   PendingRpcTracker,
   StderrTailBuffer,
@@ -101,8 +102,24 @@ export class PluginProcessClient {
     return this.proc?.pid
   }
 
+  private secretValues(): string[] {
+    const out: string[] = []
+    if (this.settings.env) {
+      for (const v of Object.values(this.settings.env)) {
+        if (typeof v === 'string' && v.trim()) out.push(v)
+      }
+    }
+    if (this.settings.secrets) {
+      for (const v of Object.values(this.settings.secrets)) {
+        if (typeof v === 'string' && v.trim()) out.push(v)
+      }
+    }
+    return out
+  }
+
   get stderrTail(): string {
-    return this.stderr.trimmed()
+    const raw = this.stderr.trimmed()
+    return raw ? redactSensitiveText(raw, this.secretValues()) : ''
   }
 
   get stats(): {

@@ -63,7 +63,11 @@ class McpDetailView extends StatefulWidget {
   final List<ExternalWatchView> watches;
   final VoidCallback onBack;
   final ValueChanged<bool> onToggleEnabled;
-  final VoidCallback onTest;
+  final void Function({
+    IntegrationView? integration,
+    List<String>? clearSecrets,
+  })
+  onTest;
   final VoidCallback onRefreshTools;
   final VoidCallback onDelete;
   final void Function(IntegrationView integration, List<String> clearSecrets)
@@ -98,10 +102,14 @@ class McpDetailView extends StatefulWidget {
 }
 
 class _McpDetailViewState extends State<McpDetailView> {
-  final _form = McpFormController();
+  late final McpFormController _form = McpFormController(
+    onFieldChanged: _handleFormFieldChanged,
+  );
 
   bool _toolsExpanded = false;
   bool _testedHere = false;
+  bool _lastTestedDraft = false;
+  McpFormSnapshot? _lastTestedSnapshot;
   String? _formError;
   late McpFormSnapshot _baselineSnapshot;
   final GovernanceDetailSaveTracker _saveTracker = GovernanceDetailSaveTracker(
@@ -134,6 +142,8 @@ class _McpDetailViewState extends State<McpDetailView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.integration.id != widget.integration.id) {
       _testedHere = false;
+      _lastTestedDraft = false;
+      _lastTestedSnapshot = null;
       _toolsExpanded = false;
       _saveTracker.reset();
       _formError = null;
@@ -156,6 +166,9 @@ class _McpDetailViewState extends State<McpDetailView> {
       saveError: widget.saveError,
     );
     if (outcome == GovernanceSaveUpdateOutcome.reload) {
+      _testedHere = false;
+      _lastTestedDraft = false;
+      _lastTestedSnapshot = null;
       _formError = null;
       _loadFromIntegration(widget.integration);
     }
@@ -175,15 +188,74 @@ class _McpDetailViewState extends State<McpDetailView> {
 
   bool get _isDirty => _form.snapshot() != _baselineSnapshot;
 
+  void _clearStaleTestResult() {
+    if (!_testedHere) return;
+    if (_lastTestedSnapshot != _form.snapshot()) {
+      _testedHere = false;
+      _lastTestedDraft = false;
+      _lastTestedSnapshot = null;
+    }
+  }
+
+  void _handleFormFieldChanged() {
+    if (!_testedHere) return;
+    if (_lastTestedSnapshot != _form.snapshot()) {
+      setState(() {
+        _testedHere = false;
+        _lastTestedDraft = false;
+        _lastTestedSnapshot = null;
+      });
+    }
+  }
+
   Future<void> _handleBack() =>
       _dirtyGuard.handleBack(context, onBack: widget.onBack);
 
-  void _handleSave() {
+  ({IntegrationView integration, List<String> clearSecrets})?
+  _buildValidatedDraft() {
     final result = _form.validateAndBuildSettings();
     if (result.error != null) {
-      setState(() => _formError = result.error);
-      return;
+      setState(() {
+        _formError = result.error;
+        _testedHere = false;
+        _lastTestedDraft = false;
+        _lastTestedSnapshot = null;
+      });
+      return null;
     }
+    return (
+      integration: widget.integration.copyWith(
+        name: result.name!,
+        settings: result.settings!,
+      ),
+      clearSecrets: result.clearSecrets,
+    );
+  }
+
+  void _handleTest() {
+    final draft = _buildValidatedDraft();
+    if (draft == null) return;
+    final currentSnapshot = _form.snapshot();
+    final isDraft = currentSnapshot != _baselineSnapshot;
+    setState(() {
+      _formError = null;
+      _testedHere = true;
+      _lastTestedDraft = isDraft;
+      _lastTestedSnapshot = currentSnapshot;
+    });
+    if (isDraft) {
+      widget.onTest(
+        integration: draft.integration,
+        clearSecrets: draft.clearSecrets,
+      );
+    } else {
+      widget.onTest();
+    }
+  }
+
+  void _handleSave() {
+    final draft = _buildValidatedDraft();
+    if (draft == null) return;
 
     setState(() {
       _formError = null;
@@ -193,13 +265,7 @@ class _McpDetailViewState extends State<McpDetailView> {
         errorNonce: widget.saveErrorNonce,
       );
     });
-    widget.onSave(
-      widget.integration.copyWith(
-        name: result.name!,
-        settings: result.settings!,
-      ),
-      result.clearSecrets,
-    );
+    widget.onSave(draft.integration, draft.clearSecrets);
   }
 
   @override
@@ -213,7 +279,12 @@ class _McpDetailViewState extends State<McpDetailView> {
     final kvPrefix = _form.activeKvPrefix;
     final kvTitle = _form.activeKvTitle;
     final isTesting = widget.testingIntegrationId == item.id;
-    final testRes = _testedHere ? widget.lastTestResult : null;
+    final testRes =
+        _testedHere &&
+            _formError == null &&
+            _lastTestedSnapshot == _form.snapshot()
+        ? widget.lastTestResult
+        : null;
     final endpoint = formatMcpEndpoint(item);
     final tools = status.tools;
     final toolCount = status.toolCount ?? tools.length;
@@ -310,10 +381,7 @@ class _McpDetailViewState extends State<McpDetailView> {
               key: const Key('shell.mcps.detail.test'),
               icon: LucideIcons.plug,
               label: '测试连接',
-              onPress: () {
-                setState(() => _testedHere = true);
-                widget.onTest();
-              },
+              onPress: widget.isBusy || isTesting ? null : _handleTest,
             ),
             GovernanceDetailMenuAction(
               key: const Key('shell.mcps.detail.refresh'),
@@ -538,6 +606,7 @@ class _McpDetailViewState extends State<McpDetailView> {
               const SizedBox(height: 12),
               if (_formError != null)
                 GovernanceDetailInlineCallout(
+                  key: const Key('shell.mcps.detail.formError'),
                   message: _formError!,
                   margin: const EdgeInsets.only(bottom: 12),
                 ),
@@ -563,7 +632,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                 ],
                 value: _form.transport,
                 onChangedNullable: (v) {
-                  if (v != null) setState(() => _form.transport = v);
+                  if (v != null) {
+                    setState(() {
+                      _form.transport = v;
+                      _clearStaleTestResult();
+                    });
+                  }
                 },
               ),
               const SizedBox(height: 12),
@@ -587,7 +661,12 @@ class _McpDetailViewState extends State<McpDetailView> {
                 ],
                 value: _form.accessMode,
                 onChangedNullable: (v) {
-                  if (v != null) setState(() => _form.accessMode = v);
+                  if (v != null) {
+                    setState(() {
+                      _form.accessMode = v;
+                      _clearStaleTestResult();
+                    });
+                  }
                 },
               ),
               const SizedBox(height: 12),
@@ -620,9 +699,14 @@ class _McpDetailViewState extends State<McpDetailView> {
                 title: kvTitle,
                 isStdio: isStdio,
                 rows: kvRows,
-                onAdd: () => setState(() => _form.addKvRow(kvRows)),
-                onRemove: (i) =>
-                    setState(() => _form.removeKvRow(kvRows, i, kvPrefix)),
+                onAdd: () => setState(() {
+                  _form.addKvRow(kvRows);
+                  _clearStaleTestResult();
+                }),
+                onRemove: (i) => setState(() {
+                  _form.removeKvRow(kvRows, i, kvPrefix);
+                  _clearStaleTestResult();
+                }),
               ),
               const SizedBox(height: 12),
               const AppDivider(),
@@ -644,7 +728,15 @@ class _McpDetailViewState extends State<McpDetailView> {
               if (testRes != null) ...[
                 const SizedBox(height: 10),
                 GovernanceDetailInlineCallout(
-                  message: testRes.summary,
+                  key: const Key('shell.mcps.detail.testResult'),
+                  icon: testRes.ok
+                      ? LucideIcons.circleCheck
+                      : LucideIcons.circleAlert,
+                  message: formatIntegrationTestCalloutMessage(
+                    ok: testRes.ok,
+                    summary: testRes.summary,
+                    testedDraft: _lastTestedDraft,
+                  ),
                   tone: testRes.ok
                       ? GovernanceDetailCalloutTone.success
                       : GovernanceDetailCalloutTone.danger,
@@ -662,10 +754,7 @@ class _McpDetailViewState extends State<McpDetailView> {
                       mainAxisSize: MainAxisSize.min,
                       onPressed: widget.isBusy || isTesting
                           ? null
-                          : () {
-                              setState(() => _testedHere = true);
-                              widget.onTest();
-                            },
+                          : _handleTest,
                       child: Text(isTesting ? '测试中…' : '测试连接'),
                     ),
                     SaButton.custom(

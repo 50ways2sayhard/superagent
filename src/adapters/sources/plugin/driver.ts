@@ -50,6 +50,7 @@ import {
   type PluginNoticeEmitParams,
   type PluginVaultCredentials,
 } from '../../../protocol/extension.ts'
+import { redactSensitiveText } from '../../../protocol/text.ts'
 import { PluginProcessClient } from './client.ts'
 import { PluginGuard, type PluginGuardOptions } from './guards.ts'
 import { compileArtifactPatterns, pluginSource, type CompiledArtifactResolver } from './source.ts'
@@ -141,6 +142,21 @@ function structuralKeyOf(settings: PluginIntegrationSettings): string {
     secrets: settings.secrets ?? {},
     timeoutMs: settings.timeoutMs,
   })
+}
+
+function pluginSecretValues(settings: PluginIntegrationSettings): string[] {
+  const out: string[] = []
+  if (settings.env) {
+    for (const v of Object.values(settings.env)) {
+      if (typeof v === 'string' && v.trim()) out.push(v)
+    }
+  }
+  if (settings.secrets) {
+    for (const v of Object.values(settings.secrets)) {
+      if (typeof v === 'string' && v.trim()) out.push(v)
+    }
+  }
+  return out
 }
 
 function mergeDisplay(
@@ -1213,7 +1229,11 @@ export class PluginDriverManager {
           },
         }
       } catch (err) {
-        return { ok: false, summary: err instanceof Error ? err.message : String(err) }
+        const msg = redactSensitiveText(
+          err instanceof Error ? err.message : String(err),
+          pluginSecretValues(settings),
+        )
+        return { ok: false, summary: msg }
       }
     }
 
@@ -1261,9 +1281,13 @@ export class PluginDriverManager {
       }
     } catch (err) {
       const stderr = tempClient.stderrTail
+      const msg = redactSensitiveText(
+        err instanceof Error ? err.message : String(err),
+        pluginSecretValues(settings),
+      )
       return {
         ok: false,
-        summary: `${err instanceof Error ? err.message : String(err)}${stderr ? ` (${stderr.slice(-200)})` : ''}`,
+        summary: `${msg}${stderr ? ` (${stderr.slice(-200)})` : ''}`,
       }
     } finally {
       await tempClient.close('test_done')

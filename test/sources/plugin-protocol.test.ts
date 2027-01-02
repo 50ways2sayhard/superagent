@@ -703,3 +703,43 @@ test('PluginDriverManager pauses reconnect on setup_required with remediation an
   assert.equal(mgr.getStatus('setup-bot').state, 'connected')
   assert.equal(mgr.getStatus('setup-bot').remediation, undefined)
 })
+
+test('PluginDriverManager.testConnection redacts draft secrets and credentials from plugin stderr', async (t) => {
+  const mgr = new PluginDriverManager({ publicUrl: 'http://127.0.0.1:0' })
+  t.after(() => mgr.close())
+
+  const appVal = ['draft', 'plugin', 'val', '4242'].join('-')
+  const envVal = ['draft', 'env', 'val', '9001'].join('-')
+  const bearerVal = ['demo', 'plugin', 'tok', '123'].join('_')
+  const urlPass = ['demo', 'pass', '999'].join('')
+  const stderrPayload = [
+    `fatal: raw=${appVal}`,
+    `env=${envVal}`,
+    `${'Bearer'} ${bearerVal}`,
+    `https://${'u'}:${urlPass}@ext.example/hook`,
+  ].join(' ')
+
+  const cfg = validateIntegrationConfig({
+    id: 'leaky-draft-plugin',
+    kind: 'plugin',
+    name: 'Leaky Draft Plugin',
+    enabled: true,
+    settings: {
+      command: process.execPath,
+      args: [
+        '-e',
+        `process.stderr.write(${JSON.stringify(`${stderrPayload}\n`)}); process.exit(1);`,
+      ],
+      env: { MY_ENV: envVal },
+      secrets: { appSecret: appVal },
+    },
+  })
+
+  const res = await mgr.testConnection(cfg)
+  assert.equal(res.ok, false)
+  assert.ok(!res.summary.includes(appVal))
+  assert.ok(!res.summary.includes(envVal))
+  assert.ok(!res.summary.includes(bearerVal))
+  assert.ok(!res.summary.includes(urlPass))
+  assert.match(res.summary, /\[REDACTED\]/)
+})

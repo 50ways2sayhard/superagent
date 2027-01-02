@@ -64,7 +64,11 @@ class PluginDetailView extends StatefulWidget {
   final List<ExternalWatchView> watches;
   final VoidCallback onBack;
   final ValueChanged<bool> onToggleEnabled;
-  final VoidCallback onTest;
+  final void Function({
+    IntegrationView? integration,
+    List<String>? clearSecrets,
+  })
+  onTest;
   final VoidCallback? onSetup;
   final VoidCallback? onUpdate;
   final VoidCallback? onReload;
@@ -128,6 +132,9 @@ class _PluginDetailViewState extends State<PluginDetailView> {
   int? _targetPlanId;
   bool _advancedOpen = false;
   bool _testedHere = false;
+  bool _lastTestedDraft = false;
+  _PluginFormSnapshot? _lastTestedSnapshot;
+  bool _hydrating = false;
   String? _formError;
   late _PluginFormSnapshot _baselineSnapshot;
   final GovernanceDetailSaveTracker _saveTracker = GovernanceDetailSaveTracker(
@@ -144,6 +151,11 @@ class _PluginDetailViewState extends State<PluginDetailView> {
   @override
   void initState() {
     super.initState();
+    _commandCtrl.addListener(_handleFormFieldChanged);
+    _argsCtrl.addListener(_handleFormFieldChanged);
+    _rawConfigJsonCtrl.addListener(_handleFormFieldChanged);
+    _allowedSendersCtrl.addListener(_handleFormFieldChanged);
+    _actorLoginCtrl.addListener(_handleFormFieldChanged);
     _loadFromEntry(widget.entry);
   }
 
@@ -164,6 +176,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         (oldWidget.entry.config == null) != (widget.entry.config == null);
     if (entryChanged) {
       _testedHere = false;
+      _lastTestedDraft = false;
+      _lastTestedSnapshot = null;
       _saveTracker.reset();
       _formError = null;
       _loadFromEntry(widget.entry);
@@ -184,6 +198,9 @@ class _PluginDetailViewState extends State<PluginDetailView> {
       saveError: widget.saveError,
     );
     if (outcome == GovernanceSaveUpdateOutcome.reload) {
+      _testedHere = false;
+      _lastTestedDraft = false;
+      _lastTestedSnapshot = null;
       _formError = null;
       _loadFromEntry(widget.entry);
     }
@@ -217,75 +234,94 @@ class _PluginDetailViewState extends State<PluginDetailView> {
     _clearedSecrets.clear();
   }
 
+  void _attachKvRowListeners(_DetailKvRow row) {
+    row.keyCtrl.addListener(_handleFormFieldChanged);
+    row.valueCtrl.addListener(_handleFormFieldChanged);
+  }
+
   void _loadFromEntry(PluginListEntry entry) {
-    _disposeSchemaControls();
-    final cfg = entry.config;
-    final manifest = entry.manifest;
-    final settings = cfg?.settings ?? const <String, dynamic>{};
+    _hydrating = true;
+    try {
+      _disposeSchemaControls();
+      final cfg = entry.config;
+      final manifest = entry.manifest;
+      final settings = cfg?.settings ?? const <String, dynamic>{};
 
-    _commandCtrl.text =
-        (settings['command'] as String?) ?? manifest?.command ?? '';
-    final rawArgs = settings['args'] is List<dynamic>
-        ? (settings['args'] as List<dynamic>).map((e) => e.toString()).toList()
-        : (manifest?.args ?? const <String>[]);
-    _argsCtrl.text = formatExecutorArgs(rawArgs);
+      _commandCtrl.text =
+          (settings['command'] as String?) ?? manifest?.command ?? '';
+      final rawArgs = settings['args'] is List<dynamic>
+          ? (settings['args'] as List<dynamic>)
+                .map((e) => e.toString())
+                .toList()
+          : (manifest?.args ?? const <String>[]);
+      _argsCtrl.text = formatExecutorArgs(rawArgs);
 
-    final cfgMap = settings['config'] is Map<String, dynamic>
-        ? settings['config'] as Map<String, dynamic>
-        : const <String, dynamic>{};
-    _rawConfigJsonCtrl.text = const JsonEncoder.withIndent('  ')
-        .convert(cfgMap);
+      final cfgMap = settings['config'] is Map<String, dynamic>
+          ? settings['config'] as Map<String, dynamic>
+          : const <String, dynamic>{};
+      _rawConfigJsonCtrl.text = const JsonEncoder.withIndent('  ')
+          .convert(cfgMap);
 
-    final policy = settings['policy'] is Map<String, dynamic>
-        ? settings['policy'] as Map<String, dynamic>
-        : null;
-    final senders = policy?['allowedSenders'] as List<dynamic>? ?? const [];
-    _allowedSendersCtrl.text = senders.map((e) => e.toString()).join(', ');
-    _actorLoginCtrl.text = (policy?['actorLogin'] as String?) ?? '';
+      final policy = settings['policy'] is Map<String, dynamic>
+          ? settings['policy'] as Map<String, dynamic>
+          : null;
+      final senders = policy?['allowedSenders'] as List<dynamic>? ?? const [];
+      _allowedSendersCtrl.text = senders.map((e) => e.toString()).join(', ');
+      _actorLoginCtrl.text = (policy?['actorLogin'] as String?) ?? '';
 
-    final dt = policy?['defaultTarget'] is Map<String, dynamic>
-        ? policy!['defaultTarget'] as Map<String, dynamic>
-        : null;
-    _defaultTargetKind = (dt?['kind'] as String?) ?? 'watches_only';
-    final pid = dt?['planId'];
-    _targetPlanId = pid is num ? pid.toInt() : null;
+      final dt = policy?['defaultTarget'] is Map<String, dynamic>
+          ? policy!['defaultTarget'] as Map<String, dynamic>
+          : null;
+      _defaultTargetKind = (dt?['kind'] as String?) ?? 'watches_only';
+      final pid = dt?['planId'];
+      _targetPlanId = pid is num ? pid.toInt() : null;
 
-    if (manifest != null) {
-      for (final field in manifest.configSchema) {
-        final existingVal = cfgMap[field.key];
-        final value = existingVal ?? field.defaultValue;
-        if (field.type == 'boolean') {
-          _schemaBoolVals[field.key] = value == true;
-        } else if (field.type == 'enum') {
-          final fallback = field.options.isNotEmpty
-              ? field.options.first.value
-              : '';
-          _schemaEnumVals[field.key] = value?.toString() ?? fallback;
-        } else if (field.type == 'kv') {
-          final rows = <_DetailKvRow>[];
-          if (value is Map<String, dynamic>) {
-            for (final kv in value.entries) {
-              rows.add(
-                _DetailKvRow(key: kv.key, value: kv.value?.toString() ?? ''),
-              );
+      if (manifest != null) {
+        for (final field in manifest.configSchema) {
+          final existingVal = cfgMap[field.key];
+          final value = existingVal ?? field.defaultValue;
+          if (field.type == 'boolean') {
+            _schemaBoolVals[field.key] = value == true;
+          } else if (field.type == 'enum') {
+            final fallback = field.options.isNotEmpty
+                ? field.options.first.value
+                : '';
+            _schemaEnumVals[field.key] = value?.toString() ?? fallback;
+          } else if (field.type == 'kv') {
+            final rows = <_DetailKvRow>[];
+            if (value is Map<String, dynamic>) {
+              for (final kv in value.entries) {
+                final row = _DetailKvRow(
+                  key: kv.key,
+                  value: kv.value?.toString() ?? '',
+                );
+                _attachKvRowListeners(row);
+                rows.add(row);
+              }
             }
+            _schemaKvRows[field.key] = rows;
+          } else if (field.type == 'string_list') {
+            final text = value is List<dynamic>
+                ? value.map((e) => e.toString()).join(', ')
+                : (value?.toString() ?? '');
+            final ctrl = TextEditingController(text: text)
+              ..addListener(_handleFormFieldChanged);
+            _schemaTextCtrls[field.key] = ctrl;
+          } else if (field.type == 'secret') {
+            final ctrl = TextEditingController()
+              ..addListener(_handleFormFieldChanged);
+            _schemaTextCtrls[field.key] = ctrl;
+          } else {
+            final ctrl = TextEditingController(text: value?.toString() ?? '')
+              ..addListener(_handleFormFieldChanged);
+            _schemaTextCtrls[field.key] = ctrl;
           }
-          _schemaKvRows[field.key] = rows;
-        } else if (field.type == 'string_list') {
-          final text = value is List<dynamic>
-              ? value.map((e) => e.toString()).join(', ')
-              : (value?.toString() ?? '');
-          _schemaTextCtrls[field.key] = TextEditingController(text: text);
-        } else if (field.type == 'secret') {
-          _schemaTextCtrls[field.key] = TextEditingController();
-        } else {
-          _schemaTextCtrls[field.key] = TextEditingController(
-            text: value?.toString() ?? '',
-          );
         }
       }
+      _baselineSnapshot = _currentSnapshot();
+    } finally {
+      _hydrating = false;
     }
-    _baselineSnapshot = _currentSnapshot();
   }
 
   _PluginFormSnapshot _currentSnapshot() {
@@ -316,10 +352,40 @@ class _PluginDetailViewState extends State<PluginDetailView> {
 
   bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
 
+  void _clearStaleTestResult() {
+    if (!_testedHere) return;
+    if (_lastTestedSnapshot != _currentSnapshot()) {
+      _testedHere = false;
+      _lastTestedDraft = false;
+      _lastTestedSnapshot = null;
+    }
+  }
+
+  void _handleFormFieldChanged() {
+    if (_hydrating || !_testedHere) return;
+    if (_lastTestedSnapshot != _currentSnapshot()) {
+      setState(() {
+        _testedHere = false;
+        _lastTestedDraft = false;
+        _lastTestedSnapshot = null;
+      });
+    }
+  }
+
+  void _setValidationError(String message) {
+    setState(() {
+      _formError = message;
+      _testedHere = false;
+      _lastTestedDraft = false;
+      _lastTestedSnapshot = null;
+    });
+  }
+
   Future<void> _handleBack() =>
       _dirtyGuard.handleBack(context, onBack: widget.onBack);
 
-  void _handleSave() {
+  ({IntegrationView integration, List<String> clearSecrets})?
+  _buildValidatedDraft() {
     final entry = widget.entry;
     final manifest = entry.manifest;
     final existing = entry.config;
@@ -333,8 +399,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
               : manifest.command)
         : _commandCtrl.text.trim();
     if (cmd.isEmpty) {
-      setState(() => _formError = '请填写启动命令');
-      return;
+      _setValidationError('请填写启动命令');
+      return null;
     }
     settings['command'] = cmd;
 
@@ -385,8 +451,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           } else if (incoming.isNotEmpty) {
             nextSecrets[field.key] = incoming;
           } else if (field.requiredField && saved?.configured != true) {
-            setState(() => _formError = '请填写必填项：${field.label}');
-            return;
+            _setValidationError('请填写必填项：${field.label}');
+            return null;
           } else {
             nextSecrets.remove(field.key);
           }
@@ -400,15 +466,15 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           final raw = _schemaTextCtrls[field.key]?.text.trim() ?? '';
           if (raw.isEmpty) {
             if (field.requiredField) {
-              setState(() => _formError = '请填写必填项：${field.label}');
-              return;
+              _setValidationError('请填写必填项：${field.label}');
+              return null;
             }
             prevConfig.remove(field.key);
           } else {
             final numVal = num.tryParse(raw);
             if (numVal == null) {
-              setState(() => _formError = '${field.label} 必须是数字');
-              return;
+              _setValidationError('${field.label} 必须是数字');
+              return null;
             }
             prevConfig[field.key] = numVal;
           }
@@ -418,8 +484,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           );
           if (list.isEmpty) {
             if (field.requiredField) {
-              setState(() => _formError = '请填写必填项：${field.label}');
-              return;
+              _setValidationError('请填写必填项：${field.label}');
+              return null;
             }
             prevConfig.remove(field.key);
           } else {
@@ -441,8 +507,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           final raw = _schemaTextCtrls[field.key]?.text.trim() ?? '';
           if (raw.isEmpty) {
             if (field.requiredField) {
-              setState(() => _formError = '请填写必填项：${field.label}');
-              return;
+              _setValidationError('请填写必填项：${field.label}');
+              return null;
             }
             prevConfig.remove(field.key);
           } else {
@@ -467,8 +533,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         try {
           final decoded = jsonDecode(rawJson);
           if (decoded is! Map<String, dynamic>) {
-            setState(() => _formError = '高级配置 JSON 必须为对象');
-            return;
+            _setValidationError('高级配置 JSON 必须为对象');
+            return null;
           }
           if (decoded.isNotEmpty) {
             settings['config'] = decoded;
@@ -476,8 +542,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             settings.remove('config');
           }
         } catch (e) {
-          setState(() => _formError = '配置 JSON 格式有误：$e');
-          return;
+          _setValidationError('配置 JSON 格式有误：$e');
+          return null;
         }
       }
     }
@@ -503,8 +569,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
       if (_defaultTargetKind == 'plan') {
         final pid = _targetPlanId;
         if (pid == null || pid <= 0) {
-          setState(() => _formError = '请选择有效的目标计划');
-          return;
+          _setValidationError('请选择有效的目标计划');
+          return null;
         }
         policy['defaultTarget'] = {'kind': 'plan', 'planId': pid};
       } else {
@@ -517,14 +583,6 @@ class _PluginDetailViewState extends State<PluginDetailView> {
       settings.remove('policy');
     }
 
-    setState(() {
-      _formError = null;
-      _saveTracker.beginSave(
-        targetId: _saveTargetId,
-        successNonce: widget.saveSuccessNonce,
-        errorNonce: widget.saveErrorNonce,
-      );
-    });
     final nextEnabled = widget.enableAfterSave
         ? true
         : (existing?.enabled ?? true);
@@ -538,7 +596,47 @@ class _PluginDetailViewState extends State<PluginDetailView> {
       settings: settings,
       secretStatus: existing?.secretStatus ?? const {},
     );
-    widget.onSave(integration, clearSecrets.toList()..sort());
+    return (
+      integration: integration,
+      clearSecrets: clearSecrets.toList()..sort(),
+    );
+  }
+
+  void _handleTest() {
+    final draft = _buildValidatedDraft();
+    if (draft == null) return;
+    final currentSnapshot = _currentSnapshot();
+    final isDraft =
+        widget.entry.config == null || currentSnapshot != _baselineSnapshot;
+    setState(() {
+      _formError = null;
+      _testedHere = true;
+      _lastTestedDraft = isDraft;
+      _lastTestedSnapshot = currentSnapshot;
+    });
+    if (isDraft) {
+      widget.onTest(
+        integration: draft.integration,
+        clearSecrets: draft.clearSecrets,
+      );
+    } else {
+      widget.onTest();
+    }
+  }
+
+  void _handleSave() {
+    final draft = _buildValidatedDraft();
+    if (draft == null) return;
+
+    setState(() {
+      _formError = null;
+      _saveTracker.beginSave(
+        targetId: _saveTargetId,
+        successNonce: widget.saveSuccessNonce,
+        errorNonce: widget.saveErrorNonce,
+      );
+    });
+    widget.onSave(draft.integration, draft.clearSecrets);
   }
 
   Widget _buildKvEditor(String key) {
@@ -573,6 +671,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                   final removed = rows[i];
                   setState(() {
                     _schemaKvRows[key]!.removeAt(i);
+                    _clearStaleTestResult();
                   });
                   WidgetsBinding.instance.addPostFrameCallback(
                     (_) => removed.dispose(),
@@ -591,7 +690,10 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
             onPressed: () => setState(() {
-              _schemaKvRows.putIfAbsent(key, () => []).add(_DetailKvRow());
+              final row = _DetailKvRow();
+              _attachKvRowListeners(row);
+              _schemaKvRows.putIfAbsent(key, () => []).add(row);
+              _clearStaleTestResult();
             }),
             leading: const Icon(LucideIcons.plus, size: 12),
             child: const Text('添加一项'),
@@ -612,14 +714,21 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         enumValue: _schemaEnumVals[field.key],
         secretStatus: existing?.secretStatus['secrets.${field.key}'],
         secretCleared: _clearedSecrets.contains(field.key),
-        onBoolChanged: (v) => setState(() => _schemaBoolVals[field.key] = v),
-        onEnumChanged: (v) => setState(() => _schemaEnumVals[field.key] = v),
+        onBoolChanged: (v) => setState(() {
+          _schemaBoolVals[field.key] = v;
+          _clearStaleTestResult();
+        }),
+        onEnumChanged: (v) => setState(() {
+          _schemaEnumVals[field.key] = v;
+          _clearStaleTestResult();
+        }),
         onSecretClearChanged: (v) => setState(() {
           if (v) {
             _clearedSecrets.add(field.key);
           } else {
             _clearedSecrets.remove(field.key);
           }
+          _clearStaleTestResult();
         }),
         kvEditor: field.type == 'kv' ? _buildKvEditor(field.key) : null,
       ),
@@ -638,9 +747,13 @@ class _PluginDetailViewState extends State<PluginDetailView> {
     final vault = status?.vault;
     final vaultLabel = vault?.accountLabel ?? vault?.accountId;
     final webhookUrl = status?.webhookUrl;
-    final isTesting =
-        config != null && widget.testingIntegrationId == config.id;
-    final testRes = _testedHere ? widget.lastTestResult : null;
+    final isTesting = widget.testingIntegrationId == cfgId;
+    final testRes =
+        _testedHere &&
+            _formError == null &&
+            _lastTestedSnapshot == _currentSnapshot()
+        ? widget.lastTestResult
+        : null;
 
     final basicSchema =
         manifest?.configSchema.where((f) => f.section != 'advanced').toList() ??
@@ -674,16 +787,12 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           showMoreMenu: widget.isAdmin,
           moreMenuKey: const Key('shell.plugins.detail.moreMenu'),
           menuActions: [
-            if (config != null)
-              GovernanceDetailMenuAction(
-                key: const Key('shell.plugins.detail.test'),
-                icon: LucideIcons.plug,
-                label: '测试连接',
-                onPress: () {
-                  setState(() => _testedHere = true);
-                  widget.onTest();
-                },
-              ),
+            GovernanceDetailMenuAction(
+              key: const Key('shell.plugins.detail.test'),
+              icon: LucideIcons.plug,
+              label: '测试连接',
+              onPress: widget.isBusy || isTesting ? null : _handleTest,
+            ),
             if (widget.onSetup != null && manifest != null)
               GovernanceDetailMenuAction(
                 key: Key('shell.plugins.setup.${manifest.id}'),
@@ -1078,6 +1187,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 ),
               if (_formError != null)
                 GovernanceDetailInlineCallout(
+                  key: const Key('shell.plugins.detail.formError'),
                   message: _formError!,
                   margin: const EdgeInsets.only(bottom: 12),
                 ),
@@ -1188,7 +1298,10 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                         value: _defaultTargetKind,
                         onChangedNullable: (v) {
                           if (v != null) {
-                            setState(() => _defaultTargetKind = v);
+                            setState(() {
+                              _defaultTargetKind = v;
+                              _clearStaleTestResult();
+                            });
                           }
                         },
                       ),
@@ -1201,7 +1314,10 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                           label: const Text('目标计划'),
                           onChanged: (v) {
                             if (!widget.isAdmin) return;
-                            setState(() => _targetPlanId = v);
+                            setState(() {
+                              _targetPlanId = v;
+                              _clearStaleTestResult();
+                            });
                           },
                         ),
                       ],
@@ -1213,7 +1329,15 @@ class _PluginDetailViewState extends State<PluginDetailView> {
               if (testRes != null) ...[
                 const SizedBox(height: 10),
                 GovernanceDetailInlineCallout(
-                  message: testRes.summary,
+                  key: const Key('shell.plugins.detail.testResult'),
+                  icon: testRes.ok
+                      ? LucideIcons.circleCheck
+                      : LucideIcons.circleAlert,
+                  message: formatIntegrationTestCalloutMessage(
+                    ok: testRes.ok,
+                    summary: testRes.summary,
+                    testedDraft: _lastTestedDraft,
+                  ),
                   tone: testRes.ok
                       ? GovernanceDetailCalloutTone.success
                       : GovernanceDetailCalloutTone.danger,
@@ -1224,19 +1348,16 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 const SizedBox(height: 14),
                 GovernanceDetailActionBar(
                   trailing: [
-                    if (config != null)
-                      SaButton.custom(
-                        variant: SaButtonVariant.outline,
-                        size: SaButtonSize.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPressed: widget.isBusy || isTesting
-                            ? null
-                            : () {
-                                setState(() => _testedHere = true);
-                                widget.onTest();
-                              },
-                        child: Text(isTesting ? '测试中…' : '测试连接'),
-                      ),
+                    SaButton.custom(
+                      key: const Key('shell.plugins.detail.testButton'),
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPressed: widget.isBusy || isTesting
+                          ? null
+                          : _handleTest,
+                      child: Text(isTesting ? '测试中…' : '测试连接'),
+                    ),
                     SaButton.custom(
                       key: const Key('shell.plugins.detail.save'),
                       variant: SaButtonVariant.primary,

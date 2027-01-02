@@ -3,6 +3,7 @@
 // and unit/e2e tests. Never leaks Hub secrets into child env.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { redactSensitiveText } from '../../../protocol/text.ts'
 import type {
   McpCallResult,
   McpIntegrationSettings,
@@ -142,6 +143,21 @@ export class McpClient {
     return this.serverInfo
   }
 
+  private secretValues(): string[] {
+    const out: string[] = []
+    if (this.settings.env) {
+      for (const v of Object.values(this.settings.env)) {
+        if (typeof v === 'string' && v.trim()) out.push(v)
+      }
+    }
+    if (this.settings.headers) {
+      for (const v of Object.values(this.settings.headers)) {
+        if (typeof v === 'string' && v.trim()) out.push(v)
+      }
+    }
+    return out
+  }
+
   async initialize(
     timeoutMs = this.settings.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   ): Promise<{ protocolVersion?: string; serverInfo?: { name?: string; version?: string } }> {
@@ -250,9 +266,12 @@ export class McpClient {
     })
 
     const failAll = (reason: string) => {
-      const tail = this.stderr.trimmed(400)
-      const suffix = tail ? ` (stderr: ${tail})` : ''
-      const err = new Error(`${reason}${suffix}`)
+      const rawStderr = this.stderr.trimmed()
+      const safeStderr = rawStderr
+        ? redactSensitiveText(rawStderr, this.secretValues()).slice(-400)
+        : ''
+      const suffix = safeStderr ? ` (stderr: ${safeStderr})` : ''
+      const err = new Error(`${redactSensitiveText(reason, this.secretValues())}${suffix}`)
       this.pending.failAll(err)
       this.proc = undefined
       this.initialized = false
@@ -321,7 +340,7 @@ export class McpClient {
       const res = await promise
       if (res.error)
         throw new Error(
-          `MCP error (${res.error.code ?? -32000}): ${res.error.message ?? 'unknown error'}`,
+          `MCP error (${res.error.code ?? -32000}): ${redactSensitiveText(res.error.message ?? 'unknown error', this.secretValues())}`,
         )
       return res.result
     }
@@ -347,7 +366,10 @@ export class McpClient {
       if (sid) this.sessionId = sid
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '')
-        throw new Error(`MCP HTTP ${resp.status}: ${errBody.slice(0, 300) || resp.statusText}`)
+        const safeBody = errBody
+          ? redactSensitiveText(errBody, this.secretValues()).slice(0, 300)
+          : ''
+        throw new Error(`MCP HTTP ${resp.status}: ${safeBody || resp.statusText}`)
       }
       const contentType = resp.headers.get('content-type') ?? ''
       const text = await resp.text()
@@ -357,7 +379,7 @@ export class McpClient {
       if (!parsed) throw new Error(`MCP HTTP response for "${method}" was empty`)
       if (parsed.error)
         throw new Error(
-          `MCP error (${parsed.error.code ?? -32000}): ${parsed.error.message ?? 'unknown error'}`,
+          `MCP error (${parsed.error.code ?? -32000}): ${redactSensitiveText(parsed.error.message ?? 'unknown error', this.secretValues())}`,
         )
       return parsed.result
     } finally {

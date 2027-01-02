@@ -15,6 +15,7 @@ import {
   type McpToolInfo,
 } from '../../../domain/integration.ts'
 import { McpClient, type McpClientOptions } from './client.ts'
+import { redactSensitiveText } from '../../../protocol/text.ts'
 
 export const MCP_DRIVER_DESCRIPTOR: IntegrationDriverDescriptor = {
   kind: 'mcp',
@@ -148,7 +149,11 @@ export class McpDriverManager {
         },
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const secretValues = [
+        ...Object.values(settings.env ?? {}),
+        ...Object.values(settings.headers ?? {}),
+      ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      const msg = redactSensitiveText(e instanceof Error ? e.message : String(e), secretValues)
       const entry = this.entries.get(cfg.id)
       if (entry && JSON.stringify(entry.config.settings) === JSON.stringify(cfg.settings)) {
         const prevStatus = entry.status
