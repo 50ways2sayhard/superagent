@@ -120,6 +120,12 @@ class _CountingGovernanceRepository extends TransportGovernanceRepository {
   }
 
   @override
+  Future<GovernanceSummaryView> governanceSummary() async {
+    await _record('governanceSummary');
+    return super.governanceSummary();
+  }
+
+  @override
   Future<({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})>
   watches({int? planId, String? integrationId}) async {
     await _record('watches');
@@ -186,8 +192,9 @@ Future<void> _settle(Duration debounce) async {
 void main() {
   const debounce = Duration(milliseconds: 25);
 
-  /// Baseline full reload issues all 9 governance endpoints.
-  const fullReloadEndpointCount = 9;
+  /// Baseline full reload with all deferred views active issues 4 core + 1
+  /// summary + 5 deferred governance endpoints.
+  const fullReloadEndpointCount = 10;
 
   late FakeTransport transport;
   late _CountingGovernanceRepository governanceRepo;
@@ -204,7 +211,11 @@ void main() {
     );
     bloc = GovernanceBloc(connection: port, remoteChangeDebounce: debounce);
     await pumpEventQueue();
-    // Initial sync calls _loadAll (all 9 governance endpoints).
+    // Staged connect loads only the 4 core slices + slim governance/summary.
+    expect(governanceRepo.totalReadCalls, 5);
+    // Activate all deferred slices so kind-scoped refresh tests observe live updates.
+    bloc.add(GovernanceSlicesActivated(GovernanceSlice.values.toSet()));
+    await pumpEventQueue();
     expect(governanceRepo.totalReadCalls, fullReloadEndpointCount);
     governanceRepo.resetCounts();
   });

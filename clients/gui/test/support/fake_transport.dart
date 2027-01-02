@@ -3485,12 +3485,55 @@ class FakeTransport implements SuperAgentTransport {
     return (removed: list.length != existing.targets.length, targets: list);
   }
 
+  int? governanceSummaryStatusCode;
+  GovernanceSummaryView? governanceSummaryOverride;
+
   @override
   Future<({List<CronJobView> jobs, bool configurable})> cronJobs() async {
     calls.add('cron');
     return (
       jobs: List<CronJobView>.unmodifiable(currentCronJobs),
       configurable: cronConfigurable,
+    );
+  }
+
+  @override
+  Future<GovernanceSummaryView> governanceSummary() async {
+    calls.add('governance/summary');
+    if (governanceSummaryStatusCode != null) {
+      throw SuperAgentApiException(
+        governanceSummaryStatusCode!,
+        'no such endpoint',
+      );
+    }
+    if (governanceSummaryOverride != null) {
+      return governanceSummaryOverride!;
+    }
+    final bySource = <String, GovernancePluginSourceDisplayView>{};
+    for (final intg in currentIntegrations) {
+      if (!intg.isPlugin) continue;
+      final src = intg.pluginSourceName?.toLowerCase();
+      if (src == null || src.isEmpty) continue;
+      final display = intg.effectiveDisplay;
+      bySource[src] = GovernancePluginSourceDisplayView(
+        source: src,
+        label: display?.label ?? intg.name,
+        avatar: display?.avatar,
+        accentColorHex: display?.accentColor,
+        humanChannel: intg.status.pluginMeta?.humanChannel,
+        integrationId: intg.id,
+      );
+    }
+    return GovernanceSummaryView(
+      cronCount: currentCronJobs.length,
+      pendingWakeupCount: currentWakeups
+          .where((w) => w.status == 'pending')
+          .length,
+      activeWatchCount: currentWatches
+          .where((w) => w.status == 'active')
+          .length,
+      hooksSupported: hooksStatusCode != 404 && hooksStatusCode != 501,
+      pluginSources: bySource.values.toList(growable: false),
     );
   }
 

@@ -12,6 +12,7 @@ import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/semantic_heading.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'role_card.dart';
 import '../shared/thinking_level_options.dart';
@@ -70,7 +71,8 @@ class RoleEditorCard extends StatefulWidget {
   State<RoleEditorCard> createState() => _RoleEditorCardState();
 }
 
-class _RoleEditorCardState extends State<RoleEditorCard> {
+class _RoleEditorCardState extends State<RoleEditorCard>
+    with GovernanceSliceActivationMixin<RoleEditorCard> {
   static const _customModelSentinel = '__custom_model__';
 
   static const _collabOptionLabels = <String, String>{
@@ -126,6 +128,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
   String? _formError;
   late _RoleFormSnapshot _baselineSnapshot;
   GovernanceEditorDirtyRegistry? _dirtyRegistry;
+  static const _requiredSlices = {GovernanceSlice.integrations};
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   bool _checkDirty() => _isDirty;
 

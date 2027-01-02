@@ -2685,3 +2685,98 @@ class ScheduledWakeupView extends Equatable {
     canCancel,
   ];
 }
+
+/// Slim plugin display entry returned by `governance/summary` for root
+/// `SourceDisplayScope` without fetching full integrations or scanning plugins.
+class GovernancePluginSourceDisplayView extends Equatable {
+  final String source;
+  final String label;
+  final String? avatar;
+  final String? accentColorHex;
+  final bool? humanChannel;
+  final String integrationId;
+
+  const GovernancePluginSourceDisplayView({
+    required this.source,
+    required this.label,
+    this.avatar,
+    this.accentColorHex,
+    this.humanChannel,
+    required this.integrationId,
+  });
+
+  factory GovernancePluginSourceDisplayView.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    String? optStr(dynamic raw) {
+      if (raw is! String) return null;
+      final t = raw.trim();
+      return t.isEmpty ? null : t;
+    }
+
+    final src = (json['source'] as String? ?? '').trim().toLowerCase();
+    final id = (json['integrationId'] as String? ?? '').trim();
+    return GovernancePluginSourceDisplayView(
+      source: src,
+      label: optStr(json['label']) ?? src,
+      avatar: optStr(json['avatar']),
+      accentColorHex: optStr(json['accentColorHex']),
+      humanChannel: json['humanChannel'] is bool
+          ? json['humanChannel'] as bool
+          : null,
+      integrationId: id,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    source,
+    label,
+    avatar,
+    accentColorHex,
+    humanChannel,
+    integrationId,
+  ];
+}
+
+/// Slim connect-time governance summary for sidebar badge counts, hooks
+/// capability, and plugin display metadata.
+class GovernanceSummaryView extends Equatable {
+  final int cronCount;
+  final int pendingWakeupCount;
+  final int activeWatchCount;
+  final bool hooksSupported;
+  final List<GovernancePluginSourceDisplayView> pluginSources;
+
+  const GovernanceSummaryView({
+    this.cronCount = 0,
+    this.pendingWakeupCount = 0,
+    this.activeWatchCount = 0,
+    this.hooksSupported = true,
+    this.pluginSources = const [],
+  });
+
+  factory GovernanceSummaryView.fromJson(Map<String, dynamic> json) {
+    final rawSources = json['pluginSources'] as List<dynamic>? ?? const [];
+    return GovernanceSummaryView(
+      cronCount: (json['cronCount'] as num?)?.toInt() ?? 0,
+      pendingWakeupCount: (json['pendingWakeupCount'] as num?)?.toInt() ?? 0,
+      activeWatchCount: (json['activeWatchCount'] as num?)?.toInt() ?? 0,
+      hooksSupported: json['hooksSupported'] != false,
+      pluginSources: rawSources
+          .whereType<Map<String, dynamic>>()
+          .map(GovernancePluginSourceDisplayView.fromJson)
+          .where((s) => s.source.isNotEmpty)
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    cronCount,
+    pendingWakeupCount,
+    activeWatchCount,
+    hooksSupported,
+    pluginSources,
+  ];
+}

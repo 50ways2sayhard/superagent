@@ -24,6 +24,7 @@ import type { ExternalIssuesService } from '../../adapters/issues/service.ts'
 import type { TerminalManager } from '../../adapters/terminal/manager.ts'
 import { parseExternalIssueRef, type ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type {
+  GovernanceSummaryView,
   InstalledPluginManifest,
   IntegrationAuthBeginResult,
   IntegrationAuthCallbackInput,
@@ -305,6 +306,7 @@ export interface ClientApiDeps
       }
     | { ok: false; status: number; error: string; code?: string }
   listIntegrations?(): RedactedIntegrationView[]
+  governanceSummary?(by?: ReadAuthzCaller): GovernanceSummaryView
   integrationDrivers?(): IntegrationDriverDescriptor[]
   installedPlugins?(): InstalledPluginManifest[] | Promise<InstalledPluginManifest[]>
   previewPluginInstall?(input: {

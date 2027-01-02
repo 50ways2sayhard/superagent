@@ -740,6 +740,14 @@ export const governanceRoutes: Record<string, RouteDef> = {
       reloadable: Boolean(d.reloadSkills),
     }),
   },
+  'governance/summary': {
+    run: async (d, user) => {
+      if (!d.governanceSummary) {
+        return fail(501, 'governance summary is not enabled on this hub')
+      }
+      return d.governanceSummary(user)
+    },
+  },
   'skills/file': {
     run: async (d, _u, b) => {
       if (!d.readSkillFile) return fail(501, 'skill file browsing is not enabled on this hub')

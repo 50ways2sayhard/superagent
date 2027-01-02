@@ -383,6 +383,26 @@ class _SourceDisplaySnapshot {
 }
 
 _SourceDisplaySnapshot _selectSourceDisplaySnapshot(GovernanceState gov) {
+  final summarySources = gov.summaryPluginSources;
+  if (summarySources != null) {
+    if (summarySources.isEmpty) {
+      return const _SourceDisplaySnapshot(<String, SourceDisplayMeta>{});
+    }
+    final out = <String, SourceDisplayMeta>{};
+    for (final entry in summarySources) {
+      final src = entry.source.toLowerCase();
+      if (src.isEmpty) continue;
+      out[src] = SourceDisplayMeta(
+        source: src,
+        label: entry.label,
+        avatar: entry.avatar,
+        accentColorHex: entry.accentColorHex,
+        humanChannel: entry.humanChannel,
+        integrationId: entry.integrationId,
+      );
+    }
+    return _SourceDisplaySnapshot(out);
+  }
   Map<String, SourceDisplayMeta>? out;
   for (final intg in gov.integrations) {
     if (intg.isPlugin) {
