@@ -518,13 +518,27 @@ test('deleteGitCheckpointRefs uses a single --no-deref --stdin -z batch on happy
       ],
     })
 
+    const expectedSafeGitConfigArgs = [
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'protocol.ext.allow=never',
+    ]
     const updateRefCalls = readInvocations().filter((args) => args.includes('update-ref'))
     assert.equal(
       updateRefCalls.length,
       1,
       `expected 1 batched update-ref call, got ${JSON.stringify(updateRefCalls)}`,
     )
-    assert.deepEqual(updateRefCalls[0].slice(2), ['update-ref', '--no-deref', '--stdin', '-z'])
+    assert.deepEqual(updateRefCalls[0].slice(2), [
+      ...expectedSafeGitConfigArgs,
+      'update-ref',
+      '--no-deref',
+      '--stdin',
+      '-z',
+    ])
   })
 
   const remaining = git(repo, 'for-each-ref', '--format=%(refname)', CHECKPOINT_REF_PREFIX)
@@ -564,14 +578,28 @@ test('deleteGitCheckpointRefs falls back to sequential --no-deref -d calls when 
         refs: [ref1, refLocked, symRef],
       })
 
+      const expectedSafeGitConfigArgs = [
+        '-c',
+        'core.fsmonitor=false',
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'protocol.ext.allow=never',
+      ]
       const updateRefCalls = readInvocations()
         .filter((args) => args.includes('update-ref'))
         .map((args) => args.slice(2))
-      assert.deepEqual(updateRefCalls[0], ['update-ref', '--no-deref', '--stdin', '-z'])
+      assert.deepEqual(updateRefCalls[0], [
+        ...expectedSafeGitConfigArgs,
+        'update-ref',
+        '--no-deref',
+        '--stdin',
+        '-z',
+      ])
       assert.deepEqual(updateRefCalls.slice(1), [
-        ['update-ref', '--no-deref', '-d', ref1],
-        ['update-ref', '--no-deref', '-d', refLocked],
-        ['update-ref', '--no-deref', '-d', symRef],
+        [...expectedSafeGitConfigArgs, 'update-ref', '--no-deref', '-d', ref1],
+        [...expectedSafeGitConfigArgs, 'update-ref', '--no-deref', '-d', refLocked],
+        [...expectedSafeGitConfigArgs, 'update-ref', '--no-deref', '-d', symRef],
       ])
     })
 
