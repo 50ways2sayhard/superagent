@@ -555,6 +555,59 @@ void main() {
       expect(value, isFalse);
     });
 
+    testWidgets(
+      'SaCheckbox enforces 24px minimum vertical hit target and supports EdgeInsets.zero override',
+      (tester) async {
+        bool? checked = false;
+        await tester.pumpWidget(
+          _wrap(
+            StatefulBuilder(
+              builder: (context, setState) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  SaCheckbox(
+                    key: const Key('checkbox.default'),
+                    value: checked,
+                    label: '启用自动同步',
+                    onChanged: (v) => setState(() => checked = v),
+                  ),
+                  const SaCheckbox(
+                    key: Key('checkbox.inlineCompact'),
+                    value: true,
+                    padding: EdgeInsets.zero,
+                    onChanged: null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final rect = tester.getRect(find.byKey(const Key('checkbox.default')));
+        expect(rect.height, greaterThanOrEqualTo(SaTokens.minTargetSize));
+        expect(rect.width, greaterThanOrEqualTo(SaTokens.minTargetSize));
+
+        final boxSize = tester.getSize(
+          find.descendant(
+            of: find.byKey(const Key('checkbox.default')),
+            matching: find.byType(AnimatedContainer),
+          ),
+        );
+        expect(boxSize, const Size(SaCheckbox.boxSize, SaCheckbox.boxSize));
+
+        // Tap 2px below the top edge inside the vertical padding band.
+        await tester.tapAt(Offset(rect.left + 8, rect.top + 2));
+        await tester.pump();
+        expect(checked, isTrue);
+
+        final compactSize = tester.getSize(
+          find.byKey(const Key('checkbox.inlineCompact')),
+        );
+        expect(compactSize, const Size(SaCheckbox.boxSize, SaCheckbox.boxSize));
+      },
+    );
+
     testWidgets('SaSwitch toggles on tap and Keyboard Space', (tester) async {
       var enabled = false;
       await tester.pumpWidget(

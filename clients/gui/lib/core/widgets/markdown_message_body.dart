@@ -321,6 +321,7 @@ class MarkdownMessageBody extends StatelessWidget {
                     child: SaCheckbox(
                       value: checked,
                       semanticLabel: checked ? '已完成任务' : '未完成任务',
+                      padding: EdgeInsets.zero,
                       onChanged: null,
                     ),
                   ),
