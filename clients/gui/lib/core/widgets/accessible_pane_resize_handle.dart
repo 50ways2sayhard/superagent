@@ -113,10 +113,16 @@ class _AccessiblePaneResizeHandleState
     super.dispose();
   }
 
-  bool get _resolvedAlignEnd =>
-      widget.alignEnd ??
-      (widget.menuAnchor == Alignment.topRight ||
-          widget.menuAnchor == Alignment.bottomRight);
+  bool _resolvedAlignEnd(BuildContext context) {
+    final explicit = widget.alignEnd;
+    if (explicit != null) return explicit;
+    final anchor = widget.menuAnchor;
+    if (anchor == null) return false;
+    final resolved = anchor.resolve(
+      Directionality.maybeOf(context) ?? TextDirection.ltr,
+    );
+    return resolved.x > 0;
+  }
 
   Widget _buildDefaultChild(
     BuildContext context,
@@ -249,13 +255,13 @@ class _AccessiblePaneResizeHandleState
       slider: true,
       label: widget.semanticLabel,
       value: '${widget.currentSize.round()}px',
-      increasedValue: '${increasedSize.round()}px',
-      decreasedValue: '${decreasedSize.round()}px',
-      onIncrease: () => widget.onStepSize(step),
-      onDecrease: () => widget.onStepSize(-step),
+      increasedValue: canIncrease ? '${increasedSize.round()}px' : null,
+      decreasedValue: canDecrease ? '${decreasedSize.round()}px' : null,
+      onIncrease: canIncrease ? () => widget.onStepSize(step) : null,
+      onDecrease: canDecrease ? () => widget.onStepSize(-step) : null,
       child: SaMenu(
         controller: _menuController,
-        alignEnd: _resolvedAlignEnd,
+        alignEnd: _resolvedAlignEnd(context),
         popupGap: 6,
         entriesBuilder: (_) => <SaMenuEntry>[
           SaMenuItem(
