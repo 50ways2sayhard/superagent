@@ -10,6 +10,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 /// Renders a single schema-driven plugin config/secret field.
 class PluginSchemaFieldInput extends StatelessWidget {
   final PluginConfigFieldView field;
+  final bool? effectiveRequired;
   final TextEditingController? textCtrl;
   final bool boolValue;
   final String? enumValue;
@@ -23,6 +24,7 @@ class PluginSchemaFieldInput extends StatelessWidget {
   const PluginSchemaFieldInput({
     super.key,
     required this.field,
+    this.effectiveRequired,
     this.textCtrl,
     this.boolValue = false,
     this.enumValue,
@@ -38,7 +40,8 @@ class PluginSchemaFieldInput extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final labelText = field.requiredField ? '${field.label} *' : field.label;
+    final isRequired = effectiveRequired ?? field.requiredField;
+    final labelText = isRequired ? '${field.label} *' : field.label;
 
     if (field.type == 'boolean') {
       return SaCheckbox(

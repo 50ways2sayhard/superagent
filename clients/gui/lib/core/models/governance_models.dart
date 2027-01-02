@@ -1259,6 +1259,120 @@ class PluginConfigFieldOptionView extends Equatable {
   List<Object?> get props => [value, label];
 }
 
+class PluginConfigFieldConditionView extends Equatable {
+  final Object? equals;
+  final bool hasEquals;
+  final Object? notEquals;
+  final bool hasNotEquals;
+  final List<Object>? inValues;
+  final List<Object>? notInValues;
+
+  const PluginConfigFieldConditionView({
+    this.equals,
+    bool? hasEquals,
+    this.notEquals,
+    bool? hasNotEquals,
+    this.inValues,
+    this.notInValues,
+  }) : hasEquals = hasEquals ?? (equals != null),
+       hasNotEquals = hasNotEquals ?? (notEquals != null);
+
+  static bool _isScalar(Object? raw) =>
+      raw is String || raw is num || raw is bool;
+
+  static List<Object>? _parseScalarList(Object? raw) {
+    if (raw is! List<dynamic>) return null;
+    final out = <Object>[];
+    for (final item in raw) {
+      if (_isScalar(item)) out.add(item as Object);
+    }
+    return out.isEmpty ? null : List.unmodifiable(out);
+  }
+
+  static PluginConfigFieldConditionView? tryFromJson(Object? raw) {
+    if (_isScalar(raw)) {
+      return PluginConfigFieldConditionView(equals: raw, hasEquals: true);
+    }
+    if (raw is List<dynamic>) {
+      final list = _parseScalarList(raw);
+      return list == null
+          ? null
+          : PluginConfigFieldConditionView(inValues: list);
+    }
+    if (raw is! Map<String, dynamic>) return null;
+    final hasEq = raw.containsKey('equals') && _isScalar(raw['equals']);
+    final eqVal = hasEq ? raw['equals'] : null;
+    final rawNeq = raw.containsKey('notEquals') ? raw['notEquals'] : raw['not'];
+    final hasNeq =
+        (raw.containsKey('notEquals') || raw.containsKey('not')) &&
+        _isScalar(rawNeq);
+    final neqVal = hasNeq ? rawNeq : null;
+    final inList = _parseScalarList(raw['in']);
+    final notInList = _parseScalarList(raw['notIn']);
+    if (!hasEq && !hasNeq && inList == null && notInList == null) {
+      return null;
+    }
+    return PluginConfigFieldConditionView(
+      equals: eqVal,
+      hasEquals: hasEq,
+      notEquals: neqVal,
+      hasNotEquals: hasNeq,
+      inValues: inList,
+      notInValues: notInList,
+    );
+  }
+
+  bool matches(Object? actual) {
+    if (hasEquals && actual != equals) return false;
+    if (hasNotEquals && actual == notEquals) return false;
+    if (inValues != null && !inValues!.any((v) => v == actual)) return false;
+    if (notInValues != null && notInValues!.any((v) => v == actual)) {
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  List<Object?> get props => [
+    equals,
+    hasEquals,
+    notEquals,
+    hasNotEquals,
+    inValues,
+    notInValues,
+  ];
+}
+
+class PluginConfigFieldPredicateView extends Equatable {
+  final Map<String, PluginConfigFieldConditionView> conditions;
+
+  const PluginConfigFieldPredicateView(this.conditions);
+
+  static PluginConfigFieldPredicateView? tryFromJson(Object? raw) {
+    if (raw is! Map<String, dynamic> || raw.isEmpty) return null;
+    final out = <String, PluginConfigFieldConditionView>{};
+    for (final entry in raw.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty) continue;
+      final cond = PluginConfigFieldConditionView.tryFromJson(entry.value);
+      if (cond != null) out[key] = cond;
+    }
+    return out.isEmpty
+        ? null
+        : PluginConfigFieldPredicateView(Map.unmodifiable(out));
+  }
+
+  bool matches(Map<String, Object?> values) {
+    for (final entry in conditions.entries) {
+      if (!entry.value.matches(values[entry.key])) return false;
+    }
+    return true;
+  }
+
+  @override
+  List<Object?> get props => [conditions];
+}
+
 class PluginConfigFieldView extends Equatable {
   final String key;
   final String label;
@@ -1270,6 +1384,8 @@ class PluginConfigFieldView extends Equatable {
   final Object? defaultValue;
   final List<PluginConfigFieldOptionView> options;
   final String section; // basic | advanced
+  final PluginConfigFieldPredicateView? visibleWhen;
+  final PluginConfigFieldPredicateView? requiredWhen;
 
   const PluginConfigFieldView({
     required this.key,
@@ -1281,7 +1397,15 @@ class PluginConfigFieldView extends Equatable {
     this.defaultValue,
     this.options = const [],
     this.section = 'basic',
+    this.visibleWhen,
+    this.requiredWhen,
   });
+
+  bool isVisibleFor(Map<String, Object?> values) =>
+      visibleWhen == null || visibleWhen!.matches(values);
+
+  bool isRequiredFor(Map<String, Object?> values) =>
+      requiredField || (requiredWhen != null && requiredWhen!.matches(values));
 
   factory PluginConfigFieldView.fromJson(Map<String, dynamic> json) {
     String? optStr(dynamic raw) {
@@ -1311,6 +1435,12 @@ class PluginConfigFieldView extends Equatable {
       section: (json['section'] as String?)?.trim() == 'advanced'
           ? 'advanced'
           : 'basic',
+      visibleWhen: PluginConfigFieldPredicateView.tryFromJson(
+        json['visibleWhen'],
+      ),
+      requiredWhen: PluginConfigFieldPredicateView.tryFromJson(
+        json['requiredWhen'],
+      ),
     );
   }
 
@@ -1325,6 +1455,8 @@ class PluginConfigFieldView extends Equatable {
     defaultValue,
     options,
     section,
+    visibleWhen,
+    requiredWhen,
   ];
 }
 

@@ -73,21 +73,29 @@ configSchema:
     description: 零公网 ETag 轮询间隔（秒）；设为 0 关闭轮询。
     section: basic
   - key: oauthClientId
-    label: OAuth App Client ID（可选）
+    label: OAuth App Client ID
     type: string
-    placeholder: authMode=device_code 时填写
+    placeholder: 输入 OAuth App Client ID
     section: advanced
+    visibleWhen:
+      authMode: device_code
+    requiredWhen:
+      authMode: device_code
   - key: oauthScope
     label: OAuth Scope
     type: string
     defaultValue: repo read:user
     section: advanced
+    visibleWhen:
+      authMode: device_code
   - key: oauthBaseUrl
     label: OAuth Base URL
     type: string
     defaultValue: https://github.com
     placeholder: GitHub Enterprise 可填 https://ghe.example.com
     section: advanced
+    visibleWhen:
+      authMode: device_code
   - key: apiBaseUrl
     label: API Base URL
     type: string
@@ -95,28 +103,40 @@ configSchema:
     placeholder: GitHub Enterprise 可填 https://ghe.example.com/api/v3
     section: advanced
   - key: token
-    label: Personal Access Token（可选）
+    label: Personal Access Token
     type: secret
-    placeholder: authMode=token 时填写
+    placeholder: 输入 Personal Access Token
     section: advanced
+    visibleWhen:
+      authMode: token
+    requiredWhen:
+      authMode: token
   - key: webhookSecret
-    label: Webhook 验签密钥（可选）
+    label: Webhook 验签密钥
     type: secret
     description: 配置后才启用 Webhook 接收并校验 X-Hub-Signature-256（HMAC-SHA256）；留空默认关闭并拒绝未验签请求。
     placeholder: 校验 X-Hub-Signature-256（HMAC-SHA256）
     section: advanced
+    requiredWhen:
+      authMode: webhook_only
+      allowUnauthenticated:
+        notEquals: true
   - key: allowUnauthenticated
     label: 允许未验签 Webhook（不推荐）
     type: boolean
     defaultValue: false
     description: 未配置 webhookSecret 时默认拒绝未验签请求（fail-closed）；仅在受信任内网且 authMode=webhook_only 时显式开启。
     section: advanced
+    visibleWhen:
+      authMode: webhook_only
   - key: ghBinary
     label: gh 路径
     type: string
     defaultValue: gh
     placeholder: gh 或 /opt/homebrew/bin/gh
     section: advanced
+    visibleWhen:
+      authMode: gh
   - key: allowedEvents
     label: 允许的事件类型（可选）
     type: string_list

@@ -7,9 +7,13 @@ import { join, resolve } from 'node:path'
 import {
   discoverInstalledPlugins,
   discoverInstalledPluginsAsync,
+  loadPluginManifest,
 } from '../../src/adapters/sources/plugin/discovery.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
-import type { InstalledPluginManifest } from '../../src/domain/integration.ts'
+import {
+  evaluatePluginConfigPredicate,
+  type InstalledPluginManifest,
+} from '../../src/domain/integration.ts'
 import { tempDir } from '../support/tmp.ts'
 
 test('discoverInstalledPlugins returns empty list when directory is missing or omitted', () => {
@@ -399,4 +403,197 @@ entry:
   await registry.close()
   await registry.installedPlugins()
   assert.equal(calls, 7)
+})
+
+test('parseConfigSchema parses visibleWhen and requiredWhen predicates (equals, notEquals/not, in, notIn) and rejects malformed rules', () => {
+  const root = tempDir('sa-plugins-cond-')
+  const goodDir = join(root, 'cond-demo')
+  mkdirSync(goodDir, { recursive: true })
+  writeFileSync(
+    join(goodDir, 'plugin.yaml'),
+    `id: cond-demo
+name: Conditional Demo
+entry:
+  command: node
+  args: [./index.mjs]
+configSchema:
+  - key: authMode
+    label: Auth Mode
+    type: enum
+    defaultValue: gh
+    options: [gh, token, device_code, webhook_only]
+  - key: allowUnauthenticated
+    label: Allow Unauthenticated
+    type: boolean
+    defaultValue: false
+    section: advanced
+    visibleWhen:
+      authMode: webhook_only
+  - key: token
+    label: Token
+    type: secret
+    section: advanced
+    visibleWhen:
+      authMode: token
+    requiredWhen:
+      authMode:
+        equals: token
+  - key: webhookSecret
+    label: Webhook Secret
+    type: secret
+    section: advanced
+    requiredWhen:
+      authMode: webhook_only
+      allowUnauthenticated:
+        not: true
+  - key: apiHost
+    label: API Host
+    type: string
+    section: advanced
+    visibleWhen:
+      authMode: [gh, token, device_code]
+  - key: customHeader
+    label: Custom Header
+    type: string
+    section: advanced
+    visibleWhen:
+      authMode:
+        notIn: [webhook_only]
+`,
+    'utf8',
+  )
+
+  const manifest = loadPluginManifest(goodDir, { checkBinaries: false })
+  const byKey = new Map(manifest.configSchema?.map((f) => [f.key, f]))
+
+  assert.deepEqual(byKey.get('allowUnauthenticated')?.visibleWhen, {
+    authMode: { equals: 'webhook_only' },
+  })
+  assert.deepEqual(byKey.get('token')?.visibleWhen, {
+    authMode: { equals: 'token' },
+  })
+  assert.deepEqual(byKey.get('token')?.requiredWhen, {
+    authMode: { equals: 'token' },
+  })
+  assert.deepEqual(byKey.get('webhookSecret')?.requiredWhen, {
+    authMode: { equals: 'webhook_only' },
+    allowUnauthenticated: { notEquals: true },
+  })
+  assert.deepEqual(byKey.get('apiHost')?.visibleWhen, {
+    authMode: { in: ['gh', 'token', 'device_code'] },
+  })
+  assert.deepEqual(byKey.get('customHeader')?.visibleWhen, {
+    authMode: { notIn: ['webhook_only'] },
+  })
+
+  // Evaluate predicates identically across modes.
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('webhookSecret')?.requiredWhen, {
+      authMode: 'webhook_only',
+      allowUnauthenticated: false,
+    }),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('webhookSecret')?.requiredWhen, {
+      authMode: 'webhook_only',
+      allowUnauthenticated: true,
+    }),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('webhookSecret')?.requiredWhen, {
+      authMode: 'gh',
+      allowUnauthenticated: false,
+    }),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('apiHost')?.visibleWhen, { authMode: 'token' }),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('apiHost')?.visibleWhen, { authMode: 'webhook_only' }),
+    false,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('customHeader')?.visibleWhen, { authMode: 'gh' }),
+    true,
+  )
+  assert.equal(
+    evaluatePluginConfigPredicate(byKey.get('customHeader')?.visibleWhen, {
+      authMode: 'webhook_only',
+    }),
+    false,
+  )
+
+  // Malformed predicates are rejected with descriptive errors.
+  for (const [name, badSnippet] of [
+    ['non-object', 'visibleWhen: "authMode == token"'],
+    ['empty-object', 'visibleWhen: {}'],
+    ['unknown-operator', 'requiredWhen:\n      authMode:\n        regex: ".*"'],
+    ['empty-list', 'visibleWhen:\n      authMode: []'],
+  ] as const) {
+    const badDir = join(root, `bad-${name}`)
+    mkdirSync(badDir, { recursive: true })
+    writeFileSync(
+      join(badDir, 'plugin.yaml'),
+      `id: bad-${name}
+name: Bad ${name}
+entry:
+  command: node
+configSchema:
+  - key: token
+    label: Token
+    type: secret
+    ${badSnippet}
+`,
+      'utf8',
+    )
+    assert.throws(() => loadPluginManifest(badDir, { checkBinaries: false }))
+  }
+})
+
+test('built-in github and gitlab manifests declare conditional visibleWhen and requiredWhen rules', () => {
+  const github = loadPluginManifest(resolve(process.cwd(), 'plugins/github'), {
+    checkBinaries: false,
+  })
+  const ghByKey = new Map(github.configSchema?.map((f) => [f.key, f]))
+  assert.deepEqual(ghByKey.get('token')?.visibleWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(ghByKey.get('token')?.requiredWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(ghByKey.get('oauthClientId')?.visibleWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('oauthClientId')?.requiredWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('oauthScope')?.visibleWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('oauthBaseUrl')?.visibleWhen, {
+    authMode: { equals: 'device_code' },
+  })
+  assert.deepEqual(ghByKey.get('ghBinary')?.visibleWhen, { authMode: { equals: 'gh' } })
+  assert.deepEqual(ghByKey.get('allowUnauthenticated')?.visibleWhen, {
+    authMode: { equals: 'webhook_only' },
+  })
+  assert.deepEqual(ghByKey.get('webhookSecret')?.requiredWhen, {
+    authMode: { equals: 'webhook_only' },
+    allowUnauthenticated: { notEquals: true },
+  })
+
+  const gitlab = loadPluginManifest(resolve(process.cwd(), 'plugins/gitlab'), {
+    checkBinaries: false,
+  })
+  const glByKey = new Map(gitlab.configSchema?.map((f) => [f.key, f]))
+  assert.deepEqual(glByKey.get('token')?.visibleWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(glByKey.get('token')?.requiredWhen, { authMode: { equals: 'token' } })
+  assert.deepEqual(glByKey.get('glabBinary')?.visibleWhen, { authMode: { equals: 'glab' } })
+  assert.deepEqual(glByKey.get('allowUnauthenticated')?.visibleWhen, {
+    authMode: { equals: 'webhook_only' },
+  })
+  assert.deepEqual(glByKey.get('webhookSecret')?.requiredWhen, {
+    authMode: { equals: 'webhook_only' },
+    allowUnauthenticated: { notEquals: true },
+  })
 })

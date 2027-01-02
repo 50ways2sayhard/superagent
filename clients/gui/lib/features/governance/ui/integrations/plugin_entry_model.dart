@@ -136,8 +136,13 @@ List<PluginListEntry> buildUnifiedPluginEntries(
 }
 
 bool hasMissingRequiredSchemaFields(InstalledPluginView plugin) {
+  final defaults = <String, Object?>{
+    for (final field in plugin.configSchema)
+      if (field.defaultValue != null) field.key: field.defaultValue,
+  };
   for (final field in plugin.configSchema) {
-    if (field.requiredField && field.defaultValue == null) {
+    if (!field.isVisibleFor(defaults)) continue;
+    if (field.isRequiredFor(defaults) && field.defaultValue == null) {
       return true;
     }
   }
