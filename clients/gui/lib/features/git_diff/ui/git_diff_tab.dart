@@ -43,6 +43,25 @@ import 'inline_review_widgets.dart';
 /// Responsive breakpoint matching `docs/RIGHT_DOCK_PRD.md:L90`.
 const double kGitDiffWideBreakpoint = 640.0;
 
+/// Formats a commit timestamp (epoch ms) into a compact relative label such as
+/// `just now`, `12m ago`, `2h ago`, `3d ago`, `2mo ago`, or `1y ago`.
+String formatRelativeCommitTime(int committedAtMs, {DateTime? now}) {
+  if (committedAtMs <= 0) return '';
+  final reference = now ?? DateTime.now();
+  final diff = reference.millisecondsSinceEpoch - committedAtMs;
+  if (diff < 60 * 1000) return 'just now';
+  final minutes = diff ~/ (60 * 1000);
+  if (minutes < 60) return '${minutes}m ago';
+  final hours = minutes ~/ 60;
+  if (hours < 24) return '${hours}h ago';
+  final days = hours ~/ 24;
+  if (days < 30) return '${days}d ago';
+  final months = days ~/ 30;
+  if (months < 12) return '${months}mo ago';
+  final years = days ~/ 365;
+  return '${years}y ago';
+}
+
 /// Fixed horizontal chrome width in `_UnifiedDiffLineRow`:
 /// old gutter (46) + divider (1) + new gutter (40) + divider (1) + marker (20) + right padding (16).
 const double _kUnifiedLineChromeWidth = 124.0;
@@ -1064,6 +1083,123 @@ class _GitDiffTabState extends State<GitDiffTab> {
     );
   }
 
+  Widget _buildCommitFilterPicker(
+    BuildContext context,
+    GitDiffTargetEntry entry,
+  ) {
+    final sa = context.saTokens;
+    final theme = context.theme;
+    final activeSha = entry.activeCommitSha;
+    final activeCommit = entry.activeCommit;
+    final isFiltered = entry.isCommitFilterActive;
+    final shortSha =
+        activeCommit?.shortSha ??
+        activeSha?.substring(0, math.min(7, activeSha.length));
+    final subject = activeCommit?.subject;
+    final semanticLabel = isFiltered
+        ? 'Filter by commit: ${shortSha ?? activeSha}${subject != null && subject.isNotEmpty ? ' · $subject' : ''}'
+        : 'Filter by commit: All commits';
+
+    return SaPopover(
+      alignEnd: false,
+      popupGap: 4,
+      padding: EdgeInsets.zero,
+      contentBuilder: (menuContext, close) => _CommitPickerMenuBody(
+        entryId: entry.id,
+        cubit: _cubit,
+        activeCommitSha: activeSha,
+        onSelect: (sha) {
+          close();
+          _resetFileEditStateIfNeeded();
+          unawaited(_cubit.selectCommit(sha, targetId: entry.id));
+        },
+      ),
+      triggerBuilder: (ctx, _, toggle) => FocusableInteractiveControl(
+        key: const Key('shell.gitDiff.commitFilterButton'),
+        semanticLabel: semanticLabel,
+        onTap: () {
+          if (entry.commits == null && !entry.commitsLoading) {
+            unawaited(_cubit.loadCommits(entry.id));
+          }
+          toggle();
+        },
+        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 28, maxWidth: 210),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: isFiltered
+                ? AppVisualTokens.accentSubtleSurface(sa.primary)
+                : sa.surface,
+            borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+            border: Border.all(
+              color: isFiltered ? sa.primary : sa.outlineVariant,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.gitCommitHorizontal,
+                size: 13,
+                color: isFiltered ? sa.primary : sa.onSurfaceVariant,
+              ),
+              const SizedBox(width: 5),
+              if (isFiltered && shortSha != null) ...[
+                Text(
+                  shortSha,
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.xs,
+                    fontSize: 11.5,
+                    color: sa.primary,
+                  ).copyWith(fontWeight: FontWeight.w600),
+                ),
+                if (subject != null && subject.isNotEmpty) ...[
+                  Text(
+                    ' · ',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11.5,
+                      color: sa.onSurfaceVariant,
+                    ),
+                  ),
+                  Flexible(
+                    child: Text(
+                      subject,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        color: sa.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ] else
+                Flexible(
+                  child: Text(
+                    'All commits',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: sa.onSurface,
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 4),
+              Icon(
+                LucideIcons.chevronDown,
+                size: 12,
+                color: isFiltered ? sa.primary : sa.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildRepoPillsBar(BuildContext context, GitDiffState state) {
     final sa = context.saTokens;
     final effectiveFilterId = state.entries.any((e) => e.id == _repoFilterId)
@@ -1246,7 +1382,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
             prev.mutationNotice != curr.mutationNotice ||
             prev.highlightedFilePath != curr.highlightedFilePath ||
             prev.highlightedStartLine != curr.highlightedStartLine ||
-            prev.highlightedEndLine != curr.highlightedEndLine,
+            prev.highlightedEndLine != curr.highlightedEndLine ||
+            !identical(prev.viewedFilesByScope, curr.viewedFilesByScope),
         builder: (context, state) {
           final reviewTarget = resolveDiffReviewTarget(
             diffPlanId: state.planId ?? widget.tab.diffPlanId,
@@ -1671,6 +1808,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
               ),
             ),
           ),
+          if (activeEntry != null &&
+              (activeEntry.status?.isGitRepo ?? false)) ...[
+            const SizedBox(width: 6),
+            Flexible(child: _buildCommitFilterPicker(context, activeEntry)),
+          ],
         ],
       ),
       trailingBuilder: (context, _) => SaMenu(
@@ -1932,8 +2074,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
           ? state.entries
           : state.entries.where((e) => e.id == effectiveFilterId).toList();
       var totalFiles = 0;
+      var totalViewed = 0;
       for (final e in visibleEntries) {
         totalFiles += e.status?.files.length ?? 0;
+        totalViewed += state.viewedFileCountForEntry(e.id);
       }
       return ColoredBox(
         key: const Key('shell.gitDiff.fileList'),
@@ -1946,17 +2090,36 @@ class _GitDiffTabState extends State<GitDiffTab> {
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: sa.outlineVariant)),
               ),
-              child: Text(
-                effectiveFilterId == null
-                    ? '变更仓库 (${visibleEntries.length}) · $totalFiles 文件'
-                    : '${visibleEntries.first.target.displayName} · $totalFiles 文件',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.xs.copyWith(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  color: sa.onSurfaceVariant,
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      effectiveFilterId == null
+                          ? '变更仓库 (${visibleEntries.length}) · $totalFiles 文件'
+                          : '${visibleEntries.first.target.displayName} · $totalFiles 文件',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: sa.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (totalFiles > 0) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '$totalViewed/$totalFiles viewed',
+                      key: const Key('shell.gitDiff.viewedProgress'),
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: sa.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             Expanded(
@@ -1982,6 +2145,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
     }
 
     final files = state.status?.files ?? const <GitChangedFileView>[];
+    final activeEntry = state.activeEntry;
+    final viewedCount = activeEntry != null
+        ? state.viewedFileCountForEntry(activeEntry.id)
+        : 0;
     return ColoredBox(
       key: const Key('shell.gitDiff.fileList'),
       color: sa.surfaceContainerLow,
@@ -1993,13 +2160,34 @@ class _GitDiffTabState extends State<GitDiffTab> {
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: sa.outlineVariant)),
             ),
-            child: Text(
-              '变更文件 (${files.length})',
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: sa.onSurfaceVariant,
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '变更文件 (${files.length})',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: sa.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (files.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '$viewedCount/${files.length} viewed',
+                    key: const Key('shell.gitDiff.viewedProgress'),
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: sa.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           Expanded(
@@ -2010,6 +2198,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
               itemBuilder: (ctx, index) {
                 final file = files[index];
                 final active = file.path == selectedPath;
+                final viewed =
+                    activeEntry != null &&
+                    state.isFileViewed(file.path, targetId: activeEntry.id);
                 final fileCommentCount = state
                     .commentsForFile(file.path, targetKey: activeEntryId)
                     .length;
@@ -2019,7 +2210,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     key: Key('shell.gitDiff.file.${file.path}'),
                     file: file,
                     active: active,
+                    viewed: viewed,
                     commentCount: fileCommentCount,
+                    onToggleViewed: () => _cubit.toggleFileViewed(
+                      file.path,
+                      targetId: activeEntryId,
+                    ),
                     onTap: () {
                       if (!active) {
                         setState(_clearFileEditState);
@@ -2291,9 +2487,17 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           ),
                           file: file,
                           active: isActiveRepo && file.path == selectedPath,
+                          viewed: state.isFileViewed(
+                            file.path,
+                            targetId: entry.id,
+                          ),
                           commentCount: state
                               .commentsForFile(file.path, targetKey: entry.id)
                               .length,
+                          onToggleViewed: () => _cubit.toggleFileViewed(
+                            file.path,
+                            targetId: entry.id,
+                          ),
                           onTap: () {
                             if (!(isActiveRepo && file.path == selectedPath)) {
                               setState(_clearFileEditState);
@@ -2333,6 +2537,18 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final addedCount = diff?.added ?? file?.added ?? 0;
     final removedCount = diff?.removed ?? file?.removed ?? 0;
     final canUnstage = file != null && file.staged && !file.unstaged;
+    final activeEntry = state.activeEntry;
+    final selectedPath = file?.path ?? state.selectedFilePath;
+    final isCurrentFileViewed =
+        activeEntry != null &&
+        selectedPath != null &&
+        selectedPath.isNotEmpty &&
+        state.isFileViewed(selectedPath, targetId: activeEntry.id);
+    final canMutateWorkingFile =
+        canMutate &&
+        state.scope == GitDiffScope.working &&
+        !state.isCrossBranchReadOnly &&
+        file != null;
 
     Widget buildFileHeader({int selectedCount = 0}) => DockToolbar(
       key: const Key('shell.gitDiff.fileHeader'),
@@ -2420,9 +2636,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
           ? (context, _) => Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (canMutate &&
-                    state.scope == GitDiffScope.working &&
-                    file != null) ...[
+                if (canMutateWorkingFile) ...[
                   AppTooltip(
                     message: canUnstage ? '取消暂存文件' : '暂存文件',
                     excludeFromSemantics: true,
@@ -2552,12 +2766,55 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     child: const Icon(LucideIcons.externalLink, size: 14),
                   ),
                 ],
+                if (activeEntry != null &&
+                    selectedPath != null &&
+                    selectedPath.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: AppVisualTokens.minTargetSize,
+                      minWidth: AppVisualTokens.minTargetSize,
+                    ),
+                    child: Center(
+                      child: SaCheckbox(
+                        key: const Key('shell.gitDiff.headerViewedCheckbox'),
+                        value: isCurrentFileViewed,
+                        label: 'Viewed',
+                        semanticLabel: isCurrentFileViewed
+                            ? 'Mark $displayPath as unviewed'
+                            : 'Mark $displayPath as viewed',
+                        onChanged: (next) => _cubit.setFileViewed(
+                          selectedPath,
+                          next ?? false,
+                          targetId: activeEntry.id,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             )
           : null,
       overflowActions: isWide
           ? const []
           : [
+              if (activeEntry != null &&
+                  selectedPath != null &&
+                  selectedPath.isNotEmpty)
+                DockToolbarAction(
+                  key: const Key('shell.gitDiff.headerViewedCheckbox'),
+                  icon: isCurrentFileViewed
+                      ? LucideIcons.circleCheck
+                      : LucideIcons.circle,
+                  label: isCurrentFileViewed ? 'Unmark Viewed' : 'Mark Viewed',
+                  semanticLabel: isCurrentFileViewed
+                      ? 'Mark $displayPath as unviewed'
+                      : 'Mark $displayPath as viewed',
+                  onPress: () => _cubit.toggleFileViewed(
+                    selectedPath,
+                    targetId: activeEntry.id,
+                  ),
+                ),
               if (widget.externalEditor.isSupported &&
                   fullPath != null &&
                   fullPath.isNotEmpty)
@@ -2568,9 +2825,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   semanticLabel: '在 IDE 中打开文件',
                   onPress: () => _openInIde(fullPath),
                 ),
-              if (canMutate &&
-                  state.scope == GitDiffScope.working &&
-                  file != null)
+              if (canMutateWorkingFile)
                 DockToolbarAction(
                   key: const Key('shell.gitDiff.stageFileButton'),
                   icon: canUnstage
@@ -2605,9 +2860,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       : '引用到对话',
                   onPress: () => _quoteSelectedOrActiveDiff(_cubit.state),
                 ),
-              if (canMutate &&
-                  state.scope == GitDiffScope.working &&
-                  file != null)
+              if (canMutateWorkingFile)
                 DockToolbarAction(
                   key: const Key('shell.gitDiff.revertFileButton'),
                   icon: LucideIcons.undo2,
@@ -3403,6 +3656,283 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }
 }
 
+class _CommitPickerMenuBody extends StatefulWidget {
+  final String entryId;
+  final GitDiffCubit cubit;
+  final String? activeCommitSha;
+  final ValueChanged<String?> onSelect;
+
+  const _CommitPickerMenuBody({
+    required this.entryId,
+    required this.cubit,
+    required this.activeCommitSha,
+    required this.onSelect,
+  });
+
+  @override
+  State<_CommitPickerMenuBody> createState() => _CommitPickerMenuBodyState();
+}
+
+class _CommitPickerMenuBodyState extends State<_CommitPickerMenuBody> {
+  final TextEditingController _controller = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sa = context.saTokens;
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+
+    return BlocBuilder<GitDiffCubit, GitDiffState>(
+      bloc: widget.cubit,
+      builder: (ctx, state) {
+        final entry = state.entryById(widget.entryId);
+        final commitsView = entry?.commits;
+        final allCommits = commitsView?.commits ?? const <GitCommitInfoView>[];
+        final loading = entry?.commitsLoading ?? false;
+        final error = entry?.commitsError;
+        final activeSha = entry?.activeCommitSha ?? widget.activeCommitSha;
+        final q = _query.trim().toLowerCase();
+        final filtered = q.isEmpty
+            ? allCommits
+            : allCommits.where((c) {
+                return c.sha.toLowerCase().contains(q) ||
+                    c.shortSha.toLowerCase().contains(q) ||
+                    c.subject.toLowerCase().contains(q) ||
+                    c.authorName.toLowerCase().contains(q);
+              }).toList();
+
+        return SizedBox(
+          width: 360,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  label: 'Filter commits by message or SHA',
+                  child: SaTextField(
+                    key: const Key('shell.gitDiff.commitSearchInput'),
+                    controller: _controller,
+                    onChanged: (v) => setState(() => _query = v),
+                    hint: 'Filter commits by message or SHA',
+                  ),
+                ),
+                const SizedBox(height: 6),
+                FocusableInteractiveControl(
+                  key: const Key('shell.gitDiff.commitOption.all'),
+                  semanticLabel: 'All commits (${allCommits.length})',
+                  onTap: () => widget.onSelect(null),
+                  borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                  builder: (context, hovered, _) => Container(
+                    constraints: const BoxConstraints(minHeight: 28),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: activeSha == null
+                          ? AppVisualTokens.accentSubtleSurface(sa.primary)
+                          : (hovered ? sa.hoverOverlay : Colors.transparent),
+                      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    ),
+                    child: Row(
+                      children: [
+                        if (activeSha == null)
+                          Icon(LucideIcons.check, size: 13, color: sa.primary)
+                        else
+                          const SizedBox(width: 13),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            allCommits.isNotEmpty
+                                ? 'All commits (${allCommits.length})'
+                                : 'All commits',
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 12,
+                              fontWeight: activeSha == null
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: activeSha == null
+                                  ? sa.primary
+                                  : sa.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4),
+                  child: SaDivider(),
+                ),
+                if (loading && commitsView == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 1.5),
+                      ),
+                    ),
+                  )
+                else if (error != null && commitsView == null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    child: Text(
+                      error,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11,
+                        color: tokens.dangerText,
+                      ),
+                    ),
+                  )
+                else if (filtered.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 12,
+                    ),
+                    child: Text(
+                      q.isEmpty ? 'No commits found' : 'No matching commits',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        color: sa.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final commit = filtered[index];
+                        final selected =
+                            activeSha == commit.sha ||
+                            activeSha == commit.shortSha;
+                        final relTime = formatRelativeCommitTime(
+                          commit.committedAt,
+                        );
+                        return FocusableInteractiveControl(
+                          key: Key(
+                            'shell.gitDiff.commitOption.${commit.shortSha}',
+                          ),
+                          semanticLabel:
+                              '${commit.shortSha} ${commit.subject} $relTime',
+                          onTap: () => widget.onSelect(commit.sha),
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusSm,
+                          ),
+                          builder: (context, hovered, _) => Container(
+                            constraints: const BoxConstraints(minHeight: 30),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? AppVisualTokens.accentSubtleSurface(
+                                      sa.primary,
+                                    )
+                                  : (hovered
+                                        ? sa.hoverOverlay
+                                        : Colors.transparent),
+                              borderRadius: BorderRadius.circular(
+                                SaTokens.radiusSm,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                if (selected)
+                                  Icon(
+                                    LucideIcons.check,
+                                    size: 13,
+                                    color: sa.primary,
+                                  )
+                                else
+                                  const SizedBox(width: 13),
+                                const SizedBox(width: 8),
+                                Text(
+                                  commit.shortSha,
+                                  style: buildMonoTextStyle(
+                                    base: theme.typography.body.xs,
+                                    fontSize: 11.5,
+                                    color: selected
+                                        ? sa.primary
+                                        : sa.onSurfaceVariant,
+                                  ).copyWith(fontWeight: FontWeight.w600),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    commit.subject,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 12,
+                                      fontWeight: selected
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: sa.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                if (relTime.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    relTime,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 10.5,
+                                      color: sa.outline,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                if (commitsView?.truncated == true) ...[
+                  const SizedBox(height: 4),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      'Showing latest ${allCommits.length} commits',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 10.5,
+                        color: sa.outline,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _BranchPickerMenuBody extends StatefulWidget {
   final String entryId;
   final GitDiffCubit cubit;
@@ -3674,15 +4204,19 @@ class _DiffRepoPill extends StatelessWidget {
 class _ChangedFileTile extends StatelessWidget {
   final GitChangedFileView file;
   final bool active;
+  final bool viewed;
   final int commentCount;
   final VoidCallback onTap;
+  final VoidCallback? onToggleViewed;
 
   const _ChangedFileTile({
     super.key,
     required this.file,
     required this.active,
+    this.viewed = false,
     this.commentCount = 0,
     required this.onTap,
+    this.onToggleViewed,
   });
 
   @override
@@ -3704,7 +4238,7 @@ class _ChangedFileTile extends StatelessWidget {
         onTap: onTap,
         hoverColor: sa.hoverOverlay,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
           decoration: BoxDecoration(
             color: active ? sa.surfaceContainer : Colors.transparent,
             borderRadius: BorderRadius.circular(SaTokens.radiusSm),
@@ -3712,112 +4246,145 @@ class _ChangedFileTile extends StatelessWidget {
               color: active ? sa.outlineVariant : Colors.transparent,
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      file.fileName,
-                      style:
-                          buildMonoTextStyle(
-                            base: theme.typography.body.xs,
-                            fontSize: 11.5,
-                            height: 1.25,
-                            color: active ? sa.onSurface : sa.onSurfaceVariant,
-                          ).copyWith(
-                            fontWeight: active
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                          ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+              if (onToggleViewed != null) ...[
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onToggleViewed,
+                  child: SizedBox(
+                    width: AppVisualTokens.minTargetSize,
+                    height: AppVisualTokens.minTargetSize,
+                    child: Center(
+                      child: SaCheckbox(
+                        key: Key('shell.gitDiff.fileViewed.${file.path}'),
+                        value: viewed,
+                        semanticLabel: viewed
+                            ? 'Mark ${file.fileName} as unviewed'
+                            : 'Mark ${file.fileName} as viewed',
+                        onChanged: (_) => onToggleViewed?.call(),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    file.status,
-                    style: buildMonoTextStyle(
-                      base: theme.typography.body.xs,
-                      fontSize: 10.5,
-                      height: 1.2,
-                      color: statusColor,
-                    ).copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-              if (file.directoryPath != null) ...[
-                const SizedBox(height: 2),
-                Text(
-                  file.directoryPath!,
-                  style: buildMonoTextStyle(
-                    base: theme.typography.body.xs,
-                    fontSize: 10,
-                    height: 1.2,
-                    color: sa.outline,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
+                const SizedBox(width: 4),
               ],
-              const SizedBox(height: 3),
-              Row(
-                children: [
-                  if (file.binary)
-                    Text(
-                      'BIN',
-                      style: buildMonoTextStyle(
-                        base: theme.typography.body.xs,
-                        fontSize: 10,
-                        color: sa.outline,
+              Expanded(
+                child: Opacity(
+                  opacity: viewed ? 0.6 : 1.0,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              file.fileName,
+                              style:
+                                  buildMonoTextStyle(
+                                    base: theme.typography.body.xs,
+                                    fontSize: 11.5,
+                                    height: 1.25,
+                                    color: active
+                                        ? sa.onSurface
+                                        : sa.onSurfaceVariant,
+                                  ).copyWith(
+                                    fontWeight: active
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            file.status,
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
+                              fontSize: 10.5,
+                              height: 1.2,
+                              color: statusColor,
+                            ).copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ],
                       ),
-                    )
-                  else ...[
-                    Text(
-                      '+${file.added}',
-                      style: buildMonoTextStyle(
-                        base: theme.typography.body.xs,
-                        fontSize: 10.5,
-                        color: tokens.diffAddedMarker,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '-${file.removed}',
-                      style: buildMonoTextStyle(
-                        base: theme.typography.body.xs,
-                        fontSize: 10.5,
-                        color: file.removed > 0
-                            ? tokens.diffRemovedMarker
-                            : sa.outline,
-                      ),
-                    ),
-                  ],
-                  if (commentCount > 0) ...[
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sa.primary,
-                        borderRadius: BorderRadius.circular(
-                          SaTokens.radiusFull,
+                      if (file.directoryPath != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          file.directoryPath!,
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
+                            fontSize: 10,
+                            height: 1.2,
+                            color: sa.outline,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
+                      ],
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          if (file.binary)
+                            Text(
+                              'BIN',
+                              style: buildMonoTextStyle(
+                                base: theme.typography.body.xs,
+                                fontSize: 10,
+                                color: sa.outline,
+                              ),
+                            )
+                          else ...[
+                            Text(
+                              '+${file.added}',
+                              style: buildMonoTextStyle(
+                                base: theme.typography.body.xs,
+                                fontSize: 10.5,
+                                color: tokens.diffAddedMarker,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '-${file.removed}',
+                              style: buildMonoTextStyle(
+                                base: theme.typography.body.xs,
+                                fontSize: 10.5,
+                                color: file.removed > 0
+                                    ? tokens.diffRemovedMarker
+                                    : sa.outline,
+                              ),
+                            ),
+                          ],
+                          if (commentCount > 0) ...[
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: sa.primary,
+                                borderRadius: BorderRadius.circular(
+                                  SaTokens.radiusFull,
+                                ),
+                              ),
+                              child: Text(
+                                '$commentCount',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: sa.onPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      child: Text(
-                        '$commentCount',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w600,
-                          color: sa.onPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
+                    ],
+                  ),
+                ),
               ),
             ],
           ),

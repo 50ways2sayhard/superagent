@@ -6962,3 +6962,72 @@ test('workspace/github-repos enforces admin authz, GET happy path, limit validat
     }
   }
 })
+
+test('fs/git-commits, fs/git-status, and fs/diff support commitSha filtering and enforce workspace access rules', async (t) => {
+  const repoDir = tempDir('sa-api-git-commits-')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' })
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Alice',
+    GIT_AUTHOR_EMAIL: 'alice@example.com',
+    GIT_COMMITTER_NAME: 'Alice',
+    GIT_COMMITTER_EMAIL: 'alice@example.com',
+  }
+  writeFileSync(join(repoDir, 'first.txt'), 'hello\n')
+  execFileSync('git', ['add', 'first.txt'], { cwd: repoDir, stdio: 'pipe', env: gitEnv })
+  execFileSync('git', ['commit', '-m', 'chore: initial commit'], {
+    cwd: repoDir,
+    stdio: 'pipe',
+    env: gitEnv,
+  })
+  writeFileSync(join(repoDir, 'second.txt'), 'world\n')
+  execFileSync('git', ['add', 'second.txt'], { cwd: repoDir, stdio: 'pipe', env: gitEnv })
+  execFileSync('git', ['commit', '-m', 'feat: add second file'], {
+    cwd: repoDir,
+    stdio: 'pipe',
+    env: gitEnv,
+  })
+
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [{ name: 'demo', kind: 'local', path: repoDir }],
+    },
+  })
+
+  const commitsRes = await h.call('/api/v1/fs/git-commits', {
+    path: repoDir,
+    limit: 10,
+  })
+  assert.equal(commitsRes.status, 200)
+  assert.equal(commitsRes.body.isGitRepo, true)
+  assert.equal(commitsRes.body.commits.length, 2)
+  assert.equal(commitsRes.body.commits[0].subject, 'feat: add second file')
+
+  const secondSha = commitsRes.body.commits[0].sha as string
+  const statusRes = await h.call('/api/v1/fs/git-status', {
+    path: repoDir,
+    commitSha: secondSha,
+  })
+  assert.equal(statusRes.status, 200)
+  assert.equal(statusRes.body.commitSha, secondSha)
+  assert.deepEqual(
+    (statusRes.body.files as Array<{ path: string }>).map((f) => f.path),
+    ['second.txt'],
+  )
+
+  const diffRes = await h.call('/api/v1/fs/diff', {
+    path: repoDir,
+    filePath: 'second.txt',
+    commitSha: secondSha,
+  })
+  assert.equal(diffRes.status, 200)
+  assert.equal(diffRes.body.commitSha, secondSha)
+  assert.match(diffRes.body.diff as string, /\+world/)
+
+  // Invalid commitSha returns 400
+  const badStatus = await h.call('/api/v1/fs/git-status', {
+    path: repoDir,
+    commitSha: '--bad-ref',
+  })
+  assert.equal(badStatus.status, 400)
+})

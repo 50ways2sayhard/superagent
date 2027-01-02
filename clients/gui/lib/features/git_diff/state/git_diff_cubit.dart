@@ -54,6 +54,10 @@ class GitDiffTargetEntry extends Equatable {
   final String? prError;
   final bool refsLoading;
   final GitRefsView? refs;
+  final bool commitsLoading;
+  final GitCommitsView? commits;
+  final String? commitsError;
+  final String? activeCommitSha;
   final bool collapsed;
 
   const GitDiffTargetEntry({
@@ -67,11 +71,28 @@ class GitDiffTargetEntry extends Equatable {
     this.prError,
     this.refsLoading = false,
     this.refs,
+    this.commitsLoading = false,
+    this.commits,
+    this.commitsError,
+    this.activeCommitSha,
     this.collapsed = false,
   });
 
   GitDiffScope get scope => GitDiffScope.fromWire(target.scope);
   GitCompareMode get compareMode => GitCompareMode.fromWire(target.compareMode);
+  bool get isCommitFilterActive =>
+      activeCommitSha != null && activeCommitSha!.trim().isNotEmpty;
+
+  GitCommitInfoView? get activeCommit {
+    final sha = activeCommitSha?.trim();
+    if (sha == null || sha.isEmpty) return null;
+    final list = commits?.commits;
+    if (list == null) return null;
+    for (final c in list) {
+      if (c.sha == sha || c.shortSha == sha) return c;
+    }
+    return null;
+  }
 
   String get effectiveRepoPath {
     final repoRoot = status?.repoRoot.trim();
@@ -94,9 +115,11 @@ class GitDiffTargetEntry extends Equatable {
     return b == null || b == 'HEAD' || b.startsWith('HEAD (');
   }
 
-  /// True when comparing explicit refs where `sourceRef` is not the currently
-  /// checked-out branch, so mutating working-tree/PR actions must stay disabled.
+  /// True when viewing a single filtered commit or comparing explicit refs
+  /// where `sourceRef` is not the currently checked-out branch, so mutating
+  /// working-tree/PR actions must stay disabled.
   bool get isCrossBranchReadOnly {
+    if (isCommitFilterActive) return true;
     if (scope != GitDiffScope.compare) return false;
     final src = target.sourceRef?.trim();
     final checkedOut = status?.checkedOutBranch?.trim() ?? effectiveBranch;
@@ -106,6 +129,12 @@ class GitDiffTargetEntry extends Equatable {
   }
 
   String get diffContextLabel {
+    if (isCommitFilterActive) {
+      final matched = activeCommit;
+      if (matched != null) return matched.shortSha;
+      final sha = activeCommitSha!.trim();
+      return sha.length > 7 ? sha.substring(0, 7) : sha;
+    }
     if (scope == GitDiffScope.compare) {
       final dst = status?.targetRef ?? target.targetRef ?? '';
       final src = status?.sourceRef ?? target.sourceRef ?? 'HEAD';
@@ -135,6 +164,13 @@ class GitDiffTargetEntry extends Equatable {
     bool? refsLoading,
     GitRefsView? refs,
     bool clearRefs = false,
+    bool? commitsLoading,
+    GitCommitsView? commits,
+    bool clearCommits = false,
+    String? commitsError,
+    bool clearCommitsError = false,
+    String? activeCommitSha,
+    bool clearActiveCommitSha = false,
     bool? collapsed,
   }) {
     return GitDiffTargetEntry(
@@ -148,6 +184,14 @@ class GitDiffTargetEntry extends Equatable {
       prError: clearPrError ? null : (prError ?? this.prError),
       refsLoading: refsLoading ?? this.refsLoading,
       refs: clearRefs ? null : (refs ?? this.refs),
+      commitsLoading: commitsLoading ?? this.commitsLoading,
+      commits: clearCommits ? null : (commits ?? this.commits),
+      commitsError: clearCommitsError
+          ? null
+          : (commitsError ?? this.commitsError),
+      activeCommitSha: clearActiveCommitSha
+          ? null
+          : (activeCommitSha ?? this.activeCommitSha),
       collapsed: collapsed ?? this.collapsed,
     );
   }
@@ -164,6 +208,10 @@ class GitDiffTargetEntry extends Equatable {
     prError,
     refsLoading,
     refs,
+    commitsLoading,
+    commits,
+    commitsError,
+    activeCommitSha,
     collapsed,
   ];
 }
@@ -198,6 +246,7 @@ class GitDiffState extends Equatable {
   final bool mutationBusy;
   final String? mutationError;
   final String? mutationNotice;
+  final Map<(String, GitDiffScope, String), Set<String>> viewedFilesByScope;
 
   const GitDiffState._(
     this._commentsByFile,
@@ -224,6 +273,7 @@ class GitDiffState extends Equatable {
     this.mutationBusy = false,
     this.mutationError,
     this.mutationNotice,
+    this.viewedFilesByScope = const {},
   });
 
   factory GitDiffState({
@@ -246,6 +296,8 @@ class GitDiffState extends Equatable {
     bool mutationBusy = false,
     String? mutationError,
     String? mutationNotice,
+    Map<(String, GitDiffScope, String), Set<String>> viewedFilesByScope =
+        const {},
   }) {
     final (byFile, byLine, repoCount, fileCount) = _indexComments(
       reviewComments,
@@ -275,6 +327,7 @@ class GitDiffState extends Equatable {
       mutationBusy: mutationBusy,
       mutationError: mutationError,
       mutationNotice: mutationNotice,
+      viewedFilesByScope: viewedFilesByScope,
     );
   }
 
@@ -363,7 +416,43 @@ class GitDiffState extends Equatable {
   String? get prError => activeEntry?.prError;
   GitRefsView? get refs => activeEntry?.refs;
   bool get refsLoading => activeEntry?.refsLoading ?? false;
+  GitCommitsView? get commits => activeEntry?.commits;
+  bool get commitsLoading => activeEntry?.commitsLoading ?? false;
+  String? get commitsError => activeEntry?.commitsError;
+  String? get activeCommitSha => activeEntry?.activeCommitSha;
+  GitCommitInfoView? get activeCommit => activeEntry?.activeCommit;
+  bool get isCommitFilterActive => activeEntry?.isCommitFilterActive ?? false;
   bool get isCrossBranchReadOnly => activeEntry?.isCrossBranchReadOnly ?? false;
+
+  static (String, GitDiffScope, String) viewedScopeKey(
+    GitDiffTargetEntry entry,
+  ) => (entry.id, entry.scope, entry.activeCommitSha?.trim() ?? '');
+
+  Set<String> viewedFilesForEntry(String targetId) {
+    final entry = entryById(targetId);
+    if (entry == null) return const {};
+    return viewedFilesByScope[viewedScopeKey(entry)] ?? const {};
+  }
+
+  bool isFileViewed(String filePath, {String? targetId}) {
+    final entry = targetId != null ? entryById(targetId) : activeEntry;
+    if (entry == null) return false;
+    final set = viewedFilesByScope[viewedScopeKey(entry)];
+    return set != null && set.contains(filePath);
+  }
+
+  int viewedFileCountForEntry(String targetId) {
+    final entry = entryById(targetId);
+    final files = entry?.status?.files;
+    if (entry == null || files == null || files.isEmpty) return 0;
+    final set = viewedFilesByScope[viewedScopeKey(entry)];
+    if (set == null || set.isEmpty) return 0;
+    var count = 0;
+    for (final f in files) {
+      if (set.contains(f.path)) count++;
+    }
+    return count;
+  }
 
   GitChangedFileView? get selectedFile {
     final files = activeEntry?.status?.files;
@@ -514,6 +603,7 @@ class GitDiffState extends Equatable {
     bool clearMutationError = false,
     String? mutationNotice,
     bool clearMutationNotice = false,
+    Map<(String, GitDiffScope, String), Set<String>>? viewedFilesByScope,
   }) {
     final nextComments = reviewComments ?? this.reviewComments;
     final (
@@ -576,6 +666,7 @@ class GitDiffState extends Equatable {
       mutationNotice: clearMutationNotice
           ? null
           : (mutationNotice ?? this.mutationNotice),
+      viewedFilesByScope: viewedFilesByScope ?? this.viewedFilesByScope,
     );
   }
 
@@ -600,6 +691,7 @@ class GitDiffState extends Equatable {
     mutationBusy,
     mutationError,
     mutationNotice,
+    viewedFilesByScope,
   ];
 }
 
@@ -615,6 +707,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   final Map<String, int> _statusReqIds = {};
   final Map<String, int> _prReqIds = {};
   final Map<String, int> _refsReqIds = {};
+  final Map<String, int> _commitsReqIds = {};
   final Map<(String, GitDiffScope), List<ReviewCommentDraft>> _draftBuckets =
       {};
   int _diffRequestId = 0;
@@ -728,7 +821,15 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         id = 't${_nextTargetSeq++}';
       }
       usedIds.add(id);
-      out.add(GitDiffTargetEntry(id: id, target: t));
+      out.add(
+        GitDiffTargetEntry(
+          id: id,
+          target: t,
+          activeCommitSha: t.commitSha?.trim().isNotEmpty == true
+              ? t.commitSha!.trim()
+              : null,
+        ),
+      );
     }
     return out;
   }
@@ -823,6 +924,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     final entry = GitDiffTargetEntry(
       id: _allocTargetId(target),
       target: target,
+      activeCommitSha: target.commitSha?.trim().isNotEmpty == true
+          ? target.commitSha!.trim()
+          : null,
     );
     emit(
       state.copyWith(
@@ -853,6 +957,10 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     final nextComments = state.reviewComments
         .where((c) => c.targetKey != targetId)
         .toList();
+    final nextViewed = {
+      for (final kv in state.viewedFilesByScope.entries)
+        if (kv.key.$1 != targetId) kv.key: kv.value,
+    };
     emit(
       state.copyWith(
         entries: nextEntries,
@@ -863,6 +971,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearSelection: removedActive,
         clearDiffError: removedActive,
         reviewComments: nextComments,
+        viewedFilesByScope: Map.unmodifiable(nextViewed),
       ),
     );
     if (removedActive && nextActiveId != null) {
@@ -929,8 +1038,15 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearPrStatus: true,
         clearPrError: true,
         clearRefs: true,
+        clearCommits: true,
+        clearCommitsError: true,
+        clearActiveCommitSha: true,
       ),
     );
+    final nextViewed = {
+      for (final kv in state.viewedFilesByScope.entries)
+        if (kv.key.$1 != active.id) kv.key: kv.value,
+    };
     emit(
       state.copyWith(
         clearSelectedFilePath: true,
@@ -939,6 +1055,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearSelection: true,
         clearDiffError: true,
         reviewComments: [...otherComments, ...loadedComments],
+        viewedFilesByScope: Map.unmodifiable(nextViewed),
         clearMutationError: true,
         clearMutationNotice: true,
       ),
@@ -986,7 +1103,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     }
     _updateEntry(
       active.id,
-      (e) => e.copyWith(target: nextTarget, clearStatusError: true),
+      (e) => e.copyWith(
+        target: nextTarget,
+        clearStatusError: true,
+        clearCommits: true,
+        clearCommitsError: true,
+        clearActiveCommitSha: true,
+      ),
     );
     emit(
       state.copyWith(
@@ -1020,7 +1143,13 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     );
     _updateEntry(
       active.id,
-      (e) => e.copyWith(target: nextTarget, clearStatusError: true),
+      (e) => e.copyWith(
+        target: nextTarget,
+        clearStatusError: true,
+        clearCommits: true,
+        clearCommitsError: true,
+        clearActiveCommitSha: true,
+      ),
     );
     emit(
       state.copyWith(
@@ -1048,6 +1177,114 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   void setViewMode(GitDiffViewMode mode) {
     if (state.viewMode == mode) return;
     emit(state.copyWith(viewMode: mode));
+  }
+
+  void toggleFileViewed(String filePath, {String? targetId}) {
+    final currentlyViewed = state.isFileViewed(filePath, targetId: targetId);
+    setFileViewed(filePath, !currentlyViewed, targetId: targetId);
+  }
+
+  void setFileViewed(String filePath, bool viewed, {String? targetId}) {
+    final entry = targetId != null
+        ? state.entryById(targetId)
+        : state.activeEntry;
+    if (entry == null) return;
+    final key = GitDiffState.viewedScopeKey(entry);
+    final current = state.viewedFilesByScope[key] ?? const <String>{};
+    if (viewed && current.contains(filePath)) return;
+    if (!viewed && !current.contains(filePath)) return;
+    final nextSet = Set<String>.of(current);
+    if (viewed) {
+      nextSet.add(filePath);
+    } else {
+      nextSet.remove(filePath);
+    }
+    final nextMap = Map<(String, GitDiffScope, String), Set<String>>.of(
+      state.viewedFilesByScope,
+    );
+    if (nextSet.isEmpty) {
+      nextMap.remove(key);
+    } else {
+      nextMap[key] = Set<String>.unmodifiable(nextSet);
+    }
+    emit(state.copyWith(viewedFilesByScope: Map.unmodifiable(nextMap)));
+  }
+
+  Future<void> selectCommit(String? commitSha, {String? targetId}) async {
+    final entry = targetId != null
+        ? state.entryById(targetId)
+        : state.activeEntry;
+    if (entry == null) return;
+    final trimmed = commitSha?.trim();
+    final nextSha = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (entry.activeCommitSha == nextSha) return;
+    _updateEntry(
+      entry.id,
+      (e) => e.copyWith(
+        activeCommitSha: nextSha,
+        clearActiveCommitSha: nextSha == null,
+        clearStatusError: true,
+      ),
+    );
+    // Preserve existing inline review comments when toggling commit filters.
+    emit(
+      state.copyWith(
+        clearActiveDiff: true,
+        hunks: const [],
+        clearSelection: true,
+        clearDiffError: true,
+      ),
+    );
+    await loadStatus(targetId: entry.id);
+  }
+
+  Future<void> loadCommits(String targetId, {String? query}) async {
+    final fs = _fs;
+    final entry = state.entryById(targetId);
+    if (fs == null || entry == null) return;
+    final repoPath = entry.effectiveRepoPath;
+    if (repoPath.isEmpty) return;
+    final reqId = (_commitsReqIds[targetId] ?? 0) + 1;
+    _commitsReqIds[targetId] = reqId;
+    _updateEntry(
+      targetId,
+      (e) => e.copyWith(commitsLoading: true, clearCommitsError: true),
+    );
+    try {
+      final result = await fs.gitCommits(
+        path: repoPath,
+        scope: entry.scope.wireValue,
+        baseRef: entry.scope == GitDiffScope.base
+            ? (entry.status?.baseRef ?? entry.target.targetRef)
+            : null,
+        sourceRef: entry.scope == GitDiffScope.compare
+            ? (entry.status?.sourceRef ?? entry.target.sourceRef)
+            : null,
+        targetRef: entry.scope == GitDiffScope.compare
+            ? (entry.status?.targetRef ?? entry.target.targetRef)
+            : null,
+        query: query,
+        planId: state.planId,
+        ticketId: state.ticketId,
+      );
+      if (isClosed || _commitsReqIds[targetId] != reqId) return;
+      _updateEntry(
+        targetId,
+        (e) => e.copyWith(commitsLoading: false, commits: result),
+      );
+    } catch (e) {
+      if (isClosed || _commitsReqIds[targetId] != reqId) return;
+      _updateEntry(
+        targetId,
+        (ent) => ent.copyWith(
+          commitsLoading: false,
+          commitsError: formatHubError(
+            e,
+            fallbackPrefix: 'Failed to load git commits',
+          ),
+        ),
+      );
+    }
   }
 
   void toggleLineSelection(int flatIndex, {bool extendRange = false}) {
@@ -1299,6 +1536,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         compareMode: entry.scope == GitDiffScope.compare
             ? entry.compareMode.wireValue
             : null,
+        commitSha: entry.activeCommitSha,
         planId: state.planId,
         ticketId: state.ticketId,
       );
@@ -1308,6 +1546,14 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         entry.id,
         (e) => e.copyWith(statusLoading: false, status: result),
       );
+
+      final refreshedEntry = state.entryById(entry.id);
+      if (result.isGitRepo &&
+          refreshedEntry != null &&
+          refreshedEntry.commits == null &&
+          !refreshedEntry.commitsLoading) {
+        unawaited(loadCommits(entry.id));
+      }
 
       final isActive = state.activeEntry?.id == entry.id;
       if (isActive) {
@@ -1524,6 +1770,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         compareMode: entry.scope == GitDiffScope.compare
             ? entry.compareMode.wireValue
             : null,
+        commitSha: entry.activeCommitSha,
         planId: state.planId,
         ticketId: state.ticketId,
       );

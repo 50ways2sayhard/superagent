@@ -190,6 +190,18 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? ticketId,
   });
 
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  });
+
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -197,6 +209,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   });
@@ -210,6 +223,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   });
@@ -1693,6 +1707,36 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    final data = await call('fs/git-commits', {
+      'path': path.trim(),
+      'scope': scope,
+      if (baseRef != null && baseRef.trim().isNotEmpty)
+        'baseRef': baseRef.trim(),
+      if (sourceRef != null && sourceRef.trim().isNotEmpty)
+        'sourceRef': sourceRef.trim(),
+      if (targetRef != null && targetRef.trim().isNotEmpty)
+        'targetRef': targetRef.trim(),
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'limit': ?limit,
+      'planId': ?planId,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
+    });
+    return GitCommitsView.fromJson(data);
+  }
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -1700,6 +1744,7 @@ class SuperAgentClient implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
@@ -1714,6 +1759,8 @@ class SuperAgentClient implements SuperAgentTransport {
         'targetRef': targetRef.trim(),
       if (compareMode != null && compareMode.trim().isNotEmpty)
         'compareMode': compareMode.trim(),
+      if (commitSha != null && commitSha.trim().isNotEmpty)
+        'commitSha': commitSha.trim(),
       'planId': ?planId,
       if (ticketId != null && ticketId.trim().isNotEmpty)
         'ticketId': ticketId.trim(),
@@ -1731,6 +1778,7 @@ class SuperAgentClient implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
@@ -1748,6 +1796,8 @@ class SuperAgentClient implements SuperAgentTransport {
         'targetRef': targetRef.trim(),
       if (compareMode != null && compareMode.trim().isNotEmpty)
         'compareMode': compareMode.trim(),
+      if (commitSha != null && commitSha.trim().isNotEmpty)
+        'commitSha': commitSha.trim(),
       'planId': ?planId,
       if (ticketId != null && ticketId.trim().isNotEmpty)
         'ticketId': ticketId.trim(),

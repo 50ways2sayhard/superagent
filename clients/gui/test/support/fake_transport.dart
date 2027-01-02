@@ -1670,6 +1670,17 @@ class FakeTransport implements SuperAgentTransport {
   final Map<String, GitStatusView> gitStatuses = {};
   final Map<String, GitFileDiffView> gitDiffs = {};
   final Map<String, GitRefsView> gitRefsMap = {};
+  final Map<String, GitCommitsView> gitCommitsMap = {};
+  Future<GitCommitsView> Function({
+    required String path,
+    required String scope,
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+  })?
+  onGitCommits;
   Future<GitStatusView> Function(String? path, String scope, String? baseRef)?
   onGitStatus;
   Future<GitFileDiffView> Function(
@@ -1702,6 +1713,43 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    calls.add('gitCommits:$path:$scope:${query ?? ''}');
+    if (onGitCommits != null) {
+      return onGitCommits!(
+        path: path,
+        scope: scope,
+        baseRef: baseRef,
+        sourceRef: sourceRef,
+        targetRef: targetRef,
+        query: query,
+        limit: limit,
+      );
+    }
+    final scopedHit = gitCommitsMap['$path:$scope'];
+    if (scopedHit != null) return scopedHit;
+    final hit = gitCommitsMap[path];
+    if (hit != null) return hit;
+    return GitCommitsView(
+      isGitRepo: true,
+      repoRoot: path,
+      baseRef: targetRef ?? baseRef ?? 'main',
+      sourceRef: sourceRef ?? 'HEAD',
+      commits: const [],
+    );
+  }
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -1709,12 +1757,23 @@ class FakeTransport implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
-    calls.add('gitStatus:${path ?? ''}:$scope');
+    final commitSuffix = commitSha != null && commitSha.isNotEmpty
+        ? ':$commitSha'
+        : '';
+    calls.add('gitStatus:${path ?? ''}:$scope$commitSuffix');
     if (onGitStatus != null) {
       return onGitStatus!(path, scope, targetRef ?? baseRef);
+    }
+    if (commitSha != null && commitSha.isNotEmpty) {
+      final commitHit =
+          gitStatuses['${path ?? ''}:$scope:commit:$commitSha'] ??
+          gitStatuses['${path ?? ''}:commit:$commitSha'] ??
+          gitStatuses['commit:$commitSha'];
+      if (commitHit != null) return commitHit;
     }
     final compareHit =
         gitStatuses['${path ?? ''}:$scope:$sourceRef:$targetRef:$compareMode'];
@@ -1732,6 +1791,7 @@ class FakeTransport implements SuperAgentTransport {
       sourceRef: sourceRef,
       targetRef: targetRef ?? baseRef,
       compareMode: compareMode,
+      commitSha: commitSha,
       files: const [],
     );
   }
@@ -1746,12 +1806,22 @@ class FakeTransport implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
-    calls.add('gitDiff:$path:$filePath:$scope');
+    final commitSuffix = commitSha != null && commitSha.isNotEmpty
+        ? ':$commitSha'
+        : '';
+    calls.add('gitDiff:$path:$filePath:$scope$commitSuffix');
     if (onGitDiff != null) {
       return onGitDiff!(path, filePath, scope, targetRef ?? baseRef);
+    }
+    if (commitSha != null && commitSha.isNotEmpty) {
+      final commitHit =
+          gitDiffs['$path:$filePath:commit:$commitSha'] ??
+          gitDiffs['$filePath:commit:$commitSha'];
+      if (commitHit != null) return commitHit;
     }
     final repoScopedHit = gitDiffs['$path:$filePath:$scope'];
     if (repoScopedHit != null) return repoScopedHit;
@@ -1769,6 +1839,7 @@ class FakeTransport implements SuperAgentTransport {
       sourceRef: sourceRef,
       targetRef: targetRef ?? baseRef,
       compareMode: compareMode,
+      commitSha: commitSha,
       oldPath: oldPath,
     );
   }
