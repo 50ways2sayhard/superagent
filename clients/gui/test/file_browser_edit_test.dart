@@ -126,6 +126,8 @@ void main() {
     Duration autoSaveDebounce = const Duration(milliseconds: 50),
     String hubUrl = 'http://127.0.0.1:7788',
     VoidCallback? onTabBuild,
+    double monoFontSize = defaultMonoFontSize,
+    TextScaler textScaler = TextScaler.noScaling,
   }) async {
     tester.view.physicalSize = viewportSize;
     tester.view.devicePixelRatio = 1.0;
@@ -153,25 +155,29 @@ void main() {
         value: bloc,
         child: MaterialApp(
           theme: buildAppMaterialTheme(fTheme),
-          home: AppTheme(
-            data: fTheme,
-            child: Scaffold(
-              body: BlocBuilder<ConnectionBloc, HubConnectionState>(
-                builder: (context, conn) => FileBrowserTab(
-                  tab: RightPanelTab(
-                    id: 'files-1',
-                    kind: RightPanelTabKind.files,
-                    rootPath: projectPath,
-                    previewFilePath: initialFilePath,
+          home: MediaQuery(
+            data: MediaQueryData(size: viewportSize, textScaler: textScaler),
+            child: AppTheme(
+              data: fTheme,
+              child: Scaffold(
+                body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                  builder: (context, conn) => FileBrowserTab(
+                    tab: RightPanelTab(
+                      id: 'files-1',
+                      kind: RightPanelTabKind.files,
+                      rootPath: projectPath,
+                      previewFilePath: initialFilePath,
+                    ),
+                    isAdmin: conn.user?.admin == true,
+                    isLoopbackHub: NativeDirectoryPicker.isLoopbackHubUrl(
+                      conn.hubUrl,
+                    ),
+                    projects: gov.projects,
+                    monoFontSize: monoFontSize,
+                    externalEditor: externalEditor,
+                    autoSaveDebounceDuration: autoSaveDebounce,
+                    onTabBuild: onTabBuild,
                   ),
-                  isAdmin: conn.user?.admin == true,
-                  isLoopbackHub: NativeDirectoryPicker.isLoopbackHubUrl(
-                    conn.hubUrl,
-                  ),
-                  projects: gov.projects,
-                  externalEditor: externalEditor,
-                  autoSaveDebounceDuration: autoSaveDebounce,
-                  onTabBuild: onTabBuild,
                 ),
               ),
             ),
@@ -1179,6 +1185,81 @@ void main() {
       // Sanity check that 10 keystrokes finish well below the unvirtualized
       // baseline (~2.3s+); generous threshold avoids CI flakiness.
       expect(sw.elapsedMilliseconds, lessThan(5000));
+    },
+  );
+
+  testWidgets(
+    'editor gutter stays single-line and widens dynamically for 5+ digit line numbers, large monoFontSize, and textScaler',
+    (tester) async {
+      final transport = buildTransport();
+      final manyLines = List.generate(12000, (i) => 'l$i').join('\n');
+      transport.filePreviews['/repo/app/README.md'] = FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: manyLines.length,
+        mtimeMs: 1000,
+        truncated: false,
+        content: manyLines,
+      );
+      final editor = _RecordingExternalEditor();
+      await pumpFileBrowser(
+        tester,
+        transport: transport,
+        externalEditor: editor,
+        monoFontSize: 20.0,
+        textScaler: const TextScaler.linear(1.5),
+      );
+
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+
+      final gutterFinder = find.byKey(
+        const Key('shell.fileBrowser.editorGutter'),
+      );
+      final gutterList = tester.widget<ListView>(gutterFinder);
+      final prototypeText = gutterList.prototypeItem! as Text;
+      expect(prototypeText.maxLines, 1);
+      expect(prototypeText.softWrap, isFalse);
+
+      final renderedTexts = tester
+          .widgetList<Text>(
+            find.descendant(of: gutterFinder, matching: find.byType(Text)),
+          )
+          .toList();
+      expect(renderedTexts, isNotEmpty);
+      for (final text in renderedTexts) {
+        expect(text.maxLines, 1);
+        expect(text.softWrap, isFalse);
+      }
+
+      // With 5-digit line numbers (12000), monoFontSize=20, and textScaler=1.5,
+      // gutter width must dynamically expand well past the old 68.0 clamp.
+      final gutterSize = tester.getSize(gutterFinder);
+      expect(gutterSize.width, greaterThan(68.0));
+
+      // Scroll to the bottom so 5-digit line numbers (12000) are rendered
+      // without wrapping or clipping inside the prototypeItem line height.
+      gutterList.controller!.jumpTo(
+        gutterList.controller!.position.maxScrollExtent,
+      );
+      await tester.pump();
+
+      final lastLineFinder = find.descendant(
+        of: gutterFinder,
+        matching: find.text('12000'),
+      );
+      expect(lastLineFinder, findsOneWidget);
+      final firstLineHeight = tester
+          .getSize(
+            find
+                .descendant(of: gutterFinder, matching: find.byType(Text))
+                .first,
+          )
+          .height;
+      final lastLineSize = tester.getSize(lastLineFinder);
+      expect(lastLineSize.height, closeTo(firstLineHeight, 0.5));
     },
   );
 

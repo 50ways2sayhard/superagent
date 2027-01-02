@@ -1898,6 +1898,25 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
+  double _computeEditorGutterWidth(
+    int lineCount,
+    TextStyle gutterTextStyle,
+    TextScaler textScaler,
+    TextDirection textDirection,
+  ) {
+    final digitCount = math.max(2, lineCount.toString().length);
+    final painter = TextPainter(
+      text: TextSpan(text: '8' * digitCount, style: gutterTextStyle),
+      maxLines: 1,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout();
+    final measuredWidth = painter.width;
+    painter.dispose();
+    // Horizontal padding (4 left + 8 right) + 1px right border + 3px buffer.
+    return math.max(32.0, (measuredWidth + 16.0).ceilToDouble());
+  }
+
   Widget _buildEditorView(AppThemeData theme, FileBrowserState state) {
     final tokens = context.visualTokens;
     final mono = buildMonoTextStyle(
@@ -1942,13 +1961,14 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                   ValueListenableBuilder<int>(
                     valueListenable: _editorLineCount,
                     builder: (context, lineCount, _) {
-                      final gutterWidth =
-                          (lineCount.toString().length * 8.0 + 14).clamp(
-                            32.0,
-                            68.0,
-                          );
                       final gutterTextStyle = mono.copyWith(
                         color: tokens.textTertiary,
+                      );
+                      final gutterWidth = _computeEditorGutterWidth(
+                        lineCount,
+                        gutterTextStyle,
+                        MediaQuery.textScalerOf(context),
+                        Directionality.of(context),
                       );
                       return IgnorePointer(
                         child: Container(
@@ -1966,11 +1986,15 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                             itemCount: lineCount,
                             prototypeItem: Text(
                               '0',
+                              maxLines: 1,
+                              softWrap: false,
                               textAlign: TextAlign.right,
                               style: gutterTextStyle,
                             ),
                             itemBuilder: (context, index) => Text(
                               '${index + 1}',
+                              maxLines: 1,
+                              softWrap: false,
                               textAlign: TextAlign.right,
                               style: gutterTextStyle,
                             ),
