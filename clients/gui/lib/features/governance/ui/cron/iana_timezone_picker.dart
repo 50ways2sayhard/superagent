@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
@@ -74,80 +76,90 @@ class _IanaTimezonePickerState extends State<IanaTimezonePicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AccessiblePopover(
-          alignEnd: false,
-          popupGap: 4,
-          minWidth: 340,
-          maxWidth: 340,
-          bare: true,
-          contentBuilder: (menuContext, close) => _IanaTimezoneDropdownBody(
-            options: _allOptions,
-            selectedTimezone: currentTz,
-            onSelect: (tzId) {
-              close();
-              _selectTimezone(tzId);
-            },
-          ),
-          triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
-              SaTextField(
-                key: const Key('shell.cron.tzField'),
-                enabled: widget.enabled,
-                controller: widget.controller,
-                onChanged: (value) {
-                  if (value == _lastText) return;
-                  _lastText = value;
-                  widget.onChanged();
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final viewportMaxWidth = (MediaQuery.sizeOf(context).width - 24.0)
+                .clamp(0.0, 340.0);
+            final popoverWidth = constraints.hasBoundedWidth
+                ? math.min(viewportMaxWidth, constraints.maxWidth)
+                : viewportMaxWidth;
+            return AccessiblePopover(
+              alignEnd: false,
+              popupGap: 4,
+              minWidth: 0,
+              maxWidth: popoverWidth,
+              bare: true,
+              contentBuilder: (menuContext, close) => _IanaTimezoneDropdownBody(
+                options: _allOptions,
+                selectedTimezone: currentTz,
+                maxWidth: popoverWidth,
+                onSelect: (tzId) {
+                  close();
+                  _selectTimezone(tzId);
                 },
-                labelWidget: const Text('时区'),
-                descriptionWidget: Text(
-                  offsetHint != null
-                      ? '当前偏移：$offsetHint · 从内置 IANA 时区库选择，留空为本机时区'
-                      : '从内置 IANA 时区库选择，留空为本机时区',
-                  style: helperStyle,
-                ),
-                hint: '留空为本机时区（例如：America/New_York、Asia/Shanghai）',
-                leading: Icon(
-                  LucideIcons.globe,
-                  size: 14,
-                  color: theme.colors.mutedForeground,
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (widget.enabled && currentTz.isNotEmpty)
-                      AppIconButton.compact(
-                        key: const Key('shell.cron.tzClear'),
-                        semanticLabel: '清除时区',
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusXs,
-                        ),
-                        padding: const EdgeInsets.all(4),
-                        onPress: () => _selectTimezone(''),
-                        child: Icon(
-                          LucideIcons.x,
-                          size: 13,
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
-                    AppIconButton.compact(
-                      key: const Key('shell.cron.tzDropdown'),
-                      focusNode: triggerFocusNode,
-                      expanded: expanded,
-                      semanticLabel: '选择内置 IANA 时区',
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
-                      padding: const EdgeInsets.all(4),
-                      onPress: widget.enabled ? toggle : null,
-                      child: Icon(
-                        LucideIcons.chevronDown,
-                        size: 14,
-                        color: theme.colors.mutedForeground,
-                      ),
-                    ),
-                  ],
-                ),
               ),
+              triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+                  SaTextField(
+                    key: const Key('shell.cron.tzField'),
+                    enabled: widget.enabled,
+                    controller: widget.controller,
+                    onChanged: (value) {
+                      if (value == _lastText) return;
+                      _lastText = value;
+                      widget.onChanged();
+                    },
+                    labelWidget: const Text('时区'),
+                    descriptionWidget: Text(
+                      offsetHint != null
+                          ? '当前偏移：$offsetHint · 从内置 IANA 时区库选择，留空为本机时区'
+                          : '从内置 IANA 时区库选择，留空为本机时区',
+                      style: helperStyle,
+                    ),
+                    hint: '留空为本机时区（例如：America/New_York、Asia/Shanghai）',
+                    leading: Icon(
+                      LucideIcons.globe,
+                      size: 14,
+                      color: theme.colors.mutedForeground,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.enabled && currentTz.isNotEmpty)
+                          AppIconButton.compact(
+                            key: const Key('shell.cron.tzClear'),
+                            semanticLabel: '清除时区',
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
+                            padding: const EdgeInsets.all(4),
+                            onPress: () => _selectTimezone(''),
+                            child: Icon(
+                              LucideIcons.x,
+                              size: 13,
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
+                        AppIconButton.compact(
+                          key: const Key('shell.cron.tzDropdown'),
+                          focusNode: triggerFocusNode,
+                          expanded: expanded,
+                          semanticLabel: '选择内置 IANA 时区',
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
+                          padding: const EdgeInsets.all(4),
+                          onPress: widget.enabled ? toggle : null,
+                          child: Icon(
+                            LucideIcons.chevronDown,
+                            size: 14,
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+            );
+          },
         ),
         if (widget.errorText != null) ...[
           const SizedBox(height: 4),
@@ -165,11 +177,13 @@ class _IanaTimezonePickerState extends State<IanaTimezonePicker> {
 class _IanaTimezoneDropdownBody extends StatefulWidget {
   final List<IanaTimezoneOption> options;
   final String selectedTimezone;
+  final double maxWidth;
   final ValueChanged<String> onSelect;
 
   const _IanaTimezoneDropdownBody({
     required this.options,
     required this.selectedTimezone,
+    required this.maxWidth,
     required this.onSelect,
   });
 
@@ -196,8 +210,14 @@ class _IanaTimezoneDropdownBodyState extends State<_IanaTimezoneDropdownBody> {
         ? widget.options
         : widget.options.where((o) => o.matchesQuery(_query)).toList();
 
+    final viewportMaxWidth = (MediaQuery.sizeOf(context).width - 24.0).clamp(
+      0.0,
+      340.0,
+    );
+    final popoverWidth = math.min(widget.maxWidth, viewportMaxWidth);
+
     return SizedBox(
-      width: 340,
+      width: popoverWidth,
       child: CompletionPopupSurface(
         containerKey: const Key('shell.cron.tzPopover'),
         maxHeight: 300,
