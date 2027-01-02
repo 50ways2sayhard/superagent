@@ -93,6 +93,28 @@ function commandSignature(server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'com
   return `${server.name}\0${server.cwd}\0${server.command}`
 }
 
+function envRecordsEqual(a?: Record<string, string>, b?: Record<string, string>): boolean {
+  const keysA = a ? Object.keys(a) : []
+  const keysB = b ? Object.keys(b) : []
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (!b || !Object.prototype.hasOwnProperty.call(b, k) || a![k] !== b[k]) {
+      return false
+    }
+  }
+  return true
+}
+
+function serverRuntimeConfigChanged(prev: LaunchServerConfig, next: LaunchServerConfig): boolean {
+  return (
+    prev.command !== next.command ||
+    prev.cwd !== next.cwd ||
+    prev.port !== next.port ||
+    prev.url !== next.url ||
+    !envRecordsEqual(prev.env, next.env)
+  )
+}
+
 async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): Promise<boolean> {
   return new Promise((resolveOk) => {
     const sock = createConnection({ port, host })
@@ -519,6 +541,50 @@ export class DevServerSupervisor implements PreviewManagerPort {
       throw new Error(written.error)
     }
     this.#invalidateWorkspaceCache(ws)
+    const nextByName = new Map(written.config.servers.map((s) => [s.name, s]))
+    const stops: Promise<void>[] = []
+    for (const [name, rt] of [...ws.servers.entries()]) {
+      const nextCfg = nextByName.get(name)
+      if (!nextCfg) {
+        if (rt.child) {
+          rt.stopping = true
+          const child = rt.child
+          this.#appendLog(ws, name, 'system', `Stopping "${name}" (removed from launch.json)`)
+          stops.push(
+            terminateProcessGroup(child, this.#stopGraceMs).then(() => {
+              rt.child = null
+              rt.pid = undefined
+              rt.status = 'stopped'
+              rt.stopping = false
+            }),
+          )
+        }
+        ws.servers.delete(name)
+      } else if (serverRuntimeConfigChanged(rt.server, nextCfg)) {
+        if (rt.child) {
+          rt.stopping = true
+          const child = rt.child
+          this.#appendLog(ws, name, 'system', `Stopping "${name}" (config changed in launch.json)`)
+          stops.push(
+            terminateProcessGroup(child, this.#stopGraceMs).then(() => {
+              rt.child = null
+              rt.pid = undefined
+              rt.status = 'stopped'
+              rt.stopping = false
+            }),
+          )
+        } else {
+          rt.status = 'stopped'
+          rt.pid = undefined
+        }
+        rt.server = nextCfg
+      } else {
+        rt.server = nextCfg
+      }
+    }
+    if (stops.length > 0) {
+      await Promise.all(stops)
+    }
     if (opts?.approveCommands) {
       for (const s of written.config.servers) {
         ws.approvedCommands.add(commandSignature(s))
@@ -782,7 +848,8 @@ export class DevServerSupervisor implements PreviewManagerPort {
       filtered = filtered.filter((e) => e.server === target)
     }
     const entries = filtered.slice(-limit)
-    return { entries, nextSeq: ws.nextSeq }
+    const nextSeq = entries.length > 0 ? entries[entries.length - 1]!.seq : afterSeq
+    return { entries, nextSeq }
   }
 
   async #resolveAllowedTargetUrl(
