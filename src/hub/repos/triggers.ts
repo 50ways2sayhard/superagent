@@ -1,7 +1,12 @@
 import type { Trigger } from '../../domain/trigger.ts'
 import type { Db } from '../store/db.ts'
 import { escapeLikePrefix } from './kv.ts'
-import { forEachStringIdChunk } from './sql.ts'
+import {
+  actorTextPairKey,
+  forEachActorTextPairChunk,
+  forEachStringIdChunk,
+  type ActorTextPair,
+} from './sql.ts'
 
 export function getTriggerRecord(
   db: Db,
@@ -191,6 +196,41 @@ export function listLatestTicketIdsByTriggerDecisions(
       .all(...chunk) as unknown as { trigger_id: string; ticket_id: string }[]
     for (const r of rows) {
       if (!out.has(r.trigger_id)) out.set(r.trigger_id, r.ticket_id)
+    }
+  })
+  return out
+}
+
+export function listLatestTicketIdsByDecisionActorTextPairs(
+  db: Db,
+  pairs: readonly ActorTextPair[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  const bestIdByKey = new Map<string, number>()
+  forEachActorTextPairChunk(pairs, (_chunk, valuesSql, params) => {
+    const rows = db
+      .prepare(
+        `WITH pairs(author, text) AS (VALUES ${valuesSql})
+         SELECT pairs.author, pairs.text, decision.ticket_id, decision.id
+           FROM pairs
+           JOIN decision
+             ON decision.ticket_id IS NOT NULL
+            AND json_extract(decision.candidate, '$.actor') = pairs.author
+            AND json_extract(decision.candidate, '$.text') = pairs.text`,
+      )
+      .all(...params) as unknown as {
+      author: string
+      text: string
+      ticket_id: string
+      id: number
+    }[]
+    for (const r of rows) {
+      const key = actorTextPairKey(r.author, r.text)
+      const prevId = bestIdByKey.get(key)
+      if (prevId === undefined || r.id > prevId) {
+        bestIdByKey.set(key, r.id)
+        out.set(key, r.ticket_id)
+      }
     }
   })
   return out
