@@ -630,6 +630,7 @@ class FakeConnectionSessionPort implements ConnectionSessionPort {
     int? syncGeneration,
     bool? isWebSocketConnected,
     bool? isForeground,
+    bool isAdmin = true,
     String hubUrl = 'http://127.0.0.1:8787',
     HubRepositories? repositories,
   }) {
@@ -641,11 +642,31 @@ class FakeConnectionSessionPort implements ConnectionSessionPort {
         isForeground: isForeground ?? _session.isForeground,
         syncGeneration: syncGeneration ?? (_session.syncGeneration + 1),
         hubUrl: hubUrl,
-        isAdmin: true,
+        isAdmin: isAdmin,
         userLogin: 'alice',
         repositories: repositories ?? _session.repositories,
         hubChanges: _remoteChangesController.stream,
         uiActions: _uiActionsController.stream,
+        routerHistoryStorage: _session.routerHistoryStorage,
+      ),
+    );
+  }
+
+  void setAdmin(bool isAdmin) {
+    if (!_session.isConnected) return;
+    emitSession(
+      HubConnectionSession(
+        isConnected: true,
+        isWebSocketConnected: _session.isWebSocketConnected,
+        isForeground: _session.isForeground,
+        syncGeneration: _session.syncGeneration,
+        hubUrl: _session.hubUrl,
+        isAdmin: isAdmin,
+        userLogin: _session.userLogin,
+        clientSessionId: _session.clientSessionId,
+        repositories: _session.repositories,
+        hubChanges: _session.hubChanges,
+        uiActions: _session.uiActions,
         routerHistoryStorage: _session.routerHistoryStorage,
       ),
     );

@@ -556,6 +556,15 @@ DiffReviewTarget resolveDiffReviewTarget({
   return const DiffReviewTarget.workbench();
 }
 
+/// Sanitizes an untrusted identifier or path before embedding it inside a
+/// single-line Markdown inline code span (`` `...` ``).
+///
+/// Replaces `\r`/`\n` with spaces and strips backticks so external metadata
+/// (e.g. a crafted file path, thread ID, or comment ID) cannot break out of
+/// the inline code span or inject new Markdown/instruction lines.
+String _sanitizeInlineCodeValue(String value) =>
+    value.replaceAll(RegExp(r'[\r\n]+'), ' ').replaceAll('`', '').trim();
+
 /// Formats a single GitHub PR review thread into a structured-reference-only
 /// agent prompt.
 ///
@@ -583,27 +592,31 @@ String formatPrReviewThreadPrompt(
       'Please inspect and address this GitHub ${prTag}review thread:',
     );
   }
-  final trimmedRepo = repoPath?.trim() ?? '';
-  if (trimmedRepo.isNotEmpty) {
-    buf.writeln('- **Repository**: `$trimmedRepo`');
+  final safeRepo = _sanitizeInlineCodeValue(repoPath ?? '');
+  if (safeRepo.isNotEmpty) {
+    buf.writeln('- **Repository**: `$safeRepo`');
   }
   if (prNumber != null) {
     buf.writeln('- **PR**: `#$prNumber`');
   }
-  final trimmedPrUrl = prUrl?.trim() ?? '';
-  if (trimmedPrUrl.isNotEmpty) {
-    buf.writeln('- **PR URL**: $trimmedPrUrl');
+  final safePrUrl = _sanitizeInlineCodeValue(prUrl ?? '');
+  if (safePrUrl.isNotEmpty) {
+    buf.writeln('- **PR URL**: $safePrUrl');
   }
-  buf.writeln('- **Thread ID**: `${thread.id}`');
+  final safeThreadId = _sanitizeInlineCodeValue(thread.id);
+  buf.writeln('- **Thread ID**: `$safeThreadId`');
   final line = thread.effectiveLine;
-  final loc = line != null ? '${thread.path}:$line' : thread.path;
-  buf.writeln('- **Location**: `$loc` (${thread.diffSide})');
+  final safePath = _sanitizeInlineCodeValue(thread.path);
+  final loc = line != null ? '$safePath:$line' : safePath;
+  final safeDiffSide = _sanitizeInlineCodeValue(thread.diffSide);
+  buf.writeln('- **Location**: `$loc` ($safeDiffSide)');
   if (thread.isOutdated) {
     buf.writeln('- **Status**: outdated');
   }
   final commentIds = [
     for (final c in thread.comments)
-      if (c.id.trim().isNotEmpty) c.id.trim(),
+      if (_sanitizeInlineCodeValue(c.id).isNotEmpty)
+        _sanitizeInlineCodeValue(c.id),
   ];
   if (commentIds.isNotEmpty) {
     buf.writeln(
@@ -652,30 +665,34 @@ String formatPrReviewBatchPrompt(
       'Please inspect and address these ${threads.length} unresolved GitHub ${prTag}review threads:',
     );
   }
-  final trimmedRepo = repoPath?.trim() ?? '';
-  if (trimmedRepo.isNotEmpty) {
-    buf.writeln('- **Repository**: `$trimmedRepo`');
+  final safeRepo = _sanitizeInlineCodeValue(repoPath ?? '');
+  if (safeRepo.isNotEmpty) {
+    buf.writeln('- **Repository**: `$safeRepo`');
   }
   if (prNumber != null) {
     buf.writeln('- **PR**: `#$prNumber`');
   }
-  final trimmedPrUrl = prUrl?.trim() ?? '';
-  if (trimmedPrUrl.isNotEmpty) {
-    buf.writeln('- **PR URL**: $trimmedPrUrl');
+  final safePrUrl = _sanitizeInlineCodeValue(prUrl ?? '');
+  if (safePrUrl.isNotEmpty) {
+    buf.writeln('- **PR URL**: $safePrUrl');
   }
   for (var i = 0; i < threads.length; i++) {
     final thread = threads[i];
     final line = thread.effectiveLine;
-    final loc = line != null ? '${thread.path}:$line' : thread.path;
+    final safePath = _sanitizeInlineCodeValue(thread.path);
+    final loc = line != null ? '$safePath:$line' : safePath;
+    final safeThreadId = _sanitizeInlineCodeValue(thread.id);
+    final safeDiffSide = _sanitizeInlineCodeValue(thread.diffSide);
     final commentIds = [
       for (final c in thread.comments)
-        if (c.id.trim().isNotEmpty) c.id.trim(),
+        if (_sanitizeInlineCodeValue(c.id).isNotEmpty)
+          _sanitizeInlineCodeValue(c.id),
     ];
     final commentPart = commentIds.isNotEmpty
         ? ' — comments: `${commentIds.join('`, `')}`'
         : '';
     buf.writeln(
-      '${i + 1}. Thread `${thread.id}` at `$loc` (${thread.diffSide})$commentPart',
+      '${i + 1}. Thread `$safeThreadId` at `$loc` ($safeDiffSide)$commentPart',
     );
   }
   buf
