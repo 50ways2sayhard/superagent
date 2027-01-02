@@ -742,7 +742,8 @@ void main() {
 
         // Advance saveSuccessNonce to non-zero first.
         insights.add(
-          const InsightsDecisionAdded(
+          const InsightsDecisionUpdated(
+            id: 1,
             kind: 'decided',
             topic: 'seed',
             quote: 'seed quote',
@@ -853,7 +854,8 @@ void main() {
 
         // Advance saveSuccessNonce to non-zero first.
         insights.add(
-          const InsightsDecisionAdded(
+          const InsightsDecisionUpdated(
+            id: 1,
             kind: 'decided',
             topic: 'seed-topic',
             quote: 'seed-quote',
@@ -1102,10 +1104,11 @@ void main() {
 
         // Advance saveSuccessNonce to non-zero first.
         insights.add(
-          const InsightsDecisionAdded(
-            kind: 'decided',
-            topic: 'seed',
-            quote: 'seed quote',
+          const InsightsMemorySaved(
+            horizon: 'long_term',
+            scopeKind: 'global',
+            key: 'seed.memory',
+            abstractText: 'seed abstract',
           ),
         );
         await insights.stream.firstWhere((s) => s.saveSuccessNonce > 0);
@@ -1152,7 +1155,8 @@ void main() {
 
         // Unrelated mutation while memory.save is in flight must not pop the dialog.
         insights.add(
-          const InsightsDecisionAdded(
+          const InsightsDecisionUpdated(
+            id: 1,
             kind: 'decided',
             topic: 'concurrent',
             quote: 'unrelated',
