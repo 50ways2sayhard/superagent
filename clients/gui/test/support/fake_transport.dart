@@ -5523,14 +5523,46 @@ class FakeTransport implements SuperAgentTransport {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) async {
-    calls.add('preview/restart:$server');
-    return previewStartServer(
-      project: project,
-      path: path,
-      server: server,
-      confirmed: true,
+    calls.add('preview/restart:$server:$confirmed');
+    final cur = await previewState(project: project, path: path);
+    final target = cur.servers.where((s) => s.name == server).firstOrNull;
+    if (!confirmed && target != null && !target.approved) {
+      throw const SuperAgentApiException(
+        400,
+        'explicit user confirmation (confirmed: true) is required before running a server command for the first time',
+        {'code': 'CONFIRMATION_REQUIRED'},
+      );
+    }
+    final updated = [
+      for (final s in cur.servers)
+        if (s.name == server)
+          PreviewServerStateView(
+            name: s.name,
+            framework: s.framework,
+            command: s.command,
+            cwd: s.cwd,
+            port: s.port,
+            url: s.url,
+            env: s.env,
+            status: 'running',
+            pid: 4243,
+            approved: true,
+            requiresConfirmation: false,
+          )
+        else
+          s,
+    ];
+    currentPreviewState = WorkspacePreviewStateView(
+      workspaceRoot: cur.workspaceRoot,
+      configPath: cur.configPath,
+      hasConfig: cur.hasConfig,
+      autoVerify: cur.autoVerify,
+      servers: updated,
+      verification: cur.verification,
     );
+    return currentPreviewState!;
   }
 
   @override

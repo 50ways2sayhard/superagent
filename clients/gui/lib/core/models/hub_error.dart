@@ -33,6 +33,8 @@ String formatHubError(Object error, {String? fallbackPrefix}) {
         return '该工单已结束，如需继续处理请先重新打开工单';
       case 'TICKET_BUSY':
         return '该工单正在执行或排队中，请等待当前运行完成后再重试';
+      case 'CONFIRMATION_REQUIRED':
+        return '服务命令或环境变量尚未确认或已变更，请确认后再运行';
     }
 
     if (error.status == 401) {
