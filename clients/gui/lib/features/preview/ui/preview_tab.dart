@@ -518,17 +518,17 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       children: [
         autoVerifyRow,
         if (ver.isVerified)
-          LiveStatusRegion(
-            label: previewVerifiedLabel,
-            kind: LiveStatusKind.status,
-            child: Container(
-              key: const Key('preview.toolbar.verifiedBadge'),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: tokens.statusSuccessSurface,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.statusSuccessBorder),
-              ),
+          Container(
+            key: const Key('preview.toolbar.verifiedBadge'),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: tokens.statusSuccessSurface,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              border: Border.all(color: tokens.statusSuccessBorder),
+            ),
+            child: LiveStatusRegion(
+              label: previewVerifiedLabel,
+              kind: LiveStatusKind.status,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -551,17 +551,17 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
             ),
           )
         else if (ver.isFailed)
-          LiveStatusRegion(
-            label: previewVerifyFailedLabel,
-            kind: LiveStatusKind.alert,
-            child: Container(
-              key: const Key('preview.toolbar.failedBadge'),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: tokens.dangerSurface,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.alertBorder),
-              ),
+          Container(
+            key: const Key('preview.toolbar.failedBadge'),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: tokens.dangerSurface,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              border: Border.all(color: tokens.alertBorder),
+            ),
+            child: LiveStatusRegion(
+              label: previewVerifyFailedLabel,
+              kind: LiveStatusKind.alert,
               child: Text(
                 previewVerifyFailedLabel,
                 style: theme.typography.body.xs.copyWith(

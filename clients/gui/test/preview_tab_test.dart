@@ -2794,7 +2794,7 @@ void main() {
           final badgeFinder = find.byKey(entry.badgeKey);
           expect(badgeFinder, findsOneWidget);
 
-          final liveRegionFinder = find.ancestor(
+          final liveRegionFinder = find.descendant(
             of: badgeFinder,
             matching: find.byType(LiveStatusRegion),
           );

@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/dock_toolbar.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../state/review_comment.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
@@ -919,11 +920,15 @@ class _InlinePrReviewThreadCardState extends State<InlinePrReviewThreadCard> {
                         ),
                         const SizedBox(width: 6),
                         Expanded(
-                          child: Text(
-                            widget.errorText!,
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11,
-                              color: tokens.dangerText,
+                          child: LiveStatusRegion(
+                            label: widget.errorText!,
+                            kind: LiveStatusKind.alert,
+                            child: Text(
+                              widget.errorText!,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 11,
+                                color: tokens.dangerText,
+                              ),
                             ),
                           ),
                         ),

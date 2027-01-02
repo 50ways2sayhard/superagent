@@ -11,6 +11,7 @@ import '../../../core/ui_labels.dart';
 import '../../../core/widgets/accessible_popover_trigger.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../state/preview_cubit.dart';
 
@@ -148,6 +149,7 @@ class DevServersPopover extends StatelessWidget {
                           close();
                           onEditLaunchJson!();
                         },
+                        // live-region-static
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -250,27 +252,32 @@ class DevServersPopover extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '$previewConfigErrorPrefix（.superagent/launch.json）',
-                                style: theme.typography.body.xs.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: tokens.dangerText,
+                          child: LiveStatusRegion(
+                            label:
+                                '$previewConfigErrorPrefix（.superagent/launch.json）：$trimmedConfigError',
+                            kind: LiveStatusKind.alert,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$previewConfigErrorPrefix（.superagent/launch.json）',
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.dangerText,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                trimmedConfigError,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  color: tokens.dangerText,
-                                  height: 1.4,
+                                const SizedBox(height: 3),
+                                Text(
+                                  trimmedConfigError,
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 11,
+                                    color: tokens.dangerText,
+                                    height: 1.4,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ],

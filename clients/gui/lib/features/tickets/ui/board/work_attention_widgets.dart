@@ -416,6 +416,7 @@ class WorkAttentionOverflowBanners extends StatelessWidget {
                 semanticLabel:
                     '当前有 $hiddenSearchAttentionCount 项待你决定被搜索隐藏，点击清除搜索',
                 onTap: onClearSearch,
+                // live-region-static
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -471,6 +472,7 @@ class WorkAttentionOverflowBanners extends StatelessWidget {
                 semanticLabel:
                     '其他项目还有 $hiddenOtherProjectAttentionCount 项待你决定，点击查看全部项目',
                 onTap: onClearProjectScope,
+                // live-region-static
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,

@@ -8,7 +8,9 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 
 /// Shared interactive per-ticket workspace checklist card.
 ///
@@ -266,23 +268,28 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
                 if (widget.error != null &&
                     widget.error!.trim().isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    widget.error!,
+                  FormErrorBanner.inline(
+                    message: widget.error!,
                     style: theme.typography.body.xs.copyWith(
                       fontSize: 11,
-                      color: theme.colors.destructive,
+                      color: tokens.dangerText,
                     ),
                   ),
                 ],
                 if (!widget.readOnly) ...[
                   const SizedBox(height: 6),
                   if (atLimit)
-                    Text(
-                      '已达单工作区 ${TicketTodoItem.maxItems} 项待办上限，请先清理或完成已有项。',
-                      key: const Key('workspace.todo.limitNotice'),
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11,
-                        color: tokens.textTertiary,
+                    LiveStatusRegion(
+                      label:
+                          '已达单工作区 ${TicketTodoItem.maxItems} 项待办上限，请先清理或完成已有项。',
+                      kind: LiveStatusKind.status,
+                      child: Text(
+                        '已达单工作区 ${TicketTodoItem.maxItems} 项待办上限，请先清理或完成已有项。',
+                        key: const Key('workspace.todo.limitNotice'),
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11,
+                          color: tokens.textTertiary,
+                        ),
                       ),
                     )
                   else
@@ -316,6 +323,7 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
         children: [
           FocusableInteractiveControl(
             key: Key('workspace.todo.toggle.${item.id}'),
+            checked: item.isCompleted,
             semanticLabel: item.isCompleted
                 ? '取消完成 ${item.content}'
                 : '完成 ${item.content}',

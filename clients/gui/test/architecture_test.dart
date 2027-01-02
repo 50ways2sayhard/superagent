@@ -593,11 +593,7 @@ void main() {
   });
 
   test('unapproved enforceMinTargetSize: false or sub-24px minTargetSize overrides are forbidden in lib/', () {
-    const allowedOptOutFiles = <String>{
-      // Compact tick-rail minimap intentionally uses a 10.5px vertical pitch
-      // (4px vertical padding around the 2.5px bar) while keeping 24px width.
-      'features/conversation/ui/conversation_minimap.dart',
-    };
+    const allowedOptOutFiles = <String>{};
     final disableRe = RegExp(r'\benforceMinTargetSize\s*:\s*false\b');
     final subMinRe = RegExp(
       r'\bminTargetSize\s*:\s*(?:0(?:\.0+)?|1?\d(?:\.\d+)?|2[0-3](?:\.\d+)?)\b',
@@ -1119,6 +1115,260 @@ void main() {
       findViolations(
         '// live-region-static\nErrorCallout.custom(child: const Text("Static notice"))',
         'features/example/static_banner.dart',
+      ),
+      isEmpty,
+    );
+  });
+
+  test('raw Container widgets using dangerSurface outside approved banner primitives require LiveStatusRegion or // live-region-static', () {
+    const approvedPrimitiveFiles = <String>{
+      'core/widgets/action_feedback.dart',
+      'core/widgets/dock_guardrails.dart',
+      'core/widgets/error_callout.dart',
+      'features/shell/ui/chrome/banners.dart',
+    };
+    final containerRe = RegExp(r'\bContainer\s*\(');
+    final dangerSurfaceRe = RegExp(r'\bdangerSurface\b');
+    final liveRegionRe = RegExp(r'\bLiveStatusRegion\s*\(');
+    final staticAnnotationRe = RegExp(r'//\s*live-region-static\b');
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    bool hasStaticAnnotation(List<String> rawLines, int lineNum) {
+      final idx = lineNum - 1;
+      if (idx >= 0 &&
+          idx < rawLines.length &&
+          staticAnnotationRe.hasMatch(rawLines[idx])) {
+        return true;
+      }
+      for (var i = idx - 1; i >= 0; i--) {
+        final trimmed = rawLines[i].trim();
+        if (trimmed.isEmpty) continue;
+        if (staticAnnotationRe.hasMatch(trimmed)) return true;
+        if (!trimmed.startsWith('//')) break;
+      }
+      return false;
+    }
+
+    String stripTopLevelChildArg(String body) {
+      final childRe = RegExp(r'\bchild\s*:');
+      var depth = 0;
+      for (var i = 0; i < body.length; i++) {
+        final ch = body[i];
+        if (ch == '(' || ch == '[' || ch == '{') {
+          depth++;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          depth--;
+        } else if (depth == 0) {
+          final match = childRe.matchAsPrefix(body, i);
+          if (match != null) {
+            var end = match.end;
+            var argDepth = 0;
+            while (end < body.length) {
+              final c = body[end];
+              if (c == '(' || c == '[' || c == '{') {
+                argDepth++;
+              } else if (c == ')' || c == ']' || c == '}') {
+                argDepth--;
+              } else if (c == ',' && argDepth == 0) {
+                break;
+              }
+              end++;
+            }
+            return body.substring(0, i) + body.substring(end);
+          }
+        }
+      }
+      return body;
+    }
+
+    List<String> findViolations(String source, String rel) {
+      if (approvedPrimitiveFiles.contains(rel)) return const [];
+      final rawLines = source.split('\n');
+      final cleaned = stripLineComments(source);
+      final found = <String>[];
+      for (final m in containerRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final body = cleaned.substring(openParen + 1, closeParen);
+        final ownArgs = stripTopLevelChildArg(body);
+        if (!dangerSurfaceRe.hasMatch(ownArgs)) continue;
+        final lineNum = lineOfOffset(cleaned, m.start);
+        if (hasStaticAnnotation(rawLines, lineNum)) continue;
+        if (!liveRegionRe.hasMatch(body)) {
+          found.add('$rel:$lineNum');
+        }
+      }
+      return found;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use DockStatusBanner.error, ErrorCallout, or ShellStatusBanner (or wrap message text in LiveStatusRegion / annotate legitimate static surfaces with `// live-region-static`) instead of raw dangerSurface Container banners (WCAG 2.2 SC 4.1.3).',
+    );
+
+    // Self-checks: unguarded raw dangerSurface Container is flagged, while
+    // LiveStatusRegion, // live-region-static, and approved primitives pass.
+    expect(
+      findViolations(
+        'Container(decoration: BoxDecoration(color: tokens.dangerSurface), child: const Text("Silent error"))',
+        'features/example/raw_danger_banner.dart',
+      ),
+      ['features/example/raw_danger_banner.dart:1'],
+    );
+    expect(
+      findViolations(
+        'Container(decoration: BoxDecoration(color: tokens.dangerSurface), child: LiveStatusRegion(label: "Err", kind: LiveStatusKind.alert, child: const Text("Err")))',
+        'features/example/live_danger_banner.dart',
+      ),
+      isEmpty,
+    );
+    expect(
+      findViolations(
+        '// live-region-static\nContainer(decoration: BoxDecoration(color: tokens.dangerSurface), child: const Text("Static notice"))',
+        'features/example/static_danger_notice.dart',
+      ),
+      isEmpty,
+    );
+    expect(
+      findViolations(
+        'Container(decoration: BoxDecoration(color: tokens.dangerSurface), child: const Text("Primitive"))',
+        'core/widgets/dock_guardrails.dart',
+      ),
+      isEmpty,
+    );
+  });
+
+  test('showAppDialog/showSaDialog calls in lib/ expose SemanticsRole.dialog route semantics', () {
+    final dialogCallRe = RegExp(
+      r'\b(show(?:App|Sa)Dialog)(?:\s*<[^>]*>)?\s*\(',
+    );
+    final dialogRoleRe = RegExp(r'\bSemanticsRole\.dialog\b');
+    final saDialogRe = RegExp(
+      r'\b(?:SaDialog(?:\.custom)?|GuardedAuthoringDialog)\s*\(',
+    );
+    final localDialogWidgetRe = RegExp(r'\b(_?[A-Z]\w*Dialog)\s*\(');
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    List<String> findViolations(String source, String rel) {
+      if (rel == 'core/widgets/app_dialog.dart') return const [];
+      final cleaned = stripLineComments(source);
+      final found = <String>[];
+      for (final m in dialogCallRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final body = cleaned.substring(openParen + 1, closeParen);
+        final lineNum = lineOfOffset(cleaned, m.start);
+        if (dialogRoleRe.hasMatch(body) || saDialogRe.hasMatch(body)) {
+          continue;
+        }
+        final delegatesToLocalDialog = localDialogWidgetRe.allMatches(body).any(
+          (dm) {
+            final widgetName = dm.group(1)!;
+            return RegExp('class\\s+${RegExp.escape(widgetName)}\\b')
+                    .hasMatch(cleaned) &&
+                (saDialogRe.hasMatch(cleaned) ||
+                    dialogRoleRe.hasMatch(cleaned));
+          },
+        );
+        if (!delegatesToLocalDialog) {
+          found.add('$rel:$lineNum');
+        }
+      }
+      return found;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Every showAppDialog/showSaDialog call must wrap its modal in SaDialog (which provides SemanticsRole.dialog) or an explicit Semantics(role: SemanticsRole.dialog, scopesRoute: true, namesRoute: true) (WCAG 2.2 SC 4.1.2).',
+    );
+
+    // Self-checks: verify unlabeled showAppDialog/showSaDialog calls are caught
+    // while SaDialog and explicit SemanticsRole.dialog calls pass.
+    expect(
+      findViolations(
+        'showAppDialog(context: context, builder: (_) => Container(child: const Text("Raw")))',
+        'features/example/unlabeled_app_dialog.dart',
+      ),
+      ['features/example/unlabeled_app_dialog.dart:1'],
+    );
+    expect(
+      findViolations(
+        'showSaDialog(context: context, builder: (_) => Container(child: const Text("Raw")))',
+        'features/example/unlabeled_sa_dialog.dart',
+      ),
+      ['features/example/unlabeled_sa_dialog.dart:1'],
+    );
+    expect(
+      findViolations(
+        'showAppDialog(context: context, builder: (_) => SaDialog.custom(semanticLabel: "Unsaved", namesRoute: true, child: const Text("Unsaved")))',
+        'features/example/labeled_app_dialog.dart',
+      ),
+      isEmpty,
+    );
+    expect(
+      findViolations(
+        'showSaDialog(context: context, builder: (_) => Semantics(role: SemanticsRole.dialog, container: true, explicitChildNodes: true, scopesRoute: true, namesRoute: true, child: const Text("Unsaved")))',
+        'features/example/explicit_semantics_sa_dialog.dart',
       ),
       isEmpty,
     );
@@ -1723,6 +1973,7 @@ void onTap(dynamic bloc) {
         r'\b(?:onVerticalDragUpdate|onHorizontalDragUpdate|onPanUpdate)\s*:\s*(?!null\b)',
       );
       final nullOnTapRe = RegExp(r'\bonTap\s*:\s*null\b');
+      final nonNullTapUpRe = RegExp(r'\bonTapUp\s*:\s*(?!null\b)');
       final violations = <String>[];
       for (final m in callRe.allMatches(cleaned)) {
         var i = m.end;
@@ -1741,7 +1992,8 @@ void onTap(dynamic bloc) {
           depth == 0 ? i - 1 : cleaned.length,
         );
         if (dragHandlerRe.hasMatch(argSlice) &&
-            nullOnTapRe.hasMatch(argSlice)) {
+            nullOnTapRe.hasMatch(argSlice) &&
+            !nonNullTapUpRe.hasMatch(argSlice)) {
           violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
         }
       }
@@ -1762,7 +2014,7 @@ void onTap(dynamic bloc) {
         isEmpty,
         reason:
             'Drag-resizable handles must provide a single-pointer alternative '
-            '(such as AccessiblePaneResizeHandle) instead of setting onTap: null.',
+            '(such as AccessiblePaneResizeHandle or non-null onTapUp) instead of setting onTap: null.',
       );
 
       // Negative self-check.
@@ -1777,7 +2029,7 @@ FocusableInteractiveControl(
         ['a.dart:1'],
       );
 
-      // Positive self-checks: non-null onTap with drag, or onTap: null without drag.
+      // Positive self-checks: non-null onTap or onTapUp with drag, or onTap: null without drag.
       expect(
         scanDragOnlyFocusableControls('''
 FocusableInteractiveControl(
@@ -1786,6 +2038,17 @@ FocusableInteractiveControl(
   child: const SizedBox(),
 )
 ''', 'b.dart'),
+        isEmpty,
+      );
+      expect(
+        scanDragOnlyFocusableControls('''
+FocusableInteractiveControl(
+  onTap: null,
+  onTapUp: (d) => jumpTo(d),
+  onVerticalDragUpdate: (d) => scroll(d),
+  child: const SizedBox(),
+)
+''', 'b2.dart'),
         isEmpty,
       );
       expect(
