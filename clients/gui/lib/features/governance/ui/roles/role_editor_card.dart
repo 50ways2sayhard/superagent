@@ -480,7 +480,6 @@ class _RoleEditorCardState extends State<RoleEditorCard>
 
   @override
   Widget build(BuildContext context) {
-    watchGovernanceBlocInstance();
     final theme = context.theme;
     final providerItems = _providerNameItems();
     final modelItems = _modelIdItems();

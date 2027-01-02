@@ -96,7 +96,6 @@ class _ProjectsSectionState extends State<ProjectsSection>
 
   @override
   Widget build(BuildContext context) {
-    watchGovernanceBlocInstance();
     final theme = context.theme;
     final conn = widget.conn;
     final gov = widget.gov;

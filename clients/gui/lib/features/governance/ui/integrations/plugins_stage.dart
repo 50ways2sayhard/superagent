@@ -484,7 +484,6 @@ class _PluginsStageState extends State<PluginsStage>
 
   @override
   Widget build(BuildContext context) {
-    watchGovernanceBlocInstance();
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;
