@@ -13,6 +13,7 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
@@ -1058,10 +1059,14 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(
-                              errorText,
-                              style: theme.typography.body.xs.copyWith(
-                                color: tokens.dangerText,
+                            child: LiveStatusRegion(
+                              label: errorText,
+                              kind: LiveStatusKind.alert,
+                              child: Text(
+                                errorText,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: tokens.dangerText,
+                                ),
                               ),
                             ),
                           ),

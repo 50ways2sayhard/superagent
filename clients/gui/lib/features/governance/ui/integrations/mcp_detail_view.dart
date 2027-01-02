@@ -13,6 +13,7 @@ import '../shared/governance_detail_lifecycle.dart';
 import 'mcp_form_controller.dart';
 import 'mcp_form_sections.dart';
 import 'watches_summary_card.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -409,11 +410,15 @@ class _McpDetailViewState extends State<McpDetailView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  status.lastError ?? '服务连接异常。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.dangerText,
-                    fontWeight: FontWeight.w500,
+                LiveStatusRegion(
+                  label: status.lastError ?? '服务连接异常。',
+                  kind: LiveStatusKind.alert,
+                  child: Text(
+                    status.lastError ?? '服务连接异常。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.dangerText,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
                 if (widget.isAdmin) ...[

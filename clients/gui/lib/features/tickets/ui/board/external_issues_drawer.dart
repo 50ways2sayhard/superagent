@@ -661,8 +661,8 @@ class _IssueListPane extends StatelessWidget {
                 children: [
                   Expanded(
                     child: LiveStatusRegion(
-                      kind: LiveStatusKind.alert,
                       label: state.error!,
+                      kind: LiveStatusKind.alert,
                       child: Text(
                         state.error!,
                         style: TextStyle(
@@ -1371,8 +1371,8 @@ class _IssueDetailPane extends StatelessWidget {
                       children: [
                         Expanded(
                           child: LiveStatusRegion(
-                            kind: LiveStatusKind.alert,
                             label: detailError!,
+                            kind: LiveStatusKind.alert,
                             child: Text(
                               detailError!,
                               style: TextStyle(

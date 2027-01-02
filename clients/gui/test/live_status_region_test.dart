@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show CheckedState, SemanticsRole, Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -17,6 +18,7 @@ import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/async_state_widgets.dart';
+import 'package:superagent_gui/core/widgets/dock_guardrails.dart';
 import 'package:superagent_gui/core/widgets/error_callout.dart';
 import 'package:superagent_gui/core/widgets/form_error_banner.dart';
 import 'package:superagent_gui/core/widgets/live_status_region.dart';
@@ -27,6 +29,7 @@ import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/connect/ui/connect_view.dart';
 import 'package:superagent_gui/features/conversation/ui/main_session_progress.dart';
+import 'package:superagent_gui/features/file_browser/ui/file_browser_tab.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
@@ -46,6 +49,7 @@ import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/board/board_stage.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/checkpoint_rewind_dialog.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/workspace_todo_checklist.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'support/fake_repositories.dart';
@@ -2432,6 +2436,584 @@ void main() {
               findsNothing,
             );
           }
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('FileBrowserTab live regions and unsaved-changes dialog semantics', () {
+    const projectPath = '/repo/app';
+    const projects = [
+      ProjectView(name: 'app', kind: 'local', path: projectPath),
+    ];
+
+    FakeTransport buildFileBrowserTransport() {
+      final transport = FakeTransport(initialProjects: projects);
+      transport.onListFsEntries = (path, showHidden) => const FsListingView(
+        path: projectPath,
+        home: '/repo',
+        parent: '/repo',
+        entries: [
+          FsEntryView(
+            name: 'README.md',
+            path: '/repo/app/README.md',
+            kind: 'file',
+            sizeBytes: 24,
+          ),
+          FsEntryView(
+            name: 'notes.txt',
+            path: '/repo/app/notes.txt',
+            kind: 'file',
+            sizeBytes: 12,
+          ),
+        ],
+      );
+      transport.filePreviews['/repo/app/README.md'] = const FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: 24,
+        mtimeMs: 1000,
+        truncated: false,
+        content: 'line 1\nline 2\n',
+      );
+      transport.filePreviews['/repo/app/notes.txt'] = const FsFilePreviewView(
+        path: '/repo/app/notes.txt',
+        name: 'notes.txt',
+        kind: 'text',
+        encoding: 'utf8',
+        sizeBytes: 12,
+        mtimeMs: 1000,
+        truncated: false,
+        content: 'hello notes\n',
+      );
+      return transport;
+    }
+
+    Future<void> pumpFileBrowser(
+      WidgetTester tester, {
+      required FakeTransport transport,
+    }) async {
+      tester.view.physicalSize = const Size(760, 720);
+      tester.view.devicePixelRatio = 1.0;
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      addTearDown(() async {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        await conn.close();
+      });
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:8787',
+          token: 'test-token',
+        ),
+      );
+      await tester.runAsync(() => conn.stream.firstWhere((s) => s.isConnected));
+      await tester.pumpWidget(
+        BlocProvider<ConnectionBloc>.value(
+          value: conn,
+          child: _wrapWithTheme(
+            FileBrowserTab(
+              tab: const RightPanelTab(
+                id: 'files-live',
+                kind: RightPanelTabKind.files,
+                rootPath: projectPath,
+                previewFilePath: '/repo/app/README.md',
+              ),
+              isAdmin: true,
+              isLoopbackHub: true,
+              projects: projects,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'conflict and save-error banners render via DockStatusBanner.error with alert liveRegion and accessible buttons',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          final transport = buildFileBrowserTransport();
+          await pumpFileBrowser(tester, transport: transport);
+
+          await tester.tap(
+            find.byKey(const Key('shell.fileBrowser.editButton')),
+          );
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('shell.fileBrowser.codeEditor')),
+            'conflicting edit',
+          );
+          await tester.pump();
+
+          // 1. Trigger external modification conflict.
+          transport.filePreviews['/repo/app/README.md'] =
+              const FsFilePreviewView(
+                path: '/repo/app/README.md',
+                name: 'README.md',
+                kind: 'text',
+                encoding: 'utf8',
+                sizeBytes: 12,
+                mtimeMs: 9999,
+                truncated: false,
+                content: 'disk edit\n',
+              );
+          await tester.tap(find.byKey(const Key('shell.fileBrowser.saveEdit')));
+          await tester.pumpAndSettle();
+
+          final conflictBannerFinder = find.byKey(
+            const Key('shell.fileBrowser.conflictBanner'),
+          );
+          expect(conflictBannerFinder, findsOneWidget);
+          expect(
+            tester.widget<DockStatusBanner>(conflictBannerFinder).tone,
+            DockStatusBannerTone.error,
+          );
+          final conflictLiveFinder = find.descendant(
+            of: conflictBannerFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(conflictLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(conflictLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester
+                .getSemantics(conflictLiveFinder)
+                .flagsCollection
+                .isLiveRegion,
+            isTrue,
+          );
+
+          final reloadBtn = find.byKey(
+            const Key('shell.fileBrowser.conflictReload'),
+          );
+          final overwriteBtn = find.byKey(
+            const Key('shell.fileBrowser.conflictOverwrite'),
+          );
+          expect(
+            find.ancestor(
+              of: reloadBtn,
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.ancestor(
+              of: overwriteBtn,
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsNothing,
+          );
+          expect(tester.getSemantics(reloadBtn).label, contains('重新加载'));
+          expect(tester.getSemantics(overwriteBtn).label, contains('强制覆盖'));
+
+          // 2. Reload from disk to clear conflict, re-enter edit mode, and trigger save error banner.
+          await tester.tap(reloadBtn);
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(const Key('shell.fileBrowser.editButton')),
+          );
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('shell.fileBrowser.codeEditor')),
+            'edit that fails to save',
+          );
+          await tester.pump();
+          transport.onWriteFile =
+              (path, content, expectedMtimeMs, force) async {
+                throw Exception('磁盘写入权限不足');
+              };
+          await tester.tap(find.byKey(const Key('shell.fileBrowser.saveEdit')));
+          await tester.pumpAndSettle();
+
+          final saveErrorBannerFinder = find.byKey(
+            const Key('shell.fileBrowser.saveErrorBanner'),
+          );
+          expect(saveErrorBannerFinder, findsOneWidget);
+          expect(
+            tester.widget<DockStatusBanner>(saveErrorBannerFinder).tone,
+            DockStatusBannerTone.error,
+          );
+          final saveErrorLiveFinder = find.descendant(
+            of: saveErrorBannerFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(saveErrorLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(saveErrorLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester
+                .getSemantics(saveErrorLiveFinder)
+                .flagsCollection
+                .isLiveRegion,
+            isTrue,
+          );
+
+          final dismissBtn = find.byKey(
+            const Key('shell.fileBrowser.dismissSaveError'),
+          );
+          expect(
+            find.ancestor(
+              of: dismissBtn,
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsNothing,
+          );
+          expect(tester.getSemantics(dismissBtn).label, contains('关闭错误提示'));
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      '_confirmUnsavedAction dialog exposes SemanticsRole.dialog with scopesRoute and namesRoute',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          final transport = buildFileBrowserTransport();
+          await pumpFileBrowser(tester, transport: transport);
+
+          await tester.tap(
+            find.byKey(const Key('shell.fileBrowser.editButton')),
+          );
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('shell.fileBrowser.codeEditor')),
+            'dirty unsaved content',
+          );
+          await tester.pump();
+
+          // Attempt to switch files to open _confirmUnsavedAction modal.
+          await tester.tap(find.text('notes.txt'));
+          await tester.pumpAndSettle();
+
+          final dialogFinder = find.byType(SaDialog);
+          expect(dialogFinder, findsOneWidget);
+          final dialogSemantics = tester.getSemantics(dialogFinder);
+          expect(dialogSemantics.role, SemanticsRole.dialog);
+          expect(dialogSemantics.flagsCollection.scopesRoute, isTrue);
+          expect(dialogSemantics.flagsCollection.namesRoute, isTrue);
+          expect(dialogSemantics.label, '存在未保存的更改');
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('WorkspaceTodoChecklist live regions and checkbox semantics', () {
+    testWidgets(
+      'error exposes alert liveRegion, limitNotice exposes status liveRegion, and toggles expose checked state',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          final todos = List<TicketTodoItem>.generate(
+            TicketTodoItem.maxItems,
+            (i) => TicketTodoItem(
+              id: 'todo-$i',
+              ticketId: 'T-todo-live',
+              content: '待办项 $i',
+              status: i.isEven ? 'completed' : 'pending',
+              source: 'user',
+              sortOrder: i,
+              createdAt: 1000 + i,
+              updatedAt: 1000 + i,
+            ),
+          );
+
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              SizedBox(
+                width: 360,
+                child: WorkspaceTodoChecklist(
+                  ticketId: 'T-todo-live',
+                  todos: todos,
+                  error: '同步待办失败：网络超时',
+                  onToggle: (_) {},
+                  onDelete: (_) {},
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          // widget.error renders through FormErrorBanner.inline with alert liveRegion.
+          final errorBannerFinder = find.byType(FormErrorBanner);
+          expect(errorBannerFinder, findsOneWidget);
+          final errorLiveFinder = find.descendant(
+            of: errorBannerFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(errorLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(errorLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester.getSemantics(errorLiveFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+
+          // workspace.todo.limitNotice exposes polite status liveRegion.
+          final limitFinder = find.byKey(
+            const Key('workspace.todo.limitNotice'),
+          );
+          expect(limitFinder, findsOneWidget);
+          final limitLiveFinder = find.ancestor(
+            of: limitFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(limitLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(limitLiveFinder).kind,
+            LiveStatusKind.status,
+          );
+          expect(
+            tester.getSemantics(limitLiveFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+
+          // Completed and pending toggles expose programmatic checked state.
+          final completedToggle = find.byKey(
+            const Key('workspace.todo.toggle.todo-0'),
+          );
+          final pendingToggle = find.byKey(
+            const Key('workspace.todo.toggle.todo-1'),
+          );
+          expect(
+            tester.getSemantics(completedToggle).flagsCollection.isChecked,
+            CheckedState.isTrue,
+          );
+          expect(
+            tester.getSemantics(pendingToggle).flagsCollection.isChecked,
+            CheckedState.isFalse,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('CheckpointRewindDialog right-pane diff live regions', () {
+    testWidgets(
+      'diff preparing, loading, error, and empty states expose live regions while keeping retry focusable',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        tester.view.physicalSize = const Size(1100, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final completers = <Completer<TicketCheckpointDiff>>[];
+        final fake = _TestLiveRegionTransport(
+          onTicketCheckpoints: (ticketId) async => TicketCheckpointsSnapshot(
+            ticketId: ticketId,
+            isGitWorkspace: true,
+            hasUncommittedChanges: false,
+            checkpoints: const [
+              TicketCheckpointView(
+                id: 'cp-1',
+                ticketId: 'T-cp-diff-live',
+                ref: 'refs/superagent/checkpoints/cp-1',
+                kind: 'pre_turn',
+                createdAt: 1700000000000,
+                promptSnippet: '检查点 1',
+                changedFileCount: 0,
+              ),
+            ],
+          ),
+        );
+        fake.onCheckpointDiff = (ticketId, checkpointId) {
+          final c = Completer<TicketCheckpointDiff>();
+          completers.add(c);
+          return c.future;
+        };
+
+        const ticket = TicketSummary(
+          id: 'T-cp-diff-live',
+          shortName: 'cp-diff-live',
+          phase: TicketPhase.idle,
+        );
+        fake.currentTickets = [ticket];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:8787',
+            token: 'test-token',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        final board = TicketBoardCubit(connection: conn);
+        await board.refresh();
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        detail.add(const TicketPanelOpened('T-cp-diff-live'));
+        await tester.pump();
+        addTearDown(() async {
+          for (final c in completers) {
+            if (!c.isCompleted) {
+              c.completeError(Exception('cancelled'));
+            }
+          }
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        try {
+          await tester.pumpWidget(
+            BlocProvider<TicketDetailBloc>.value(
+              value: detail,
+              child: _wrapWithTheme(
+                Builder(
+                  builder: (ctx) => Center(
+                    child: SaButton.custom(
+                      key: const Key('test.openRewindDiffLive'),
+                      onPressed: () =>
+                          showCheckpointRewindDialog(ctx, ticket: ticket),
+                      child: const Text('打开差异回退'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.tap(find.byKey(const Key('test.openRewindDiffLive')));
+          await tester.pump();
+          await tester.pump();
+
+          // Preparing state (before diff request settles into loading) or loading state.
+          final preparingText = find.text('正在准备差异预览…');
+          if (preparingText.evaluate().isNotEmpty) {
+            final preparingLive = find.ancestor(
+              of: preparingText,
+              matching: find.byType(LiveStatusRegion),
+            );
+            expect(preparingLive, findsOneWidget);
+            expect(
+              tester.widget<LiveStatusRegion>(preparingLive).kind,
+              LiveStatusKind.status,
+            );
+            expect(
+              tester.getSemantics(preparingLive).flagsCollection.isLiveRegion,
+              isTrue,
+            );
+          }
+
+          // Advance post-frame callback so diff enters loading state.
+          await tester.pump(const Duration(milliseconds: 50));
+
+          final loadingFinder = find.byKey(
+            const Key('shell.rewindDialog.diffLoading'),
+          );
+          expect(loadingFinder, findsOneWidget);
+          final loadingLive = find.descendant(
+            of: loadingFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(loadingLive, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(loadingLive).kind,
+            LiveStatusKind.status,
+          );
+          expect(
+            tester.getSemantics(loadingLive).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+
+          // Fail the first diff request -> diffError renders via FormErrorBanner.inline (alert)
+          // and keeps retry button outside LiveStatusRegion and focusable.
+          expect(completers, hasLength(1));
+          completers.first.completeError(Exception('差异计算失败'));
+          await tester.pumpAndSettle();
+
+          final diffErrorFinder = find.byKey(
+            const Key('shell.rewindDialog.diffError'),
+          );
+          expect(diffErrorFinder, findsOneWidget);
+          final diffErrorBanner = find.ancestor(
+            of: diffErrorFinder,
+            matching: find.byType(FormErrorBanner),
+          );
+          expect(diffErrorBanner, findsOneWidget);
+          final diffErrorLive = find.ancestor(
+            of: diffErrorFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(diffErrorLive, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(diffErrorLive).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester.getSemantics(diffErrorLive).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+
+          final retryBtn = find.widgetWithText(SaButton, '重试');
+          expect(retryBtn, findsOneWidget);
+          expect(
+            find.ancestor(
+              of: retryBtn,
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsNothing,
+          );
+          final retrySemantics = tester.getSemantics(retryBtn);
+          expect(retrySemantics.flagsCollection.isButton, isTrue);
+          expect(
+            retrySemantics.flagsCollection.isFocused,
+            isNot(Tristate.none),
+          );
+
+          // Tap retry and complete with empty diff -> diffEmpty exposes polite status liveRegion.
+          await tester.tap(retryBtn);
+          await tester.pump();
+          expect(completers, hasLength(2));
+          completers[1].complete(
+            const TicketCheckpointDiff(
+              ticketId: 'T-cp-diff-live',
+              checkpointId: 'cp-1',
+              files: [],
+              totalAdditions: 0,
+              totalDeletions: 0,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final diffEmptyFinder = find.byKey(
+            const Key('shell.rewindDialog.diffEmpty'),
+          );
+          expect(diffEmptyFinder, findsOneWidget);
+          final diffEmptyLive = find.descendant(
+            of: diffEmptyFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(diffEmptyLive, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(diffEmptyLive).kind,
+            LiveStatusKind.status,
+          );
+          expect(
+            tester.getSemantics(diffEmptyLive).flagsCollection.isLiveRegion,
+            isTrue,
+          );
         } finally {
           semantics.dispose();
         }
