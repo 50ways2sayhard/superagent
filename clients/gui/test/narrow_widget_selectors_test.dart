@@ -14,16 +14,19 @@ import 'package:superagent_gui/features/conversation/ui/cards/inline_task_card.d
 import 'package:superagent_gui/features/file_browser/ui/file_browser_tab.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/main_session/ui/router_conversation_view.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/shell/state/attention_summary.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/center/center_stage_pane.dart';
 import 'package:superagent_gui/features/shell/ui/dock/right_dock_pane.dart';
 import 'package:superagent_gui/features/shell/ui/sidebar/left_sidebar_pane.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/board/deliverables_library_view.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/right_panel_task_detail.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/ticket_inspector_pane.dart';
 
@@ -62,7 +65,7 @@ PlanActivityEntry _makePlanActivity(int id, {int planId = 1}) {
   );
 }
 
-Widget _wrapWithForui(Widget child) {
+Widget _wrapWithTheme(Widget child) {
   return MaterialApp(
     theme: ThemeData.light().copyWith(extensions: [AppVisualTokens.light]),
     home: AppTheme(
@@ -445,7 +448,7 @@ void main() {
               BlocProvider<MainSessionBloc>.value(value: mainSession),
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               Row(
                 children: [
                   Expanded(
@@ -884,7 +887,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1195,7 +1198,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1345,7 +1348,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1483,7 +1486,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1641,6 +1644,483 @@ void main() {
             .gov;
         expect(inspectorGov.watches.any((w) => w.id == 'watch-1'), isTrue);
         expect(inspectorGov.wakeups.any((w) => w.id == 'wake-1'), isTrue);
+      },
+    );
+  });
+
+  group('CenterStagePane artifacts stage selectors & DeliverablesLibraryView memoization', () {
+    testWidgets(
+      'unrelated TicketDetailBloc and GovernanceBloc emissions cause zero rebuilds in DeliverablesLibraryView while relevant updates propagate',
+      (tester) async {
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(name: 'alpha', kind: 'local', path: '/repo/alpha'),
+          ],
+          initialRoles: const [
+            RoleView(
+              name: 'coder',
+              avatar: '🤖',
+              prompt: 'Write clean code.',
+              providerKind: 'anthropic',
+              providerName: 'anthropic',
+              modelId: 'claude-sonnet-4-5',
+              collaboration: 'solo',
+            ),
+          ],
+        );
+        const ticket = TicketSummary(
+          id: 'T-art-1',
+          shortName: 't-art-1',
+          title: 'Active streaming ticket',
+          project: 'alpha',
+          role: 'coder',
+          phase: TicketPhase.working,
+        );
+        fake.currentTickets = [ticket];
+        fake.currentDeliverables = const [
+          DeliverableView(
+            reportId: 301,
+            ticketId: 'T-art-1',
+            ticketTitle: 'Active streaming ticket',
+            assignmentId: 'A-301',
+            role: 'coder',
+            project: 'alpha',
+            status: 'ready',
+            kind: 'report',
+            curated: true,
+            title: 'Initial Architecture Report',
+            body: 'Initial report body.',
+            at: 1_700_000_000_000,
+          ),
+        ];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final insights = InsightsBloc(connection: conn);
+        final board = TicketBoardCubit(connection: conn);
+        final plansBloc = PlansBloc(connection: conn);
+        final detailBloc = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detailBloc,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final dockCubit = RightDockCubit(connection: conn);
+
+        addTearDown(() async {
+          debugOnRebuildDirtyWidget = null;
+          await dockCubit.close();
+          await layoutCubit.close();
+          await mainSession.close();
+          await detailBloc.close();
+          await plansBloc.close();
+          await board.close();
+          await insights.close();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        await board.refresh();
+        if (!gov.state.roles.any((r) => r.name == 'coder')) {
+          await gov.stream.firstWhere(
+            (s) => s.roles.any((r) => r.name == 'coder'),
+          );
+        }
+        detailBloc.add(const GlobalDeliverablesRequested());
+        if (!detailBloc.state.globalDeliverablesLoaded ||
+            detailBloc.state.globalDeliverables.isEmpty) {
+          await detailBloc.stream.firstWhere(
+            (s) =>
+                s.globalDeliverablesLoaded && s.globalDeliverables.isNotEmpty,
+          );
+        }
+        layoutCubit.selectSection(NavSection.artifacts);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<GovernanceBloc>.value(value: gov),
+              BlocProvider<InsightsBloc>.value(value: insights),
+              BlocProvider<TicketBoardCubit>.value(value: board),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSession),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<RightDockCubit>.value(value: dockCubit),
+            ],
+            child: _wrapWithTheme(
+              const CenterStagePane(sizeClass: WindowSizeClass.expanded),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(DeliverablesLibraryView), findsOneWidget);
+        expect(find.text('Initial Architecture Report'), findsOneWidget);
+
+        var deliverablesViewRebuilds = 0;
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          if (element.widget is DeliverablesLibraryView) {
+            deliverablesViewRebuilds++;
+          }
+        };
+        debugResetDeliverablesMemoCounters();
+
+        // 1. Unrelated TicketDetailBloc updates: open ticket, activity, trace, context snapshot.
+        detailBloc.add(const TicketPanelOpened('T-art-1'));
+        await detailBloc.stream.firstWhere((s) => s.openTicketId == 'T-art-1');
+        await tester.pump();
+
+        fake.emitHubChange(
+          'ticket.activity',
+          ticketId: 'T-art-1',
+          activity: _makeTicketActivity(401),
+        );
+        await detailBloc.stream.firstWhere(
+          (s) => s.activity.any((a) => a.id == 401),
+        );
+        await tester.pump();
+
+        detailBloc.add(const TicketContextRequested(target: 'main'));
+        await detailBloc.stream.firstWhere(
+          (s) => s.contextTarget == 'main' && s.contextSnapshot != null,
+        );
+        await tester.pump();
+
+        expect(
+          deliverablesViewRebuilds,
+          0,
+          reason: 'DeliverablesLibraryView must not rebuild on unrelated TicketDetailBloc emissions (open ticket, activity, context snapshot)',
+        );
+        expect(debugDeliverablesProjectMapComputeCount, 0);
+        expect(debugDeliverablesSearchMergeComputeCount, 0);
+        expect(debugDeliverablesKindCountsComputeCount, 0);
+        expect(debugDeliverablesFilterComputeCount, 0);
+
+        // 2. Unrelated GovernanceBloc updates: projects, hook runs, watches/wakeups.
+        gov.add(
+          const GovernanceProjectSaved(
+            project: ProjectView(
+              name: 'gamma',
+              kind: 'local',
+              path: '/repo/gamma',
+            ),
+          ),
+        );
+        await gov.stream.firstWhere(
+          (s) => s.projects.any((p) => p.name == 'gamma'),
+        );
+        await tester.pump();
+
+        fake.currentCronJobs = const [
+          CronJobView(
+            job: 'nightly-audit',
+            cron: '0 0 * * *',
+            prompt: 'audit',
+            enabled: true,
+          ),
+        ];
+        gov.add(const GovernanceCronReloadRequested());
+        await gov.stream.firstWhere((s) => s.cronJobs.isNotEmpty);
+        await tester.pump();
+
+        fake.currentHookRuns = const [
+          HookRunView(
+            id: 'hr-art-1',
+            hookId: 'hook-1',
+            hookName: 'pre-check',
+            sourceScope: 'global',
+            event: 'ticket.created',
+            entityId: 'T-art-1',
+            command: 'echo ok',
+            cwd: '/repo/alpha',
+            status: 'ok',
+            createdAt: 1_700_000_000_000,
+          ),
+        ];
+        gov.add(const GovernanceHookRunsRequested());
+        await gov.stream.firstWhere((s) => s.hookRuns.isNotEmpty);
+        await tester.pump();
+
+        fake.currentWatches = const [
+          ExternalWatchView(
+            id: 'watch-art-1',
+            ownerKind: 'ticket',
+            ownerId: 'T-art-1',
+            integrationId: 'github',
+            mode: 'mcp_poll',
+            label: 'CI checks',
+          ),
+        ];
+        gov.add(const GovernanceWatchesReloadRequested());
+        await gov.stream.firstWhere((s) => s.watches.isNotEmpty);
+        await tester.pump();
+
+        expect(
+          deliverablesViewRebuilds,
+          0,
+          reason: 'DeliverablesLibraryView must not rebuild on unrelated GovernanceBloc emissions (projects, hookRuns, watches)',
+        );
+        expect(debugDeliverablesProjectMapComputeCount, 0);
+        expect(debugDeliverablesSearchMergeComputeCount, 0);
+        expect(debugDeliverablesKindCountsComputeCount, 0);
+        expect(debugDeliverablesFilterComputeCount, 0);
+
+        // 3. Positive propagation: globalDeliverables update rebuilds and renders new row.
+        fake.currentDeliverables = [
+          ...fake.currentDeliverables,
+          const DeliverableView(
+            reportId: 302,
+            ticketId: 'T-art-1',
+            ticketTitle: 'Active streaming ticket',
+            assignmentId: 'A-302',
+            role: 'coder',
+            project: 'alpha',
+            status: 'ready',
+            kind: 'document',
+            title: 'Updated Security Audit',
+            body: 'Contains secret-body-token for remote search.',
+            at: 1_700_000_005_000,
+          ),
+        ];
+        detailBloc.add(const GlobalDeliverablesRequested());
+        await detailBloc.stream.firstWhere(
+          (s) => s.globalDeliverables.any(
+            (d) => d.title == 'Updated Security Audit',
+          ),
+        );
+        await tester.pump();
+
+        expect(deliverablesViewRebuilds, greaterThan(0));
+        expect(find.text('Updated Security Audit'), findsOneWidget);
+
+        // 4. Positive propagation: deliverableSearchResults update rebuilds and renders remote body match.
+        deliverablesViewRebuilds = 0;
+        await tester.enterText(
+          find.byKey(const Key('shell.rightPanel.artifactsSearch')),
+          'secret-body-token',
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        if (detailBloc.state.deliverableSearchQuery != 'secret-body-token' ||
+            detailBloc.state.searchingDeliverables ||
+            detailBloc.state.deliverableSearchResults.isEmpty) {
+          await detailBloc.stream.firstWhere(
+            (s) =>
+                s.deliverableSearchQuery == 'secret-body-token' &&
+                !s.searchingDeliverables &&
+                s.deliverableSearchResults.isNotEmpty,
+          );
+        }
+        await tester.pump();
+
+        expect(deliverablesViewRebuilds, greaterThan(0));
+        expect(find.text('Updated Security Audit'), findsOneWidget);
+
+        // 5. Positive propagation: GovernanceState.roles update rebuilds DeliverablesLibraryView
+        //    and updates avatarForRole WITHOUT recomputing memoized maps/matches/counts.
+        deliverablesViewRebuilds = 0;
+        debugResetDeliverablesMemoCounters();
+        gov.add(
+          const GovernanceRoleSaved(
+            role: RoleView(
+              name: 'coder',
+              avatar: '🦊',
+              prompt: 'Write clean code.',
+              providerKind: 'anthropic',
+              providerName: 'anthropic',
+              modelId: 'claude-sonnet-4-5',
+              collaboration: 'solo',
+            ),
+          ),
+        );
+        await gov.stream.firstWhere(
+          (s) => s.roles.any((r) => r.name == 'coder' && r.avatar == '🦊'),
+        );
+        await tester.pump();
+
+        expect(deliverablesViewRebuilds, greaterThan(0));
+        expect(
+          tester
+              .widget<DeliverablesLibraryView>(
+                find.byType(DeliverablesLibraryView),
+              )
+              .avatarForRole
+              ?.call('coder'),
+          '🦊',
+        );
+        expect(
+          debugDeliverablesProjectMapComputeCount,
+          0,
+          reason: 'Role avatar update must not re-run buildTicketProjectMap when tickets are unchanged',
+        );
+        expect(
+          debugDeliverablesSearchMergeComputeCount,
+          0,
+          reason: 'Role avatar update must not re-run mergeArtifactSearchMatches when search inputs are unchanged',
+        );
+        expect(debugDeliverablesKindCountsComputeCount, 0);
+        expect(debugDeliverablesFilterComputeCount, 0);
+      },
+    );
+
+    testWidgets(
+      'DeliverablesLibraryView memoizes project map, search matches, and kind counts across unchanged rebuilds and kind-filter switches',
+      (tester) async {
+        const tickets = [
+          TicketSummary(
+            id: 'T-m-1',
+            shortName: 't-m-1',
+            title: 'Memo ticket',
+            project: 'alpha',
+            phase: TicketPhase.working,
+          ),
+        ];
+        const deliverables = [
+          DeliverableView(
+            reportId: 1,
+            ticketId: 'T-m-1',
+            assignmentId: 'A-1',
+            status: 'ready',
+            kind: 'report',
+            curated: true,
+            title: 'Curated Report',
+            at: 1_700_000_001_000,
+          ),
+          DeliverableView(
+            reportId: 2,
+            ticketId: 'T-m-1',
+            assignmentId: 'A-2',
+            status: 'ready',
+            kind: 'file',
+            title: 'Diff Patch',
+            files: ['lib/main.dart'],
+            at: 1_700_000_002_000,
+          ),
+          DeliverableView(
+            reportId: 3,
+            ticketId: 'T-m-1',
+            assignmentId: 'A-3',
+            status: 'ready',
+            kind: 'pr',
+            pr: 'https://github.com/acme/app/pull/42',
+            title: 'Feature PR',
+            at: 1_700_000_003_000,
+          ),
+        ];
+        const boardState = TicketBoardState(tickets: tickets);
+        const detailState = TicketDetailState(
+          globalDeliverables: deliverables,
+          globalDeliverablesLoaded: true,
+        );
+
+        final trigger = ValueNotifier<int>(0);
+        addTearDown(trigger.dispose);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        debugResetDeliverablesMemoCounters();
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            ValueListenableBuilder<int>(
+              valueListenable: trigger,
+              builder: (_, _, _) => const DeliverablesLibraryView(
+                board: boardState,
+                detail: detailState,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(debugDeliverablesProjectMapComputeCount, 1);
+        expect(debugDeliverablesSearchMergeComputeCount, 1);
+        expect(debugDeliverablesKindCountsComputeCount, 1);
+        expect(debugDeliverablesFilterComputeCount, 1);
+        expect(find.text('Curated Report'), findsOneWidget);
+        expect(find.text('Diff Patch'), findsOneWidget);
+        expect(find.text('Feature PR'), findsOneWidget);
+
+        // 1. Repeated parent rebuilds with unchanged inputs do zero recomputation.
+        debugResetDeliverablesMemoCounters();
+        for (var i = 1; i <= 3; i++) {
+          trigger.value = i;
+          await tester.pump();
+        }
+        expect(debugDeliverablesProjectMapComputeCount, 0);
+        expect(debugDeliverablesSearchMergeComputeCount, 0);
+        expect(debugDeliverablesKindCountsComputeCount, 0);
+        expect(debugDeliverablesFilterComputeCount, 0);
+
+        // 2. Switching _kindFilter reuses cached ticketProjectById, searchMatches,
+        //    and single-pass kind counts, recomputing only the filtered slice.
+        await tester.tap(find.byKey(const Key('artifacts.kindFilter.curated')));
+        await tester.pump();
+        expect(find.text('Curated Report'), findsOneWidget);
+        expect(find.text('Diff Patch'), findsNothing);
+        expect(find.text('Feature PR'), findsNothing);
+
+        await tester.tap(find.byKey(const Key('artifacts.kindFilter.code')));
+        await tester.pump();
+        expect(find.text('Diff Patch'), findsOneWidget);
+        expect(find.text('Curated Report'), findsNothing);
+
+        await tester.tap(find.byKey(const Key('artifacts.kindFilter.pr')));
+        await tester.pump();
+        expect(find.text('Feature PR'), findsOneWidget);
+        expect(find.text('Diff Patch'), findsNothing);
+
+        await tester.tap(find.byKey(const Key('artifacts.kindFilter.doc')));
+        await tester.pump();
+        expect(find.text('Curated Report'), findsOneWidget);
+        expect(find.text('Feature PR'), findsNothing);
+
+        await tester.tap(find.byKey(const Key('artifacts.kindFilter.all')));
+        await tester.pump();
+        expect(find.text('Curated Report'), findsOneWidget);
+        expect(find.text('Diff Patch'), findsOneWidget);
+        expect(find.text('Feature PR'), findsOneWidget);
+
+        expect(
+          debugDeliverablesProjectMapComputeCount,
+          0,
+          reason: 'Switching kindFilter must not rebuild ticketProjectById',
+        );
+        expect(
+          debugDeliverablesSearchMergeComputeCount,
+          0,
+          reason:
+              'Switching kindFilter must not re-run mergeArtifactSearchMatches',
+        );
+        expect(
+          debugDeliverablesKindCountsComputeCount,
+          0,
+          reason: 'Switching kindFilter must not re-scan kind counts',
+        );
+        expect(debugDeliverablesFilterComputeCount, 5);
       },
     );
   });

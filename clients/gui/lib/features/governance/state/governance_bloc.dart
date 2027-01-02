@@ -167,8 +167,9 @@ class GovernanceState extends Equatable {
       effectivePendingWakeupCount +
       effectiveActiveWatchCount;
 
-  /// Looks up the configured avatar string (emoji or image URL) for [roleName].
-  String? avatarForRole(String? roleName) {
+  /// Looks up the configured avatar string (emoji or image URL) for [roleName]
+  /// within [roles].
+  static String? lookupAvatarForRole(List<RoleView> roles, String? roleName) {
     final name = roleName?.trim();
     if (name == null || name.isEmpty) return null;
     for (final role in roles) {
@@ -176,6 +177,10 @@ class GovernanceState extends Equatable {
     }
     return null;
   }
+
+  /// Looks up the configured avatar string (emoji or image URL) for [roleName].
+  String? avatarForRole(String? roleName) =>
+      lookupAvatarForRole(roles, roleName);
 
   List<HookConfigView> hooksForProject(ProjectView project) {
     final pid = project.id?.trim();
