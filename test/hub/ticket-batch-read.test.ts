@@ -16,11 +16,15 @@ import {
   getLatestStartedAssignee,
   listLatestStartedAssigneesByTicket,
 } from '../../src/hub/repos/journal.ts'
-import { listTicketInspectRowsByLifecycle } from '../../src/hub/repos/tickets.ts'
+import {
+  listNonArchivedExternalIssueTicketRows,
+  listTicketInspectRowsByLifecycle,
+} from '../../src/hub/repos/tickets.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
 import { conversationRoutes } from '../../src/api/routes/conversation.ts'
 import { ticketRoutes } from '../../src/api/routes/tickets.ts'
+import { buildLinkedTicketsIndex } from '../../src/api/routes/workspace.ts'
 import type { ClientApiDeps } from '../../src/api/routes/types.ts'
 
 function countPrepares<T>(db: Db, fn: () => T): { result: T; queries: number; sqls: string[] } {
@@ -1968,5 +1972,369 @@ test('inspect.tickets() matches single-ticket ticket() across all filters and pr
     assert.equal(missView?.projectId, 'p-alpha')
   } finally {
     db.close()
+  }
+})
+
+test('externalIssueLinkedTickets() matches inspect.tickets({ includeArchived: false }) across live, ended, archived, fallback-title, invalid-placement, and initiator-scoped tickets', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 10_000_000
+    const ghIssue1 = {
+      provider: 'github' as const,
+      identifier: '#101',
+      url: 'https://github.com/acme/web/issues/101',
+      title: 'Fix login redirect',
+    }
+    const linearIssue1 = {
+      provider: 'linear' as const,
+      identifier: 'ENG-42',
+      url: 'https://linear.app/acme/issue/ENG-42',
+      title: 'Stabilize queue worker',
+    }
+    const ghIssue2 = {
+      provider: 'github' as const,
+      identifier: '#202',
+      url: 'https://github.com/acme/web/issues/202',
+    }
+
+    tx(db, () => {
+      // 1. Live non-role running ticket (alice, stored title)
+      insertTicketRow(db, {
+        id: 'T-LIVE-RUN',
+        shortName: 'live-run',
+        placement: { initiator: 'alice', externalIssue: ghIssue1 },
+        createdAt: 1_000,
+      })
+      setState(db, 'ticket_title:T-LIVE-RUN', 'Stored running title')
+      insertAssignmentRow(db, {
+        id: 'A-LIVE-RUN',
+        ticketId: 'T-LIVE-RUN',
+        status: 'running',
+        createdAt: 1_010,
+      })
+
+      // 2. Live role ticket with pending proposal (trimmed alice, fallback input title)
+      insertTicketRow(db, {
+        id: 'T-LIVE-ROLE',
+        shortName: 'live-role',
+        placement: { initiator: '  alice  ', role: 'coder', externalIssue: linearIssue1 },
+        createdAt: 1_020,
+      })
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        'T-LIVE-ROLE',
+        'tr-live-role',
+        JSON.stringify({ title: 'Fallback role input title', text: 'Body' }),
+      )
+      db.prepare(
+        `INSERT INTO control_proposal (id, trigger_id, actor, domain, action, risk_level, summary, diff_json, payload_json, status, created_at, expires_at)
+         VALUES (?, ?, 'alice', 'roles', 'update', 'L1', ?, ?, '{}', 'pending', ?, ?)`,
+      ).run(
+        'P-1',
+        'tr-live-role',
+        'Update policy',
+        JSON.stringify({ items: [], sourceTicketId: 'T-LIVE-ROLE' }),
+        1_025,
+        now + 60_000,
+      )
+
+      // 3. Ended ticket (bob, fallback shortName title with no input row)
+      insertTicketRow(db, {
+        id: 'T-ENDED-BOB',
+        shortName: 'ended-bob-task',
+        placement: { initiator: 'bob', externalIssue: ghIssue2 },
+        ended: { reason: 'done' },
+        createdAt: 1_030,
+      })
+
+      // 4. Archived ticket with externalIssue (must be excluded)
+      insertTicketRow(db, {
+        id: 'T-ARCHIVED',
+        shortName: 'archived-task',
+        placement: { initiator: 'alice', externalIssue: ghIssue1 },
+        archived: { by: 'alice', at: 1_040 },
+        createdAt: 1_040,
+      })
+
+      // 5. Unlinked live ticket (must be excluded)
+      insertTicketRow(db, {
+        id: 'T-UNLINKED',
+        shortName: 'unlinked-task',
+        placement: { initiator: 'alice' },
+        createdAt: 1_050,
+      })
+
+      // 6. Valid JSON placement but invalid externalIssue ref (non-https / wrong host)
+      insertTicketRow(db, {
+        id: 'T-BAD-EXT',
+        shortName: 'bad-ext',
+        placement: {
+          initiator: 'alice',
+          externalIssue: {
+            provider: 'github',
+            identifier: '#999',
+            url: 'http://evil.example/acme/web/issues/999',
+          },
+        },
+        createdAt: 1_070,
+      })
+
+      // 7. Live ticket with unmet dependency (bob, idle via unmet dep)
+      insertTicketRow(db, {
+        id: 'T-DEP-BLOCKED',
+        shortName: 'dep-blocked',
+        placement: { initiator: 'bob', externalIssue: linearIssue1 },
+        createdAt: 1_080,
+      })
+      setState(db, 'ticket_title:T-DEP-BLOCKED', 'Waiting on dep')
+      db.prepare('INSERT INTO ticket_dep (ticket_id, depends_on, created_at) VALUES (?, ?, ?)').run(
+        'T-DEP-BLOCKED',
+        'T-LIVE-RUN',
+        1_080,
+      )
+    })
+
+    const insp = inspector({ db, now: () => now })
+    const expectedFromFullViews = (opts?: { initiator?: string }) =>
+      insp
+        .tickets({ includeArchived: false, ...(opts ?? {}) })
+        .filter((t) => Boolean(t.externalIssue))
+        .map((t) => ({
+          ticketId: t.id,
+          shortName: t.shortName,
+          phase: t.phase,
+          ...(t.title ? { title: t.title } : {}),
+          externalIssue: t.externalIssue!,
+        }))
+
+    assert.deepStrictEqual(insp.externalIssueLinkedTickets(), expectedFromFullViews())
+    assert.deepStrictEqual(
+      insp.externalIssueLinkedTickets({ initiator: 'alice' }),
+      expectedFromFullViews({ initiator: 'alice' }),
+    )
+    assert.deepStrictEqual(
+      insp.externalIssueLinkedTickets({ initiator: '  alice  ' }),
+      expectedFromFullViews({ initiator: 'alice' }),
+    )
+    assert.deepStrictEqual(
+      insp.externalIssueLinkedTickets({ initiator: 'bob' }),
+      expectedFromFullViews({ initiator: 'bob' }),
+    )
+
+    // Invalid placement JSON row is skipped safely by SQL json_valid() without throwing
+    const expectedBeforeBadJson = insp.externalIssueLinkedTickets()
+    db.prepare(
+      'INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      'T-BAD-JSON',
+      'bad-json',
+      JSON.stringify({ triggerId: 'tr-bad-json' }),
+      JSON.stringify({ source: 'cli', thread: 'cli:T-BAD-JSON' }),
+      '[]',
+      null,
+      null,
+      '{not-valid-json',
+      1_090,
+    )
+    assert.deepStrictEqual(insp.externalIssueLinkedTickets(), expectedBeforeBadJson)
+
+    // Whitespace-only initiator returns empty immediately with zero SQLite queries
+    const blankInit = countPrepares(db, () => insp.externalIssueLinkedTickets({ initiator: '   ' }))
+    assert.deepStrictEqual(blankInit.result, [])
+    assert.equal(blankInit.queries, 0)
+
+    // SQL-level initiator pushdown in listNonArchivedExternalIssueTicketRows excludes other users' rows
+    const aliceRows = countPrepares(db, () =>
+      listNonArchivedExternalIssueTicketRows(db, '  alice  '),
+    )
+    assert.equal(aliceRows.queries, 1)
+    assert.match(aliceRows.sqls[0], /\$\.initiator/)
+    assert.deepStrictEqual(
+      aliceRows.result.map((r) => r.id),
+      ['T-LIVE-RUN', 'T-LIVE-ROLE', 'T-BAD-EXT'],
+    )
+    const bobRows = listNonArchivedExternalIssueTicketRows(db, 'bob')
+    assert.deepStrictEqual(
+      bobRows.map((r) => r.id),
+      ['T-ENDED-BOB', 'T-DEP-BLOCKED'],
+    )
+    const blankRepoRun = countPrepares(db, () => listNonArchivedExternalIssueTicketRows(db, '   '))
+    assert.deepStrictEqual(blankRepoRun.result, [])
+    assert.equal(blankRepoRun.queries, 0)
+
+    // When all matched linked tickets are ended, phase preload queries are skipped completely
+    const endedOnlyDb = openStore(':memory:')
+    try {
+      tx(endedOnlyDb, () => {
+        insertTicketRow(endedOnlyDb, {
+          id: 'T-END-1',
+          shortName: 'end-1',
+          placement: { initiator: 'alice', externalIssue: ghIssue1 },
+          ended: { reason: 'done' },
+          createdAt: 2_000,
+        })
+        setState(endedOnlyDb, 'ticket_title:T-END-1', 'Ended linked ticket')
+      })
+      const endedInsp = inspector({ db: endedOnlyDb, now: () => now })
+      const endedRun = countPrepares(endedOnlyDb, () => endedInsp.externalIssueLinkedTickets())
+      assert.equal(endedRun.result.length, 1)
+      assert.equal(endedRun.result[0].phase, 'ended')
+      assert.equal(endedRun.queries, 2)
+      assert.ok(
+        !endedRun.sqls.some((s) =>
+          /\bFROM\s+(assignment|effect|report|ticket_dep|control_proposal|question)\b/i.test(s),
+        ),
+        `ended-only linked tickets must skip phase preload queries, got: ${endedRun.sqls.join(' ; ')}`,
+      )
+    } finally {
+      endedOnlyDb.close()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('buildLinkedTicketsIndex() runs 1 query for 0 linked tickets and <10 queries for 5% linked tickets without hydrating usage or todos', () => {
+  const now = 11_000_000
+  const seedWorkspaceDb = (totalTickets: number, linkedRatio: number): Db => {
+    const db = openStore(':memory:')
+    const linkedCount = Math.floor(totalTickets * linkedRatio)
+    tx(db, () => {
+      for (let i = 0; i < totalTickets; i++) {
+        const id = `T-${String(i + 1).padStart(4, '0')}`
+        const isLinked = i < linkedCount
+        const isEnded = i % 5 === 0
+        const placement: Record<string, unknown> = {
+          capability: 'default',
+          dataClass: 'internal',
+          initiator: i % 2 === 0 ? 'alice' : 'bob',
+          source: 'cli',
+          ...(isLinked
+            ? {
+                externalIssue:
+                  i % 2 === 0
+                    ? {
+                        provider: 'github',
+                        identifier: `#${100 + i}`,
+                        url: `https://github.com/acme/repo/issues/${100 + i}`,
+                        title: `Issue #${100 + i}`,
+                      }
+                    : {
+                        provider: 'linear',
+                        identifier: `ENG-${100 + i}`,
+                        url: `https://linear.app/acme/issue/ENG-${100 + i}`,
+                        title: `Linear ENG-${100 + i}`,
+                      },
+              }
+            : {}),
+        }
+        insertTicketRow(db, {
+          id,
+          shortName: `ticket-${i + 1}`,
+          placement,
+          ended: isEnded ? { reason: 'done' } : null,
+          createdAt: 10_000 + i * 10,
+        })
+        if (i % 3 === 0) {
+          setState(db, `ticket_title:${id}`, `Title ${id}`)
+        } else {
+          db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+            id,
+            `tr-${id}`,
+            JSON.stringify({ title: `Input ${id}`, text: `Body ${id}` }),
+          )
+        }
+        if (!isEnded && i % 2 === 0) {
+          insertAssignmentRow(db, {
+            id: `A-${id}`,
+            ticketId: id,
+            status: i % 4 === 0 ? 'running' : 'pending',
+            createdAt: 10_000 + i * 10 + 5,
+          })
+        }
+        db.prepare(
+          'INSERT INTO ticket_todo (id, ticket_id, content, status, source, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+        ).run(`todo-${id}`, id, 'Check item', 'pending', 'user', now, now)
+        db.prepare('INSERT INTO journal (at, kind, ticket_id, data) VALUES (?, ?, ?, ?)').run(
+          now,
+          'ticket.created',
+          id,
+          '{}',
+        )
+      }
+    })
+    return db
+  }
+
+  // 1. 500 non-archived tickets, 0 linked -> exactly 1 SQLite query
+  const zeroDb = seedWorkspaceDb(500, 0)
+  try {
+    const insp = inspector({ db: zeroDb, now: () => now })
+    const deps = { inspect: insp } as unknown as ClientApiDeps
+    const run = countPrepares(zeroDb, () =>
+      buildLinkedTicketsIndex(deps, { login: 'alice', admin: true }),
+    )
+    assert.equal(
+      run.queries,
+      1,
+      `expected 1 SQLite query when 0 tickets are linked, got ${run.queries}: ${run.sqls.join(' ; ')}`,
+    )
+    assert.equal(run.result.byKey.size, 0)
+    assert.equal(run.result.byUrl.size, 0)
+  } finally {
+    zeroDb.close()
+  }
+
+  // 2. 500 non-archived tickets, 5% linked (25 linked) -> < 10 SQLite queries, no usage/todo hydration
+  const linkedDb = seedWorkspaceDb(500, 0.05)
+  try {
+    const insp = inspector({ db: linkedDb, now: () => now })
+    const deps = { inspect: insp } as unknown as ClientApiDeps
+    const adminRun = countPrepares(linkedDb, () =>
+      buildLinkedTicketsIndex(deps, { login: 'alice', admin: true }),
+    )
+    assert.ok(
+      adminRun.queries < 10,
+      `expected < 10 SQLite queries for 5% linked tickets, got ${adminRun.queries}: ${adminRun.sqls.join(' ; ')}`,
+    )
+    assert.ok(
+      !adminRun.sqls.some((s) =>
+        /\bFROM\s+(ticket_todo|activity|journal|snooze)\b|token_usage|cost_usd/i.test(s),
+      ),
+      `buildLinkedTicketsIndex must never invoke usageSummaryByTicket or countTodosByTicketIds, got: ${adminRun.sqls.join(' ; ')}`,
+    )
+    assert.equal(adminRun.result.byUrl.size, 25)
+
+    // Non-admin scoping pushes initiator filter into SQL and preserves isolation
+    const nonAdminRun = countPrepares(linkedDb, () =>
+      buildLinkedTicketsIndex(deps, { login: 'alice', admin: false }),
+    )
+    assert.ok(nonAdminRun.queries < 10)
+    assert.match(nonAdminRun.sqls[0], /\$\.initiator/)
+    const expectedAlice = insp
+      .tickets({ includeArchived: false, initiator: 'alice' })
+      .filter((t) => Boolean(t.externalIssue))
+    assert.equal(nonAdminRun.result.byUrl.size, expectedAlice.length)
+    for (const t of expectedAlice) {
+      const entries = nonAdminRun.result.byUrl.get(t.externalIssue!.url.trim().toLowerCase())
+      assert.deepStrictEqual(entries, [
+        {
+          ticketId: t.id,
+          shortName: t.shortName,
+          phase: t.phase,
+          ...(t.title ? { title: t.title } : {}),
+        },
+      ])
+    }
+
+    // Non-admin user with 0 linked tickets short-circuits in 1 SQLite query despite other users' linked rows
+    const unmatchedUserRun = countPrepares(linkedDb, () =>
+      buildLinkedTicketsIndex(deps, { login: 'charlie', admin: false }),
+    )
+    assert.equal(unmatchedUserRun.queries, 1)
+    assert.match(unmatchedUserRun.sqls[0], /\$\.initiator/)
+    assert.equal(unmatchedUserRun.result.byKey.size, 0)
+    assert.equal(unmatchedUserRun.result.byUrl.size, 0)
+  } finally {
+    linkedDb.close()
   }
 })

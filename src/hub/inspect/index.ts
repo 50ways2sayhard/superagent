@@ -5,6 +5,7 @@ import type { Rule } from '../shared/policy.ts'
 import {
   decisions,
   deliverables,
+  externalIssueLinkedTickets,
   ticket,
   ticketPhaseCounts,
   ticketPollState,
@@ -14,6 +15,7 @@ import {
   type DeliverableSourceSession,
   type DeliverableView,
   type DeliverableViewKind,
+  type ExternalIssueLinkedTicketSummary,
   type TicketFilter,
   type TicketPhaseCounts,
   type TicketPollState,
@@ -81,6 +83,7 @@ export type {
   DeliverableFilter,
   DeliverableSourceSession,
   DeliverableViewKind,
+  ExternalIssueLinkedTicketSummary,
   TicketFilter,
   TicketPhaseCounts,
   TicketPollState,
@@ -92,6 +95,7 @@ export interface Inspector {
   ticket(id: string): TicketView | undefined
   ticketPollState(id: string): TicketPollState | undefined
   ticketPhaseCounts(opts?: { initiator?: string }): TicketPhaseCounts
+  externalIssueLinkedTickets(opts?: { initiator?: string }): ExternalIssueLinkedTicketSummary[]
   deliverables(ticketIdOrFilter?: string | DeliverableFilter): DeliverableView[]
   decisions(): DecisionView[]
   decisionLog(filter?: { scope?: string; topic?: string }): DecisionLogEntry[]
@@ -119,6 +123,7 @@ export function inspector(c: InspectCtx): Inspector {
     ticket: (id) => ticket(c, id),
     ticketPollState: (id) => ticketPollState(c, id),
     ticketPhaseCounts: (opts) => ticketPhaseCounts(c, opts),
+    externalIssueLinkedTickets: (opts) => externalIssueLinkedTickets(c, opts),
     deliverables: (ticketIdOrFilter) => deliverables(c, ticketIdOrFilter),
     decisions: () => decisions(c),
     decisionLog: (filter) => listDecisionLog(c.db, filter),
