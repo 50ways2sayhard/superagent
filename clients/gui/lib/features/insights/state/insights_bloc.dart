@@ -310,23 +310,6 @@ sealed class InsightsEvent extends Equatable {
   List<Object?> get props => [];
 }
 
-final class InsightsDecisionAdded extends InsightsEvent {
-  final String kind;
-  final String topic;
-  final String quote;
-  final String? scope;
-
-  const InsightsDecisionAdded({
-    required this.kind,
-    required this.topic,
-    required this.quote,
-    this.scope,
-  });
-
-  @override
-  List<Object?> get props => [kind, topic, quote, scope];
-}
-
 final class InsightsDecisionUpdated extends InsightsEvent {
   final int id;
   final String kind;
@@ -632,7 +615,6 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     on<InsightsMemoryDetailRequested>(_onMemoryDetailRequested);
     on<InsightsMemorySearchChanged>(_onMemorySearchChanged);
     on<_InsightsMemorySearchExecuted>(_onMemorySearchExecuted);
-    on<InsightsDecisionAdded>(_onDecisionAdded);
     on<InsightsDecisionUpdated>(_onDecisionUpdated);
     on<InsightsDecisionDeleted>(_onDecisionDeleted);
     on<InsightsMemorySaved>(_onMemorySaved);
@@ -1780,47 +1762,6 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'memory.dismiss_promotion',
           lastSaveTargetId: '${event.id}',
-        ),
-      );
-      _connection.reportError(msg);
-    }
-  }
-
-  Future<void> _onDecisionAdded(
-    InsightsDecisionAdded event,
-    Emitter<InsightsState> emit,
-  ) async {
-    final active = _client;
-    if (active == null) return;
-    emit(state.copyWith(isSaving: true, clearSaveError: true));
-    try {
-      await active.addDecisionLog(
-        kind: event.kind,
-        topic: event.topic,
-        quote: event.quote,
-        scope: event.scope,
-      );
-      final decisions = await active.decisionLog();
-      emit(
-        state.copyWith(
-          decisionLog: decisions,
-          isSaving: false,
-          saveSuccessNonce: state.saveSuccessNonce + 1,
-          lastSaveAction: 'decision.add',
-          clearLastSaveTargetId: true,
-          clearSaveError: true,
-        ),
-      );
-      _connection.clearError();
-    } catch (e) {
-      final msg = formatHubError(e, fallbackPrefix: '记录定论失败');
-      emit(
-        state.copyWith(
-          isSaving: false,
-          saveError: msg,
-          saveErrorNonce: state.saveErrorNonce + 1,
-          lastSaveAction: 'decision.add',
-          clearLastSaveTargetId: true,
         ),
       );
       _connection.reportError(msg);

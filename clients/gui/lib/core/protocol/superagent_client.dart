@@ -597,13 +597,6 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? scope,
     String? topic,
   });
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
-  });
   Future<DecisionLogEntryView> updateDecisionLog({
     required int id,
     String? kind,
@@ -2937,27 +2930,6 @@ class SuperAgentClient implements SuperAgentTransport {
         .whereType<Map<String, dynamic>>()
         .map(DecisionLogEntryView.fromJson)
         .toList();
-  }
-
-  @override
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
-  }) async {
-    final data = await call('decision-log/add', {
-      'kind': kind,
-      'topic': topic.trim(),
-      'quote': quote.trim(),
-      if (scope != null && scope.trim().isNotEmpty) 'scope': scope.trim(),
-      if (ticketId != null && ticketId.trim().isNotEmpty)
-        'ticketId': ticketId.trim(),
-    });
-    return DecisionLogEntryView.fromJson(
-      data['entry'] as Map<String, dynamic>? ?? const {},
-    );
   }
 
   @override

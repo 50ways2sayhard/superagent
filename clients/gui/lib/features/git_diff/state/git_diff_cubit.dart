@@ -1765,19 +1765,6 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     return formatReviewBatchMessage(state.reviewComments);
   }
 
-  String takeReviewBatchMessage() {
-    if (state.reviewComments.isEmpty) return '';
-    final formatted = formatReviewBatchMessage(state.reviewComments);
-    for (final entry in state.entries) {
-      final key = _draftKeyForEntry(entry);
-      if (key != null) {
-        _draftBuckets.remove(key);
-      }
-    }
-    emit(state.copyWith(reviewComments: const []));
-    return formatted;
-  }
-
   void dismissMutationFeedback() {
     if (state.mutationError == null && state.mutationNotice == null) return;
     emit(state.copyWith(clearMutationError: true, clearMutationNotice: true));
@@ -2834,29 +2821,6 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       fallbackErrorPrefix: () => '还原文件失败',
       onSuccessBeforeRefresh: () =>
           pruneCommentsForFile(filePath, targetKey: activeId),
-    );
-  }
-
-  Future<bool> commitChanges({required String message, bool stageAll = false}) {
-    final committedEntry = state.activeEntry;
-    final committedRoot = committedEntry?.target.repoPath.trim();
-    final effectiveRoot = committedEntry?.effectiveRepoPath.trim();
-    return _runMutation(
-      (fs, root) async {
-        final res = await fs.gitCommit(
-          path: root,
-          message: message,
-          stageAll: stageAll,
-        );
-        return res.commitSha != null
-            ? '已提交 ${res.commitSha}'
-            : (res.summary ?? '已提交变更');
-      },
-      fallbackErrorPrefix: () => '提交变更失败',
-      onSuccessBeforeRefresh: () => _clearWorkingDraftsForRoot(
-        committedRoot,
-        effectiveRepoPath: effectiveRoot,
-      ),
     );
   }
 

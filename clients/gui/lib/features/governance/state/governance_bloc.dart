@@ -177,24 +177,6 @@ class GovernanceState extends Equatable {
     return null;
   }
 
-  ProjectView? projectById(String? id) {
-    final target = id?.trim();
-    if (target == null || target.isEmpty) return null;
-    for (final p in projects) {
-      if (p.id == target) return p;
-    }
-    return null;
-  }
-
-  ProjectView? projectByName(String? name) {
-    final n = name?.trim();
-    if (n == null || n.isEmpty) return null;
-    for (final p in projects) {
-      if (p.name == n) return p;
-    }
-    return null;
-  }
-
   List<HookConfigView> hooksForProject(ProjectView project) {
     final pid = project.id?.trim();
     return hooks.where((h) {
@@ -202,16 +184,6 @@ class GovernanceState extends Equatable {
       if (pid != null && pid.isNotEmpty && h.projectId == pid) return true;
       return h.project == project.name;
     }).toList();
-  }
-
-  /// Distinct project scopes across all configured projects and [tickets],
-  /// for filtering in the Board and Sidebar.
-  List<String> projectScopesWith(Iterable<TicketSummary> tickets) {
-    final seen = <String>{
-      for (final p in projects) p.name,
-      for (final t in tickets) t.projectLabel,
-    };
-    return seen.toList()..sort();
   }
 
   /// Whether configured executor profiles exist, runtime auth status was probed
