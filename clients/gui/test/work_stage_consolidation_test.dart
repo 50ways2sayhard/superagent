@@ -13,6 +13,8 @@ import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/board/board_stage.dart'
+    show debugBoardListSortCount;
 import 'package:superagent_gui/features/tickets/ui/shared/ticket_actions.dart';
 
 import 'support/fake_transport.dart';
@@ -1704,6 +1706,252 @@ void main() {
           find.byKey(const Key('shell.board.list.row.T-arc-new')),
           findsNothing,
         );
+      },
+    );
+
+    testWidgets(
+      'Work list view virtualizes large active and archived lists and mounts offscreen rows on scroll',
+      (tester) async {
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'app',
+              kind: 'local',
+              path: '/tmp/app',
+              ownerRole: 'coder',
+            ),
+          ],
+          initialTickets: [
+            for (var i = 0; i < 100; i++)
+              TicketSummary(
+                id: 'T-act-$i',
+                shortName: 'act-$i',
+                title: 'Active task $i',
+                project: 'app',
+                role: 'coder',
+                phase: TicketPhase.working,
+                createdAt: 1000 + i,
+                updatedAt: 2000 + i,
+              ),
+            for (var i = 0; i < 100; i++)
+              TicketSummary(
+                id: 'T-arc-$i',
+                shortName: 'arc-$i',
+                title: 'Archived task $i',
+                project: 'app',
+                role: 'coder',
+                phase: TicketPhase.archived,
+                createdAt: 500 + i,
+                updatedAt: 1000 + i,
+                archivedAt: 1000 + i,
+              ),
+          ],
+        );
+
+        await _pumpWorkShell(tester, fake: fake);
+        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.board.view.list')));
+        await tester.pumpAndSettle();
+
+        // Enable archived rows so all 200 tickets are in the list view.
+        await tester.tap(
+          find.byKey(const Key('shell.board.viewOptionsButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.board.toggleShowArchived')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        final rowFinder = find.byWidgetPredicate((w) {
+          final k = w.key;
+          return k is ValueKey<String> &&
+              k.value.startsWith('shell.board.list.row.');
+        });
+        final initialMountedCount = tester.widgetList(rowFinder).length;
+        expect(initialMountedCount, greaterThan(0));
+        expect(initialMountedCount, lessThan(40));
+
+        // Top active row is mounted; far-offscreen rows are not mounted yet.
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-act-99')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-act-0')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-0')),
+          findsNothing,
+        );
+
+        // Scroll to the bottom -> offscreen archived rows mount and top rows recycle.
+        final listScrollable = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(const Key('shell.board.listView')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        listScrollable.position.jumpTo(listScrollable.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-0')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-act-99')),
+          findsNothing,
+        );
+        expect(tester.widgetList(rowFinder).length, lessThan(40));
+      },
+    );
+
+    testWidgets(
+      'Work list view memoizes sorted lists across unrelated rebuilds and re-sorts on ticket updates',
+      (tester) async {
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'app',
+              kind: 'local',
+              path: '/tmp/app',
+              ownerRole: 'coder',
+            ),
+          ],
+          initialTickets: const [
+            TicketSummary(
+              id: 'T-low',
+              shortName: 'low',
+              title: 'Low timestamp task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.working,
+              createdAt: 1000,
+              updatedAt: 1000,
+            ),
+            TicketSummary(
+              id: 'T-tie-b',
+              shortName: 'tie-b',
+              title: 'Tie B task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.working,
+              createdAt: 2000,
+              updatedAt: 3000,
+            ),
+            TicketSummary(
+              id: 'T-tie-a',
+              shortName: 'tie-a',
+              title: 'Tie A task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.working,
+              createdAt: 2000,
+              updatedAt: 3000,
+            ),
+            TicketSummary(
+              id: 'T-tie-newer',
+              shortName: 'tie-newer',
+              title: 'Tie newer createdAt task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.working,
+              createdAt: 2500,
+              updatedAt: 3000,
+            ),
+            TicketSummary(
+              id: 'T-high',
+              shortName: 'high',
+              title: 'High timestamp task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.working,
+              createdAt: 1000,
+              updatedAt: 5000,
+            ),
+          ],
+        );
+
+        final harness = await _pumpWorkShell(tester, fake: fake);
+        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+
+        debugBoardListSortCount = 0;
+        await tester.tap(find.byKey(const Key('shell.board.view.list')));
+        await tester.pumpAndSettle();
+
+        expect(debugBoardListSortCount, 1);
+
+        List<double> rowYs() => [
+          tester
+              .getTopLeft(find.byKey(const Key('shell.board.list.row.T-high')))
+              .dy,
+          tester
+              .getTopLeft(
+                find.byKey(const Key('shell.board.list.row.T-tie-newer')),
+              )
+              .dy,
+          tester
+              .getTopLeft(find.byKey(const Key('shell.board.list.row.T-tie-a')))
+              .dy,
+          tester
+              .getTopLeft(find.byKey(const Key('shell.board.list.row.T-tie-b')))
+              .dy,
+          tester
+              .getTopLeft(find.byKey(const Key('shell.board.list.row.T-low')))
+              .dy,
+        ];
+
+        final initialYs = rowYs();
+        for (var i = 0; i < initialYs.length - 1; i++) {
+          expect(initialYs[i], lessThan(initialYs[i + 1]));
+        }
+
+        // Trigger unrelated rebuilds: selecting different rows and toggling token pills.
+        await tester.tap(find.byKey(const Key('shell.board.list.row.T-high')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.board.list.row.T-low')));
+        await tester.pumpAndSettle();
+        harness.layoutCubit.setBoardShowTokens(true);
+        await tester.pumpAndSettle();
+        harness.layoutCubit.setBoardShowTokens(false);
+        await tester.pumpAndSettle();
+
+        // Sort count must remain unchanged across unrelated rebuilds.
+        expect(debugBoardListSortCount, 1);
+        final afterUnrelatedYs = rowYs();
+        for (var i = 0; i < afterUnrelatedYs.length - 1; i++) {
+          expect(afterUnrelatedYs[i], lessThan(afterUnrelatedYs[i + 1]));
+        }
+
+        // Updating a ticket's timestamp must trigger a re-sort and move T-low to top.
+        harness.shellContext.read<TicketBoardCubit>().upsertTickets(const [
+          TicketSummary(
+            id: 'T-low',
+            shortName: 'low',
+            title: 'Low timestamp task',
+            project: 'app',
+            role: 'coder',
+            phase: TicketPhase.working,
+            createdAt: 1000,
+            updatedAt: 99999,
+          ),
+        ]);
+        await tester.pumpAndSettle();
+
+        expect(debugBoardListSortCount, greaterThan(1));
+        final yLowAfter = tester
+            .getTopLeft(find.byKey(const Key('shell.board.list.row.T-low')))
+            .dy;
+        final yHighAfter = tester
+            .getTopLeft(find.byKey(const Key('shell.board.list.row.T-high')))
+            .dy;
+        expect(yLowAfter, lessThan(yHighAfter));
       },
     );
   });
