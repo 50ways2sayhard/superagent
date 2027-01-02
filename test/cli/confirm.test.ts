@@ -14,7 +14,7 @@ import { projects, roles } from '../../clients/cli/commands/inspect.ts'
 import { integrations } from '../../clients/cli/commands/integrations.ts'
 import { plugin } from '../../clients/cli/commands/plugin.ts'
 import { close, rewind, stop } from '../../clients/cli/commands/tasks.ts'
-import { confirmAction } from '../../clients/cli/confirm.ts'
+import { confirmAction, promptYesNo } from '../../clients/cli/confirm.ts'
 import { commandUsage, parse, type Opts } from '../../clients/cli/options.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -243,6 +243,20 @@ test('promptYesNo exits 130 on both SIGINT and SIGTERM via main.ts', async () =>
   ])
   assert.equal(sigintCode, 130)
   assert.equal(sigtermCode, 130)
+})
+
+test('promptYesNo writes a newline and returns false on EOF without throwing', async () => {
+  const sigintBefore = process.listenerCount('SIGINT')
+  const sigtermBefore = process.listenerCount('SIGTERM')
+  const input = makeTtyInput(true)
+  const out = makeCaptureOutput()
+  const p = promptYesNo('Proceed?', { input, output: out.stream })
+  input.end()
+  assert.equal(await p, false)
+  assert.match(out.text(), /^Proceed\? \[y\/N\] /)
+  assert.match(out.text(), /\n$/)
+  assert.equal(process.listenerCount('SIGINT'), sigintBefore)
+  assert.equal(process.listenerCount('SIGTERM'), sigtermBefore)
 })
 
 test('destructive Hub commands guard mutations across TTY, non-TTY, --json, and --yes', async () => {

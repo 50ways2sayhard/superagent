@@ -386,6 +386,7 @@ export function intoLongLived(c: Ctx, ticketId: string, trigger: Trigger) {
     )
   }
   insertTicketInput(c.db, ticketId, trigger.id, contextItem(trigger))
+  c.notifyChange?.({ kind: 'ticket.inputs', ticketId })
   if (trigger.actor.human) {
     clearSnoozeInTx(c, 'ticket', ticketId, { by: trigger.actor.login, reason: 'human_message' })
   }
@@ -420,6 +421,7 @@ function fanOut(c: Ctx, ticketId: string, trigger: Trigger) {
     }
     raiseDataClass(c, ticketId, trigger)
     insertTicketInput(c.db, ticketId, trigger.id, contextItem(trigger))
+    c.notifyChange?.({ kind: 'ticket.inputs', ticketId })
     if (!activeAssignment(c, ticketId)) deliverFollowUp(c, ticketId)
   }
 }

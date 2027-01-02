@@ -43,19 +43,16 @@ class GovernanceState extends Equatable {
   final List<RoleView> roles;
   final String? defaultRole;
   final List<ProjectView> projects;
-  final AsyncDataSlice<List<CronJobView>>? _explicitCronJobsSlice;
-  final List<CronJobView> _cronJobsFallback;
+  final AsyncDataSlice<List<CronJobView>> cronJobsSlice;
   final bool cronConfigurable;
   final Set<String> runningCronJobs;
-  final AsyncDataSlice<List<HookConfigView>>? _explicitHooksSlice;
-  final List<HookConfigView> _hooksFallback;
+  final AsyncDataSlice<List<HookConfigView>> hooksSlice;
   final bool hooksConfigurable;
   final bool hooksSupported;
   final List<HookRunView> hookRuns;
   final String? testingHookId;
   final HookTestResultView? lastHookTestResult;
-  final AsyncDataSlice<List<IntegrationView>>? _explicitIntegrationsSlice;
-  final List<IntegrationView> _integrationsFallback;
+  final AsyncDataSlice<List<IntegrationView>> integrationsSlice;
   final List<IntegrationDriverView> integrationDrivers;
   final List<InstalledPluginView> installedPlugins;
   final bool integrationsConfigurable;
@@ -94,19 +91,18 @@ class GovernanceState extends Equatable {
     this.roles = const [],
     this.defaultRole,
     this.projects = const [],
-    AsyncDataSlice<List<CronJobView>>? cronJobsSlice,
-    List<CronJobView> cronJobs = const [],
+    this.cronJobsSlice = const AsyncDataSlice<List<CronJobView>>(data: []),
     this.cronConfigurable = false,
     this.runningCronJobs = const {},
-    AsyncDataSlice<List<HookConfigView>>? hooksSlice,
-    List<HookConfigView> hooks = const [],
+    this.hooksSlice = const AsyncDataSlice<List<HookConfigView>>(data: []),
     this.hooksConfigurable = false,
     this.hooksSupported = true,
     this.hookRuns = const [],
     this.testingHookId,
     this.lastHookTestResult,
-    AsyncDataSlice<List<IntegrationView>>? integrationsSlice,
-    List<IntegrationView> integrations = const [],
+    this.integrationsSlice = const AsyncDataSlice<List<IntegrationView>>(
+      data: [],
+    ),
     this.integrationDrivers = const [],
     this.installedPlugins = const [],
     this.integrationsConfigurable = false,
@@ -140,47 +136,15 @@ class GovernanceState extends Equatable {
     this.saveError,
     this.pendingForceDeleteRole,
     this.lastClearedProjectOwners = const [],
-  }) : _explicitCronJobsSlice = cronJobsSlice,
-       _cronJobsFallback = cronJobs,
-       _explicitHooksSlice = hooksSlice,
-       _hooksFallback = hooks,
-       _explicitIntegrationsSlice = integrationsSlice,
-       _integrationsFallback = integrations;
+  });
 
-  /// Async slice backing the scheduled cron jobs list.
-  AsyncDataSlice<List<CronJobView>> get cronJobsSlice =>
-      _explicitCronJobsSlice ??
-      AsyncDataSlice<List<CronJobView>>(
-        data: _cronJobsFallback,
-        isLoading: isLoading,
-        hasLoaded: hasLoaded,
-      );
-
-  /// Async slice backing the lifecycle hooks list.
-  AsyncDataSlice<List<HookConfigView>> get hooksSlice =>
-      _explicitHooksSlice ??
-      AsyncDataSlice<List<HookConfigView>>(
-        data: _hooksFallback,
-        isLoading: isLoading,
-        hasLoaded: hasLoaded,
-      );
-
-  /// Async slice backing the MCP & plugin integrations list.
-  AsyncDataSlice<List<IntegrationView>> get integrationsSlice =>
-      _explicitIntegrationsSlice ??
-      AsyncDataSlice<List<IntegrationView>>(
-        data: _integrationsFallback,
-        isLoading: isLoading,
-        hasLoaded: hasLoaded,
-      );
-
-  /// Backward-compatible read-only view of [cronJobsSlice].
+  /// Read-only view of [cronJobsSlice].
   List<CronJobView> get cronJobs => cronJobsSlice.data;
 
-  /// Backward-compatible read-only view of [hooksSlice].
+  /// Read-only view of [hooksSlice].
   List<HookConfigView> get hooks => hooksSlice.data;
 
-  /// Backward-compatible read-only view of [integrationsSlice].
+  /// Read-only view of [integrationsSlice].
   List<IntegrationView> get integrations => integrationsSlice.data;
 
   /// Cron job count backed by the slim connect summary until full cron jobs
@@ -213,24 +177,6 @@ class GovernanceState extends Equatable {
     return null;
   }
 
-  ProjectView? projectById(String? id) {
-    final target = id?.trim();
-    if (target == null || target.isEmpty) return null;
-    for (final p in projects) {
-      if (p.id == target) return p;
-    }
-    return null;
-  }
-
-  ProjectView? projectByName(String? name) {
-    final n = name?.trim();
-    if (n == null || n.isEmpty) return null;
-    for (final p in projects) {
-      if (p.name == n) return p;
-    }
-    return null;
-  }
-
   List<HookConfigView> hooksForProject(ProjectView project) {
     final pid = project.id?.trim();
     return hooks.where((h) {
@@ -238,16 +184,6 @@ class GovernanceState extends Equatable {
       if (pid != null && pid.isNotEmpty && h.projectId == pid) return true;
       return h.project == project.name;
     }).toList();
-  }
-
-  /// Distinct project scopes across all configured projects and [tickets],
-  /// for filtering in the Board and Sidebar.
-  List<String> projectScopesWith(Iterable<TicketSummary> tickets) {
-    final seen = <String>{
-      for (final p in projects) p.name,
-      for (final t in tickets) t.projectLabel,
-    };
-    return seen.toList()..sort();
   }
 
   /// Whether configured executor profiles exist, runtime auth status was probed
@@ -281,11 +217,9 @@ class GovernanceState extends Equatable {
     bool clearDefaultRole = false,
     List<ProjectView>? projects,
     AsyncDataSlice<List<CronJobView>>? cronJobsSlice,
-    List<CronJobView>? cronJobs,
     bool? cronConfigurable,
     Set<String>? runningCronJobs,
     AsyncDataSlice<List<HookConfigView>>? hooksSlice,
-    List<HookConfigView>? hooks,
     bool? hooksConfigurable,
     bool? hooksSupported,
     List<HookRunView>? hookRuns,
@@ -294,7 +228,6 @@ class GovernanceState extends Equatable {
     HookTestResultView? lastHookTestResult,
     bool clearLastHookTestResult = false,
     AsyncDataSlice<List<IntegrationView>>? integrationsSlice,
-    List<IntegrationView>? integrations,
     List<IntegrationDriverView>? integrationDrivers,
     List<InstalledPluginView>? installedPlugins,
     bool? integrationsConfigurable,
@@ -338,14 +271,12 @@ class GovernanceState extends Equatable {
   }) {
     final nextCronCount =
         summaryCronCount ??
-        (cronJobs != null
-            ? cronJobs.length
-            : (cronJobsSlice != null &&
-                      !cronJobsSlice.isLoading &&
-                      cronJobsSlice.hasLoaded &&
-                      !cronJobsSlice.hasError
-                  ? cronJobsSlice.data.length
-                  : this.summaryCronCount));
+        (cronJobsSlice != null &&
+                !cronJobsSlice.isLoading &&
+                cronJobsSlice.hasLoaded &&
+                !cronJobsSlice.hasError
+            ? cronJobsSlice.data.length
+            : this.summaryCronCount);
     final nextPendingWakeupCount =
         summaryPendingWakeupCount ??
         (wakeups != null
@@ -358,30 +289,20 @@ class GovernanceState extends Equatable {
             : this.summaryActiveWatchCount);
     final nextPluginSources =
         summaryPluginSources ??
-        (integrations != null
-            ? extractPluginSourceDisplays(integrations)
-            : (integrationsSlice != null &&
-                      !integrationsSlice.isLoading &&
-                      integrationsSlice.hasLoaded &&
-                      !integrationsSlice.hasError
-                  ? extractPluginSourceDisplays(integrationsSlice.data)
-                  : this.summaryPluginSources));
+        (integrationsSlice != null &&
+                !integrationsSlice.isLoading &&
+                integrationsSlice.hasLoaded &&
+                !integrationsSlice.hasError
+            ? extractPluginSourceDisplays(integrationsSlice.data)
+            : this.summaryPluginSources);
     return GovernanceState(
       roles: roles ?? this.roles,
       defaultRole: clearDefaultRole ? null : (defaultRole ?? this.defaultRole),
       projects: projects ?? this.projects,
-      cronJobsSlice:
-          cronJobsSlice ??
-          (cronJobs != null
-              ? this.cronJobsSlice.loaded(cronJobs)
-              : _explicitCronJobsSlice),
-      cronJobs: cronJobs ?? _cronJobsFallback,
+      cronJobsSlice: cronJobsSlice ?? this.cronJobsSlice,
       cronConfigurable: cronConfigurable ?? this.cronConfigurable,
       runningCronJobs: runningCronJobs ?? this.runningCronJobs,
-      hooksSlice:
-          hooksSlice ??
-          (hooks != null ? this.hooksSlice.loaded(hooks) : _explicitHooksSlice),
-      hooks: hooks ?? _hooksFallback,
+      hooksSlice: hooksSlice ?? this.hooksSlice,
       hooksConfigurable: hooksConfigurable ?? this.hooksConfigurable,
       hooksSupported: hooksSupported ?? this.hooksSupported,
       hookRuns: hookRuns ?? this.hookRuns,
@@ -391,12 +312,7 @@ class GovernanceState extends Equatable {
       lastHookTestResult: clearLastHookTestResult
           ? null
           : (lastHookTestResult ?? this.lastHookTestResult),
-      integrationsSlice:
-          integrationsSlice ??
-          (integrations != null
-              ? this.integrationsSlice.loaded(integrations)
-              : _explicitIntegrationsSlice),
-      integrations: integrations ?? _integrationsFallback,
+      integrationsSlice: integrationsSlice ?? this.integrationsSlice,
       integrationDrivers: integrationDrivers ?? this.integrationDrivers,
       installedPlugins: installedPlugins ?? this.installedPlugins,
       integrationsConfigurable:
@@ -1892,18 +1808,11 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       emit(
         state.copyWith(
           isLoading: true,
-          cronJobsSlice: loadCron
-              ? state.cronJobsSlice.loading()
-              : (state._explicitCronJobsSlice ??
-                    const AsyncDataSlice<List<CronJobView>>(data: [])),
-          hooksSlice: loadHooks
-              ? state.hooksSlice.loading()
-              : (state._explicitHooksSlice ??
-                    const AsyncDataSlice<List<HookConfigView>>(data: [])),
+          cronJobsSlice: loadCron ? state.cronJobsSlice.loading() : null,
+          hooksSlice: loadHooks ? state.hooksSlice.loading() : null,
           integrationsSlice: loadIntegrations
               ? state.integrationsSlice.loading()
-              : (state._explicitIntegrationsSlice ??
-                    const AsyncDataSlice<List<IntegrationView>>(data: [])),
+              : null,
         ),
       );
     }
@@ -2079,13 +1988,11 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         projects: projectsRes?.data,
         cronJobsSlice: cronRes != null
             ? _resolveSlice(state.cronJobsSlice, cronRes!, (v) => v.jobs)
-            : (state._explicitCronJobsSlice ??
-                  const AsyncDataSlice<List<CronJobView>>(data: [])),
+            : null,
         cronConfigurable: cronRes?.data?.configurable,
         hooksSlice: hooksRes != null
             ? _resolveSlice(state.hooksSlice, hooksRes!, (v) => v.hooks)
-            : (state._explicitHooksSlice ??
-                  const AsyncDataSlice<List<HookConfigView>>(data: [])),
+            : null,
         hooksConfigurable: hooksRes?.data?.configurable,
         hooksSupported: hooksRes?.data?.supported ?? summary?.hooksSupported,
         hookRuns: hookRunsRes?.data,
@@ -2095,8 +2002,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
                 integrationsRes!,
                 (v) => v.integrations,
               )
-            : (state._explicitIntegrationsSlice ??
-                  const AsyncDataSlice<List<IntegrationView>>(data: [])),
+            : null,
         integrationDrivers: integrationsRes?.data?.drivers,
         installedPlugins: integrationsRes?.data?.plugins,
         integrationsConfigurable: integrationsRes?.data?.configurable,
@@ -2605,7 +2511,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       }
       emit(
         state.copyWith(
-          hooks: hooks,
+          hooksSlice: state.hooksSlice.loaded(hooks),
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'hook.save',
@@ -2645,7 +2551,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       }
       emit(
         state.copyWith(
-          hooks: hooks,
+          hooksSlice: state.hooksSlice.loaded(hooks),
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'hook.delete',
@@ -2754,7 +2660,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       if (e.status == 404 || e.status == 501) {
         emit(
           state.copyWith(
-            hooks: const [],
+            hooksSlice: state.hooksSlice.loaded(const []),
             hooksConfigurable: false,
             hooksSupported: false,
             hookRuns: const [],
@@ -2879,7 +2785,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       );
       emit(
         state.copyWith(
-          cronJobs: jobs,
+          cronJobsSlice: state.cronJobsSlice.loaded(jobs),
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'cron.save',
@@ -2912,7 +2818,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       final jobs = await active.deleteCronJob(event.job);
       emit(
         state.copyWith(
-          cronJobs: jobs,
+          cronJobsSlice: state.cronJobsSlice.loaded(jobs),
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'cron.delete',
@@ -2951,7 +2857,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       if (isClosed || _client != active) return;
       emit(
         state.copyWith(
-          cronJobs: refreshed.jobs,
+          cronJobsSlice: state.cronJobsSlice.loaded(refreshed.jobs),
           cronConfigurable: refreshed.configurable,
           runningCronJobs: {
             for (final j in state.runningCronJobs)
@@ -3071,7 +2977,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       );
       emit(
         state.copyWith(
-          integrations: res.integrations,
+          integrationsSlice: state.integrationsSlice.loaded(res.integrations),
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'integration.save',
@@ -3141,7 +3047,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         }
         emit(
           state.copyWith(
-            integrations: nextIntegrations,
+            integrationsSlice: state.integrationsSlice.loaded(nextIntegrations),
             isSaving: false,
             saveError: message,
             saveErrorNonce: state.saveErrorNonce + 1,
@@ -3158,7 +3064,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       }
       emit(
         state.copyWith(
-          integrations: nextIntegrations,
+          integrationsSlice: state.integrationsSlice.loaded(nextIntegrations),
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'integration.import',
@@ -3194,7 +3100,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       final watchesRes = await _fetchWatchesSafe(active);
       emit(
         state.copyWith(
-          integrations: next,
+          integrationsSlice: state.integrationsSlice.loaded(next),
           watches: watchesRes.watches,
           wakeups: watchesRes.wakeups,
           isSaving: false,
@@ -3240,7 +3146,9 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       final listRes = await _fetchIntegrationsSafe(active);
       emit(
         state.copyWith(
-          integrations: listRes.integrations,
+          integrationsSlice: state.integrationsSlice.loaded(
+            listRes.integrations,
+          ),
           clearTestingIntegrationId: true,
           lastIntegrationTestResult: res,
         ),
@@ -3272,7 +3180,9 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       final watchesRes = await _fetchWatchesSafe(active);
       emit(
         state.copyWith(
-          integrations: listRes.integrations,
+          integrationsSlice: state.integrationsSlice.loaded(
+            listRes.integrations,
+          ),
           integrationDrivers: listRes.drivers,
           installedPlugins: listRes.plugins,
           integrationsConfigurable: listRes.configurable,

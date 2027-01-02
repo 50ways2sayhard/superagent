@@ -2492,6 +2492,154 @@ class FakeTransport implements SuperAgentTransport {
     }).toList();
   }
 
+  final List<({String ticketId, String inputId, String text})>
+  updateQueuedInputRequests = [];
+  final List<({String ticketId, String inputId})> cancelQueuedInputRequests =
+      [];
+  final List<({String ticketId, String? reason})> redirectTicketRequests = [];
+  SuperAgentApiException? nextQueuedInputError;
+
+  @override
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  }) async {
+    calls.add('inputs/update:$ticketId:$inputId');
+    updateQueuedInputRequests.add((
+      ticketId: ticketId,
+      inputId: inputId,
+      text: text,
+    ));
+    final err = nextQueuedInputError;
+    if (err != null) {
+      nextQueuedInputError = null;
+      throw err;
+    }
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    final list = List<TicketInput>.from(ticketInputs[ticketId] ?? const []);
+    final idx = list.indexWhere((i) => i.id == inputId);
+    if (idx < 0) {
+      throw const SuperAgentApiException(404, 'no such queued message', {
+        'code': 'INPUT_NOT_FOUND',
+      });
+    }
+    final existing = list[idx];
+    if (existing.assignmentId != null) {
+      throw const SuperAgentApiException(
+        409,
+        'that queued message has already been picked up by the active turn',
+        {'code': 'INPUT_ALREADY_BOUND'},
+      );
+    }
+    list[idx] = TicketInput(
+      id: existing.id,
+      author: existing.author,
+      source: existing.source,
+      text: text,
+      title: existing.title,
+      url: existing.url,
+      assignmentId: existing.assignmentId,
+      at: existing.at,
+      images: existing.images,
+    );
+    ticketInputs[ticketId] = list;
+    return List<TicketInput>.unmodifiable(list);
+  }
+
+  @override
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  }) async {
+    calls.add('inputs/cancel:$ticketId:$inputId');
+    cancelQueuedInputRequests.add((ticketId: ticketId, inputId: inputId));
+    final err = nextQueuedInputError;
+    if (err != null) {
+      nextQueuedInputError = null;
+      throw err;
+    }
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    final list = List<TicketInput>.from(ticketInputs[ticketId] ?? const []);
+    final idx = list.indexWhere((i) => i.id == inputId);
+    if (idx < 0) {
+      throw const SuperAgentApiException(404, 'no such queued message', {
+        'code': 'INPUT_NOT_FOUND',
+      });
+    }
+    if (list[idx].assignmentId != null) {
+      throw const SuperAgentApiException(
+        409,
+        'that queued message has already been picked up by the active turn',
+        {'code': 'INPUT_ALREADY_BOUND'},
+      );
+    }
+    list.removeAt(idx);
+    ticketInputs[ticketId] = list;
+    return List<TicketInput>.unmodifiable(list);
+  }
+
+  int _redirectSeq = 0;
+
+  @override
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  }) async {
+    calls.add('inputs/redirect:$ticketId');
+    redirectTicketRequests.add((ticketId: ticketId, reason: reason));
+    final err = nextQueuedInputError;
+    if (err != null) {
+      nextQueuedInputError = null;
+      throw err;
+    }
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    final list = List<TicketInput>.from(ticketInputs[ticketId] ?? const []);
+    final hasPending = list.any(
+      (i) => i.assignmentId == null && i.id.startsWith('input:'),
+    );
+    if (!hasPending) {
+      throw const SuperAgentApiException(
+        409,
+        'no queued messages to redirect to',
+        {'code': 'NO_PENDING_INPUTS'},
+      );
+    }
+    final nextAssignmentId = 'A-redirect-${++_redirectSeq}';
+    final updated = [
+      for (final i in list)
+        if (i.assignmentId == null && i.id.startsWith('input:'))
+          TicketInput(
+            id: i.id,
+            author: i.author,
+            source: i.source,
+            text: i.text,
+            title: i.title,
+            url: i.url,
+            assignmentId: nextAssignmentId,
+            at: i.at,
+            images: i.images,
+          )
+        else
+          i,
+    ];
+    ticketInputs[ticketId] = updated;
+    currentTickets = currentTickets.map((t) {
+      if (t.id != ticketId) return t;
+      return t.copyWith(phase: TicketPhase.working, clearStatusReason: true);
+    }).toList();
+    return List<TicketInput>.unmodifiable(updated);
+  }
+
   final List<({String ticketId, bool fresh, String? profile})> retryRequests =
       [];
 
@@ -3913,30 +4061,6 @@ class FakeTransport implements SuperAgentTransport {
   }) async {
     calls.add('decision-log');
     return List.unmodifiable(currentDecisions);
-  }
-
-  @override
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
-  }) async {
-    calls.add('decision-log/add:$kind:$topic');
-    if (addDecisionError != null) {
-      throw addDecisionError!;
-    }
-    final entry = DecisionLogEntryView(
-      id: currentDecisions.length + 1,
-      kind: kind,
-      topic: topic,
-      quote: quote,
-      by: user.login,
-      at: 9000,
-    );
-    currentDecisions = [...currentDecisions, entry];
-    return entry;
   }
 
   @override

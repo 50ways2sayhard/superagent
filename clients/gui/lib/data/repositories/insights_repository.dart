@@ -8,13 +8,6 @@ abstract interface class InsightsRepository {
     String? scope,
     String? topic,
   });
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
-  });
   Future<DecisionLogEntryView> updateDecisionLog({
     required int id,
     String? kind,
@@ -89,21 +82,6 @@ class TransportInsightsRepository implements InsightsRepository {
     String? scope,
     String? topic,
   }) => _transport.decisionLog(scope: scope, topic: topic);
-
-  @override
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
-  }) => _transport.addDecisionLog(
-    kind: kind,
-    topic: topic,
-    quote: quote,
-    scope: scope,
-    ticketId: ticketId,
-  );
 
   @override
   Future<DecisionLogEntryView> updateDecisionLog({

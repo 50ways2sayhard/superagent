@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/core/ui_labels.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
@@ -503,13 +504,16 @@ void main() {
                   ),
                   insights: InsightsState(
                     hasLoaded: true,
-                    usage: UsageSummaryView(
-                      runs: 105,
-                      inputTokens: 14000,
-                      outputTokens: 7000,
-                      costUsd: 1.05,
-                      durationMs: 70000,
-                      tickets: tickets,
+                    usageSlice: AsyncDataSlice(
+                      data: UsageSummaryView(
+                        runs: 105,
+                        inputTokens: 14000,
+                        outputTokens: 7000,
+                        costUsd: 1.05,
+                        durationMs: 70000,
+                        tickets: tickets,
+                      ),
+                      hasLoaded: true,
                     ),
                   ),
                   scrollController: scrollController,

@@ -20,7 +20,6 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
-import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
@@ -1832,9 +1831,6 @@ void main() {
     });
     expect(cron.projectId, 'prj_112233445566');
     expect(cron.toJson()['projectId'], 'prj_112233445566');
-
-    final gov = GovernanceState(projects: [project]);
-    expect(gov.projectById('prj_112233445566'), project);
 
     final fake = FakeTransport()..currentProjects = [project];
     final renamed = await fake.saveProject(

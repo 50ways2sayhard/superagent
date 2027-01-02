@@ -1445,4 +1445,192 @@ void main() {
       );
     });
   });
+
+  group('BLoC event reachability guard', () {
+    int findMatchingBrace(String source, int openBraceIdx) {
+      final n = source.length;
+      var depth = 0;
+      var i = openBraceIdx;
+      while (i < n) {
+        final c = source[i];
+        final next = i + 1 < n ? source[i + 1] : '';
+        if (c == 'r' && (next == "'" || next == '"')) {
+          final quote = next;
+          final isTriple =
+              i + 3 < n && source[i + 2] == quote && source[i + 3] == quote;
+          i += isTriple ? 4 : 2;
+          while (i < n) {
+            if (isTriple) {
+              if (i + 2 < n &&
+                  source[i] == quote &&
+                  source[i + 1] == quote &&
+                  source[i + 2] == quote) {
+                i += 3;
+                break;
+              }
+            } else if (source[i] == quote) {
+              i++;
+              break;
+            }
+            i++;
+          }
+          continue;
+        }
+        if (c == "'" || c == '"') {
+          final quote = c;
+          final isTriple =
+              i + 2 < n && source[i + 1] == quote && source[i + 2] == quote;
+          i += isTriple ? 3 : 1;
+          while (i < n) {
+            if (source[i] == r'\' && i + 1 < n) {
+              i += 2;
+              continue;
+            }
+            if (isTriple) {
+              if (i + 2 < n &&
+                  source[i] == quote &&
+                  source[i + 1] == quote &&
+                  source[i + 2] == quote) {
+                i += 3;
+                break;
+              }
+            } else if (source[i] == quote) {
+              i++;
+              break;
+            }
+            i++;
+          }
+          continue;
+        }
+        if (c == '{') {
+          depth++;
+        } else if (c == '}') {
+          depth--;
+          if (depth == 0) return i;
+        }
+        i++;
+      }
+      return n - 1;
+    }
+
+    List<String> findOrphanedBlocEvents(Map<String, String> libSources) {
+      final strippedByRel = <String, String>{
+        for (final entry in libSources.entries)
+          entry.key: stripDartComments(entry.value),
+      };
+      final stateFileRe = RegExp(r'^features/[^/]+/state/.*\.dart$');
+      final eventDeclRe = RegExp(
+        r'\bfinal\s+class\s+([A-Za-z0-9_]+)\s+extends\s+[A-Za-z0-9_]+Event\b',
+      );
+      final violations = <String>[];
+
+      for (final entry in strippedByRel.entries) {
+        final declRel = entry.key;
+        if (!stateFileRe.hasMatch(declRel)) continue;
+        final declSource = entry.value;
+
+        for (final m in eventDeclRe.allMatches(declSource)) {
+          final eventName = m.group(1)!;
+          final openBrace = declSource.indexOf('{', m.end);
+          final closeBrace = openBrace >= 0
+              ? findMatchingBrace(declSource, openBrace)
+              : m.end;
+          final declWithoutClass =
+              declSource.substring(0, m.start) +
+              declSource.substring(closeBrace + 1);
+          final invRe = RegExp(
+            '\\b${RegExp.escape(eventName)}(?:\\.[A-Za-z0-9_]+)?\\s*\\(',
+          );
+
+          var hasCaller = invRe.hasMatch(declWithoutClass);
+          if (!hasCaller) {
+            for (final other in strippedByRel.entries) {
+              if (other.key == declRel) continue;
+              if (invRe.hasMatch(other.value)) {
+                hasCaller = true;
+                break;
+              }
+            }
+          }
+          if (!hasCaller) {
+            violations.add('$declRel: $eventName');
+          }
+        }
+      }
+      violations.sort();
+      return violations;
+    }
+
+    test('every final BLoC Event subclass in lib/features/*/state/ has a production constructor call in lib/', () {
+      final libSources = <String, String>{
+        for (final file in _dartFiles(_libDir))
+          _relToLib(file.path): file.readAsStringSync(),
+      };
+      final violations = findOrphanedBlocEvents(libSources);
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Every final class <Name> extends <Domain>Event in '
+            'lib/features/*/state/ must have at least one constructor '
+            'invocation in lib/ outside its class declaration and on<Event> '
+            'registration. Remove dead events and their handlers.',
+      );
+
+      // Negative self-check: orphaned event (even when registered with
+      // on<Event> or mentioned inside comments) must be flagged.
+      expect(
+        findOrphanedBlocEvents({
+          'features/demo/state/demo_bloc.dart': '''
+sealed class DemoEvent {}
+final class DemoOrphanedEvent extends DemoEvent {
+  const DemoOrphanedEvent();
+}
+class DemoBloc {
+  DemoBloc() {
+    on<DemoOrphanedEvent>(_onOrphaned);
+    // DemoOrphanedEvent() in a comment does not count.
+  }
+}
+''',
+        }),
+        ['features/demo/state/demo_bloc.dart: DemoOrphanedEvent'],
+      );
+
+      // Positive self-check: internal event instantiated inside its own
+      // BLoC file (including across multiple lines) passes cleanly.
+      expect(
+        findOrphanedBlocEvents({
+          'features/demo/state/demo_bloc.dart': '''
+sealed class DemoEvent {}
+final class _DemoInternalEvent extends DemoEvent {
+  final String label;
+  const _DemoInternalEvent({this.label = '{ok}'});
+}
+final class DemoExternalEvent extends DemoEvent {
+  const DemoExternalEvent();
+}
+class DemoBloc {
+  DemoBloc() {
+    on<_DemoInternalEvent>(_onInternal);
+    on<DemoExternalEvent>(_onExternal);
+  }
+  void trigger() {
+    add(
+      const _DemoInternalEvent(label: 'run'),
+    );
+  }
+}
+''',
+          'features/demo/ui/demo_view.dart': '''
+void onTap(dynamic bloc) {
+  bloc.add(const DemoExternalEvent());
+}
+''',
+        }),
+        isEmpty,
+      );
+    });
+  });
 }

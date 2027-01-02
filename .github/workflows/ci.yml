@@ -255,7 +255,7 @@ jobs:
           while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$path" in
-              clients/gui/*|.fvmrc|scripts/run-flutter.mjs|.github/workflows/ci.yml)
+              clients/gui/*|.fvmrc|scripts/run-flutter.mjs|scripts/lib/fvm-sdk-runner.mjs|.github/workflows/ci.yml)
                 echo "Matched watched path: $path"
                 should_run="true"
                 break

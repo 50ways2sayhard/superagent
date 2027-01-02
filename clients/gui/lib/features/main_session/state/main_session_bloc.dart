@@ -192,10 +192,6 @@ final class MainSessionReplySubmitted extends MainSessionEvent {
   ];
 }
 
-final class MainSessionHistoryCleared extends MainSessionEvent {
-  const MainSessionHistoryCleared();
-}
-
 /// Fired by the poll timer: pulls the conversation stream and live activity
 /// for tickets on router cards and in the conversation.
 final class MainSessionPolled extends MainSessionEvent {
@@ -293,7 +289,6 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
   int _reqCounter = 0;
   int _sessionEpoch = 0;
   int _failedDraftNonce = 0;
-  int _historyClearEpoch = 0;
 
   MainSessionBloc({
     required ConnectionSessionPort connection,
@@ -309,7 +304,6 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
        super(const MainSessionState()) {
     on<MainSessionAskSubmitted>(_onAskSubmitted);
     on<MainSessionReplySubmitted>(_onReplySubmitted);
-    on<MainSessionHistoryCleared>(_onHistoryCleared);
     on<MainSessionPolled>(_onPolled);
     on<MainSessionOlderRequested>(_onOlderRequested);
     on<MainSessionProposalResolved>(_onProposalResolved);
@@ -778,7 +772,6 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
     final convRepo = repos.conversation;
     final ticketRepo = repos.tickets;
     final epoch = _sessionEpoch;
-    final clearEpoch = _historyClearEpoch;
     final isInitialLoad = event.fresh || !state.initialLoaded;
     try {
       late final List<TicketSummary> tickets;
@@ -834,11 +827,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       );
       if (isClosed || epoch != _sessionEpoch) return;
       final List<RouterChatEntry> nextRouterHistory;
-      if (_historyClearEpoch != clearEpoch) {
-        // A concurrent MainSessionHistoryCleared ran while sync was in flight;
-        // do not resurrect pre-clear entries.
-        nextRouterHistory = state.routerHistory;
-      } else if (!event.fresh) {
+      if (!event.fresh) {
         // Mirror `_onPolled`'s snapshot-diff merge so concurrent updates
         // (e.g. `sending -> queued/ticketId`) are preserved and entries
         // removed mid-sync are not resurrected.
@@ -1242,18 +1231,6 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       );
       _connection.reportError(formatHubError(e, fallbackPrefix: '发送回复失败'));
     }
-  }
-
-  Future<void> _onHistoryCleared(
-    MainSessionHistoryCleared event,
-    Emitter<MainSessionState> emit,
-  ) async {
-    _historyClearEpoch++;
-    _routerSync.pruneEntryCursors(const <String>{});
-    _syncPinnedRouterTicketIds(const []);
-    emit(state.copyWith(routerHistory: const []));
-    _connection.clearError();
-    await _persistRouterHistory();
   }
 
   /// Pulls the conversation stream, then live activity for router cards and

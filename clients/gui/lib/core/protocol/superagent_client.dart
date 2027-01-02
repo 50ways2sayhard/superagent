@@ -343,6 +343,19 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     bool clearEffort = false,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  });
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  });
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  });
   Future<void> retryTicket({
     required String ticketId,
     bool fresh = false,
@@ -583,13 +596,6 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Future<List<DecisionLogEntryView>> decisionLog({
     String? scope,
     String? topic,
-  });
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
   });
   Future<DecisionLogEntryView> updateDecisionLog({
     required int id,
@@ -2137,6 +2143,53 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<List<TicketInput>> updateQueuedInput({
+    required String ticketId,
+    required String inputId,
+    required String text,
+  }) async {
+    final data = await call('inputs/update', {
+      'ticketId': ticketId,
+      'inputId': inputId,
+      'text': text,
+    });
+    return (data['inputs'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(TicketInput.fromJson)
+        .toList();
+  }
+
+  @override
+  Future<List<TicketInput>> cancelQueuedInput({
+    required String ticketId,
+    required String inputId,
+  }) async {
+    final data = await call('inputs/cancel', {
+      'ticketId': ticketId,
+      'inputId': inputId,
+    });
+    return (data['inputs'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(TicketInput.fromJson)
+        .toList();
+  }
+
+  @override
+  Future<List<TicketInput>> interruptAndRedirectTicket({
+    required String ticketId,
+    String? reason,
+  }) async {
+    final data = await call('inputs/redirect', {
+      'ticketId': ticketId,
+      if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+    });
+    return (data['inputs'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(TicketInput.fromJson)
+        .toList();
+  }
+
+  @override
   Future<void> retryTicket({
     required String ticketId,
     bool fresh = false,
@@ -2877,27 +2930,6 @@ class SuperAgentClient implements SuperAgentTransport {
         .whereType<Map<String, dynamic>>()
         .map(DecisionLogEntryView.fromJson)
         .toList();
-  }
-
-  @override
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
-  }) async {
-    final data = await call('decision-log/add', {
-      'kind': kind,
-      'topic': topic.trim(),
-      'quote': quote.trim(),
-      if (scope != null && scope.trim().isNotEmpty) 'scope': scope.trim(),
-      if (ticketId != null && ticketId.trim().isNotEmpty)
-        'ticketId': ticketId.trim(),
-    });
-    return DecisionLogEntryView.fromJson(
-      data['entry'] as Map<String, dynamic>? ?? const {},
-    );
   }
 
   @override

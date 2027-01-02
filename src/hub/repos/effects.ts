@@ -224,6 +224,37 @@ export function hasPendingRoleFollowupEffect(db: Db, ticketId: string): boolean 
     .get(ticketId)
 }
 
+export function hasPendingCancelForScope(
+  db: Db,
+  ticketId: string,
+  sessionRef: string | null,
+): boolean {
+  if (sessionRef) {
+    return !!db
+      .prepare(
+        `SELECT 1
+           FROM effect e
+           JOIN assignment a ON a.id = json_extract(e.payload, '$.assignmentId')
+          WHERE e.kind = 'cancel'
+            AND e.done = 0
+            AND (a.ticket_id = ? OR a.session_ref = ?)
+          LIMIT 1`,
+      )
+      .get(ticketId, sessionRef)
+  }
+  return !!db
+    .prepare(
+      `SELECT 1
+         FROM effect e
+         JOIN assignment a ON a.id = json_extract(e.payload, '$.assignmentId')
+        WHERE e.kind = 'cancel'
+          AND e.done = 0
+          AND a.ticket_id = ?
+        LIMIT 1`,
+    )
+    .get(ticketId)
+}
+
 export function hasOtherPendingRelayOrEval(db: Db, excludeTicketId: string): boolean {
   return !!db
     .prepare(

@@ -111,6 +111,22 @@ export interface SharedHubDeps {
     by: { login: string; admin: boolean },
     reason?: string,
   ): 'stopped' | 'not_found' | 'forbidden' | 'ended'
+  updatePendingInput?(
+    ticketId: string,
+    inputId: number,
+    text: string,
+    by: { login: string; admin: boolean },
+  ): 'updated' | 'not_found' | 'forbidden' | 'ended' | 'input_not_found' | 'already_bound'
+  cancelPendingInput?(
+    ticketId: string,
+    inputId: number,
+    by: { login: string; admin: boolean },
+  ): 'deleted' | 'not_found' | 'forbidden' | 'ended' | 'input_not_found' | 'already_bound'
+  interruptAndRedirect?(
+    ticketId: string,
+    by: { login: string; admin: boolean },
+    reason?: string,
+  ): 'redirected' | 'not_found' | 'forbidden' | 'ended' | 'no_pending_inputs'
   retryTicket?(
     ticketId: string,
     by: { login: string; admin: boolean },

@@ -21,6 +21,7 @@ import { parse as parseYaml } from 'yaml'
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const HOOK_SOURCE = resolve(REPO_ROOT, '.githooks/pre-commit')
 const RUN_DART_SOURCE = resolve(REPO_ROOT, 'scripts/run-dart.mjs')
+const FVM_SDK_RUNNER_SOURCE = resolve(REPO_ROOT, 'scripts/lib/fvm-sdk-runner.mjs')
 const OXFMTRC_SOURCE = resolve(REPO_ROOT, '.oxfmtrc.json')
 const OXLINTRC_SOURCE = resolve(REPO_ROOT, '.oxlintrc.json')
 const FVMRC_SOURCE = resolve(REPO_ROOT, '.fvmrc')
@@ -49,13 +50,14 @@ function runGit(cwd: string, args: string[], envOverrides: Record<string, string
 function createGitSandbox(): GitSandbox {
   const root = mkdtempSync(join(tmpdir(), 'superagent-pre-commit-'))
   mkdirSync(join(root, '.githooks'), { recursive: true })
-  mkdirSync(join(root, 'scripts'), { recursive: true })
+  mkdirSync(join(root, 'scripts/lib'), { recursive: true })
   mkdirSync(join(root, 'src'), { recursive: true })
   mkdirSync(join(root, 'clients/gui/lib'), { recursive: true })
 
   copyFileSync(HOOK_SOURCE, join(root, '.githooks/pre-commit'))
   chmodSync(join(root, '.githooks/pre-commit'), 0o755)
   copyFileSync(RUN_DART_SOURCE, join(root, 'scripts/run-dart.mjs'))
+  copyFileSync(FVM_SDK_RUNNER_SOURCE, join(root, 'scripts/lib/fvm-sdk-runner.mjs'))
   copyFileSync(OXFMTRC_SOURCE, join(root, '.oxfmtrc.json'))
   copyFileSync(OXLINTRC_SOURCE, join(root, '.oxlintrc.json'))
   copyFileSync(FVMRC_SOURCE, join(root, '.fvmrc'))
