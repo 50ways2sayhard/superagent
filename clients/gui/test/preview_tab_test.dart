@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/theme/app_theme.dart';
@@ -10,9 +14,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/copy_button.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/preview/state/preview_cubit.dart';
 import 'package:superagent_gui/features/preview/ui/detect_servers_dialog.dart';
 import 'package:superagent_gui/features/preview/ui/preview_tab.dart';
+import 'package:superagent_gui/features/preview/ui/server_logs_drawer.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/ui_action_coordinator.dart';
@@ -1253,6 +1261,361 @@ void main() {
         find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
       );
       expect(autoVerifySwitch.enabled, isFalse);
+    },
+  );
+
+  testWidgets('CopyButton evaluates textBuilder lazily only when tapped', (
+    tester,
+  ) async {
+    var buildCalls = 0;
+    String? copiedText;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          brightness: Brightness.light,
+          useMaterial3: true,
+          extensions: const [AppVisualTokens.light],
+        ),
+        builder: (context, widget) =>
+            AppTheme(data: systemCjkLightDesktopTheme, child: widget!),
+        home: Scaffold(
+          body: CopyButton(
+            textBuilder: () {
+              buildCalls += 1;
+              return 'lazy payload #$buildCalls';
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(buildCalls, 0);
+    expect(copiedText, isNull);
+
+    await tester.tap(find.byType(CopyButton));
+    await tester.pump();
+    expect(buildCalls, 1);
+    expect(copiedText, 'lazy payload #1');
+
+    // Drain the 2s icon-revert timer cleanly.
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  test('PreviewState.filteredLogs caches result across unrelated copyWith emissions', () {
+    final logs = List<PreviewLogEntryView>.generate(
+      500,
+      (i) => PreviewLogEntryView(
+        seq: i + 1,
+        server: i.isEven ? 'web' : 'api',
+        stream: i % 5 == 0 ? 'stderr' : 'stdout',
+        line: 'entry ${i + 1}',
+        at: 1700000000000 + i * 100,
+      ),
+    );
+
+    final base = const PreviewState().copyWith(
+      logs: logs,
+      logServerFilter: 'web',
+      logStreamFilters: const {'stderr'},
+    );
+    final filteredBefore = base.filteredLogs;
+    expect(filteredBefore.length, 50);
+
+    // Unrelated state updates must reuse the exact cached list instance.
+    final unrelated = base.copyWith(
+      reloadSeq: 1,
+      viewport: PreviewViewportPreset.mobile,
+      logsOpen: true,
+    );
+    expect(identical(unrelated.filteredLogs, filteredBefore), isTrue);
+
+    // Changing filters recomputes accurately.
+    final changedStream = unrelated.copyWith(
+      logStreamFilters: const {'stdout', 'stderr'},
+    );
+    expect(changedStream.filteredLogs.length, 250);
+    expect(identical(changedStream.filteredLogs, filteredBefore), isFalse);
+
+    // Clearing server filter with both streams enabled returns all logs.
+    final unfiltered = changedStream.copyWith(clearLogServerFilter: true);
+    expect(unfiltered.filteredLogs.length, 500);
+  });
+
+  testWidgets(
+    'ServerLogsDrawer virtualizes 500 logs, copies lazily with identical formatting, and avoids rebuilds on resize drag',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      final logs = List<PreviewLogEntryView>.generate(
+        500,
+        (i) => PreviewLogEntryView(
+          seq: i + 1,
+          server: i.isEven ? 'web' : 'api',
+          stream: i % 10 == 0 ? 'stderr' : 'stdout',
+          line: 'log line #${i + 1}',
+          at: 1700000000000 + (i + 1) * 1000,
+        ),
+      );
+
+      var drawerBuilds = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            brightness: Brightness.light,
+            useMaterial3: true,
+            extensions: const [AppVisualTokens.light],
+          ),
+          builder: (context, widget) =>
+              AppTheme(data: systemCjkLightDesktopTheme, child: widget!),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ServerLogsDrawer(
+                open: true,
+                logs: logs,
+                filteredLogs: logs,
+                serverNames: const ['web', 'api'],
+                runningCount: 2,
+                maxViewportHeight: 700,
+                onToggle: () {},
+                onClear: () {},
+                onServerFilterChanged: (_) {},
+                onToggleStreamFilter: (_) {},
+                debugOnBuild: () => drawerBuilds += 1,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Virtualization check: only visible + cache-extent rows are mounted,
+      // not all 500 entries.
+      final selectableFinder = find.byKey(
+        const Key('preview.logs.selectableText'),
+      );
+      expect(selectableFinder, findsOneWidget);
+      final mountedRows = find
+          .descendant(of: selectableFinder, matching: find.byType(Text))
+          .evaluate()
+          .length;
+      expect(mountedRows, greaterThan(0));
+      expect(mountedRows, lessThan(80));
+      expect(
+        find.descendant(
+          of: selectableFinder,
+          matching: find.byType(SelectionRegistrarScope),
+        ),
+        findsWidgets,
+      );
+
+      // Lazy copy produces identical formatted text across all 500 lines.
+      await tester.tap(find.byKey(const Key('preview.logs.copy')));
+      await tester.pump();
+      expect(copiedText, isNotNull);
+      final copiedLines = copiedText!.split('\n');
+      expect(copiedLines.length, 500);
+      expect(copiedLines.first, endsWith('[web] log line #1'));
+      expect(copiedLines.last, endsWith('[api] log line #500'));
+
+      // Resize drag updates content height without triggering ServerLogsDrawer.build().
+      final buildsBeforeDrag = drawerBuilds;
+      final heightBefore = tester
+          .getSize(find.byKey(const Key('preview.logs.content')))
+          .height;
+      await tester.drag(
+        find.byKey(const Key('preview.logs.resizeHandle')),
+        const Offset(0, -100),
+      );
+      await tester.pumpAndSettle();
+      final heightAfter = tester
+          .getSize(find.byKey(const Key('preview.logs.content')))
+          .height;
+      expect(heightAfter, greaterThan(heightBefore));
+      expect(drawerBuilds, buildsBeforeDrag);
+
+      // Drain the 2s CopyButton feedback timer cleanly.
+      await tester.pump(const Duration(seconds: 3));
+    },
+  );
+
+  testWidgets(
+    'ServerLogsDrawer preserves visual order and newlines on Ctrl+C after scrolling up, handles duplicate seqs, and keeps auto-scroll across wrapped lines',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await tester.binding.setSurfaceSize(const Size(640, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      // Include duplicate seq values and long wrapped lines to verify both
+      // composite row keys and auto-scroll convergence guard.
+      List<PreviewLogEntryView> makeLogs(int count) =>
+          List<PreviewLogEntryView>.generate(
+            count,
+            (i) => PreviewLogEntryView(
+              seq: i < 2 ? 1 : i + 1,
+              server: 'web',
+              stream: 'stdout',
+              line: i >= count - 4
+                  ? 'wrapped-entry-${i.toString().padLeft(3, '0')} '
+                        '${'abcdef0123456789 ' * 8}'
+                  : 'entry-${i.toString().padLeft(3, '0')}',
+              at: 0,
+            ),
+          );
+
+      Widget buildDrawer(List<PreviewLogEntryView> entries) => MaterialApp(
+        theme: ThemeData(
+          brightness: Brightness.light,
+          useMaterial3: true,
+          extensions: const [AppVisualTokens.light],
+        ),
+        builder: (context, widget) =>
+            AppTheme(data: systemCjkLightDesktopTheme, child: widget!),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: ServerLogsDrawer(
+              open: true,
+              logs: entries,
+              filteredLogs: entries,
+              serverNames: const ['web'],
+              runningCount: 1,
+              maxViewportHeight: 700,
+              onToggle: () {},
+              onClear: () {},
+              onServerFilterChanged: (_) {},
+              onToggleStreamFilter: (_) {},
+            ),
+          ),
+        ),
+      );
+
+      final initialLogs = makeLogs(60);
+      await tester.pumpWidget(buildDrawer(initialLogs));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Append more wrapped logs; _scrollToBottomDeferred should converge to
+      // the bottom without falsely turning _autoScroll off.
+      final updatedLogs = makeLogs(75);
+      await tester.pumpWidget(buildDrawer(updatedLogs));
+      await tester.pumpAndSettle();
+      final autoScrollBtn = tester.widget<FocusableInteractiveControl>(
+        find.byKey(const Key('preview.logs.autoScroll')),
+      );
+      expect(autoScrollBtn.selected, isTrue);
+
+      // Scroll up so earlier rows mount after already-mounted later rows.
+      final listView = tester.widget<ListView>(
+        find.descendant(
+          of: find.byKey(const Key('preview.logs.selectableText')),
+          matching: find.byType(ListView),
+        ),
+      );
+      final controller = listView.controller!;
+      controller.jumpTo(
+        (controller.position.maxScrollExtent - 320).clamp(0, double.infinity),
+      );
+      await tester.pumpAndSettle();
+
+      // Find two visible rows in top-to-bottom order and drag-select across them.
+      final visibleTexts = find
+          .descendant(
+            of: find.byKey(const Key('preview.logs.selectableText')),
+            matching: find.byType(Text),
+          )
+          .evaluate()
+          .where((e) => e.widget.key is ValueKey<String>)
+          .toList();
+      expect(visibleTexts.length, greaterThanOrEqualTo(3));
+      visibleTexts.sort((a, b) {
+        final ra = tester.getRect(find.byWidget(a.widget));
+        final rb = tester.getRect(find.byWidget(b.widget));
+        return ra.top.compareTo(rb.top);
+      });
+      final topRowFinder = find.byWidget(visibleTexts[1].widget);
+      final nextRowFinder = find.byWidget(visibleTexts[2].widget);
+      final topRect = tester.getRect(topRowFinder);
+      final nextRect = tester.getRect(nextRowFinder);
+
+      final gesture = await tester.startGesture(
+        Offset(topRect.left + 2, topRect.center.dy),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await gesture.moveTo(Offset(nextRect.right - 2, nextRect.center.dy));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(copiedText, isNotNull);
+      final lines = copiedText!.split('\n');
+      expect(lines.length, greaterThanOrEqualTo(2));
+      final topExpected = (visibleTexts[1].widget as Text).textSpan!
+          .toPlainText();
+      final nextExpected = (visibleTexts[2].widget as Text).textSpan!
+          .toPlainText();
+      expect(lines.first, contains(topExpected.trim()));
+      expect(lines.last, contains(nextExpected.trim()));
     },
   );
 }

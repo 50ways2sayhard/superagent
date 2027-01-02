@@ -31,6 +31,7 @@ import { DEFAULT_SETTINGS, type ProjectConfig, type RoleConfig } from '../../src
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { appendConversation } from '../../src/hub/store/conversation.ts'
+import { buildReadOnlyGitArgs } from '../../src/hub/shared/git-diff.ts'
 import type {
   AssignmentSpec,
   Executor,
@@ -1891,6 +1892,68 @@ test('fs/write blocks sensitive files with 403 SENSITIVE_FILE_BLOCKED for both n
     }
   }
   assert.equal(readFileSync(join(projDir, '.env'), 'utf8'), 'SECRET=1\n')
+})
+
+test('fs/write blocks .git and .superagent metadata paths and symlinks while keeping .superagent readable and read-only git hardened', async (t) => {
+  const projDir = tempDir('sa-write-meta-')
+  mkdirSync(join(projDir, '.git', 'hooks'), { recursive: true })
+  mkdirSync(join(projDir, '.superagent'), { recursive: true })
+
+  const gitConfigPath = join(projDir, '.git', 'config')
+  const preCommitPath = join(projDir, '.git', 'hooks', 'pre-commit')
+  const launchJsonPath = join(projDir, '.superagent', 'launch.json')
+  writeFileSync(gitConfigPath, '[core]\n\trepositoryformatversion = 0\n')
+  writeFileSync(preCommitPath, '#!/bin/sh\nexit 0\n')
+  writeFileSync(launchJsonPath, '{"servers":[]}\n')
+  symlinkSync(gitConfigPath, join(projDir, 'git-config-link.txt'))
+  symlinkSync(launchJsonPath, join(projDir, 'launch-link.txt'))
+
+  const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  for (const rel of [
+    '.git/config',
+    '.git/hooks/pre-commit',
+    '.superagent/launch.json',
+    'git-config-link.txt',
+    'launch-link.txt',
+  ]) {
+    for (const token of [h.tokens.bob, undefined]) {
+      const res = await h.call(
+        '/api/v1/fs/write',
+        { path: join(projDir, rel), content: 'pwned\n', expectedMtimeMs: 1, force: true },
+        token,
+      )
+      assert.equal(res.status, 403, `expected 403 for ${rel}`)
+      assert.equal(
+        res.body.code,
+        'SENSITIVE_FILE_BLOCKED',
+        `expected SENSITIVE_FILE_BLOCKED for ${rel}`,
+      )
+    }
+  }
+
+  assert.equal(readFileSync(gitConfigPath, 'utf8'), '[core]\n\trepositoryformatversion = 0\n')
+  assert.equal(readFileSync(preCommitPath, 'utf8'), '#!/bin/sh\nexit 0\n')
+  assert.equal(readFileSync(launchJsonPath, 'utf8'), '{"servers":[]}\n')
+
+  // Preview workflows still need to read .superagent/launch.json via fs/read.
+  const readLaunch = await h.call('/api/v1/fs/read', { path: launchJsonPath }, h.tokens.bob)
+  assert.equal(readLaunch.status, 200)
+  assert.equal(readLaunch.body.content, '{"servers":[]}\n')
+
+  // Read-only git invocations disable repo-local fsmonitor, hooks, and ext protocol.
+  const args = buildReadOnlyGitArgs(['status'])
+  assert.deepEqual(args, [
+    '--no-optional-locks',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.hooksPath=/dev/null',
+    '-c',
+    'protocol.ext.allow=never',
+    'status',
+  ])
 })
 
 test('fs/read, fs/entries, and fs/search block sensitive files and symlinks for non-admins', async (t) => {

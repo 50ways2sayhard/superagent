@@ -6,6 +6,7 @@ import { expandHome } from '../../src/config/path.ts'
 import {
   expandHome as hubExpandHome,
   isPathInside,
+  isProtectedMetadataPath,
   isSensitiveFilePath,
 } from '../../src/hub/shared/path-guard.ts'
 import { isPathInside as guardIsPathInside } from '../../src/hub/control/guard.ts'
@@ -99,4 +100,35 @@ test('isSensitiveFilePath blocks real credential files, keys, dbs, and sensitive
   }
   assert.equal(isSensitiveFilePath('/tmp/my_secret_tokens.txt'), true)
   assert.equal(isSensitiveFilePath('/Users/alice/.ssh/id_ed25519'), true)
+})
+
+test('isProtectedMetadataPath blocks .git and .superagent paths while ignoring parent segments outside baseDir', () => {
+  const baseDir = '/Users/alice/.superagent/work/worktrees/my-app'
+  assert.equal(isProtectedMetadataPath(baseDir, baseDir), false)
+  assert.equal(isProtectedMetadataPath(join(baseDir, 'src/index.ts'), baseDir), false)
+  assert.equal(isProtectedMetadataPath(join(baseDir, '.gitignore'), baseDir), false)
+  assert.equal(isProtectedMetadataPath(join(baseDir, '.github/workflows/ci.yml'), baseDir), false)
+  assert.equal(isProtectedMetadataPath(join(baseDir, '.githooks/pre-commit'), baseDir), false)
+
+  for (const rel of [
+    '.git',
+    '.git/config',
+    '.git/hooks/pre-commit',
+    '.GIT/config',
+    'packages/sub/.git/config',
+    '.superagent',
+    '.superagent/launch.json',
+    '.superagent/plans/spec.md',
+    '.SUPERAGENT/launch.json',
+  ]) {
+    assert.equal(
+      isProtectedMetadataPath(join(baseDir, rel), baseDir),
+      true,
+      `expected ${rel} inside baseDir to be blocked`,
+    )
+  }
+
+  assert.equal(isProtectedMetadataPath('/tmp/repo/.git/config'), true)
+  assert.equal(isProtectedMetadataPath('/Users/alice/.superagent/hub.yaml'), true)
+  assert.equal(isProtectedMetadataPath('/tmp/repo/src/index.ts'), false)
 })
