@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:equatable/equatable.dart';
 
+import '../../../core/models/fs_models.dart';
 import '../../../core/models/plan_models.dart';
 import '../../../core/models/ticket_models.dart';
 
@@ -553,4 +554,99 @@ DiffReviewTarget resolveDiffReviewTarget({
   }
 
   return const DiffReviewTarget.workbench();
+}
+
+/// Formats a single GitHub PR review thread into a structured agent prompt.
+String formatPrReviewThreadPrompt(
+  PrReviewThreadView thread, {
+  String? repoPath,
+  int? prNumber,
+  bool autoFix = false,
+}) {
+  final buf = StringBuffer();
+  final prTag = prNumber != null ? 'PR #$prNumber ' : 'PR ';
+  if (autoFix) {
+    buf.writeln(
+      'Auto-fix: Please address this unresolved GitHub ${prTag}review thread:',
+    );
+  } else {
+    buf.writeln('Please address this GitHub ${prTag}review thread:');
+  }
+  final trimmedRepo = repoPath?.trim() ?? '';
+  if (trimmedRepo.isNotEmpty) {
+    buf.writeln('- **Repository**: `$trimmedRepo`');
+  }
+  final line = thread.effectiveLine;
+  final loc = line != null ? '${thread.path}:$line' : thread.path;
+  buf.writeln('- **Location**: `$loc`');
+  if (thread.isOutdated) {
+    buf.writeln('- **Status**: outdated');
+  }
+  for (final comment in thread.comments) {
+    final body = comment.body.trim();
+    if (body.isEmpty) continue;
+    buf
+      ..writeln()
+      ..writeln('**@${comment.author}**:')
+      ..writeln(body);
+  }
+  buf
+    ..writeln()
+    ..writeln(
+      'Make minimal, targeted edits to address the reviewer feedback and verify relevant tests.',
+    );
+  return buf.toString().trimRight();
+}
+
+/// Formats one or more GitHub PR review threads into a single structured prompt
+/// for the active Plan, Ticket, or Workbench agent.
+String formatPrReviewBatchPrompt(
+  List<PrReviewThreadView> threads, {
+  String? repoPath,
+  int? prNumber,
+  bool autoFix = false,
+}) {
+  if (threads.isEmpty) return '';
+  if (threads.length == 1) {
+    return formatPrReviewThreadPrompt(
+      threads.first,
+      repoPath: repoPath,
+      prNumber: prNumber,
+      autoFix: autoFix,
+    );
+  }
+  final buf = StringBuffer();
+  final prTag = prNumber != null ? 'PR #$prNumber ' : 'PR ';
+  if (autoFix) {
+    buf.writeln(
+      'Auto-fix: Please address these ${threads.length} unresolved GitHub ${prTag}review threads:',
+    );
+  } else {
+    buf.writeln(
+      'Please address these ${threads.length} unresolved GitHub ${prTag}review threads:',
+    );
+  }
+  final trimmedRepo = repoPath?.trim() ?? '';
+  if (trimmedRepo.isNotEmpty) {
+    buf.writeln('- **Repository**: `$trimmedRepo`');
+  }
+  for (var i = 0; i < threads.length; i++) {
+    final thread = threads[i];
+    final line = thread.effectiveLine;
+    final loc = line != null ? '${thread.path}:$line' : thread.path;
+    buf
+      ..writeln()
+      ..writeln('### ${i + 1}. `$loc`');
+    for (final comment in thread.comments) {
+      final body = comment.body.trim();
+      if (body.isEmpty) continue;
+      buf.writeln('- **@${comment.author}**: $body');
+    }
+  }
+  buf
+    ..writeln()
+    ..writeln(
+      'Make minimal, targeted edits to address each review thread and verify relevant tests.',
+    );
+  return buf.toString().trimRight();
 }

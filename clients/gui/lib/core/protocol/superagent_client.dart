@@ -262,6 +262,23 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? ticketId,
   });
 
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  });
+
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  });
+
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  });
+
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 
   @override
@@ -1867,6 +1884,46 @@ class SuperAgentClient implements SuperAgentTransport {
         'ticketId': ticketId.trim(),
     });
     return PrMergeResultView.fromJson(data);
+  }
+
+  @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) async {
+    final data = await call('fs/pr-review-threads', {
+      'path': path.trim(),
+      'prNumber': ?prNumber,
+    });
+    return PrReviewThreadsView.fromJson(data);
+  }
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) async {
+    final data = await call('fs/pr-review-reply', {
+      'path': path.trim(),
+      'threadId': threadId.trim(),
+      'body': body,
+    });
+    return PrReviewReplyResultView.fromJson(data);
+  }
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) async {
+    final data = await call('fs/pr-review-resolve', {
+      'path': path.trim(),
+      'threadId': threadId.trim(),
+      'resolved': resolved,
+    });
+    return PrReviewResolveResultView.fromJson(data);
   }
 
   @override

@@ -94,6 +94,59 @@ export interface PrMergeResult {
   message: string
 }
 
+export interface PrReviewComment {
+  id: string
+  databaseId?: number
+  author: string
+  authorAssociation?: string
+  isBot: boolean
+  body: string
+  url?: string
+  createdAt: string
+  updatedAt?: string
+}
+
+export interface PrReviewThread {
+  id: string
+  path: string
+  line: number | null
+  originalLine: number | null
+  diffSide: 'LEFT' | 'RIGHT'
+  isResolved: boolean
+  isOutdated: boolean
+  resolvedBy?: string
+  comments: PrReviewComment[]
+}
+
+export interface PrReviewThreadsResult {
+  isGitRepo: boolean
+  repoRoot: string
+  branch: string | null
+  ghAvailable: boolean
+  ghAuthenticated: boolean
+  ghNotice?: string
+  prNumber: number | null
+  prUrl?: string
+  threads: PrReviewThread[]
+  unresolvedCount: number
+  outdatedCount: number
+  resolvedCount: number
+}
+
+export interface PrReviewReplyResult {
+  ok: true
+  repoRoot: string
+  threadId: string
+  comment: PrReviewComment
+}
+
+export interface PrReviewResolveResult {
+  ok: true
+  repoRoot: string
+  threadId: string
+  isResolved: boolean
+}
+
 export interface GithubRepoItem {
   nameWithOwner: string
   name: string
@@ -1108,6 +1161,708 @@ export async function mergePr(input: {
     repoRoot: ctx.repoRoot,
     merged: true,
     message: mergeRes.stdout.trim() || mergeRes.stderr.trim() || 'Pull request merged',
+  }
+}
+
+const MAX_REVIEW_THREAD_PAGES = 5
+const MAX_GRAPHQL_ID_LENGTH = 256
+const MAX_REVIEW_REPLY_LENGTH = 32_768
+
+const PR_REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $prNumber: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $prNumber) {
+      number
+      url
+      reviewThreads(first: 50, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          path
+          line
+          originalLine
+          diffSide
+          isResolved
+          isOutdated
+          resolvedBy {
+            login
+          }
+          comments(first: 50) {
+            nodes {
+              id
+              databaseId
+              body
+              url
+              createdAt
+              updatedAt
+              authorAssociation
+              author {
+                __typename
+                login
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`
+
+const ADD_PR_REVIEW_THREAD_REPLY_MUTATION = `mutation($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
+    comment {
+      id
+      databaseId
+      body
+      url
+      createdAt
+      updatedAt
+      authorAssociation
+      author {
+        __typename
+        login
+      }
+    }
+  }
+}`
+
+const RESOLVE_PR_REVIEW_THREAD_MUTATION = `mutation($threadId: ID!) {
+  resolveReviewThread(input: { threadId: $threadId }) {
+    thread {
+      id
+      isResolved
+    }
+  }
+}`
+
+const UNRESOLVE_PR_REVIEW_THREAD_MUTATION = `mutation($threadId: ID!) {
+  unresolveReviewThread(input: { threadId: $threadId }) {
+    thread {
+      id
+      isResolved
+    }
+  }
+}`
+
+function isValidGraphqlNodeId(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_GRAPHQL_ID_LENGTH || trimmed.startsWith('-')) return false
+  return /^[A-Za-z0-9_=-]+$/.test(trimmed)
+}
+
+function parsePrUrlOwnerRepo(
+  url: string,
+): { owner: string; name: string; prNumber: number } | null {
+  const match = /https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)/i.exec(url.trim())
+  if (!match) return null
+  const prNumber = Number.parseInt(match[3], 10)
+  if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return null
+  return { owner: match[1], name: match[2], prNumber }
+}
+
+function isGhInsufficientScopeError(message: string): boolean {
+  const lower = message.toLowerCase()
+  return (
+    lower.includes('insufficient') ||
+    lower.includes('forbidden') ||
+    lower.includes('http 403') ||
+    lower.includes('resource not accessible') ||
+    lower.includes('missing required scopes') ||
+    lower.includes('must have admin') ||
+    lower.includes('must have write') ||
+    lower.includes('not authorized')
+  )
+}
+
+interface RawGraphqlAuthor {
+  __typename?: string
+  login?: string
+}
+
+interface RawGraphqlReviewComment {
+  id?: string
+  databaseId?: number
+  body?: string
+  url?: string
+  createdAt?: string
+  updatedAt?: string
+  authorAssociation?: string
+  author?: RawGraphqlAuthor | null
+}
+
+interface RawGraphqlReviewThread {
+  id?: string
+  path?: string
+  line?: number | null
+  originalLine?: number | null
+  diffSide?: string
+  isResolved?: boolean
+  isOutdated?: boolean
+  resolvedBy?: { login?: string } | null
+  comments?: { nodes?: (RawGraphqlReviewComment | null)[] | null } | null
+}
+
+function normalizePrReviewComment(raw: RawGraphqlReviewComment | null): PrReviewComment | null {
+  if (!raw || typeof raw.id !== 'string' || !raw.id.trim()) return null
+  const login = (raw.author?.login ?? '').trim() || 'ghost'
+  const typename = (raw.author?.__typename ?? '').trim()
+  const lowerLogin = login.toLowerCase()
+  const isBot =
+    typename === 'Bot' ||
+    lowerLogin.endsWith('[bot]') ||
+    lowerLogin === 'github-actions' ||
+    lowerLogin === 'dependabot'
+  const url = typeof raw.url === 'string' && raw.url.trim() ? raw.url.trim() : undefined
+  const assoc =
+    typeof raw.authorAssociation === 'string' && raw.authorAssociation.trim()
+      ? raw.authorAssociation.trim().toUpperCase()
+      : undefined
+  const updatedAt =
+    typeof raw.updatedAt === 'string' && raw.updatedAt.trim() ? raw.updatedAt.trim() : undefined
+  return {
+    id: raw.id.trim(),
+    ...(typeof raw.databaseId === 'number' ? { databaseId: raw.databaseId } : {}),
+    author: login,
+    ...(assoc ? { authorAssociation: assoc } : {}),
+    isBot,
+    body: typeof raw.body === 'string' ? raw.body : '',
+    ...(url ? { url } : {}),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt.trim() : '',
+    ...(updatedAt ? { updatedAt } : {}),
+  }
+}
+
+function normalizePrReviewThread(raw: RawGraphqlReviewThread | null): PrReviewThread | null {
+  if (!raw || typeof raw.id !== 'string' || !raw.id.trim()) return null
+  const rawNodes = Array.isArray(raw.comments?.nodes) ? raw.comments.nodes : []
+  const comments: PrReviewComment[] = []
+  for (const node of rawNodes) {
+    const comment = normalizePrReviewComment(node)
+    if (comment) comments.push(comment)
+  }
+  const line = typeof raw.line === 'number' && Number.isInteger(raw.line) ? raw.line : null
+  const originalLine =
+    typeof raw.originalLine === 'number' && Number.isInteger(raw.originalLine)
+      ? raw.originalLine
+      : null
+  const diffSide =
+    typeof raw.diffSide === 'string' && raw.diffSide.trim().toUpperCase() === 'LEFT'
+      ? 'LEFT'
+      : 'RIGHT'
+  const resolvedBy =
+    typeof raw.resolvedBy?.login === 'string' && raw.resolvedBy.login.trim()
+      ? raw.resolvedBy.login.trim()
+      : undefined
+  return {
+    id: raw.id.trim(),
+    path: typeof raw.path === 'string' ? raw.path.trim() : '',
+    line,
+    originalLine,
+    diffSide,
+    isResolved: raw.isResolved === true,
+    isOutdated: raw.isOutdated === true,
+    ...(resolvedBy ? { resolvedBy } : {}),
+    comments,
+  }
+}
+
+function extractGraphqlErrorMessage(parsed: unknown): string | null {
+  if (!parsed || typeof parsed !== 'object') return null
+  const errors = (parsed as { errors?: unknown }).errors
+  if (!Array.isArray(errors) || errors.length === 0) return null
+  const messages = errors
+    .map((err) =>
+      err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string'
+        ? (err as { message: string }).message.trim()
+        : '',
+    )
+    .filter(Boolean)
+  if (messages.length === 0) return 'GitHub GraphQL request failed'
+  return sanitizeGhNotice(messages.join('; '))
+}
+
+function classifyPrReviewMutationError(rawError: string, fallback: string): FsBrowseError {
+  const cleaned = sanitizeGhNotice(rawError) || fallback
+  if (isGhUnauthenticatedError(rawError)) {
+    return {
+      status: 401,
+      code: 'GH_UNAUTHENTICATED',
+      error: 'GitHub CLI (gh) is not authenticated. Run `gh auth login` to perform PR actions.',
+    }
+  }
+  if (isGhInsufficientScopeError(rawError)) {
+    return {
+      status: 403,
+      code: 'GH_INSUFFICIENT_SCOPE',
+      error: `GitHub token lacks required write permissions: ${cleaned}`,
+    }
+  }
+  return { status: 400, error: cleaned }
+}
+
+export async function listPrReviewThreads(input: {
+  path?: string
+  prNumber?: number
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<PrReviewThreadsResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  if (input.prNumber !== undefined && (!Number.isInteger(input.prNumber) || input.prNumber <= 0)) {
+    return { status: 400, error: 'invalid prNumber' }
+  }
+  const accessRes = await resolveDirectoryAccess(input)
+  if ('error' in accessRes) return accessRes
+  const { realDir } = accessRes
+
+  const repoRoot = await detectRepoRoot(realDir)
+  if (!repoRoot) {
+    return {
+      isGitRepo: false,
+      repoRoot: realDir,
+      branch: null,
+      ghAvailable: false,
+      ghAuthenticated: false,
+      prNumber: null,
+      threads: [],
+      unresolvedCount: 0,
+      outdatedCount: 0,
+      resolvedCount: 0,
+    }
+  }
+  const branch = await detectBranch(repoRoot)
+
+  const viewArgs = ['pr', 'view']
+  if (input.prNumber !== undefined) viewArgs.push(String(input.prNumber))
+  viewArgs.push('--json', 'number,url')
+
+  const viewRes = await run('gh', repoRoot, viewArgs, NETWORK_TIMEOUT_MS)
+  if (viewRes.enoent) {
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      ghAvailable: false,
+      ghAuthenticated: false,
+      ghNotice:
+        'GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run `gh auth login` to inspect PR review threads.',
+      prNumber: null,
+      threads: [],
+      unresolvedCount: 0,
+      outdatedCount: 0,
+      resolvedCount: 0,
+    }
+  }
+  if (viewRes.timedOut) return { status: 504, error: 'gh pr view timed out' }
+  if (viewRes.exitCode !== 0) {
+    const errText = viewRes.stderr.trim()
+    if (isGhUnauthenticatedError(errText)) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: false,
+        ghNotice:
+          'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to inspect PR review threads.',
+        prNumber: null,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      }
+    }
+    if (isNoPrFoundError(errText)) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        prNumber: null,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      }
+    }
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: sanitizeGhNotice(errText) || 'Unable to inspect pull request for current branch.',
+      prNumber: null,
+      threads: [],
+      unresolvedCount: 0,
+      outdatedCount: 0,
+      resolvedCount: 0,
+    }
+  }
+
+  let parsedView: { number?: number; url?: string }
+  try {
+    parsedView = JSON.parse(viewRes.stdout) as { number?: number; url?: string }
+  } catch {
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: 'Failed to parse GitHub CLI pull request metadata.',
+      prNumber: null,
+      threads: [],
+      unresolvedCount: 0,
+      outdatedCount: 0,
+      resolvedCount: 0,
+    }
+  }
+  const prUrl = typeof parsedView.url === 'string' ? parsedView.url.trim() : ''
+  const parsedOwnerRepo = prUrl ? parsePrUrlOwnerRepo(prUrl) : null
+  const prNumber = parsedOwnerRepo?.prNumber ?? parsedView.number ?? input.prNumber ?? null
+  if (!parsedOwnerRepo || !prNumber) {
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: 'Unable to determine GitHub repository owner and pull request number.',
+      prNumber,
+      ...(prUrl ? { prUrl } : {}),
+      threads: [],
+      unresolvedCount: 0,
+      outdatedCount: 0,
+      resolvedCount: 0,
+    }
+  }
+
+  const threads: PrReviewThread[] = []
+  let afterCursor: string | null = null
+  for (let page = 0; page < MAX_REVIEW_THREAD_PAGES; page++) {
+    const gqlArgs = [
+      'api',
+      'graphql',
+      '-f',
+      `query=${PR_REVIEW_THREADS_QUERY}`,
+      '-f',
+      `owner=${parsedOwnerRepo.owner}`,
+      '-f',
+      `name=${parsedOwnerRepo.name}`,
+      '-F',
+      `prNumber=${prNumber}`,
+    ]
+    if (afterCursor) {
+      gqlArgs.push('-f', `after=${afterCursor}`)
+    }
+    const gqlRes = await run('gh', repoRoot, gqlArgs, NETWORK_TIMEOUT_MS)
+    if (gqlRes.enoent) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: false,
+        ghAuthenticated: false,
+        ghNotice: 'GitHub CLI (gh) is not installed.',
+        prNumber,
+        prUrl,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      }
+    }
+    if (gqlRes.timedOut) return { status: 504, error: 'gh api graphql timed out' }
+    if (gqlRes.exitCode !== 0) {
+      const errText = gqlRes.stderr.trim()
+      if (isGhUnauthenticatedError(errText)) {
+        return {
+          isGitRepo: true,
+          repoRoot,
+          branch,
+          ghAvailable: true,
+          ghAuthenticated: false,
+          ghNotice: 'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal.',
+          prNumber,
+          prUrl,
+          threads: [],
+          unresolvedCount: 0,
+          outdatedCount: 0,
+          resolvedCount: 0,
+        }
+      }
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        ghNotice: sanitizeGhNotice(errText) || 'Failed to load PR review threads.',
+        prNumber,
+        prUrl,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      }
+    }
+
+    let gqlJson: {
+      data?: {
+        repository?: {
+          pullRequest?: {
+            number?: number
+            url?: string
+            reviewThreads?: {
+              pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }
+              nodes?: (RawGraphqlReviewThread | null)[] | null
+            }
+          } | null
+        } | null
+      }
+      errors?: unknown[]
+    }
+    try {
+      gqlJson = JSON.parse(gqlRes.stdout) as typeof gqlJson
+    } catch {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        ghNotice: 'Failed to parse GitHub GraphQL review threads response.',
+        prNumber,
+        prUrl,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      }
+    }
+
+    const gqlError = extractGraphqlErrorMessage(gqlJson)
+    if (gqlError) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        ghNotice: gqlError,
+        prNumber,
+        prUrl,
+        threads: [],
+        unresolvedCount: 0,
+        outdatedCount: 0,
+        resolvedCount: 0,
+      }
+    }
+
+    const reviewThreads = gqlJson.data?.repository?.pullRequest?.reviewThreads
+    const rawNodes = Array.isArray(reviewThreads?.nodes) ? reviewThreads.nodes : []
+    for (const node of rawNodes) {
+      const normalized = normalizePrReviewThread(node)
+      if (normalized) threads.push(normalized)
+    }
+
+    const hasNext = reviewThreads?.pageInfo?.hasNextPage === true
+    const endCursor =
+      typeof reviewThreads?.pageInfo?.endCursor === 'string' &&
+      reviewThreads.pageInfo.endCursor.trim()
+        ? reviewThreads.pageInfo.endCursor.trim()
+        : null
+    if (!hasNext || !endCursor) break
+    afterCursor = endCursor
+  }
+
+  let unresolvedCount = 0
+  let outdatedCount = 0
+  let resolvedCount = 0
+  for (const thread of threads) {
+    if (thread.isResolved) {
+      resolvedCount++
+    } else if (thread.isOutdated) {
+      outdatedCount++
+    } else {
+      unresolvedCount++
+    }
+  }
+
+  return {
+    isGitRepo: true,
+    repoRoot,
+    branch,
+    ghAvailable: true,
+    ghAuthenticated: true,
+    prNumber,
+    prUrl,
+    threads,
+    unresolvedCount,
+    outdatedCount,
+    resolvedCount,
+  }
+}
+
+export async function replyToPrReviewThread(input: {
+  path?: string
+  threadId?: string
+  body?: string
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<PrReviewReplyResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const threadId = input.threadId?.trim() ?? ''
+  if (!isValidGraphqlNodeId(threadId)) {
+    return { status: 400, error: 'valid threadId is required' }
+  }
+  const body = input.body?.trim() ?? ''
+  if (!body) {
+    return { status: 400, error: 'reply body is required' }
+  }
+  if (body.length > MAX_REVIEW_REPLY_LENGTH) {
+    return { status: 400, error: 'reply body exceeds maximum length' }
+  }
+
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const res = await run(
+    'gh',
+    ctx.repoRoot,
+    [
+      'api',
+      'graphql',
+      '-f',
+      `query=${ADD_PR_REVIEW_THREAD_REPLY_MUTATION}`,
+      '-f',
+      `threadId=${threadId}`,
+      '-f',
+      `body=${body}`,
+    ],
+    NETWORK_TIMEOUT_MS,
+  )
+  if (res.enoent) {
+    return {
+      status: 400,
+      error: 'GitHub CLI (gh) is not installed. Install it and run `gh auth login`.',
+    }
+  }
+  if (res.timedOut) return { status: 504, error: 'gh api graphql timed out' }
+  if (res.exitCode !== 0) {
+    return classifyPrReviewMutationError(
+      res.stderr.trim() || res.stdout.trim(),
+      'Failed to post PR review reply',
+    )
+  }
+
+  let parsed: {
+    data?: {
+      addPullRequestReviewThreadReply?: { comment?: RawGraphqlReviewComment | null } | null
+    }
+    errors?: unknown[]
+  }
+  try {
+    parsed = JSON.parse(res.stdout) as typeof parsed
+  } catch {
+    return { status: 502, error: 'Failed to parse GitHub GraphQL reply response' }
+  }
+  const gqlError = extractGraphqlErrorMessage(parsed)
+  if (gqlError) {
+    return classifyPrReviewMutationError(gqlError, 'Failed to post PR review reply')
+  }
+  const comment = normalizePrReviewComment(
+    parsed.data?.addPullRequestReviewThreadReply?.comment ?? null,
+  )
+  if (!comment) {
+    return { status: 502, error: 'GitHub GraphQL reply response omitted created comment' }
+  }
+  return {
+    ok: true,
+    repoRoot: ctx.repoRoot,
+    threadId,
+    comment,
+  }
+}
+
+export async function setPrReviewThreadResolved(input: {
+  path?: string
+  threadId?: string
+  resolved?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<PrReviewResolveResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const threadId = input.threadId?.trim() ?? ''
+  if (!isValidGraphqlNodeId(threadId)) {
+    return { status: 400, error: 'valid threadId is required' }
+  }
+  if (typeof input.resolved !== 'boolean') {
+    return { status: 400, error: 'resolved must be a boolean' }
+  }
+
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const mutation = input.resolved
+    ? RESOLVE_PR_REVIEW_THREAD_MUTATION
+    : UNRESOLVE_PR_REVIEW_THREAD_MUTATION
+  const res = await run(
+    'gh',
+    ctx.repoRoot,
+    ['api', 'graphql', '-f', `query=${mutation}`, '-f', `threadId=${threadId}`],
+    NETWORK_TIMEOUT_MS,
+  )
+  if (res.enoent) {
+    return {
+      status: 400,
+      error: 'GitHub CLI (gh) is not installed. Install it and run `gh auth login`.',
+    }
+  }
+  if (res.timedOut) return { status: 504, error: 'gh api graphql timed out' }
+  if (res.exitCode !== 0) {
+    return classifyPrReviewMutationError(
+      res.stderr.trim() || res.stdout.trim(),
+      input.resolved ? 'Failed to resolve review thread' : 'Failed to unresolve review thread',
+    )
+  }
+
+  let parsed: {
+    data?: {
+      resolveReviewThread?: { thread?: { id?: string; isResolved?: boolean } | null } | null
+      unresolveReviewThread?: { thread?: { id?: string; isResolved?: boolean } | null } | null
+    }
+    errors?: unknown[]
+  }
+  try {
+    parsed = JSON.parse(res.stdout) as typeof parsed
+  } catch {
+    return { status: 502, error: 'Failed to parse GitHub GraphQL resolve response' }
+  }
+  const gqlError = extractGraphqlErrorMessage(parsed)
+  if (gqlError) {
+    return classifyPrReviewMutationError(
+      gqlError,
+      input.resolved ? 'Failed to resolve review thread' : 'Failed to unresolve review thread',
+    )
+  }
+  const threadObj = input.resolved
+    ? parsed.data?.resolveReviewThread?.thread
+    : parsed.data?.unresolveReviewThread?.thread
+  if (!threadObj || typeof threadObj.id !== 'string') {
+    return { status: 502, error: 'GitHub GraphQL resolve response omitted updated thread' }
+  }
+  return {
+    ok: true,
+    repoRoot: ctx.repoRoot,
+    threadId: threadObj.id.trim() || threadId,
+    isResolved: threadObj.isResolved === true,
   }
 }
 

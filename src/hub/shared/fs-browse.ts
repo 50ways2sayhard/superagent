@@ -24,6 +24,8 @@ export type FsBrowseErrorCode =
   | 'FILE_CONFLICT'
   | 'FILE_TOO_LARGE'
   | 'UNFINISHED_TODOS'
+  | 'GH_UNAUTHENTICATED'
+  | 'GH_INSUFFICIENT_SCOPE'
 
 export interface FsBrowseError {
   status: number

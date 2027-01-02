@@ -42,6 +42,15 @@ enum GitCompareMode {
 
 enum GitDiffViewMode { unified, split }
 
+enum PrReviewFilter { unresolved, outdated, resolved }
+
+typedef AutoFixDispatchCallback = void Function(
+  List<PrReviewThreadView> threads, {
+  required String prompt,
+  int? prNumber,
+  String? repoPath,
+});
+
 /// Live loaded state for one repository/branch-compare target inside [GitDiffState].
 class GitDiffTargetEntry extends Equatable {
   final String id;
@@ -52,6 +61,11 @@ class GitDiffTargetEntry extends Equatable {
   final bool prLoading;
   final PrStatusView? prStatus;
   final String? prError;
+  final bool reviewThreadsLoading;
+  final PrReviewThreadsView? reviewThreads;
+  final String? reviewThreadsError;
+  final bool autoFixEnabled;
+  final int? autoFixPrNumber;
   final bool refsLoading;
   final GitRefsView? refs;
   final bool collapsed;
@@ -65,10 +79,19 @@ class GitDiffTargetEntry extends Equatable {
     this.prLoading = false,
     this.prStatus,
     this.prError,
+    this.reviewThreadsLoading = false,
+    this.reviewThreads,
+    this.reviewThreadsError,
+    this.autoFixEnabled = false,
+    this.autoFixPrNumber,
     this.refsLoading = false,
     this.refs,
     this.collapsed = false,
   });
+
+  int get unresolvedReviewCount => reviewThreads?.unresolvedCount ?? 0;
+  int get outdatedReviewCount => reviewThreads?.outdatedCount ?? 0;
+  int get resolvedReviewCount => reviewThreads?.resolvedCount ?? 0;
 
   GitDiffScope get scope => GitDiffScope.fromWire(target.scope);
   GitCompareMode get compareMode => GitCompareMode.fromWire(target.compareMode);
@@ -132,6 +155,14 @@ class GitDiffTargetEntry extends Equatable {
     bool clearPrStatus = false,
     String? prError,
     bool clearPrError = false,
+    bool? reviewThreadsLoading,
+    PrReviewThreadsView? reviewThreads,
+    bool clearReviewThreads = false,
+    String? reviewThreadsError,
+    bool clearReviewThreadsError = false,
+    bool? autoFixEnabled,
+    int? autoFixPrNumber,
+    bool clearAutoFixPrNumber = false,
     bool? refsLoading,
     GitRefsView? refs,
     bool clearRefs = false,
@@ -146,6 +177,17 @@ class GitDiffTargetEntry extends Equatable {
       prLoading: prLoading ?? this.prLoading,
       prStatus: clearPrStatus ? null : (prStatus ?? this.prStatus),
       prError: clearPrError ? null : (prError ?? this.prError),
+      reviewThreadsLoading: reviewThreadsLoading ?? this.reviewThreadsLoading,
+      reviewThreads: clearReviewThreads
+          ? null
+          : (reviewThreads ?? this.reviewThreads),
+      reviewThreadsError: clearReviewThreadsError
+          ? null
+          : (reviewThreadsError ?? this.reviewThreadsError),
+      autoFixEnabled: autoFixEnabled ?? this.autoFixEnabled,
+      autoFixPrNumber: clearAutoFixPrNumber
+          ? null
+          : (autoFixPrNumber ?? this.autoFixPrNumber),
       refsLoading: refsLoading ?? this.refsLoading,
       refs: clearRefs ? null : (refs ?? this.refs),
       collapsed: collapsed ?? this.collapsed,
@@ -162,6 +204,11 @@ class GitDiffTargetEntry extends Equatable {
     prLoading,
     prStatus,
     prError,
+    reviewThreadsLoading,
+    reviewThreads,
+    reviewThreadsError,
+    autoFixEnabled,
+    autoFixPrNumber,
     refsLoading,
     refs,
     collapsed,
@@ -195,6 +242,15 @@ class GitDiffState extends Equatable {
   final int _reviewCommentRepoCount;
   final int _reviewCommentFileCount;
 
+  final bool reviewDrawerOpen;
+  final PrReviewFilter reviewFilter;
+  final String? selectedReviewThreadId;
+  final Set<String> pendingThreadIds;
+  final Set<String> autoFixDispatchedThreadIds;
+  final Map<String, String> threadErrors;
+  final Map<String, List<PrReviewThreadView>> _threadsByFile;
+  final Map<(String, String, int), List<PrReviewThreadView>> _threadsByLine;
+
   final bool mutationBusy;
   final String? mutationError;
   final String? mutationNotice;
@@ -203,7 +259,9 @@ class GitDiffState extends Equatable {
     this._commentsByFile,
     this._commentsByLine,
     this._reviewCommentRepoCount,
-    this._reviewCommentFileCount, {
+    this._reviewCommentFileCount,
+    this._threadsByFile,
+    this._threadsByLine, {
     this.entries = const [],
     this.activeTargetId,
     this.planId,
@@ -221,6 +279,12 @@ class GitDiffState extends Equatable {
     this.highlightedStartLine,
     this.highlightedEndLine,
     this.reviewComments = const [],
+    this.reviewDrawerOpen = false,
+    this.reviewFilter = PrReviewFilter.unresolved,
+    this.selectedReviewThreadId,
+    this.pendingThreadIds = const {},
+    this.autoFixDispatchedThreadIds = const {},
+    this.threadErrors = const {},
     this.mutationBusy = false,
     this.mutationError,
     this.mutationNotice,
@@ -243,6 +307,12 @@ class GitDiffState extends Equatable {
     int? highlightedStartLine,
     int? highlightedEndLine,
     List<ReviewCommentDraft> reviewComments = const [],
+    bool reviewDrawerOpen = false,
+    PrReviewFilter reviewFilter = PrReviewFilter.unresolved,
+    String? selectedReviewThreadId,
+    Set<String> pendingThreadIds = const {},
+    Set<String> autoFixDispatchedThreadIds = const {},
+    Map<String, String> threadErrors = const {},
     bool mutationBusy = false,
     String? mutationError,
     String? mutationNotice,
@@ -250,11 +320,17 @@ class GitDiffState extends Equatable {
     final (byFile, byLine, repoCount, fileCount) = _indexComments(
       reviewComments,
     );
+    final (threadsByFile, threadsByLine) = _indexReviewThreads(
+      entries,
+      activeTargetId,
+    );
     return GitDiffState._(
       byFile,
       byLine,
       repoCount,
       fileCount,
+      threadsByFile,
+      threadsByLine,
       entries: entries,
       activeTargetId: activeTargetId,
       planId: planId,
@@ -272,9 +348,66 @@ class GitDiffState extends Equatable {
       highlightedStartLine: highlightedStartLine,
       highlightedEndLine: highlightedEndLine,
       reviewComments: reviewComments,
+      reviewDrawerOpen: reviewDrawerOpen,
+      reviewFilter: reviewFilter,
+      selectedReviewThreadId: selectedReviewThreadId,
+      pendingThreadIds: Set<String>.unmodifiable(pendingThreadIds),
+      autoFixDispatchedThreadIds: Set<String>.unmodifiable(
+        autoFixDispatchedThreadIds,
+      ),
+      threadErrors: Map<String, String>.unmodifiable(threadErrors),
       mutationBusy: mutationBusy,
       mutationError: mutationError,
       mutationNotice: mutationNotice,
+    );
+  }
+
+  static String _normalizeThreadPath(String raw) =>
+      raw.trim().replaceAll('\\', '/').replaceFirst(RegExp(r'^\./'), '');
+
+  static (
+    Map<String, List<PrReviewThreadView>>,
+    Map<(String, String, int), List<PrReviewThreadView>>,
+  )
+  _indexReviewThreads(
+    List<GitDiffTargetEntry> entries,
+    String? activeTargetId,
+  ) {
+    if (entries.isEmpty) return (const {}, const {});
+    GitDiffTargetEntry? active;
+    if (activeTargetId != null) {
+      for (final e in entries) {
+        if (e.id == activeTargetId) {
+          active = e;
+          break;
+        }
+      }
+    }
+    active ??= entries.first;
+    final threads = active.reviewThreads?.threads ?? const [];
+    if (threads.isEmpty) return (const {}, const {});
+    final byFile = <String, List<PrReviewThreadView>>{};
+    final byLine = <(String, String, int), List<PrReviewThreadView>>{};
+    for (final thread in threads) {
+      final path = _normalizeThreadPath(thread.path);
+      if (path.isEmpty) continue;
+      (byFile[path] ??= <PrReviewThreadView>[]).add(thread);
+      final line = thread.effectiveLine;
+      if (line != null && line > 0) {
+        (byLine[(path, thread.side, line)] ??= <PrReviewThreadView>[]).add(
+          thread,
+        );
+      }
+    }
+    return (
+      Map<String, List<PrReviewThreadView>>.unmodifiable({
+        for (final entry in byFile.entries)
+          entry.key: List<PrReviewThreadView>.unmodifiable(entry.value),
+      }),
+      Map<(String, String, int), List<PrReviewThreadView>>.unmodifiable({
+        for (final entry in byLine.entries)
+          entry.key: List<PrReviewThreadView>.unmodifiable(entry.value),
+      }),
     );
   }
 
@@ -361,9 +494,48 @@ class GitDiffState extends Equatable {
   bool get prLoading => activeEntry?.prLoading ?? false;
   PrStatusView? get prStatus => activeEntry?.prStatus;
   String? get prError => activeEntry?.prError;
+  bool get reviewThreadsLoading => activeEntry?.reviewThreadsLoading ?? false;
+  PrReviewThreadsView? get reviewThreads => activeEntry?.reviewThreads;
+  String? get reviewThreadsError => activeEntry?.reviewThreadsError;
+  int get unresolvedReviewCount => activeEntry?.unresolvedReviewCount ?? 0;
+  int get outdatedReviewCount => activeEntry?.outdatedReviewCount ?? 0;
+  int get resolvedReviewCount => activeEntry?.resolvedReviewCount ?? 0;
+  bool get autoFixEnabled => activeEntry?.autoFixEnabled ?? false;
   GitRefsView? get refs => activeEntry?.refs;
   bool get refsLoading => activeEntry?.refsLoading ?? false;
   bool get isCrossBranchReadOnly => activeEntry?.isCrossBranchReadOnly ?? false;
+
+  List<PrReviewThreadView> reviewThreadsForFile(String filePath) =>
+      _threadsByFile[_normalizeThreadPath(filePath)] ?? const [];
+
+  int unresolvedReviewCountForFile(String filePath) =>
+      reviewThreadsForFile(filePath).where((t) => !t.isResolved).length;
+
+  List<PrReviewThreadView> reviewThreadsForLine(
+    String filePath, {
+    required int lineNumber,
+    required String side,
+  }) =>
+      _threadsByLine[(_normalizeThreadPath(filePath), side, lineNumber)] ??
+      const [];
+
+  List<PrReviewThreadView> get filteredReviewThreads {
+    final all = reviewThreads?.threads ?? const <PrReviewThreadView>[];
+    return switch (reviewFilter) {
+      PrReviewFilter.unresolved =>
+        all.where((t) => t.isUnresolvedActive).toList(),
+      PrReviewFilter.outdated =>
+        all.where((t) => !t.isResolved && t.isOutdated).toList(),
+      PrReviewFilter.resolved => all.where((t) => t.isResolved).toList(),
+    };
+  }
+
+  bool isThreadPending(String threadId) => pendingThreadIds.contains(threadId);
+
+  bool isThreadAutoFixDispatched(String threadId) =>
+      autoFixDispatchedThreadIds.contains(threadId);
+
+  String? threadErrorFor(String threadId) => threadErrors[threadId];
 
   GitChangedFileView? get selectedFile {
     final files = activeEntry?.status?.files;
@@ -509,6 +681,13 @@ class GitDiffState extends Equatable {
     int? highlightedEndLine,
     bool clearHighlightedLines = false,
     List<ReviewCommentDraft>? reviewComments,
+    bool? reviewDrawerOpen,
+    PrReviewFilter? reviewFilter,
+    String? selectedReviewThreadId,
+    bool clearSelectedReviewThreadId = false,
+    Set<String>? pendingThreadIds,
+    Set<String>? autoFixDispatchedThreadIds,
+    Map<String, String>? threadErrors,
     bool? mutationBusy,
     String? mutationError,
     bool clearMutationError = false,
@@ -529,6 +708,16 @@ class GitDiffState extends Equatable {
             _reviewCommentRepoCount,
             _reviewCommentFileCount,
           );
+    final nextEntries = entries ?? this.entries;
+    final nextActiveTargetId = clearActiveTargetId
+        ? null
+        : (activeTargetId ?? this.activeTargetId);
+    final (
+      nextThreadsByFile,
+      nextThreadsByLine,
+    ) = (entries != null || activeTargetId != null || clearActiveTargetId)
+        ? _indexReviewThreads(nextEntries, nextActiveTargetId)
+        : (_threadsByFile, _threadsByLine);
     final nextHunks = hunks ?? this.hunks;
     final nextSplitRows = hunks != null && !identical(hunks, this.hunks)
         ? _buildSplitRowsByHunk(hunks)
@@ -538,10 +727,10 @@ class GitDiffState extends Equatable {
       nextCommentsByLine,
       nextRepoCount,
       nextFileCount,
-      entries: entries ?? this.entries,
-      activeTargetId: clearActiveTargetId
-          ? null
-          : (activeTargetId ?? this.activeTargetId),
+      nextThreadsByFile,
+      nextThreadsByLine,
+      entries: nextEntries,
+      activeTargetId: nextActiveTargetId,
       planId: clearPlanId ? null : (planId ?? this.planId),
       ticketId: clearTicketId ? null : (ticketId ?? this.ticketId),
       viewMode: viewMode ?? this.viewMode,
@@ -569,6 +758,20 @@ class GitDiffState extends Equatable {
           ? null
           : (highlightedEndLine ?? this.highlightedEndLine),
       reviewComments: nextComments,
+      reviewDrawerOpen: reviewDrawerOpen ?? this.reviewDrawerOpen,
+      reviewFilter: reviewFilter ?? this.reviewFilter,
+      selectedReviewThreadId: clearSelectedReviewThreadId
+          ? null
+          : (selectedReviewThreadId ?? this.selectedReviewThreadId),
+      pendingThreadIds: pendingThreadIds != null
+          ? Set<String>.unmodifiable(pendingThreadIds)
+          : this.pendingThreadIds,
+      autoFixDispatchedThreadIds: autoFixDispatchedThreadIds != null
+          ? Set<String>.unmodifiable(autoFixDispatchedThreadIds)
+          : this.autoFixDispatchedThreadIds,
+      threadErrors: threadErrors != null
+          ? Map<String, String>.unmodifiable(threadErrors)
+          : this.threadErrors,
       mutationBusy: mutationBusy ?? this.mutationBusy,
       mutationError: clearMutationError
           ? null
@@ -597,6 +800,12 @@ class GitDiffState extends Equatable {
     highlightedStartLine,
     highlightedEndLine,
     reviewComments,
+    reviewDrawerOpen,
+    reviewFilter,
+    selectedReviewThreadId,
+    pendingThreadIds,
+    autoFixDispatchedThreadIds,
+    threadErrors,
     mutationBusy,
     mutationError,
     mutationNotice,
@@ -612,9 +821,14 @@ const int _kMaxParallelStatusLoads = 4;
 class GitDiffCubit extends Cubit<GitDiffState> {
   final ConnectionSessionPort sessionPort;
   final WorkspaceFsRepository? fsRepository;
+  final Duration? autoFixPollInterval;
+  AutoFixDispatchCallback? _autoFixDispatcher;
+  Timer? _autoFixTimer;
   final Map<String, int> _statusReqIds = {};
   final Map<String, int> _prReqIds = {};
+  final Map<String, int> _reviewThreadsReqIds = {};
   final Map<String, int> _refsReqIds = {};
+  final Map<String, String> _autoFixDispatchedTimestamps = {};
   final Map<(String, GitDiffScope), List<ReviewCommentDraft>> _draftBuckets =
       {};
   int _diffRequestId = 0;
@@ -622,8 +836,42 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   int _nextTargetSeq = 1;
   int _nextCommentSeq = 0;
 
-  GitDiffCubit({required this.sessionPort, this.fsRepository})
-    : super(const GitDiffState._({}, {}, 0, 0));
+  GitDiffCubit({
+    required this.sessionPort,
+    this.fsRepository,
+    this.autoFixPollInterval,
+    AutoFixDispatchCallback? onAutoFixDispatch,
+  }) : _autoFixDispatcher = onAutoFixDispatch,
+       super(const GitDiffState._({}, {}, 0, 0, {}, {}));
+
+  void setAutoFixDispatcher(AutoFixDispatchCallback? callback) {
+    _autoFixDispatcher = callback;
+  }
+
+  void _stopAutoFixTimer() {
+    _autoFixTimer?.cancel();
+    _autoFixTimer = null;
+  }
+
+  void _syncAutoFixTimer() {
+    _stopAutoFixTimer();
+    final interval = autoFixPollInterval;
+    if (isClosed ||
+        interval == null ||
+        interval <= Duration.zero ||
+        !state.autoFixEnabled) {
+      return;
+    }
+    _autoFixTimer = Timer.periodic(interval, (_) {
+      unawaited(pollAutoFixNow());
+    });
+  }
+
+  @override
+  Future<void> close() {
+    _stopAutoFixTimer();
+    return super.close();
+  }
 
   WorkspaceFsRepository? get _fs =>
       fsRepository ?? sessionPort.currentSession.repositories?.workspaceFs;
@@ -899,6 +1147,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       // Load PR status lazily when switching to another repo in multi-repo mode.
       unawaited(loadPrStatus(targetId: targetId));
     }
+    _syncAutoFixTimer();
   }
 
   Future<void> setRootPath(String path) async {
@@ -928,9 +1177,14 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearStatusError: true,
         clearPrStatus: true,
         clearPrError: true,
+        clearReviewThreads: true,
+        clearReviewThreadsError: true,
+        autoFixEnabled: false,
+        clearAutoFixPrNumber: true,
         clearRefs: true,
       ),
     );
+    _stopAutoFixTimer();
     emit(
       state.copyWith(
         clearSelectedFilePath: true,
@@ -1366,10 +1620,30 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     try {
       final result = await fs.prStatus(path: root);
       if (isClosed || _prReqIds[entry.id] != reqId) return;
+      final current = state.entryById(entry.id);
+      final hasPr = result.pr != null;
+      final nextPrNumber = result.pr?.number;
+      final prChanged =
+          current != null &&
+          current.autoFixEnabled &&
+          (nextPrNumber == null || current.autoFixPrNumber != nextPrNumber);
       _updateEntry(
         entry.id,
-        (e) => e.copyWith(prLoading: false, prStatus: result),
+        (e) => e.copyWith(
+          prLoading: false,
+          prStatus: result,
+          clearReviewThreads: !hasPr,
+          clearReviewThreadsError: !hasPr,
+          autoFixEnabled: prChanged || !hasPr ? false : e.autoFixEnabled,
+          clearAutoFixPrNumber: prChanged || !hasPr,
+        ),
       );
+      if (prChanged || !hasPr) {
+        _syncAutoFixTimer();
+      }
+      if (hasPr && !isClosed) {
+        await loadPrReviewThreads(targetId: entry.id, prNumber: nextPrNumber);
+      }
     } catch (e) {
       if (isClosed || _prReqIds[entry.id] != reqId) return;
       _updateEntry(
@@ -1378,6 +1652,442 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           prLoading: false,
           prError: formatHubError(e, fallbackPrefix: '加载 PR 状态失败'),
         ),
+      );
+    }
+  }
+
+  PrReviewThreadsView _withUpdatedThreads(
+    PrReviewThreadsView base,
+    List<PrReviewThreadView> threads,
+  ) {
+    var unresolved = 0;
+    var outdated = 0;
+    var resolved = 0;
+    for (final t in threads) {
+      if (t.isResolved) {
+        resolved++;
+      } else if (t.isOutdated) {
+        outdated++;
+      } else {
+        unresolved++;
+      }
+    }
+    return PrReviewThreadsView(
+      isGitRepo: base.isGitRepo,
+      repoRoot: base.repoRoot,
+      branch: base.branch,
+      ghAvailable: base.ghAvailable,
+      ghAuthenticated: base.ghAuthenticated,
+      ghNotice: base.ghNotice,
+      prNumber: base.prNumber,
+      prUrl: base.prUrl,
+      threads: List<PrReviewThreadView>.unmodifiable(threads),
+      unresolvedCount: unresolved,
+      outdatedCount: outdated,
+      resolvedCount: resolved,
+    );
+  }
+
+  Future<void> loadPrReviewThreads({String? targetId, int? prNumber}) async {
+    final fs = _fs;
+    final entry = targetId != null
+        ? state.entryById(targetId)
+        : state.activeEntry;
+    if (fs == null || entry == null) return;
+    final root = entry.effectiveRepoPath;
+    if (root.isEmpty) return;
+
+    final reqId = (_reviewThreadsReqIds[entry.id] ?? 0) + 1;
+    _reviewThreadsReqIds[entry.id] = reqId;
+    _updateEntry(
+      entry.id,
+      (e) =>
+          e.copyWith(reviewThreadsLoading: true, clearReviewThreadsError: true),
+    );
+    try {
+      final result = await fs.prReviewThreads(
+        path: root,
+        prNumber: prNumber ?? entry.prStatus?.pr?.number,
+      );
+      if (isClosed || _reviewThreadsReqIds[entry.id] != reqId) return;
+      _updateEntry(
+        entry.id,
+        (e) => e.copyWith(
+          reviewThreadsLoading: false,
+          reviewThreads: result,
+          clearReviewThreadsError: true,
+        ),
+      );
+      final updated = state.entryById(entry.id);
+      if (updated != null &&
+          updated.autoFixEnabled &&
+          updated.id == state.activeEntry?.id) {
+        _dispatchAutoFixForNewThreads(updated, result);
+      }
+    } catch (e) {
+      if (isClosed || _reviewThreadsReqIds[entry.id] != reqId) return;
+      _updateEntry(
+        entry.id,
+        (ent) => ent.copyWith(
+          reviewThreadsLoading: false,
+          reviewThreadsError: formatHubError(e, fallbackPrefix: '加载 PR 评审失败'),
+        ),
+      );
+    }
+  }
+
+  void toggleReviewDrawer({bool? open}) {
+    final next = open ?? !state.reviewDrawerOpen;
+    if (state.reviewDrawerOpen == next) return;
+    emit(state.copyWith(reviewDrawerOpen: next));
+  }
+
+  void setReviewFilter(PrReviewFilter filter) {
+    if (state.reviewFilter == filter) return;
+    emit(state.copyWith(reviewFilter: filter));
+  }
+
+  Future<void> jumpToReviewThread(PrReviewThreadView thread) async {
+    emit(state.copyWith(selectedReviewThreadId: thread.id));
+    final line = thread.effectiveLine;
+    await focusFileAndLines(
+      filePath: thread.path,
+      startLine: line,
+      endLine: line,
+    );
+  }
+
+  void clearThreadError(String threadId) {
+    if (!state.threadErrors.containsKey(threadId)) return;
+    final nextErrors = Map<String, String>.from(state.threadErrors)
+      ..remove(threadId);
+    emit(state.copyWith(threadErrors: nextErrors));
+  }
+
+  Future<bool> replyToReviewThread({
+    required String threadId,
+    required String body,
+    bool alsoResolve = false,
+  }) async {
+    final trimmed = body.trim();
+    final fs = _fs;
+    final active = state.activeEntry;
+    final root = _effectiveRepoPath;
+    final currentView = active?.reviewThreads;
+    if (trimmed.isEmpty ||
+        fs == null ||
+        active == null ||
+        root == null ||
+        root.isEmpty ||
+        currentView == null ||
+        state.pendingThreadIds.contains(threadId)) {
+      return false;
+    }
+
+    final threadIdx = currentView.threads.indexWhere((t) => t.id == threadId);
+    if (threadIdx < 0) return false;
+
+    final snapshot = currentView;
+    final targetThread = currentView.threads[threadIdx];
+    final optimisticComment = PrReviewCommentView(
+      id: 'optimistic_${DateTime.now().microsecondsSinceEpoch}',
+      author: 'you',
+      body: trimmed,
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    final optimisticThreads = List<PrReviewThreadView>.of(currentView.threads);
+    optimisticThreads[threadIdx] = targetThread.copyWith(
+      comments: [...targetThread.comments, optimisticComment],
+      isResolved: alsoResolve ? true : targetThread.isResolved,
+    );
+    final nextPending = {...state.pendingThreadIds, threadId};
+    final nextErrors = Map<String, String>.from(state.threadErrors)
+      ..remove(threadId);
+
+    _updateEntry(
+      active.id,
+      (e) => e.copyWith(
+        reviewThreads: _withUpdatedThreads(currentView, optimisticThreads),
+      ),
+    );
+    emit(
+      state.copyWith(
+        pendingThreadIds: nextPending,
+        threadErrors: nextErrors,
+        clearMutationError: true,
+        clearMutationNotice: true,
+      ),
+    );
+
+    PrReviewCommentView? confirmedComment;
+    try {
+      final replyRes = await fs.prReviewReply(
+        path: root,
+        threadId: threadId,
+        body: trimmed,
+      );
+      if (isClosed) return false;
+      confirmedComment = replyRes.comment;
+
+      var resolvedState = targetThread.isResolved;
+      if (alsoResolve) {
+        final resolveRes = await fs.prReviewResolve(
+          path: root,
+          threadId: threadId,
+          resolved: true,
+        );
+        if (isClosed) return false;
+        resolvedState = resolveRes.isResolved;
+      }
+
+      final latestEntry = state.entryById(active.id);
+      final latestView = latestEntry?.reviewThreads ?? snapshot;
+      final latestThreads = [
+        for (final t in latestView.threads)
+          if (t.id == threadId)
+            t.copyWith(
+              isResolved: resolvedState,
+              comments: [...targetThread.comments, confirmedComment],
+            )
+          else
+            t,
+      ];
+      _updateEntry(
+        active.id,
+        (e) => e.copyWith(
+          reviewThreads: _withUpdatedThreads(latestView, latestThreads),
+        ),
+      );
+      final donePending = Set<String>.from(state.pendingThreadIds)
+        ..remove(threadId);
+      emit(
+        state.copyWith(
+          pendingThreadIds: donePending,
+          mutationNotice: alsoResolve ? '已回复并解决评审' : '已回复评审',
+          clearMutationError: true,
+        ),
+      );
+      return true;
+    } catch (e) {
+      if (isClosed) return false;
+      final errMsg = formatHubError(
+        e,
+        fallbackPrefix: confirmedComment != null ? '已回复但解决评审失败' : '回复评审失败',
+      );
+      if (confirmedComment != null) {
+        // Reply succeeded on GitHub; keep confirmed reply and roll back only resolved flag.
+        final partialThreads = [
+          for (final t in snapshot.threads)
+            if (t.id == threadId)
+              t.copyWith(
+                isResolved: targetThread.isResolved,
+                comments: [...targetThread.comments, confirmedComment],
+              )
+            else
+              t,
+        ];
+        _updateEntry(
+          active.id,
+          (e) => e.copyWith(
+            reviewThreads: _withUpdatedThreads(snapshot, partialThreads),
+          ),
+        );
+      } else {
+        _updateEntry(active.id, (e) => e.copyWith(reviewThreads: snapshot));
+      }
+      final donePending = Set<String>.from(state.pendingThreadIds)
+        ..remove(threadId);
+      final updatedErrors = Map<String, String>.from(state.threadErrors)
+        ..[threadId] = errMsg;
+      emit(
+        state.copyWith(
+          pendingThreadIds: donePending,
+          threadErrors: updatedErrors,
+          mutationError: errMsg,
+          clearMutationNotice: true,
+        ),
+      );
+      return false;
+    }
+  }
+
+  Future<bool> toggleReviewThreadResolved({
+    required String threadId,
+    required bool resolved,
+  }) async {
+    final fs = _fs;
+    final active = state.activeEntry;
+    final root = _effectiveRepoPath;
+    final currentView = active?.reviewThreads;
+    if (fs == null ||
+        active == null ||
+        root == null ||
+        root.isEmpty ||
+        currentView == null ||
+        state.pendingThreadIds.contains(threadId)) {
+      return false;
+    }
+
+    final threadIdx = currentView.threads.indexWhere((t) => t.id == threadId);
+    if (threadIdx < 0) return false;
+
+    final snapshot = currentView;
+    final optimisticThreads = List<PrReviewThreadView>.of(currentView.threads);
+    optimisticThreads[threadIdx] = optimisticThreads[threadIdx].copyWith(
+      isResolved: resolved,
+      clearResolvedBy: !resolved,
+    );
+    final nextPending = {...state.pendingThreadIds, threadId};
+    final nextErrors = Map<String, String>.from(state.threadErrors)
+      ..remove(threadId);
+
+    _updateEntry(
+      active.id,
+      (e) => e.copyWith(
+        reviewThreads: _withUpdatedThreads(currentView, optimisticThreads),
+      ),
+    );
+    emit(
+      state.copyWith(
+        pendingThreadIds: nextPending,
+        threadErrors: nextErrors,
+        clearMutationError: true,
+        clearMutationNotice: true,
+      ),
+    );
+
+    try {
+      final res = await fs.prReviewResolve(
+        path: root,
+        threadId: threadId,
+        resolved: resolved,
+      );
+      if (isClosed) return false;
+      final latestEntry = state.entryById(active.id);
+      final latestView = latestEntry?.reviewThreads ?? snapshot;
+      final confirmedThreads = [
+        for (final t in latestView.threads)
+          if (t.id == threadId)
+            t.copyWith(
+              isResolved: res.isResolved,
+              clearResolvedBy: !res.isResolved,
+            )
+          else
+            t,
+      ];
+      _updateEntry(
+        active.id,
+        (e) => e.copyWith(
+          reviewThreads: _withUpdatedThreads(latestView, confirmedThreads),
+        ),
+      );
+      final donePending = Set<String>.from(state.pendingThreadIds)
+        ..remove(threadId);
+      emit(
+        state.copyWith(
+          pendingThreadIds: donePending,
+          mutationNotice: res.isResolved ? '已解决评审' : '已重新打开评审',
+          clearMutationError: true,
+        ),
+      );
+      return true;
+    } catch (e) {
+      if (isClosed) return false;
+      final errMsg = formatHubError(
+        e,
+        fallbackPrefix: resolved ? '解决评审失败' : '重新打开评审失败',
+      );
+      _updateEntry(active.id, (e) => e.copyWith(reviewThreads: snapshot));
+      final donePending = Set<String>.from(state.pendingThreadIds)
+        ..remove(threadId);
+      final updatedErrors = Map<String, String>.from(state.threadErrors)
+        ..[threadId] = errMsg;
+      emit(
+        state.copyWith(
+          pendingThreadIds: donePending,
+          threadErrors: updatedErrors,
+          mutationError: errMsg,
+          clearMutationNotice: true,
+        ),
+      );
+      return false;
+    }
+  }
+
+  void setAutoFixEnabled(bool enabled) {
+    final active = state.activeEntry;
+    if (active == null) return;
+    final prNumber = active.prStatus?.pr?.number;
+    if (enabled && prNumber == null) {
+      return;
+    }
+    _updateEntry(
+      active.id,
+      (e) => e.copyWith(
+        autoFixEnabled: enabled,
+        autoFixPrNumber: enabled ? prNumber : null,
+        clearAutoFixPrNumber: !enabled,
+      ),
+    );
+    _syncAutoFixTimer();
+    if (enabled) {
+      final updated = state.entryById(active.id);
+      final currentThreads = updated?.reviewThreads;
+      if (updated != null && currentThreads != null) {
+        _dispatchAutoFixForNewThreads(updated, currentThreads);
+      }
+    }
+  }
+
+  Future<void> pollAutoFixNow() async {
+    final active = state.activeEntry;
+    if (isClosed || active == null || !active.autoFixEnabled) return;
+    await loadPrReviewThreads(
+      targetId: active.id,
+      prNumber: active.autoFixPrNumber ?? active.prStatus?.pr?.number,
+    );
+  }
+
+  void _dispatchAutoFixForNewThreads(
+    GitDiffTargetEntry entry,
+    PrReviewThreadsView view,
+  ) {
+    if (!entry.autoFixEnabled) return;
+    final eligible = <PrReviewThreadView>[];
+    for (final thread in view.threads) {
+      if (!thread.isUnresolvedActive) continue;
+      if (thread.comments.isEmpty) continue;
+      final latest = thread.comments.last;
+      if (latest.isBot) continue;
+      if (state.autoFixDispatchedThreadIds.contains(thread.id)) continue;
+      final prevTs = _autoFixDispatchedTimestamps[thread.id];
+      if (prevTs != null && prevTs == latest.createdAt) continue;
+      eligible.add(thread);
+    }
+    if (eligible.isEmpty) return;
+
+    final nextDispatched = Set<String>.from(state.autoFixDispatchedThreadIds);
+    for (final thread in eligible) {
+      nextDispatched.add(thread.id);
+      final latestTs = thread.comments.last.createdAt;
+      if (latestTs.isNotEmpty) {
+        _autoFixDispatchedTimestamps[thread.id] = latestTs;
+      }
+    }
+    emit(state.copyWith(autoFixDispatchedThreadIds: nextDispatched));
+
+    final prompt = formatPrReviewBatchPrompt(
+      eligible,
+      repoPath: entry.effectiveRepoPath,
+      prNumber: view.prNumber ?? entry.prStatus?.pr?.number,
+      autoFix: true,
+    );
+    if (prompt.isNotEmpty) {
+      _autoFixDispatcher?.call(
+        eligible,
+        prompt: prompt,
+        prNumber: view.prNumber ?? entry.prStatus?.pr?.number,
+        repoPath: entry.effectiveRepoPath,
       );
     }
   }

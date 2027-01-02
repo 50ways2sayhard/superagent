@@ -1774,6 +1774,21 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   final Map<String, PrStatusView> prStatuses = {};
+  final Map<String, PrReviewThreadsView> prReviewThreadsByPath = {};
+  Future<PrReviewThreadsView> Function(String path, int? prNumber)?
+  onPrReviewThreads;
+  Future<PrReviewReplyResultView> Function(
+    String path,
+    String threadId,
+    String body,
+  )?
+  onPrReviewReply;
+  Future<PrReviewResolveResultView> Function(
+    String path,
+    String threadId,
+    bool resolved,
+  )?
+  onPrReviewResolve;
   Future<GitMutationResultView> Function(
     String path,
     List<String>? filePaths,
@@ -1995,6 +2010,124 @@ class FakeTransport implements SuperAgentTransport {
       repoRoot: path,
       merged: true,
       message: 'Merged pull request',
+    );
+  }
+
+  int _fakeReviewReplySeq = 0;
+
+  @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) async {
+    calls.add('prReviewThreads:$path:${prNumber ?? ''}');
+    if (onPrReviewThreads != null) return onPrReviewThreads!(path, prNumber);
+    final hit = prReviewThreadsByPath[path];
+    if (hit != null) return hit;
+    return PrReviewThreadsView(
+      isGitRepo: true,
+      repoRoot: path,
+      branch: 'main',
+      ghAvailable: true,
+      ghAuthenticated: true,
+      prNumber: prNumber,
+      threads: const [],
+    );
+  }
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) async {
+    calls.add('prReviewReply:$path:$threadId:$body');
+    if (onPrReviewReply != null) return onPrReviewReply!(path, threadId, body);
+    final comment = PrReviewCommentView(
+      id: 'fake_reply_${++_fakeReviewReplySeq}',
+      author: 'alice',
+      body: body,
+      createdAt: '2026-12-31T00:00:00Z',
+    );
+    final existing = prReviewThreadsByPath[path];
+    if (existing != null) {
+      final updatedThreads = [
+        for (final t in existing.threads)
+          if (t.id == threadId)
+            t.copyWith(comments: [...t.comments, comment])
+          else
+            t,
+      ];
+      prReviewThreadsByPath[path] = PrReviewThreadsView(
+        isGitRepo: existing.isGitRepo,
+        repoRoot: existing.repoRoot,
+        branch: existing.branch,
+        ghAvailable: existing.ghAvailable,
+        ghAuthenticated: existing.ghAuthenticated,
+        prNumber: existing.prNumber,
+        prUrl: existing.prUrl,
+        threads: updatedThreads,
+        unresolvedCount: updatedThreads
+            .where((t) => t.isUnresolvedActive)
+            .length,
+        outdatedCount: updatedThreads
+            .where((t) => !t.isResolved && t.isOutdated)
+            .length,
+        resolvedCount: updatedThreads.where((t) => t.isResolved).length,
+      );
+    }
+    return PrReviewReplyResultView(
+      repoRoot: path,
+      threadId: threadId,
+      comment: comment,
+    );
+  }
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) async {
+    calls.add('prReviewResolve:$path:$threadId:$resolved');
+    if (onPrReviewResolve != null) {
+      return onPrReviewResolve!(path, threadId, resolved);
+    }
+    final existing = prReviewThreadsByPath[path];
+    if (existing != null) {
+      final updatedThreads = [
+        for (final t in existing.threads)
+          if (t.id == threadId)
+            t.copyWith(
+              isResolved: resolved,
+              resolvedBy: resolved ? 'alice' : null,
+              clearResolvedBy: !resolved,
+            )
+          else
+            t,
+      ];
+      prReviewThreadsByPath[path] = PrReviewThreadsView(
+        isGitRepo: existing.isGitRepo,
+        repoRoot: existing.repoRoot,
+        branch: existing.branch,
+        ghAvailable: existing.ghAvailable,
+        ghAuthenticated: existing.ghAuthenticated,
+        prNumber: existing.prNumber,
+        prUrl: existing.prUrl,
+        threads: updatedThreads,
+        unresolvedCount: updatedThreads
+            .where((t) => t.isUnresolvedActive)
+            .length,
+        outdatedCount: updatedThreads
+            .where((t) => !t.isResolved && t.isOutdated)
+            .length,
+        resolvedCount: updatedThreads.where((t) => t.isResolved).length,
+      );
+    }
+    return PrReviewResolveResultView(
+      repoRoot: path,
+      threadId: threadId,
+      isResolved: resolved,
     );
   }
 

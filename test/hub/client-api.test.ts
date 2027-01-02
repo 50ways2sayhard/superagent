@@ -6699,32 +6699,50 @@ test('mutating git/PR workspace routes require admin and reject non-admin and re
     ['/api/v1/fs/git-push', { path: repoDir, remote: 'origin', branch: 'main' }],
     ['/api/v1/fs/pr-create', { path: repoDir, title: 'test pr' }],
     ['/api/v1/fs/pr-merge', { path: repoDir, prNumber: 1, method: 'squash' }],
+    ['/api/v1/fs/pr-review-reply', { path: repoDir, threadId: 'PRRT_1', body: 'hi' }],
+    ['/api/v1/fs/pr-review-resolve', { path: repoDir, threadId: 'PRRT_1', resolved: true }],
   ]
 
-  // 1. Non-admin is blocked with 403 admin only on all 7 mutating routes.
+  // 1. Non-admin is blocked with 403 admin only on all mutating routes.
   for (const [route, payload] of mutatingCalls) {
     const res = await h.call(route, payload, nonAdminToken)
     assert.equal(res.status, 403, `expected non-admin 403 on ${route}`)
     assert.equal(res.body.error, 'admin only')
   }
 
-  // 2. readonly_debug is blocked with 403 on all 7 mutating routes AND fs/pr-status.
+  // 2. readonly_debug is blocked with 403 on all mutating routes AND fs/pr-status / fs/pr-review-threads.
   for (const [route, payload] of [
     ...mutatingCalls,
     ['/api/v1/fs/pr-status', { path: repoDir }] as [string, Record<string, unknown>],
+    ['/api/v1/fs/pr-review-threads', { path: repoDir }] as [string, Record<string, unknown>],
   ]) {
     const res = await h.call(route, payload, debugToken)
     assert.equal(res.status, 403, `expected readonly_debug 403 on ${route}`)
   }
 
-  // 3. Non-admin can read fs/pr-status for a registered project, but not a custom host path.
+  // 3. Non-admin can read fs/pr-status and fs/pr-review-threads for a registered project, but not a custom host path.
   const prStatusMember = await h.call('/api/v1/fs/pr-status', { path: repoDir }, nonAdminToken)
   assert.equal(prStatusMember.status, 200)
   assert.equal(prStatusMember.body.isGitRepo, true)
 
+  const prThreadsMember = await h.call(
+    '/api/v1/fs/pr-review-threads',
+    { path: repoDir },
+    nonAdminToken,
+  )
+  assert.equal(prThreadsMember.status, 200)
+  assert.equal(prThreadsMember.body.isGitRepo, true)
+
   const outsideDir = tempDir('sa-api-git-outside-')
   const prStatusOutside = await h.call('/api/v1/fs/pr-status', { path: outsideDir }, nonAdminToken)
   assert.equal(prStatusOutside.status, 403)
+
+  const prThreadsOutside = await h.call(
+    '/api/v1/fs/pr-review-threads',
+    { path: outsideDir },
+    nonAdminToken,
+  )
+  assert.equal(prThreadsOutside.status, 403)
 
   // 4. Admin can execute mutating git routes (stage + unstage).
   const stageAdmin = await h.call('/api/v1/fs/git-stage', {
