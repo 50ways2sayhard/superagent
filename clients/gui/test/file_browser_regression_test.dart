@@ -1757,5 +1757,257 @@ void main() {
         expect(dirRowBuilds, 0);
       },
     );
+
+    testWidgets(
+      'expanded directories with identical subdirectory basenames do not collide in flattened tree',
+      (tester) async {
+        final fake = FakeTransport(initialProjects: const [projView]);
+        fake.onListFsEntries = (path, showHidden) {
+          switch (path) {
+            case projPath:
+              return const FsListingView(
+                path: projPath,
+                home: '/Users/alice',
+                parent: '/Users/alice/Documents/projects',
+                entries: [
+                  FsEntryView(
+                    name: 'pkg_a',
+                    path: '$projPath/pkg_a',
+                    kind: 'dir',
+                  ),
+                  FsEntryView(
+                    name: 'pkg_b',
+                    path: '$projPath/pkg_b',
+                    kind: 'dir',
+                  ),
+                ],
+              );
+            case '$projPath/pkg_a':
+              return const FsListingView(
+                path: '$projPath/pkg_a',
+                home: '/Users/alice',
+                parent: projPath,
+                entries: [
+                  FsEntryView(
+                    name: 'src',
+                    path: '$projPath/pkg_a/src',
+                    kind: 'dir',
+                  ),
+                ],
+              );
+            case '$projPath/pkg_b':
+              return const FsListingView(
+                path: '$projPath/pkg_b',
+                home: '/Users/alice',
+                parent: projPath,
+                entries: [
+                  FsEntryView(
+                    name: 'src',
+                    path: '$projPath/pkg_b/src',
+                    kind: 'dir',
+                  ),
+                ],
+              );
+            case '$projPath/pkg_a/src':
+              return const FsListingView(
+                path: '$projPath/pkg_a/src',
+                home: '/Users/alice',
+                parent: '$projPath/pkg_a',
+                entries: [
+                  FsEntryView(
+                    name: 'a.dart',
+                    path: '$projPath/pkg_a/src/a.dart',
+                    kind: 'file',
+                    sizeBytes: 16,
+                  ),
+                ],
+              );
+            case '$projPath/pkg_b/src':
+              return const FsListingView(
+                path: '$projPath/pkg_b/src',
+                home: '/Users/alice',
+                parent: '$projPath/pkg_b',
+                entries: [
+                  FsEntryView(
+                    name: 'b.dart',
+                    path: '$projPath/pkg_b/src/b.dart',
+                    kind: 'file',
+                    sizeBytes: 16,
+                  ),
+                ],
+              );
+            default:
+              return FsListingView(
+                path: path,
+                home: '/Users/alice',
+                parent: projPath,
+                entries: const [],
+              );
+          }
+        };
+
+        await pumpStandaloneFileBrowser(
+          tester,
+          transport: fake,
+          viewportSize: const Size(760, 600),
+        );
+
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.pkg_a')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.pkg_b')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final srcA = find.byKey(
+          const ValueKey<String>('tree-row:dir:$projPath/pkg_a/src'),
+        );
+        final srcB = find.byKey(
+          const ValueKey<String>('tree-row:dir:$projPath/pkg_b/src'),
+        );
+        expect(srcA, findsOneWidget);
+        expect(srcB, findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.fileBrowser.dir.src')),
+          findsNWidgets(2),
+        );
+
+        // Expand both same-named subdirectories independently.
+        await tester.tap(srcA);
+        await tester.pumpAndSettle();
+        await tester.tap(srcB);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(
+            const ValueKey<String>('tree-row:file:$projPath/pkg_a/src/a.dart'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const ValueKey<String>('tree-row:file:$projPath/pkg_b/src/b.dart'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'expanding a directory preserves element identity and keyboard focus on shifted file and dir rows below',
+      (tester) async {
+        final fake = FakeTransport(initialProjects: const [projView]);
+        fake.onListFsEntries = (path, showHidden) {
+          if (path == projPath) {
+            return const FsListingView(
+              path: projPath,
+              home: '/Users/alice',
+              parent: '/Users/alice/Documents/projects',
+              entries: [
+                FsEntryView(
+                  name: 'alpha',
+                  path: '$projPath/alpha',
+                  kind: 'dir',
+                ),
+                FsEntryView(name: 'beta', path: '$projPath/beta', kind: 'dir'),
+                FsEntryView(
+                  name: 'tail.txt',
+                  path: '$projPath/tail.txt',
+                  kind: 'file',
+                  sizeBytes: 32,
+                ),
+              ],
+            );
+          }
+          if (path == '$projPath/alpha') {
+            return const FsListingView(
+              path: '$projPath/alpha',
+              home: '/Users/alice',
+              parent: projPath,
+              entries: [
+                FsEntryView(
+                  name: 'inserted_0.txt',
+                  path: '$projPath/alpha/inserted_0.txt',
+                  kind: 'file',
+                  sizeBytes: 12,
+                ),
+                FsEntryView(
+                  name: 'inserted_1.txt',
+                  path: '$projPath/alpha/inserted_1.txt',
+                  kind: 'file',
+                  sizeBytes: 12,
+                ),
+              ],
+            );
+          }
+          return FsListingView(
+            path: path,
+            home: '/Users/alice',
+            parent: projPath,
+            entries: const [],
+          );
+        };
+
+        await pumpStandaloneFileBrowser(
+          tester,
+          transport: fake,
+          viewportSize: const Size(760, 600),
+        );
+
+        final tailRowFinder = find.byKey(
+          const ValueKey<String>('tree-row:file:$projPath/tail.txt'),
+        );
+        final betaRowFinder = find.byKey(
+          const ValueKey<String>('tree-row:dir:$projPath/beta'),
+        );
+        final tailElementBefore = tester.element(tailRowFinder);
+        final betaElementBefore = tester.element(betaRowFinder);
+
+        // Request primary keyboard focus on the tail file row's FocusableInteractiveControl.
+        final tailFocusNode = Focus.of(
+          tester.element(
+            find.descendant(
+              of: find.byKey(const Key('shell.fileBrowser.file.tail.txt')),
+              matching: find.text('tail.txt'),
+            ),
+          ),
+        );
+        tailFocusNode.requestFocus();
+        await tester.pump();
+        expect(tailFocusNode.hasPrimaryFocus, isTrue);
+
+        // Expand `alpha` above `beta` and `tail.txt`, shifting both indices down by 2.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.alpha')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.inserted_0.txt')),
+          findsOneWidget,
+        );
+        expect(
+          identical(tester.element(tailRowFinder), tailElementBefore),
+          isTrue,
+        );
+        expect(
+          identical(tester.element(betaRowFinder), betaElementBefore),
+          isTrue,
+        );
+        expect(tailFocusNode.hasPrimaryFocus, isTrue);
+
+        // Collapse `alpha` again and verify identity + focus remain intact.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.alpha')));
+        await tester.pumpAndSettle();
+
+        expect(
+          identical(tester.element(tailRowFinder), tailElementBefore),
+          isTrue,
+        );
+        expect(
+          identical(tester.element(betaRowFinder), betaElementBefore),
+          isTrue,
+        );
+        expect(tailFocusNode.hasPrimaryFocus, isTrue);
+      },
+    );
   });
 }
