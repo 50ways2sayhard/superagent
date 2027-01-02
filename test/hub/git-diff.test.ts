@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -336,9 +337,15 @@ test('subdirectory inside project root resolves to git repo while keeping projec
   )
 })
 
-test('read-only git invocations pass --no-optional-locks and tolerate existing index.lock', async (t) => {
+test('read-only git invocations pass safe config flags and tolerate existing index.lock', async (t) => {
   assert.deepEqual(buildReadOnlyGitArgs(['status', '--porcelain=v1', '-uall', '-z']), [
     '--no-optional-locks',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.hooksPath=/dev/null',
+    '-c',
+    'protocol.ext.allow=never',
     'status',
     '--porcelain=v1',
     '-uall',
@@ -351,12 +358,17 @@ test('read-only git invocations pass --no-optional-locks and tolerate existing i
   // Simulate a concurrent git operation holding .git/index.lock
   writeFileSync(join(repoDir, '.git', 'index.lock'), 'locked\n')
 
+  // Configure a malicious repo-local core.fsmonitor that would create a marker file if executed.
+  const markerPath = join(repoDir, 'fsmonitor-executed.marker')
+  git(repoDir, ['config', 'core.fsmonitor', `touch "${markerPath}"`])
+
   const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
   const status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
   assert.ok(!('error' in status), `unexpected error: ${'error' in status ? status.error : ''}`)
   assert.equal(status.files.length, 1)
   assert.equal(status.files[0].path, 'README.md')
   assert.equal(status.files[0].status, 'M')
+  assert.equal(existsSync(markerPath), false, 'core.fsmonitor must not execute during getGitStatus')
 })
 
 test('getGitStatus and getGitFileDiff surface clear 413 errors on maxBuffer overflow', async (t) => {
@@ -1562,4 +1574,47 @@ test('verifyGitDiffTargets yields to the event loop on deep directories without 
     Number.isFinite(asyncP95Ms) && asyncP95Ms < 100,
     `expected async p95 event-loop lag < 100 ms, got ${asyncP95Ms.toFixed(2)} ms`,
   )
+})
+
+test('buildReadOnlyGitArgs disables diff.external and textconv for diff subcommands', async (t) => {
+  assert.deepEqual(buildReadOnlyGitArgs(['diff', '--no-color', 'HEAD']), [
+    '--no-optional-locks',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.hooksPath=/dev/null',
+    '-c',
+    'protocol.ext.allow=never',
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    'HEAD',
+  ])
+
+  const repoDir = makeTempDir(t, 'sa-git-diff-no-ext-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, '.gitattributes'), '*.md diff=evil\n')
+  git(repoDir, ['add', '.gitattributes'])
+  git(repoDir, ['commit', '-m', 'add gitattributes'])
+
+  const extMarker = join(repoDir, 'ext-diff-executed.txt')
+  const textconvMarker = join(repoDir, 'textconv-executed.txt')
+  git(repoDir, ['config', 'diff.external', `touch ${JSON.stringify(extMarker)} && true`])
+  git(repoDir, ['config', 'diff.evil.textconv', `touch ${JSON.stringify(textconvMarker)} && cat`])
+  writeFileSync(join(repoDir, 'README.md'), 'line 1\nline 2 modified\nline 3\n')
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in status))
+  const diff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'README.md',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in diff))
+  assert.match(diff.diff, /\+line 2 modified/)
+  assert.equal(existsSync(extMarker), false, 'diff.external must not execute')
+  assert.equal(existsSync(textconvMarker), false, 'diff.*.textconv must not execute')
 })
