@@ -11,13 +11,19 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
   /// Deferred [GovernanceSlice]s required while this widget is mounted.
   Set<GovernanceSlice> get requiredGovernanceSlices;
 
+  /// Whether [didChangeDependencies] subscribes to the ancestor
+  /// [GovernanceBloc] via `context.watch`.
+  ///
+  /// Widgets with strict rebuild-isolation guarantees can override this to
+  /// `false` and call [syncGovernanceBlocFromBuild] inside `build` so they
+  /// only react to [GovernanceBloc] instance replacement via `context.select`
+  /// without rebuilding on unrelated state emissions.
+  bool get watchGovernanceBlocInDependencies => true;
+
   GovernanceBloc? _activatedGovernanceBloc;
   Set<GovernanceSlice> _activatedSlices = const {};
 
-  void _syncGovernanceSliceActivation({required bool listen}) {
-    final nextBloc = listen
-        ? context.watch<GovernanceBloc?>()
-        : context.read<GovernanceBloc?>();
+  void _applyGovernanceSliceActivation(GovernanceBloc? nextBloc) {
     final nextSlices = Set<GovernanceSlice>.unmodifiable(
       requiredGovernanceSlices,
     );
@@ -44,10 +50,26 @@ mixin GovernanceSliceActivationMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  void _syncGovernanceSliceActivation({required bool listen}) {
+    final nextBloc = listen
+        ? context.watch<GovernanceBloc?>()
+        : context.read<GovernanceBloc?>();
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
+  /// Subscribes narrowly to the ancestor [GovernanceBloc] instance identity
+  /// inside `build` and transfers slice activations if the instance changes.
+  void syncGovernanceBlocFromBuild(BuildContext context) {
+    final nextBloc = context.select<GovernanceBloc?, GovernanceBloc?>(
+      (bloc) => bloc,
+    );
+    _applyGovernanceSliceActivation(nextBloc);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncGovernanceSliceActivation(listen: true);
+    _syncGovernanceSliceActivation(listen: watchGovernanceBlocInDependencies);
   }
 
   @override
