@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +18,7 @@ import 'support/fake_transport.dart';
 
 class _TestLocalHubSupervisor extends UnsupportedLocalHubSupervisor {
   final ConnectionConfig? credentials;
+  final Future<ConnectionConfig?> Function()? onReadLocalCredentials;
   static const LocalHubInspection _defaultInspection = LocalHubInspection(
     supported: true,
     initialized: true,
@@ -32,6 +35,7 @@ class _TestLocalHubSupervisor extends UnsupportedLocalHubSupervisor {
       hubUrl: 'http://127.0.0.1:8787',
       token: 'local-secret-token',
     ),
+    this.onReadLocalCredentials,
   });
 
   @override
@@ -60,7 +64,8 @@ class _TestLocalHubSupervisor extends UnsupportedLocalHubSupervisor {
   @override
   Future<ConnectionConfig?> readLocalCredentials({
     LocalHubPreferences prefs = const LocalHubPreferences(),
-  }) async => credentials;
+  }) async =>
+      onReadLocalCredentials != null ? onReadLocalCredentials!() : credentials;
 }
 
 Widget _wrapApp(Widget child) {
@@ -571,6 +576,7 @@ void main() {
         storage.loadProfiles().where((p) => p.mode == HubConnectionMode.remote),
         isEmpty,
       );
+      expect(storage.loadActiveMode(), HubConnectionMode.local);
 
       // Also verify localhost alias on the same port.
       bloc.add(
@@ -585,7 +591,92 @@ void main() {
         (s) => s.isConnected && s.hubUrl == 'http://localhost:8787',
       );
       expect(bloc.state.remoteProfiles, isEmpty);
+      expect(storage.loadActiveMode(), HubConnectionMode.local);
     });
+
+    test('blocks remote whoami call when local Hub token is sent to an unmanaged loopback port (e.g. SSH tunnel)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final supervisor = _TestLocalHubSupervisor();
+      final whoamiCalls = <({String baseUrl, String token})>[];
+      final bloc = ConnectionBloc(
+        storage: storage,
+        localHubSupervisor: supervisor,
+        clientFactory: ({required baseUrl, required token}) {
+          whoamiCalls.add((baseUrl: baseUrl, token: token));
+          return FakeTransport();
+        },
+      );
+      addTearDown(bloc.close);
+
+      bloc.add(const ConnectionBootstrapped());
+      await _waitFor(bloc, (s) => s.isConnected);
+      bloc.add(const ConnectionSwitchRequested());
+      await _waitFor(bloc, (s) => s.switchingHub);
+      whoamiCalls.clear();
+
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:9999',
+          token: 'local-secret-token',
+          mode: HubConnectionMode.remote,
+        ),
+      );
+      final rejected = await _waitFor(
+        bloc,
+        (s) => s.errorMessage != null && !s.switchConnecting,
+      );
+
+      expect(whoamiCalls, isEmpty);
+      expect(rejected.errorMessage, contains('本机服务访问令牌'));
+      expect(rejected.isConnected, isTrue);
+      expect(rejected.hubUrl, 'http://127.0.0.1:8787');
+    });
+
+    test(
+      'exits cleanly if closed while awaiting _matchesLocalHubToken',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        await storage.saveLocalHubPreferences(
+          const LocalHubPreferences(autoStartOnLaunch: false),
+        );
+        final credsCompleter = Completer<ConnectionConfig?>();
+        final supervisor = _TestLocalHubSupervisor(
+          onReadLocalCredentials: () => credsCompleter.future,
+        );
+        final clientCalls = <String>[];
+        final bloc = ConnectionBloc(
+          storage: storage,
+          localHubSupervisor: supervisor,
+          clientFactory: ({required baseUrl, required token}) {
+            clientCalls.add('$baseUrl|$token');
+            return FakeTransport();
+          },
+        );
+
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'https://remote.example.com',
+            token: 'disk-local-token',
+            mode: HubConnectionMode.remote,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        await bloc.close();
+        credsCompleter.complete(
+          const ConnectionConfig(
+            hubUrl: 'http://127.0.0.1:8787',
+            token: 'disk-local-token',
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(clientCalls, isEmpty);
+      },
+    );
 
     test('still saves a remote: profile for a loopback URL on a different port (e.g. SSH tunnel)', () async {
       SharedPreferences.setMockInitialValues({});

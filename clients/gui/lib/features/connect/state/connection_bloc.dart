@@ -948,21 +948,23 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
     }
 
     if (event.mode == HubConnectionMode.remote &&
-        !NativeDirectoryPicker.isLoopbackHubUrl(hubUrl) &&
-        await _matchesLocalHubToken(token)) {
-      if (epoch != _bootstrapEpoch) return;
-      emit(
-        state.copyWith(
-          phase: isSwitching ? null : HubConnectionPhase.error,
-          switchConnecting: false,
-          hubUrl: isSwitching ? null : hubUrl,
-          token: isSwitching ? null : '',
-          mode: isSwitching ? null : event.mode,
-          localBootstrapStage: LocalHubBootstrapStage.idle,
-          errorMessage: '检测到正在向远程地址发送本机服务访问令牌，已拦截该连接请求。请填写目标远程服务的访问令牌。',
-        ),
-      );
-      return;
+        !_isManagedLocalHubUrl(hubUrl)) {
+      final matchesLocalToken = await _matchesLocalHubToken(token);
+      if (isClosed || epoch != _bootstrapEpoch) return;
+      if (matchesLocalToken) {
+        emit(
+          state.copyWith(
+            phase: isSwitching ? null : HubConnectionPhase.error,
+            switchConnecting: false,
+            hubUrl: isSwitching ? null : hubUrl,
+            token: isSwitching ? null : '',
+            mode: isSwitching ? null : event.mode,
+            localBootstrapStage: LocalHubBootstrapStage.idle,
+            errorMessage: '检测到正在向远程地址发送本机服务访问令牌，已拦截该连接请求。请填写目标远程服务的访问令牌。',
+          ),
+        );
+        return;
+      }
     }
 
     emit(
@@ -1079,14 +1081,16 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
         );
       }
 
+      final skipDuplicateLocalRemoteProfile =
+          mode == HubConnectionMode.remote && _isManagedLocalHubUrl(hubUrl);
       await _storage?.save(
         ConnectionConfig(hubUrl: hubUrl, token: activeToken),
       );
-      await _storage?.saveActiveMode(mode);
+      if (!skipDuplicateLocalRemoteProfile) {
+        await _storage?.saveActiveMode(mode);
+      }
 
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final skipDuplicateLocalRemoteProfile =
-          mode == HubConnectionMode.remote && _isManagedLocalHubUrl(hubUrl);
       final List<HubProfile> updatedProfiles;
       if (skipDuplicateLocalRemoteProfile) {
         updatedProfiles = state.savedProfiles;
