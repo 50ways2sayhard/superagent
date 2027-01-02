@@ -544,6 +544,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
             ),
           )
         else if (ver.isFailed)
+          // live-region-static
           Container(
             key: const Key('preview.toolbar.failedBadge'),
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),

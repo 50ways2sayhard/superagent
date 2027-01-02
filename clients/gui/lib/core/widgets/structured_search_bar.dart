@@ -728,6 +728,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                       ),
                       if (item.syntaxBadge != null) ...[
                         const SizedBox(width: 6),
+                        // live-region-static
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 5,

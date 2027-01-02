@@ -176,6 +176,7 @@ class InlinePlanCardShell extends StatelessWidget {
           if (projection.showReapprovalBanner &&
               projection.effectiveReapprovalReason != null) ...[
             const SizedBox(height: 8),
+            // live-region-static
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

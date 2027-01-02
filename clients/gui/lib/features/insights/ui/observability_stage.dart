@@ -338,6 +338,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
             value: ObservabilitySubTab.health,
             label: '健康与自检',
             trailing: anomalyCount > 0
+                // live-region-static
                 ? Container(
                     key: const Key('shell.observability.healthAnomalyBadge'),
                     padding: const EdgeInsets.symmetric(
@@ -1466,6 +1467,7 @@ class _DoctorCheckRow extends StatelessWidget {
               ),
             ),
           if (showHint)
+            // live-region-static
             Container(
               key: Key('shell.observability.doctor.hint.${check.id}'),
               width: double.infinity,

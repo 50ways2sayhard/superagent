@@ -9,6 +9,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../state/git_diff_cubit.dart';
 
 /// Collapsible right-hand PR Reviews side drawer listing GitHub review threads
@@ -198,11 +199,15 @@ class PrReviewDrawer extends StatelessWidget {
                 borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 border: Border.all(color: tokens.alertBorder),
               ),
-              child: Text(
-                errorText!,
-                style: theme.typography.body.xs.copyWith(
-                  fontSize: 11,
-                  color: tokens.dangerText,
+              child: LiveStatusRegion(
+                label: errorText!,
+                kind: LiveStatusKind.alert,
+                child: Text(
+                  errorText!,
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11,
+                    color: tokens.dangerText,
+                  ),
                 ),
               ),
             ),
