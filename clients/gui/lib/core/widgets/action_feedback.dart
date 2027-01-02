@@ -201,12 +201,18 @@ class ActionToastHost extends StatefulWidget {
   /// right-dock controls.
   final double endInset;
 
+  /// Optional [Stopwatch] factory for deterministic virtual-clock testing.
+  /// Defaults to [Stopwatch.new].
+  @visibleForTesting
+  final Stopwatch Function()? stopwatchFactory;
+
   const ActionToastHost({
     super.key,
     required this.child,
     this.bottomInset = 0,
     this.startInset = 0,
     this.endInset = 0,
+    this.stopwatchFactory,
   });
 
   @override
@@ -214,16 +220,14 @@ class ActionToastHost extends StatefulWidget {
 }
 
 class _ActionToastHostState extends State<ActionToastHost> {
-  static const Duration _timerTick = Duration(milliseconds: 50);
-
   late final ActionToastController _controller = ActionToastController._(
     _enqueueToast,
   );
   _ActiveToast? _toast;
   Timer? _dismissTimer;
   Duration? _remainingDuration;
-  final Stopwatch _timerStopwatch = Stopwatch();
-  Duration _timerTicksElapsed = Duration.zero;
+  late final Stopwatch _timerStopwatch =
+      widget.stopwatchFactory?.call() ?? Stopwatch();
   bool _isHovered = false;
   bool _hasFocus = false;
   int _nextId = 0;
@@ -234,18 +238,12 @@ class _ActionToastHostState extends State<ActionToastHost> {
     super.dispose();
   }
 
-  Duration _currentElapsed() {
-    final wallElapsed = _timerStopwatch.elapsed;
-    return wallElapsed > _timerTicksElapsed ? wallElapsed : _timerTicksElapsed;
-  }
-
   void _cancelTimer() {
     _dismissTimer?.cancel();
     _dismissTimer = null;
     _timerStopwatch
       ..stop()
       ..reset();
-    _timerTicksElapsed = Duration.zero;
   }
 
   void _startTimer(int id) {
@@ -259,38 +257,12 @@ class _ActionToastHostState extends State<ActionToastHost> {
     _timerStopwatch
       ..reset()
       ..start();
-    _timerTicksElapsed = Duration.zero;
-    if (remaining < _timerTick) {
-      _dismissTimer = Timer(remaining, () => _onTimerExpired(id));
-      return;
-    }
-    _dismissTimer = Timer.periodic(_timerTick, (_) {
-      if (!mounted || _toast?.id != id) {
-        _cancelTimer();
-        return;
-      }
-      _timerTicksElapsed += _timerTick;
-      final elapsed = _currentElapsed();
-      final currentRemaining = _remainingDuration;
-      if (currentRemaining == null || elapsed >= currentRemaining) {
-        _onTimerExpired(id);
-        return;
-      }
-      final left = currentRemaining - elapsed;
-      if (left < _timerTick) {
-        _remainingDuration = left;
-        _cancelTimer();
-        _timerStopwatch
-          ..reset()
-          ..start();
-        _dismissTimer = Timer(left, () => _onTimerExpired(id));
-      }
-    });
+    _dismissTimer = Timer(remaining, () => _onTimerExpired(id));
   }
 
   void _pauseTimer() {
     if (_dismissTimer == null) return;
-    final elapsed = _currentElapsed();
+    final elapsed = _timerStopwatch.elapsed;
     final remaining = _remainingDuration;
     if (remaining != null) {
       final next = remaining - elapsed;

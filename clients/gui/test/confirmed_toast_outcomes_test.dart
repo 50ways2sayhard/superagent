@@ -208,12 +208,18 @@ void _expectInfoToast(WidgetTester tester, String expectedTextSubstring) {
   expect(live.label, contains(expectedTextSubstring));
 }
 
-Widget _wrapWithToastApp(Widget child) {
+Widget _wrapWithToastApp(
+  Widget child, {
+  Stopwatch Function()? stopwatchFactory,
+}) {
   return MaterialApp(
     theme: ThemeData(extensions: const [AppVisualTokens.light]),
     home: AppTheme(
       data: systemCjkLightDesktopTheme,
-      child: ActionToastHost(child: Scaffold(body: child)),
+      child: ActionToastHost(
+        stopwatchFactory: stopwatchFactory,
+        child: Scaffold(body: child),
+      ),
     ),
   );
 }
@@ -1513,6 +1519,7 @@ void main() {
                 return const SizedBox.expand();
               },
             ),
+            stopwatchFactory: tester.binding.clock.stopwatch,
           ),
         );
 
@@ -1586,6 +1593,7 @@ void main() {
                 return TextField(focusNode: outsideFocus);
               },
             ),
+            stopwatchFactory: tester.binding.clock.stopwatch,
           ),
         );
 
