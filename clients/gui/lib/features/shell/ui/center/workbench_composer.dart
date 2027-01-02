@@ -7,8 +7,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -737,7 +741,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   final GlobalKey _composerFieldContainerKey = GlobalKey(
     debugLabel: 'shell.composerFieldContainer',
   );
-  late final FPopoverController _attachPopoverController;
+  final SaPopoverController _attachPopoverController = SaPopoverController();
   final ScrollController _mentionScrollController = ScrollController();
   final Map<String, GlobalKey> _mentionItemKeys = {};
   ProjectMentionQuery? _activeMention;
@@ -925,17 +929,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     setState(() => _isFocused = focused);
   }
 
-  void _onAttachPopoverChanged() {
-    if (_attachPopoverController.status.isForwardOrCompleted) {
-      widget.onOverlayOpened?.call();
-    }
-  }
-
   @override
   void initState() {
     super.initState();
-    _attachPopoverController = FPopoverController(vsync: this);
-    _attachPopoverController.addListener(_onAttachPopoverChanged);
     _maybeRestoreFailedDraft();
     _syncTextControllerListener();
     widget.controller.addListener(_onControllerChanged);
@@ -1041,7 +1037,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _composerFocus.onKeyEvent = null;
     _mentionItemKeys.clear();
     _mentionScrollController.dispose();
-    _attachPopoverController.removeListener(_onAttachPopoverChanged);
     _attachPopoverController.dispose();
     _composerFocus.dispose();
     super.dispose();
@@ -2747,51 +2742,35 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _composerFocus.requestFocus();
   }
 
-  List<FItemGroupMixin> _attachMenuItems(FPopoverController controller) {
+  List<SaMenuEntry> _attachMenuItems() {
     final canAttachLocalFile = NativeDirectoryPicker.shouldPreferNative(
       hubUrl: widget.conn.hubUrl,
     );
-    return [
-      FItemGroup(
-        children: [
-          FItem(
-            key: const Key('shell.composer.attachImage'),
-            prefix: const Icon(FLucideIcons.image, size: 15),
-            title: const Text('插入图片'),
-            onPress: () {
-              unawaited(controller.hide());
-              _handleAttachMenuSelected('image');
-            },
-          ),
-          if (canAttachLocalFile)
-            FItem(
-              key: const Key('shell.composer.attachLocalFile'),
-              prefix: const Icon(FLucideIcons.paperclip, size: 15),
-              title: const Text('添加本地文件'),
-              onPress: () {
-                unawaited(controller.hide());
-                _handleAttachMenuSelected('file');
-              },
-            ),
-          FItem(
-            key: const Key('shell.composer.attachWorkspaceFile'),
-            prefix: const Icon(FLucideIcons.fileText, size: 15),
-            title: const Text('搜索工作区文件 (@file:)'),
-            onPress: () {
-              unawaited(controller.hide());
-              _handleAttachMenuSelected('workspace_file');
-            },
-          ),
-          FItem(
-            key: const Key('shell.composer.mentionAction'),
-            prefix: const Icon(FLucideIcons.atSign, size: 15),
-            title: const Text('提及项目或角色 (@)'),
-            onPress: () {
-              unawaited(controller.hide());
-              _handleAttachMenuSelected('mention');
-            },
-          ),
-        ],
+    return <SaMenuEntry>[
+      SaMenuItem(
+        key: const Key('shell.composer.attachImage'),
+        icon: const Icon(LucideIcons.image, size: 15),
+        label: '插入图片',
+        onSelected: () => _handleAttachMenuSelected('image'),
+      ),
+      if (canAttachLocalFile)
+        SaMenuItem(
+          key: const Key('shell.composer.attachLocalFile'),
+          icon: const Icon(LucideIcons.paperclip, size: 15),
+          label: '添加本地文件',
+          onSelected: () => _handleAttachMenuSelected('file'),
+        ),
+      SaMenuItem(
+        key: const Key('shell.composer.attachWorkspaceFile'),
+        icon: const Icon(LucideIcons.fileText, size: 15),
+        label: '搜索工作区文件 (@file:)',
+        onSelected: () => _handleAttachMenuSelected('workspace_file'),
+      ),
+      SaMenuItem(
+        key: const Key('shell.composer.mentionAction'),
+        icon: const Icon(LucideIcons.atSign, size: 15),
+        label: '提及项目或角色 (@)',
+        onSelected: () => _handleAttachMenuSelected('mention'),
       ),
     ];
   }
@@ -2826,8 +2805,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         !isSlashMention &&
         isFileMentionQuery(_activeMention!.query);
     final showEmptySlashMention = _shouldShowEmptySlashPopup(mentionCandidates);
-    final projectScopes = widget.gov.projects.map((p) => p.name).toList();
-    final selectedScope = widget.board.selectedProjectScope;
     final hint =
         widget.hintOverride ??
         (target != null
@@ -2843,11 +2820,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   : '说说你想做什么（Enter 发送 · Shift+Enter 换行）…'));
 
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final dropEnabled = !sending && _isCurrentRoute && !_isBackgroundBlocked;
     final showDropOverlay = _isDraggingFiles && dropEnabled;
-    final borderColor = showDropOverlay
-        ? tokens.statusInfoBorder
-        : (_isFocused ? tokens.borderFocus : tokens.borderSubtle);
 
     final horizontalPadding = MediaQuery.sizeOf(context).width < 600
         ? 14.0
@@ -2859,6 +2834,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final showDestinationChrome =
         (destinationBadge != null && destinationBadge.isNotEmpty) ||
         (destinationNote != null && destinationNote.isNotEmpty);
+    const cardRadius = SaTokens.radiusLg;
+    final borderColor = showDropOverlay
+        ? tokens.statusInfoBorder
+        : (_isFocused ? sa.outline : sa.outlineVariant);
     return Container(
       padding: EdgeInsets.fromLTRB(horizontalPadding, 4, horizontalPadding, 14),
       child: Align(
@@ -2869,96 +2848,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (showDestinationChrome)
-                Padding(
-                  key: const Key('shell.composerDestinationBar'),
-                  // Keep flush with the composer card edges so the trailing note
-                  // right-aligns with the input box.
-                  padding: const EdgeInsets.fromLTRB(0, 6, 0, 8),
-                  child: Row(
-                    children: [
-                      if (destinationBadge != null &&
-                          destinationBadge.isNotEmpty)
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 160,
-                                  ),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: context.theme.colors.secondary,
-                                      borderRadius: BorderRadius.circular(
-                                        AppVisualTokens.radiusXs,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      destinationBadge,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: buildMonoTextStyle(
-                                        base: context.theme.typography.body.xs,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (destinationMeta != null &&
-                                  destinationMeta.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    '· $destinationMeta',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.theme.typography.body.xs
-                                        .copyWith(
-                                          fontSize: 11,
-                                          color: context
-                                              .theme
-                                              .colors
-                                              .mutedForeground,
-                                        ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      if (destinationNote != null &&
-                          destinationNote.isNotEmpty) ...[
-                        if (destinationBadge != null &&
-                            destinationBadge.isNotEmpty)
-                          const SizedBox(width: 8),
-                        Flexible(
-                          fit:
-                              destinationBadge != null &&
-                                  destinationBadge.isNotEmpty
-                              ? FlexFit.loose
-                              : FlexFit.tight,
-                          child: Text(
-                            destinationNote,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.right,
-                            style: context.theme.typography.body.xs.copyWith(
-                              fontSize: 11,
-                              color: tokens.textTertiary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
               if (mentionCandidates.isNotEmpty ||
                   _searchingMentionFiles ||
                   activeFileMentionError != null ||
@@ -2983,18 +2872,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   ),
                   onSelect: _selectComposerMention,
                 ),
-              FPopoverMenu(
-                control: FPopoverControl.managed(
-                  controller: _attachPopoverController,
-                ),
-                menuAnchor: Alignment.bottomLeft,
-                childAnchor: Alignment.topLeft,
-                spacing: const FPortalSpacing(8),
-                divider: FItemDivider.none,
-                hideRegion: FPopoverHideRegion.excludeChild,
-                menuBuilder: (context, controller, _) =>
-                    _attachMenuItems(controller),
-                child: Column(
+              SaMenu(
+                controller: _attachPopoverController,
+                alignEnd: false,
+                popupGap: 8,
+                entriesBuilder: (_) => _attachMenuItems(),
+                triggerBuilder: (_, isAttachMenuOpen, _) => Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -3016,17 +2899,15 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                         key: const Key('shell.composerCard'),
                         duration: const Duration(milliseconds: 140),
                         decoration: BoxDecoration(
-                          color: tokens.elevated,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radius2xl,
-                          ),
+                          color: sa.surface,
+                          borderRadius: BorderRadius.circular(cardRadius),
+                        ),
+                        foregroundDecoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(cardRadius),
                           border: Border.all(color: borderColor),
-                          boxShadow: tokens.floatingShadow,
                         ),
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radius2xl,
-                          ),
+                          borderRadius: BorderRadius.circular(cardRadius),
                           child: Stack(
                             children: [
                               AnimatedOpacity(
@@ -3039,6 +2920,109 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
+                                      if (showDestinationChrome)
+                                        Container(
+                                          key: const Key(
+                                            'shell.composerDestinationBar',
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 7,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: sa.surfaceContainer,
+                                            border: Border(
+                                              bottom: BorderSide(
+                                                color: sa.outlineVariant,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Row(
+                                                  children: [
+                                                    if (destinationBadge !=
+                                                            null &&
+                                                        destinationBadge
+                                                            .isNotEmpty) ...[
+                                                      Flexible(
+                                                        flex: 2,
+                                                        child: Text(
+                                                          destinationBadge,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style:
+                                                              buildMonoTextStyle(
+                                                                fontSize: 12,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w500,
+                                                                color: sa
+                                                                    .onSurface,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      if (destinationMeta !=
+                                                              null &&
+                                                          destinationMeta
+                                                              .isNotEmpty) ...[
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        Text(
+                                                          '·',
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            color: sa
+                                                                .onSurfaceVariant,
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        Flexible(
+                                                          child: Text(
+                                                            destinationMeta,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: buildMonoTextStyle(
+                                                              fontSize: 12,
+                                                              color: sa
+                                                                  .onSurfaceVariant,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                              if (destinationNote != null &&
+                                                  destinationNote
+                                                      .isNotEmpty) ...[
+                                                const SizedBox(width: 8),
+                                                Flexible(
+                                                  child: Text(
+                                                    destinationNote,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    textAlign: TextAlign.right,
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      color:
+                                                          sa.onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
                                       if (target != null)
                                         _ComposerReplyHeader(
                                           target: target,
@@ -3108,25 +3092,21 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                         onPointerDown: sending
                                             ? null
                                             : (_) {
-                                                unawaited(
-                                                  _attachPopoverController
-                                                      .hide(),
-                                                );
+                                                _attachPopoverController.hide();
                                                 _composerFocus.requestFocus();
                                               },
                                         child: Semantics(
                                           key: _composerFieldContainerKey,
                                           label: '消息输入框',
-                                          child: FTextField.multiline(
+                                          child: SaTextField(
                                             key: const Key(
                                               'shell.composerField',
                                             ),
-                                            control: FTextFieldControl.managed(
-                                              controller: _textController,
-                                            ),
+                                            controller: _textController,
                                             focusNode: _composerFocus,
                                             enabled: !sending,
-                                            minLines: 1,
+                                            bare: true,
+                                            minLines: 2,
                                             maxLines: 6,
                                             keyboardType:
                                                 TextInputType.multiline,
@@ -3134,52 +3114,35 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                 TextInputAction.newline,
                                             onTapOutside: (_) =>
                                                 _composerFocus.unfocus(),
-                                            onSubmit: _handleComposerSubmit,
+                                            onSubmitted: _handleComposerSubmit,
                                             hint: hint,
-                                            style: .delta(
-                                              color: .delta([
-                                                .base(null),
-                                                .removeAll(),
-                                              ]),
-                                              border: .delta([
-                                                .all(InputBorder.none),
-                                              ]),
-                                              constraints:
-                                                  const BoxConstraints(),
-                                              contentPadding: const .value(
-                                                EdgeInsets.fromLTRB(
-                                                  18,
+                                            contentPadding:
+                                                const EdgeInsets.fromLTRB(
                                                   14,
-                                                  18,
-                                                  8,
+                                                  12,
+                                                  14,
+                                                  10,
                                                 ),
-                                              ),
-                                              contentTextStyle: .delta([
-                                                .all(
-                                                  .delta(
-                                                    fontSize: 14.5,
-                                                    height: 1.5,
-                                                  ),
-                                                ),
-                                              ]),
-                                              hintTextStyle: .delta([
-                                                .all(
-                                                  .delta(
-                                                    fontSize: 14.5,
-                                                    height: 1.5,
-                                                  ),
-                                                ),
-                                              ]),
+                                            textStyle: const TextStyle(
+                                              fontSize: 13.5,
+                                              height: 1.5,
                                             ),
                                           ),
                                         ),
                                       ),
-                                      Padding(
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          border: Border(
+                                            top: BorderSide(
+                                              color: sa.outlineVariant,
+                                            ),
+                                          ),
+                                        ),
                                         padding: const EdgeInsets.fromLTRB(
-                                          10,
-                                          4,
-                                          10,
-                                          10,
+                                          8,
+                                          6,
+                                          8,
+                                          8,
                                         ),
                                         child: Row(
                                           crossAxisAlignment:
@@ -3215,20 +3178,16 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                       onPress: sending
                                                           ? null
                                                           : () {
-                                                              if (!_attachPopoverController
-                                                                  .status
-                                                                  .isForwardOrCompleted) {
+                                                              if (!isAttachMenuOpen) {
                                                                 widget
                                                                     .onOverlayOpened
                                                                     ?.call();
                                                               }
-                                                              unawaited(
-                                                                _attachPopoverController
-                                                                    .toggle(),
-                                                              );
+                                                              _attachPopoverController
+                                                                  .toggle();
                                                             },
                                                       child: Icon(
-                                                        FLucideIcons.plus,
+                                                        LucideIcons.plus,
                                                         size: 18,
                                                         color: sending
                                                             ? tokens
@@ -3259,54 +3218,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                         onSelectRole:
                                                             _applySelectedRole,
                                                       ),
-                                                      if (selectedScope !=
-                                                          null) ...[
-                                                        const SizedBox(
-                                                          width: 6,
-                                                        ),
-                                                        _ComposerScopePill(
-                                                          scope: selectedScope,
-                                                          onTap: () {
-                                                            if (projectScopes
-                                                                .isEmpty) {
-                                                              context
-                                                                  .read<
-                                                                    TicketBoardCubit
-                                                                  >()
-                                                                  .projectScopeChanged(
-                                                                    null,
-                                                                  );
-                                                              return;
-                                                            }
-                                                            final idx =
-                                                                projectScopes
-                                                                    .indexOf(
-                                                                      selectedScope,
-                                                                    );
-                                                            final next =
-                                                                idx + 1 >=
-                                                                    projectScopes
-                                                                        .length
-                                                                ? null
-                                                                : projectScopes[idx +
-                                                                      1];
-                                                            context
-                                                                .read<
-                                                                  TicketBoardCubit
-                                                                >()
-                                                                .projectScopeChanged(
-                                                                  next,
-                                                                );
-                                                          },
-                                                          onClear: () => context
-                                                              .read<
-                                                                TicketBoardCubit
-                                                              >()
-                                                              .projectScopeChanged(
-                                                                null,
-                                                              ),
-                                                        ),
-                                                      ],
                                                     ],
                                                   ],
                                                 ),
@@ -3347,23 +3258,19 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                   ? null
                                                   : _sendMessage,
                                               child: sending
-                                                  ? SizedBox(
+                                                  ? const SizedBox(
                                                       width: 14,
                                                       height: 14,
-                                                      child: FCircularProgress(
-                                                        size:
-                                                            FCircularProgressSizeVariant
-                                                                .xs,
-                                                        style: .delta(
-                                                          iconStyle: .delta(
-                                                            color:
-                                                                tokens.actionFg,
-                                                          ),
+                                                      child: ExcludeSemantics(
+                                                        child: SaSpinner(
+                                                          size:
+                                                              SaSpinnerSize.sm,
+                                                          inverted: true,
                                                         ),
                                                       ),
                                                     )
                                                   : Icon(
-                                                      FLucideIcons.arrowUp,
+                                                      LucideIcons.arrowUp,
                                                       size: 16,
                                                       color: hasText
                                                           ? tokens.actionFg
@@ -3392,95 +3299,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Compact scope filter pill inside the composer toolbar: cycles the project
-/// scope filter on tap and clears it via the inline close button.
-class _ComposerScopePill extends StatefulWidget {
-  final String scope;
-  final VoidCallback onTap;
-  final VoidCallback onClear;
-
-  const _ComposerScopePill({
-    required this.scope,
-    required this.onTap,
-    required this.onClear,
-  });
-
-  @override
-  State<_ComposerScopePill> createState() => _ComposerScopePillState();
-}
-
-class _ComposerScopePillState extends State<_ComposerScopePill> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
-        height: 28,
-        padding: const EdgeInsets.only(left: 9, right: 2),
-        decoration: BoxDecoration(
-          color: _hovered ? tokens.active : tokens.hover,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            CompactInteractiveChip(
-              key: const Key('shell.composer.projectScopePill'),
-              onTap: widget.onTap,
-              semanticLabel: '切换项目范围：${widget.scope}',
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      FLucideIcons.folderGit2,
-                      size: 12,
-                      color: tokens.textSecondary,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      widget.scope,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.0,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 2),
-            FocusableInteractiveControl(
-              key: const Key('shell.composer.clearScopePill'),
-              onTap: widget.onClear,
-              semanticLabel: '清除项目范围 ${widget.scope}',
-              shape: BoxShape.circle,
-              child: MinTargetBox(
-                child: Icon(
-                  FLucideIcons.x,
-                  size: 11,
-                  color: tokens.textTertiary,
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -3538,7 +3356,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
         child: Row(
           children: [
             Icon(
-              FLucideIcons.cornerUpLeft,
+              LucideIcons.cornerUpLeft,
               size: 13,
               color: activeHover ? tokens.textPrimary : tokens.textTertiary,
             ),
@@ -3581,95 +3399,106 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
       ),
     );
 
-    return AnimatedContainer(
-      key: const Key('shell.composerReplyBar'),
-      duration: const Duration(milliseconds: 130),
-      curve: Curves.easeOut,
-      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        color: activeHover ? tokens.active : tokens.softCard,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
+        border: Border(
+          bottom: BorderSide(color: context.visualTokens.hairline),
+        ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: clickable
-                ? AppTooltip(message: '点击定位原消息', child: quoteLabel)
-                : quoteLabel,
-          ),
-          if (target.isPlanTarget) ...[
-            const SizedBox(width: 8),
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 180),
-                child: Container(
-                  key: const Key('shell.composerReplyPlanBadge'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.elevated,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
-                    ),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Text(
-                    target.planSlug != null && target.planSlug!.isNotEmpty
-                        ? '处理计划 · @plan:${target.planSlug}'
-                        : '处理计划',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.textSecondary,
-                    ),
-                  ),
-                ),
-              ),
+      child: SaAnimatedSurface(
+        key: const Key('shell.composerReplyBar'),
+        baseColor: context.visualTokens.elevated,
+        color: activeHover
+            ? context.visualTokens.hover
+            : context.visualTokens.subtleTint,
+        borderWidth: 0,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: clickable
+                  ? AppTooltip(message: '点击定位原消息', child: quoteLabel)
+                  : quoteLabel,
             ),
-          ] else if (target.ticketId != null) ...[
-            const SizedBox(width: 8),
-            AppTooltip(
-              message: target.isFork ? '点击切换为在原工单继续' : composerForkReplyTooltip,
-              child: FButton(
-                key: const Key('shell.composerReplyModeToggle'),
-                variant: target.isFork
-                    ? FButtonVariant.secondary
-                    : FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                mainAxisSize: MainAxisSize.min,
-                prefix: Icon(
-                  target.isFork
-                      ? FLucideIcons.gitFork
-                      : (widget.targetTicketInactive
-                            ? FLucideIcons.rotateCcw
-                            : FLucideIcons.cornerDownRight),
-                  size: 12,
-                ),
-                onPress: widget.onToggleReplyMode,
-                child: Text(
-                  target.isFork
-                      ? composerForkReplyLabel
-                      : widget.targetTicketInactive
-                      ? '重开并继续'
-                      : '同工单继续',
+            if (target.isPlanTarget) ...[
+              const SizedBox(width: 8),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: Container(
+                    key: const Key('shell.composerReplyPlanBadge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.visualTokens.subtleTint,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                      border: Border.all(color: context.visualTokens.hairline),
+                    ),
+                    child: Text(
+                      target.planSlug != null && target.planSlug!.isNotEmpty
+                          ? '处理计划 · @plan:${target.planSlug}'
+                          : '处理计划',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
+                  ),
                 ),
               ),
+            ] else if (target.ticketId != null) ...[
+              const SizedBox(width: 8),
+              AppTooltip(
+                message: target.isFork
+                    ? '点击切换为在原工单继续'
+                    : composerForkReplyTooltip,
+                child: SaButton.custom(
+                  key: const Key('shell.composerReplyModeToggle'),
+                  variant: target.isFork
+                      ? SaButtonVariant.secondary
+                      : SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  leading: Icon(
+                    target.isFork
+                        ? LucideIcons.gitFork
+                        : (widget.targetTicketInactive
+                              ? LucideIcons.rotateCcw
+                              : LucideIcons.cornerDownRight),
+                    size: 12,
+                  ),
+                  onPressed: widget.onToggleReplyMode,
+                  child: Text(
+                    target.isFork
+                        ? composerForkReplyLabel
+                        : widget.targetTicketInactive
+                        ? '重开并继续'
+                        : '同工单继续',
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 4),
+            AppIconButton(
+              key: const Key('shell.composerReplyCancel'),
+              semanticLabel: '取消引用回复',
+              tooltip: '取消引用回复 (Esc)',
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
+              onPress: widget.onClearReplyTarget,
+              child: const Icon(LucideIcons.x, size: 13),
             ),
           ],
-          const SizedBox(width: 4),
-          AppIconButton(
-            key: const Key('shell.composerReplyCancel'),
-            semanticLabel: '取消引用回复',
-            tooltip: '取消引用回复 (Esc)',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
-            onPress: widget.onClearReplyTarget,
-            child: const Icon(FLucideIcons.x, size: 13),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -3708,7 +3537,7 @@ class _ComposerImageStaging extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    FLucideIcons.triangleAlert,
+                    LucideIcons.triangleAlert,
                     size: 12,
                     color: theme.colors.destructive,
                   ),
@@ -3725,10 +3554,10 @@ class _ComposerImageStaging extends StatelessWidget {
                   AppIconButton(
                     key: const Key('shell.composerPasteErrorDismiss'),
                     semanticLabel: '关闭附件错误提示',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: onDismissError,
-                    child: const Icon(FLucideIcons.x, size: 11),
+                    child: const Icon(LucideIcons.x, size: 11),
                   ),
                 ],
               ),
@@ -3766,7 +3595,7 @@ class _ComposerImageStaging extends StatelessWidget {
                                 gaplessPlayback: true,
                                 errorBuilder: (_, _, _) => Center(
                                   child: Icon(
-                                    FLucideIcons.image,
+                                    LucideIcons.image,
                                     size: 20,
                                     color: theme.colors.mutedForeground,
                                   ),
@@ -3796,7 +3625,7 @@ class _ComposerImageStaging extends StatelessWidget {
                                 ),
                                 child: Center(
                                   child: Icon(
-                                    FLucideIcons.x,
+                                    LucideIcons.x,
                                     size: 11,
                                     color: theme.colors.foreground,
                                   ),
@@ -3849,7 +3678,7 @@ class _ComposerDropOverlay extends StatelessWidget {
                     color: AppVisualTokens.accentSurface(tokens.statusInfo),
                   ),
                   child: Icon(
-                    FLucideIcons.fileUp,
+                    LucideIcons.fileUp,
                     size: 18,
                     color: tokens.statusInfo,
                   ),
@@ -3909,7 +3738,7 @@ class _ComposerSlashNotice extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              isError ? FLucideIcons.circleAlert : FLucideIcons.circleCheck,
+              isError ? LucideIcons.circleAlert : LucideIcons.circleCheck,
               size: 14,
               color: fg,
             ),
@@ -3933,10 +3762,10 @@ class _ComposerSlashNotice extends StatelessWidget {
             AppIconButton(
               key: const Key('shell.composer.slashNoticeDismiss'),
               semanticLabel: '关闭命令提示',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onDismiss,
-              child: Icon(FLucideIcons.x, size: 12, color: fg),
+              child: Icon(LucideIcons.x, size: 12, color: fg),
             ),
           ],
         ),

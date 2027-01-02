@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -18,15 +20,15 @@ class UiActionChipBar extends StatelessWidget {
   });
 
   IconData _iconFor(String kind) => switch (kind) {
-    'open_file' => FLucideIcons.fileCode,
-    'open_directory' => FLucideIcons.folderOpen,
-    'open_diff' => FLucideIcons.fileDiff,
-    'open_terminal' => FLucideIcons.terminal,
-    'open_preview' => FLucideIcons.globe,
-    'open_ticket' => FLucideIcons.ticket,
-    'open_plan' => FLucideIcons.listChecks,
-    'navigate' => FLucideIcons.compass,
-    _ => FLucideIcons.arrowUpRight,
+    'open_file' => LucideIcons.fileCode,
+    'open_directory' => LucideIcons.folderOpen,
+    'open_diff' => LucideIcons.fileDiff,
+    'open_terminal' => LucideIcons.terminal,
+    'open_preview' => LucideIcons.globe,
+    'open_ticket' => LucideIcons.ticket,
+    'open_plan' => LucideIcons.listChecks,
+    'navigate' => LucideIcons.compass,
+    _ => LucideIcons.arrowUpRight,
   };
 
   @override

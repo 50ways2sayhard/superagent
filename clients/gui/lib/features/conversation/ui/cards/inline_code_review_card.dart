@@ -1,9 +1,10 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -368,7 +369,7 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                FLucideIcons.sparkles,
+                                LucideIcons.sparkles,
                                 size: 13,
                                 color: tokens.actionFg,
                               ),
@@ -416,7 +417,7 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
                   child: Row(
                     children: [
                       Icon(
-                        FLucideIcons.checkCircle2,
+                        LucideIcons.circleCheck,
                         size: 15,
                         color: tokens.statusSuccess,
                       ),
@@ -494,7 +495,7 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
                 child: Row(
                   children: [
                     Icon(
-                      FLucideIcons.code,
+                      LucideIcons.code,
                       size: 13.5,
                       color: tokens.textSecondary,
                     ),
@@ -657,7 +658,7 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
                     key: Key(
                       'shell.codeReview.jump.${widget.messageId}.$globalIndex',
                     ),
-                    icon: FLucideIcons.locateFixed,
+                    icon: LucideIcons.locateFixed,
                     label: '在差异中定位',
                     onTap: () => _handleJumpToDiff(context, finding),
                   ),
@@ -665,7 +666,7 @@ class _InlineCodeReviewCardState extends State<InlineCodeReviewCard> {
                     key: Key(
                       'shell.codeReview.fixOne.${widget.messageId}.$globalIndex',
                     ),
-                    icon: FLucideIcons.wrench,
+                    icon: LucideIcons.wrench,
                     label: '修复此项',
                     onTap: () =>
                         _handleFix(context, [finding], applyAll: false),

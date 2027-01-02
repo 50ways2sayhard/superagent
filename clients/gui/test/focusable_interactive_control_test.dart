@@ -5,7 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -29,7 +29,7 @@ Widget _wrapTestApp(
       : systemCjkLightDesktopTheme;
   Widget body = MaterialApp(
     theme: theme,
-    home: FTheme(
+    home: AppTheme(
       data: fTheme,
       child: Scaffold(body: Center(child: child)),
     ),

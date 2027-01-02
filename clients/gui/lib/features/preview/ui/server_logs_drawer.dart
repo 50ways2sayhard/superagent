@@ -1,9 +1,10 @@
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/platform/system_fonts.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -203,7 +204,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     return buf.toString();
   }
 
-  Widget _buildLiveBadge(AppVisualTokens tokens, FThemeData theme) {
+  Widget _buildLiveBadge(AppVisualTokens tokens, AppThemeData theme) {
     final isStreaming =
         widget.transportMode == PreviewLogTransportMode.streaming;
     final isPolling = widget.transportMode == PreviewLogTransportMode.polling;
@@ -250,7 +251,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
 
   Widget _buildFilterChips({
     required AppVisualTokens tokens,
-    required FThemeData theme,
+    required AppThemeData theme,
     required List<String> servers,
   }) {
     final stdoutActive = widget.streamFilters.contains('stdout');
@@ -516,7 +517,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              FLucideIcons.terminal,
+                              LucideIcons.terminal,
                               size: 13,
                               color: tokens.textSecondary,
                             ),
@@ -561,8 +562,8 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                             const SizedBox(width: 6),
                             Icon(
                               widget.open
-                                  ? FLucideIcons.chevronDown
-                                  : FLucideIcons.chevronUp,
+                                  ? LucideIcons.chevronDown
+                                  : LucideIcons.chevronUp,
                               size: 13,
                               color: tokens.textSecondary,
                             ),
@@ -621,7 +622,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                FLucideIcons.pin,
+                                LucideIcons.pin,
                                 size: 12,
                                 color: _autoScroll
                                     ? tokens.textPrimary
@@ -656,7 +657,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                             tooltip: '清空日志',
                             onPress: widget.onClear,
                             child: Icon(
-                              FLucideIcons.trash2,
+                              LucideIcons.trash2,
                               size: 12,
                               color: tokens.textSecondary,
                             ),

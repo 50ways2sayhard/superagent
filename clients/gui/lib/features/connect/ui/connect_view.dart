@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/build_info.dart';
@@ -15,6 +17,8 @@ import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/connection_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class ConnectView extends StatefulWidget {
   /// This GUI's own build identity; injectable so tests can exercise the
@@ -109,8 +113,9 @@ class _ConnectViewState extends State<ConnectView> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return FScaffold(
-      childPad: false,
+    return Material(
+      type: MaterialType.canvas,
+      color: context.visualTokens.canvas,
       child: DecoratedBox(
         decoration: BoxDecoration(color: context.visualTokens.canvas),
         child: Stack(
@@ -155,7 +160,7 @@ class _ConnectViewState extends State<ConnectView> {
                             children: [
                               Row(
                                 children: [
-                                  const Icon(FLucideIcons.bot, size: 24),
+                                  const Icon(LucideIcons.bot, size: 24),
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: SemanticHeading(
@@ -177,14 +182,14 @@ class _ConnectViewState extends State<ConnectView> {
                                         'connect.cancelSwitchButton',
                                       ),
                                       semanticLabel: '取消切换',
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
+                                      variant: SaButtonVariant.ghost,
+                                      size: SaButtonSize.xs,
                                       onPress: () =>
                                           context.read<ConnectionBloc>().add(
                                             const ConnectionSwitchCancelled(),
                                           ),
                                       child: const Icon(
-                                        FLucideIcons.x,
+                                        LucideIcons.x,
                                         size: 16,
                                       ),
                                     ),
@@ -207,13 +212,13 @@ class _ConnectViewState extends State<ConnectView> {
                                     SegmentedPillItem<HubConnectionMode>(
                                       value: HubConnectionMode.local,
                                       label: '本机服务',
-                                      icon: FLucideIcons.laptop,
+                                      icon: LucideIcons.laptop,
                                       key: Key('connect.mode.local'),
                                     ),
                                     SegmentedPillItem<HubConnectionMode>(
                                       value: HubConnectionMode.remote,
                                       label: '其他服务',
-                                      icon: FLucideIcons.globe,
+                                      icon: LucideIcons.globe,
                                       key: Key('connect.mode.remote'),
                                     ),
                                   ],
@@ -287,7 +292,7 @@ class _ConnectViewState extends State<ConnectView> {
               if (inspecting && !connecting)
                 AsyncLoadingIndicator(
                   label: statusLabel,
-                  size: FCircularProgressSizeVariant.xs,
+                  size: SaSpinnerSize.sm,
                   dimension: 12,
                   showLabel: true,
                   labelStyle: theme.typography.body.sm.copyWith(
@@ -387,10 +392,10 @@ class _ConnectViewState extends State<ConnectView> {
           ),
         ],
         const SizedBox(height: 18),
-        FButton(
+        SaButton.custom(
           key: const Key('connect.localConnectButton'),
-          prefix: connecting ? const ButtonLoadingSpinner() : null,
-          onPress: (connecting || inspecting)
+          leading: connecting ? const ButtonLoadingSpinner() : null,
+          onPressed: (connecting || inspecting)
               ? null
               : () {
                   final bloc = context.read<ConnectionBloc>();
@@ -469,12 +474,12 @@ class _ConnectViewState extends State<ConnectView> {
                       ],
                     ),
                   ),
-                  FButton(
+                  SaButton.custom(
                     key: Key('connect.profile.use.${profile.id}'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: connecting
+                    onPressed: connecting
                         ? null
                         : () => _connectSavedProfile(profile),
                     child: const Text('连接'),
@@ -483,12 +488,12 @@ class _ConnectViewState extends State<ConnectView> {
                   AppIconButton(
                     key: Key('connect.profile.delete.${profile.id}'),
                     semanticLabel: '删除已保存连接',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: connecting
                         ? null
                         : () => _confirmRemoveProfile(profile),
-                    child: const Icon(FLucideIcons.trash2, size: 13),
+                    child: const Icon(LucideIcons.trash2, size: 13),
                   ),
                 ],
               ),
@@ -499,34 +504,34 @@ class _ConnectViewState extends State<ConnectView> {
           const SizedBox(height: 14),
         ],
         if (state.localHubSupported) ...[
-          FTextField(
+          SaTextField(
             key: const Key('connect.profileNameField'),
-            control: FTextFieldControl.managed(
-              controller: _profileNameController,
-            ),
-            label: const Text('服务名称（可选）'),
+            controller: _profileNameController,
+            labelWidget: const Text('服务名称（可选）'),
             hint: '例如：团队测试机 / 云端 Hub',
             enabled: !connecting,
           ),
           const SizedBox(height: 12),
         ],
-        FTextField(
+        SaTextField(
           key: const Key('connect.hubUrlField'),
-          control: FTextFieldControl.managed(controller: _hubUrlController),
-          label: const Text('服务地址'),
+          controller: _hubUrlController,
+          labelWidget: const Text('服务地址'),
           hint: AppDefaults.defaultHubUrl,
           enabled: !connecting,
-          onSubmit: (_) => _tokenFocusNode.requestFocus(),
+          onSubmitted: (_) => _tokenFocusNode.requestFocus(),
         ),
         const SizedBox(height: 14),
-        FTextField.password(
+        SaTextField(
+          obscureText: true,
+          showPasswordToggle: true,
           key: const Key('connect.tokenField'),
           focusNode: _tokenFocusNode,
-          control: FTextFieldControl.managed(controller: _tokenController),
-          label: const Text('访问令牌 (Access Token)'),
+          controller: _tokenController,
+          labelWidget: const Text('访问令牌 (Access Token)'),
           hint: '粘贴访问令牌',
           enabled: !connecting,
-          onSubmit: (_) => _submitRemote(),
+          onSubmitted: (_) => _submitRemote(),
         ),
         if (state.errorMessage != null) ...[
           const SizedBox(height: 14),
@@ -550,10 +555,10 @@ class _ConnectViewState extends State<ConnectView> {
           ),
         ],
         const SizedBox(height: 20),
-        FButton(
+        SaButton.custom(
           key: const Key('connect.submitButton'),
-          prefix: connecting ? const ButtonLoadingSpinner() : null,
-          onPress: connecting ? null : _submitRemote,
+          leading: connecting ? const ButtonLoadingSpinner() : null,
+          onPressed: connecting ? null : _submitRemote,
           child: Text(connecting ? '正在验证身份…' : '连接进入工作台'),
         ),
       ],

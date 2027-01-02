@@ -1,6 +1,9 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
@@ -10,6 +13,10 @@ import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 import 'plan_accept_hooks_dialog.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
 
 typedef _PlanCancelResult = ({
   bool stopRunningTickets,
@@ -36,26 +43,24 @@ Future<void> confirmAndCancelPlan(
       .where((h) => h.enabled && h.on.contains('plan.cancelled'))
       .toList();
 
-  final result = await showFDialog<_PlanCancelResult>(
+  final result = await showAppDialog<_PlanCancelResult>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => Semantics(
+    builder: (dialogCtx) => Semantics(
       role: SemanticsRole.dialog,
       container: true,
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
       label: '取消计划「${plan.title}」？',
-      child: FDialog(
-        style: style,
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogCtx,
           minWidth: 360,
           maxWidth: 520,
           maxHeight: 640,
         ),
-        builder: (_, _) => _PlanCancelDialogBody(
+        child: _PlanCancelDialogBody(
           plan: plan,
           liveTicketCount: liveTicketCount,
           activeHooks: activeHooks,
@@ -141,7 +146,7 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 18,
                   color: theme.colors.destructive,
                 ),
@@ -186,33 +191,33 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
                           ),
                           border: Border.all(color: tokens.borderSubtle),
                         ),
-                        child: FCheckbox(
+                        child: SaCheckbox(
                           key: const Key('plans.cancel.stopRunningTickets'),
                           value: _stopRunningTickets,
-                          label: Text(
+                          labelWidget: Text(
                             '同时停止这 ${widget.liveTicketCount} 个未结束的工单',
                             style: theme.typography.body.xs.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          description: Text(
+                          descriptionWidget: Text(
                             '取消勾选将仅标记计划为已取消，不停止这些未结束的工单。',
                             style: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
                             ),
                           ),
-                          onChange: (v) =>
-                              setState(() => _stopRunningTickets = v),
+                          onChanged: (raw) {
+                            final v = raw ?? false;
+                            setState(() => _stopRunningTickets = v);
+                          },
                         ),
                       ),
                     ],
                     const SizedBox(height: 12),
-                    FTextField(
+                    SaTextField(
                       key: const Key('plans.cancel.reason'),
-                      control: FTextFieldControl.managed(
-                        controller: _reasonCtrl,
-                      ),
-                      label: const Text('取消原因（可选）'),
+                      controller: _reasonCtrl,
+                      labelWidget: const Text('取消原因（可选）'),
                       hint: '例如：需求变更、方案调整…',
                       maxLines: 1,
                     ),
@@ -237,19 +242,19 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                FButton(
+                SaButton.custom(
                   key: const Key('plans.cancel.dismiss'),
-                  variant: FButtonVariant.outline,
+                  variant: SaButtonVariant.outline,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(),
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text('暂不取消'),
                 ),
                 const SizedBox(width: 8),
-                FButton(
+                SaButton.custom(
                   key: const Key('plans.cancel.confirm'),
-                  variant: FButtonVariant.destructive,
+                  variant: SaButtonVariant.destructive,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: _confirm,
+                  onPressed: _confirm,
                   child: const Text('确认取消'),
                 ),
               ],

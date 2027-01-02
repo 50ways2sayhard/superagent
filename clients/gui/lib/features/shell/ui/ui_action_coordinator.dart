@@ -21,8 +21,12 @@ class UiActionCoordinator {
     final name = raw?.trim();
     if (name == null || name.isEmpty) return null;
     if (name == 'integrations') return NavSection.plugins;
-    if (name == 'board' || name == 'plans' || name == 'work') {
+    if (name == 'board' || name == 'work' || name == 'tasks') {
       return NavSection.work;
+    }
+    if (name == 'plans') return NavSection.plans;
+    if (name == 'artifacts' || name == 'deliverables') {
+      return NavSection.artifacts;
     }
     if (name == 'welcome') return NavSection.workbench;
     for (final s in NavSection.values) {
@@ -285,15 +289,9 @@ class UiActionCoordinator {
         final section = _parseNavSection(rawSection);
         if (section == null) return;
         if (section == NavSection.work) {
-          final mode = switch (rawSection) {
-            'plans' => 'plans',
-            'board' =>
-              layoutCubit?.state.boardViewMode == 'plans'
-                  ? 'kanban'
-                  : layoutCubit?.state.boardViewMode,
-            _ => payload['boardViewMode'] as String?,
-          };
-          layoutCubit?.openWork(mode: mode);
+          layoutCubit?.openWork(mode: payload['boardViewMode'] as String?);
+        } else if (section == NavSection.plans) {
+          layoutCubit?.openPlans();
         } else {
           layoutCubit?.selectSection(section);
         }

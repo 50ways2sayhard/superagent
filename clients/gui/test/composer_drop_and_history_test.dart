@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -58,7 +58,7 @@ Widget _wrapComposer(Widget child, {bool dark = false}) {
       brightness: dark ? Brightness.dark : Brightness.light,
       extensions: [tokens],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
       child: Scaffold(
         body: Center(child: SizedBox(width: 680, child: child)),

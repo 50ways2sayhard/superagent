@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/role_avatar.dart';
@@ -157,19 +159,13 @@ class _TelegramReplyQuoteState extends State<TelegramReplyQuote> {
       borderRadius: quoteRadius,
       onHoverChanged: clickable ? _setHovered : null,
       onTap: widget.onTap,
-      child: AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(
-          context,
-          normal: const Duration(milliseconds: 130),
-        ),
+      child: SaAnimatedSurface.overlay(
+        washColor: context.visualTokens.subtleTint,
+        active: activeHover,
+        borderRadius: quoteRadius,
+        duration: const Duration(milliseconds: 130),
         curve: Curves.easeOut,
         padding: const EdgeInsets.fromLTRB(0, 2, 8, 2),
-        decoration: BoxDecoration(
-          borderRadius: quoteRadius,
-          color: activeHover
-              ? context.visualTokens.subtleTint
-              : Colors.transparent,
-        ),
         child: IntrinsicHeight(
           child: Row(
             mainAxisSize: widget.expandWidth

@@ -1207,6 +1207,133 @@ test('listMemoryRecords SQL ownerLogin filter avoids >=200 truncation, honors li
   }
 })
 
+test('listMemoryRecords ownerLogin uses plan INTEGER PRIMARY KEY index and handles scope_id edge cases', () => {
+  const db = openStore(':memory:')
+  try {
+    const base = 1_700_000_000_000
+    const bobPlanId = Number(
+      db
+        .prepare(
+          `INSERT INTO plan (slug, title, summary, body_markdown, status, initiator, version, created_at, updated_at)
+           VALUES ('bob-pk-plan', 'Bob', '', '', 0, 'bob', 1, ?, ?)`,
+        )
+        .run(base, base).lastInsertRowid,
+    )
+    const alicePlanId = Number(
+      db
+        .prepare(
+          `INSERT INTO plan (slug, title, summary, body_markdown, status, initiator, version, created_at, updated_at)
+           VALUES ('alice-pk-plan', 'Alice', '', '', 0, 'alice', 1, ?, ?)`,
+        )
+        .run(base, base).lastInsertRowid,
+    )
+
+    const explainOwnerQuery = (filter: Parameters<typeof listMemoryRecords>[1]): string[] => {
+      let capturedSql = ''
+      let capturedParams: unknown[] = []
+      const proxyDb = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop === 'prepare') {
+            return (sql: string) => {
+              const stmt = target.prepare(sql)
+              if (sql.includes('FROM memory')) {
+                capturedSql = sql
+                return new Proxy(stmt, {
+                  get(stmtTarget, stmtProp, stmtReceiver) {
+                    if (stmtProp === 'all') {
+                      return (...args: unknown[]) => {
+                        capturedParams = args
+                        return stmtTarget.all(...(args as Parameters<typeof stmtTarget.all>))
+                      }
+                    }
+                    const value = Reflect.get(stmtTarget, stmtProp, stmtReceiver)
+                    return typeof value === 'function' ? value.bind(stmtTarget) : value
+                  },
+                })
+              }
+              return stmt
+            }
+          }
+          const value = Reflect.get(target, prop, receiver)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      listMemoryRecords(proxyDb, filter)
+      assert.ok(capturedSql.length > 0, 'expected listMemoryRecords to execute a memory SELECT')
+      const rows = db
+        .prepare(`EXPLAIN QUERY PLAN ${capturedSql}`)
+        .all(...(capturedParams as Parameters<ReturnType<typeof db.prepare>['all']>)) as Array<{
+        detail: string
+      }>
+      return rows.map((row) => row.detail)
+    }
+
+    for (const filter of [
+      { ownerLogin: 'bob', limit: 200 },
+      { ownerLogin: 'bob', scopeKind: 'plan' as const, limit: 200 },
+    ]) {
+      const planDetails = explainOwnerQuery(filter)
+      assert.equal(
+        planDetails.some((detail) =>
+          detail.includes('SEARCH p USING INTEGER PRIMARY KEY (rowid=?)'),
+        ),
+        true,
+        `expected primary key probe on plan p, got:\n${planDetails.join('\n')}`,
+      )
+      assert.equal(
+        planDetails.some((detail) => /\bSCAN p\b/.test(detail)),
+        false,
+        `expected no full scan of plan p, got:\n${planDetails.join('\n')}`,
+      )
+    }
+
+    const cases: Array<{ key: string; scopeId: string; expectedForBob: boolean }> = [
+      { key: 'bob/numeric', scopeId: String(bobPlanId), expectedForBob: true },
+      { key: 'bob/prefixed', scopeId: `plan:${bobPlanId}`, expectedForBob: true },
+      { key: 'bob/padded-prefixed', scopeId: ` plan:${bobPlanId} `, expectedForBob: true },
+      { key: 'bob/padded-numeric', scopeId: ` ${bobPlanId} `, expectedForBob: true },
+      { key: 'bob/leading-zero', scopeId: `0${bobPlanId}`, expectedForBob: false },
+      { key: 'bob/trailing-alpha', scopeId: `${bobPlanId}abc`, expectedForBob: false },
+      { key: 'bob/space-after-colon', scopeId: `plan: ${bobPlanId}`, expectedForBob: false },
+      { key: 'bob/uppercase-prefix', scopeId: `PLAN:${bobPlanId}`, expectedForBob: false },
+      { key: 'bob/empty-scope', scopeId: '', expectedForBob: false },
+      { key: 'alice/numeric', scopeId: String(alicePlanId), expectedForBob: false },
+      { key: 'alice/prefixed', scopeId: `plan:${alicePlanId}`, expectedForBob: false },
+    ]
+
+    for (let i = 0; i < cases.length; i++) {
+      const tc = cases[i]!
+      insertMemoryRow(db, {
+        horizon: 'short',
+        scopeKind: 'plan',
+        scopeId: tc.scopeId,
+        trust: 'confirmed',
+        key: tc.key,
+        abstract: `MEM_${tc.key}`,
+        status: 'active',
+        sourceKind: 'agent',
+        createdBy: 'router',
+        createdAt: base + i,
+        updatedAt: base + i,
+      })
+    }
+
+    const bobRows = listMemoryRecords(db, { ownerLogin: 'bob', scopeKind: 'plan', limit: 200 })
+    assert.deepEqual(
+      bobRows.map((row) => row.key).sort(),
+      cases
+        .filter((tc) => tc.expectedForBob)
+        .map((tc) => tc.key)
+        .sort(),
+    )
+
+    const aliceRows = listMemoryRecords(db, { ownerLogin: 'alice', scopeKind: 'plan', limit: 200 })
+    assert.deepEqual(aliceRows.map((row) => row.key).sort(), ['alice/numeric', 'alice/prefixed'])
+  } finally {
+    db.close()
+  }
+})
+
 test('hooks read endpoints redact secrets and omit host paths for non-admin and readonly_debug over HTTP and WS', async (t) => {
   const hookLogsDir = tempDir('sa-hook-redact-logs-')
   const projDir = tempDir('sa-hook-redact-proj-')

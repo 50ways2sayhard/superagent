@@ -1,9 +1,10 @@
+import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -89,8 +90,8 @@ Future<ShellLayoutCubit> _pumpStandaloneHeader(
           brightness: Brightness.light,
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
-          data: FTheme.neutral.light.desktop,
+        home: AppTheme(
+          data: systemCjkLightDesktopTheme,
           child: Scaffold(
             body: Align(
               alignment: Alignment.topCenter,
@@ -436,11 +437,11 @@ void main() {
         );
 
         // 2) Narrow medium/expanded where 210 <= middleWidth < 285:
-        //    filter toggle stays inline, quiet toggle moves to contextual overflow
-        //    without duplicating the filter toggle.
+        // Width 390 -> at medium breakpoint without header scope selector,
+        // filter toggle stays inline and quiet toggle moves into overflow.
         await _pumpStandaloneHeader(
           tester,
-          width: 480,
+          width: 380,
           sizeClass: WindowSizeClass.medium,
           section: NavSection.workbench,
           needsAttentionOnly: false,
@@ -488,7 +489,7 @@ void main() {
         //    both toggles hidden inline -> both appear in contextual overflow.
         final narrowCubit = await _pumpStandaloneHeader(
           tester,
-          width: 340,
+          width: 260,
           sizeClass: WindowSizeClass.medium,
           section: NavSection.workbench,
           needsAttentionOnly: true,

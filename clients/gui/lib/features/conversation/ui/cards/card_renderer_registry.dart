@@ -1,5 +1,8 @@
+import 'dart:collection';
+
 import 'package:flutter/widgets.dart';
-import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../../core/models/hub_models.dart';
@@ -34,16 +37,42 @@ class ConversationCardContext {
 /// Polymorphic card dispatcher for [ConversationBubble] (ADR-0004), replacing
 /// inline monolithic branches across task/plan/question/proposal/receipt/link cards.
 abstract final class CardRendererRegistry {
-  static String? _cachedReviewText;
-  static ParsedCodeReviewCard? _cachedReviewCard;
+  static const int _maxReviewCacheEntries = 64;
+
+  static final LinkedHashMap<String, ParsedCodeReviewCard?> _reviewCache =
+      LinkedHashMap<String, ParsedCodeReviewCard?>();
+  static int _reviewParseCount = 0;
+
+  @visibleForTesting
+  static int get reviewCacheCapacity => _maxReviewCacheEntries;
+
+  @visibleForTesting
+  static int get reviewCacheLength => _reviewCache.length;
+
+  @visibleForTesting
+  static int get reviewParseCount => _reviewParseCount;
+
+  @visibleForTesting
+  static void resetReviewCacheForTest() {
+    _reviewCache.clear();
+    _reviewParseCount = 0;
+  }
 
   static ParsedCodeReviewCard? _parseReviewCached(String text) {
-    if (identical(text, _cachedReviewText) || text == _cachedReviewText) {
-      return _cachedReviewCard;
+    if (text.isEmpty || !text.contains('```')) {
+      return null;
     }
+    if (_reviewCache.containsKey(text)) {
+      final cached = _reviewCache.remove(text);
+      _reviewCache[text] = cached;
+      return cached;
+    }
+    _reviewParseCount++;
     final parsed = parseCodeReviewCard(text);
-    _cachedReviewText = text;
-    _cachedReviewCard = parsed;
+    _reviewCache[text] = parsed;
+    while (_reviewCache.length > _maxReviewCacheEntries) {
+      _reviewCache.remove(_reviewCache.keys.first);
+    }
     return parsed;
   }
 

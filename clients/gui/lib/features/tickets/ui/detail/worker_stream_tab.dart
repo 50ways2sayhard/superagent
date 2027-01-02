@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -17,6 +19,8 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../state/ticket_detail_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// L3 on-demand incremental raw run stream viewer (`stream.jsonl` + `stderr.log`).
 /// Only pulls bytes when this tab is mounted; periodic tailing runs strictly when
@@ -393,14 +397,14 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     AppIconButton(
                       key: const Key('shell.execution.stream.pauseToggle'),
                       semanticLabel: _paused ? '恢复实时追踪' : '暂停实时追踪',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: () {
                         setState(() => _paused = !_paused);
                         _syncTailTimer(activeId);
                       },
                       child: Icon(
-                        _paused ? FLucideIcons.play : FLucideIcons.pause,
+                        _paused ? LucideIcons.play : LucideIcons.pause,
                         size: 13,
                       ),
                     ),
@@ -408,29 +412,29 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     key: const Key('shell.execution.stream.rawToggle'),
                     semanticLabel: _rawJson ? '切换为格式化事件' : '切换为原始 JSON',
                     variant: _rawJson
-                        ? FButtonVariant.secondary
-                        : FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.secondary
+                        : SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => setState(() => _rawJson = !_rawJson),
-                    child: const Icon(FLucideIcons.braces, size: 13),
+                    child: const Icon(LucideIcons.braces, size: 13),
                   ),
                   AppIconButton(
                     key: const Key('shell.execution.stream.refresh'),
                     semanticLabel: '刷新原始输出',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: streamState?.loading == true
                         ? null
                         : () => context.read<TicketDetailBloc>().add(
                             TicketRunStreamRequested(activeId),
                           ),
-                    child: const Icon(FLucideIcons.refreshCw, size: 13),
+                    child: const Icon(LucideIcons.refreshCw, size: 13),
                   ),
                   AppIconButton(
                     key: const Key('shell.execution.stream.copy'),
                     semanticLabel: '复制当前输出',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () {
                       final text = _filter == 'stderr'
                           ? (streamState?.stderr ?? '')
@@ -442,7 +446,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                       Clipboard.setData(ClipboardData(text: text));
                       ActionToastScope.maybeOf(context)?.showInfo('已复制输出');
                     },
-                    child: const Icon(FLucideIcons.copy, size: 13),
+                    child: const Icon(LucideIcons.copy, size: 13),
                   ),
                 ],
               ),
@@ -483,7 +487,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      FLucideIcons.shieldAlert,
+                      LucideIcons.shieldAlert,
                       size: 24,
                       color: tokens.dangerText,
                     ),
@@ -521,7 +525,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     child: streamState?.loading == true
                         ? AsyncLoadingIndicator(
                             label: '正在加载 stderr…',
-                            size: FCircularProgressSizeVariant.xs,
+                            size: SaSpinnerSize.sm,
                             showLabel: true,
                             labelStyle: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
@@ -556,7 +560,7 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                     child: streamState?.loading == true
                         ? AsyncLoadingIndicator(
                             label: '正在加载原始输出流…',
-                            size: FCircularProgressSizeVariant.xs,
+                            size: SaSpinnerSize.sm,
                             showLabel: true,
                             labelStyle: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
@@ -708,12 +712,12 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                       Positioned(
                         right: 12,
                         bottom: 12,
-                        child: FButton(
+                        child: SaButton.custom(
                           key: const Key('shell.execution.stream.followBottom'),
-                          variant: FButtonVariant.secondary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.secondary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () {
+                          onPressed: () {
                             setState(() => _autoFollow = true);
                             if (_scrollController.hasClients) {
                               _scrollController.jumpTo(
