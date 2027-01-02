@@ -842,3 +842,214 @@ test('listPlans and countPlanExecutionArtifactsFromBatch lazily resolve collidin
     'must not fetch full report bodies when no metadata collisions exist',
   )
 })
+
+test('listPlans matches getPlanDetail for Unicode, \\v, and \\f whitespace in deliverable.body', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const ctx = { db, now: () => now }
+
+  // Plan 1: reports with ONLY Unicode / \v / \f whitespace in deliverable.body (no title/links/files/pr)
+  const planBodyOnly = insertPlan(db, {
+    slug: 'unicode-whitespace-body-only',
+    bodyMarkdown: '',
+    status: PLAN_STATUS_CODE.executing,
+    updatedAt: 50_000,
+  })
+  insertTicket(db, { id: 'T-WS-1', planId: planBodyOnly })
+  insertAssignment(db, { id: 'A-WS-1', ticketId: 'T-WS-1' })
+  insertReport(db, {
+    ticketId: 'T-WS-1',
+    assignmentId: 'A-WS-1',
+    data: {
+      summary: '\u3000\v\f\u00a0\u2028\u2029\ufeff',
+      deliverable: { kind: 'document', body: '\u3000' },
+    },
+    at: 20_001,
+  })
+  insertTicket(db, { id: 'T-WS-2', planId: planBodyOnly })
+  insertAssignment(db, { id: 'A-WS-2', ticketId: 'T-WS-2' })
+  insertReport(db, {
+    ticketId: 'T-WS-2',
+    assignmentId: 'A-WS-2',
+    data: {
+      deliverable: {
+        kind: 'document',
+        body: '\v\f\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000\ufeff',
+      },
+    },
+    at: 20_002,
+  })
+
+  // Verify SQL compact projection sets hasBody/hasSummary to false for Unicode / \v / \f whitespace
+  const compactWsRows = listDeliverableCountReportRowsForTickets(db, ['T-WS-1', 'T-WS-2'])
+  assert.equal(compactWsRows.length, 2)
+  for (const row of compactWsRows) {
+    const parsed = JSON.parse(row.data) as {
+      hasSummary?: boolean
+      deliverable?: { hasBody?: boolean }
+    }
+    assert.equal(parsed.hasSummary, false)
+    assert.equal(parsed.deliverable?.hasBody, false)
+  }
+
+  // Plan 2: longLived ticket with identical title — empty body vs \u3000 vs \v\f\u00a0\u2028\u2029\ufeff
+  const planLlEmptyVsUnicode = insertPlan(db, {
+    slug: 'long-lived-unicode-ws-dedup',
+    bodyMarkdown: '',
+    status: PLAN_STATUS_CODE.executing,
+    updatedAt: 49_000,
+  })
+  insertTicket(db, { id: 'T-WS-LL1', planId: planLlEmptyVsUnicode, longLived: true })
+  for (let i = 1; i <= 3; i++) {
+    insertAssignment(db, { id: `A-WS-LL1-${i}`, ticketId: 'T-WS-LL1', createdAt: 10_000 + i })
+  }
+  insertReport(db, {
+    ticketId: 'T-WS-LL1',
+    assignmentId: 'A-WS-LL1-1',
+    data: { deliverable: { kind: 'document', title: 'Same Title', body: '' } },
+    at: 21_001,
+  })
+  insertReport(db, {
+    ticketId: 'T-WS-LL1',
+    assignmentId: 'A-WS-LL1-2',
+    data: { deliverable: { kind: 'document', title: 'Same Title', body: '\u3000' } },
+    at: 21_002,
+  })
+  insertReport(db, {
+    ticketId: 'T-WS-LL1',
+    assignmentId: 'A-WS-LL1-3',
+    data: {
+      deliverable: { kind: 'document', title: 'Same Title', body: '\v\f\u00a0\u2028\u2029\ufeff' },
+    },
+    at: 21_003,
+  })
+
+  // Plan 3: longLived ticket with empty body, \u3000 body, and two distinct non-empty bodies
+  // triggering resolveCollidingDeliverableCountBodyDigests
+  const planLlWithCollision = insertPlan(db, {
+    slug: 'long-lived-unicode-ws-with-collision',
+    bodyMarkdown: '',
+    status: PLAN_STATUS_CODE.executing,
+    updatedAt: 48_000,
+  })
+  insertTicket(db, { id: 'T-WS-LL2', planId: planLlWithCollision, longLived: true })
+  for (let i = 1; i <= 4; i++) {
+    insertAssignment(db, { id: `A-WS-LL2-${i}`, ticketId: 'T-WS-LL2', createdAt: 10_000 + i })
+  }
+  insertReport(db, {
+    ticketId: 'T-WS-LL2',
+    assignmentId: 'A-WS-LL2-1',
+    data: { deliverable: { kind: 'document', title: 'Shared Title', body: '' } },
+    at: 22_001,
+  })
+  insertReport(db, {
+    ticketId: 'T-WS-LL2',
+    assignmentId: 'A-WS-LL2-2',
+    data: { deliverable: { kind: 'document', title: 'Shared Title', body: '\u3000' } },
+    at: 22_002,
+  })
+  insertReport(db, {
+    ticketId: 'T-WS-LL2',
+    assignmentId: 'A-WS-LL2-3',
+    data: { deliverable: { kind: 'document', title: 'Shared Title', body: 'Real body A' } },
+    at: 22_003,
+  })
+  insertReport(db, {
+    ticketId: 'T-WS-LL2',
+    assignmentId: 'A-WS-LL2-4',
+    data: { deliverable: { kind: 'document', title: 'Shared Title', body: 'Real body B' } },
+    at: 22_004,
+  })
+
+  const listed = listPlans(ctx)
+  assert.equal(listed.length, 3)
+  const bySlug = new Map(listed.map((p) => [p.slug, p]))
+
+  for (const summary of listed) {
+    const detail = getPlanDetail(ctx, summary.id)
+    assert.ok(detail)
+    assert.equal(
+      summary.artifactCount,
+      detail.artifacts.length,
+      `artifactCount mismatch vs getPlanDetail for ${summary.slug}`,
+    )
+  }
+
+  assert.equal(bySlug.get('unicode-whitespace-body-only')?.artifactCount, 0)
+  assert.equal(bySlug.get('long-lived-unicode-ws-dedup')?.artifactCount, 1)
+  assert.equal(bySlug.get('long-lived-unicode-ws-with-collision')?.artifactCount, 3)
+})
+
+test('non-longLived ticket PR-fallback on compact rows clears non-PR metadata fields and deduplicates PRs without body fetches', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const ctx = { db, now: () => now }
+
+  const planId = insertPlan(db, {
+    slug: 'compact-pr-fallback',
+    bodyMarkdown: '',
+    status: PLAN_STATUS_CODE.executing,
+    updatedAt: 50_000,
+  })
+
+  // Ticket 1 (non-longLived): earlier report has PR, newer report has non-PR body/title
+  insertTicket(db, { id: 'T-PR-FB-1', planId, longLived: false })
+  insertAssignment(db, { id: 'A-PR-FB-1', ticketId: 'T-PR-FB-1', createdAt: 10_000 })
+  insertAssignment(db, { id: 'A-PR-FB-2', ticketId: 'T-PR-FB-1', createdAt: 11_000 })
+  insertReport(db, {
+    ticketId: 'T-PR-FB-1',
+    assignmentId: 'A-PR-FB-1',
+    data: {
+      pr: 'https://github.com/org/repo/pull/555',
+      deliverable: { kind: 'report', title: 'Initial PR', body: 'x'.repeat(2048) },
+    },
+    at: 20_001,
+  })
+  insertReport(db, {
+    ticketId: 'T-PR-FB-1',
+    assignmentId: 'A-PR-FB-2',
+    data: {
+      deliverable: { title: 'Rework pass', body: 'y'.repeat(2048) },
+    },
+    at: 20_002,
+  })
+
+  // Ticket 2 (non-longLived): reports the same PR with /files suffix -> should dedupe to 1 artifact
+  insertTicket(db, { id: 'T-PR-FB-2', planId, longLived: false })
+  insertAssignment(db, { id: 'A-PR-FB-3', ticketId: 'T-PR-FB-2', createdAt: 12_000 })
+  insertReport(db, {
+    ticketId: 'T-PR-FB-2',
+    assignmentId: 'A-PR-FB-3',
+    data: {
+      pr: 'HTTPS://GITHUB.COM/org/repo/pull/555/files',
+    },
+    at: 20_003,
+  })
+
+  const compactRows = listDeliverableCountReportRowsForTickets(db, ['T-PR-FB-1'])
+  assert.equal(compactRows.length, 2)
+  const itemsByTicket = extractDeliverableCountItemsByTicket(compactRows, { db })
+  const fbItems = itemsByTicket.get('T-PR-FB-1')
+  assert.ok(fbItems)
+  assert.equal(fbItems.length, 1)
+  assert.equal(fbItems[0].pr, 'https://github.com/org/repo/pull/555')
+  assert.equal(fbItems[0].kind, 'pr')
+  assert.equal(fbItems[0].hasBody, undefined)
+  assert.equal(fbItems[0].metaKey, undefined)
+  assert.equal(fbItems[0].bodyDigest, undefined)
+  assert.equal(fbItems[0].contentKey, undefined)
+
+  const run = captureSql(db, () => listPlans(ctx))
+  const detail = getPlanDetail(ctx, planId)
+  assert.ok(detail)
+  assert.equal(run.result.length, 1)
+  assert.equal(run.result[0].artifactCount, detail.artifacts.length)
+  assert.equal(run.result[0].artifactCount, 1)
+  assert.equal(
+    run.sqls.filter((s) =>
+      /SELECT\s+id,\s*status,\s*data\s+FROM\s+report\s+WHERE\s+id\s+IN\s*\(/i.test(s),
+    ).length,
+    0,
+    'PR-fallback on compact rows must not trigger full-body fallback queries',
+  )
+})

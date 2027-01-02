@@ -1305,17 +1305,20 @@ type RawDeliverableRow = {
   plan_title: string | null
 }
 
+const JS_WHITESPACE_SQL_CHAR =
+  'char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)'
+
 const COMPACT_REPORT_DATA_SQL = `CASE
   WHEN json_valid(r.data) AND json_type(r.data) = 'object' THEN json_object(
     'pr', CASE WHEN json_type(r.data, '$.pr') = 'text' THEN json_extract(r.data, '$.pr') ELSE NULL END,
     'diffTargets', CASE WHEN json_type(r.data, '$.diffTargets') = 'array' THEN json(json_extract(r.data, '$.diffTargets')) ELSE NULL END,
     'files', CASE WHEN json_type(r.data, '$.files') = 'array' THEN json(json_extract(r.data, '$.files')) ELSE NULL END,
-    'hasSummary', CASE WHEN json_type(r.data, '$.summary') = 'text' AND trim(json_extract(r.data, '$.summary'), char(9, 10, 13, 32)) != '' THEN json('true') ELSE json('false') END,
+    'hasSummary', CASE WHEN json_type(r.data, '$.summary') = 'text' AND trim(json_extract(r.data, '$.summary'), ${JS_WHITESPACE_SQL_CHAR}) != '' THEN json('true') ELSE json('false') END,
     'deliverable', CASE WHEN json_type(r.data, '$.deliverable') = 'object' THEN json_object(
       'kind', CASE WHEN json_type(r.data, '$.deliverable.kind') = 'text' THEN json_extract(r.data, '$.deliverable.kind') ELSE NULL END,
       'title', CASE WHEN json_type(r.data, '$.deliverable.title') = 'text' THEN json_extract(r.data, '$.deliverable.title') ELSE NULL END,
       'links', CASE WHEN json_type(r.data, '$.deliverable.links') = 'array' THEN json(json_extract(r.data, '$.deliverable.links')) ELSE NULL END,
-      'hasBody', CASE WHEN json_type(r.data, '$.deliverable.body') = 'text' AND trim(json_extract(r.data, '$.deliverable.body'), char(9, 10, 13, 32)) != '' THEN json('true') ELSE json('false') END
+      'hasBody', CASE WHEN json_type(r.data, '$.deliverable.body') = 'text' AND trim(json_extract(r.data, '$.deliverable.body'), ${JS_WHITESPACE_SQL_CHAR}) != '' THEN json('true') ELSE json('false') END
     ) ELSE NULL END
   )
   ELSE ''
@@ -1767,7 +1770,7 @@ const TICKET_LONG_LIVED_SQL = `CASE
   WHEN json_valid(t.mandate)
     AND json_type(t.mandate) = 'object'
     AND (
-      json_type(t.mandate, '$.longLived') = 'true'
+      json_type(t.mandate, '$.longLived') IN ('true', 'object', 'array')
       OR (json_type(t.mandate, '$.longLived') IN ('integer', 'real') AND json_extract(t.mandate, '$.longLived') != 0)
       OR (json_type(t.mandate, '$.longLived') = 'text' AND json_extract(t.mandate, '$.longLived') != '')
     )

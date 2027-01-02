@@ -3450,7 +3450,7 @@ function parseDeliverableCountItem(row: DeliverableCountReportRow): DeliverableC
     ...(!fields.pr
       ? {
           hasBody: fields.hasBody,
-          metaKey: `${row.ticketId}|${fields.title ?? ''}|${fields.hasBody ? '1' : '0'}|${fields.links.join(',')}|${fields.files.join(',')}`,
+          metaKey: `${row.ticketId}|${fields.title ?? ''}|${fields.links.join(',')}|${fields.files.join(',')}`,
           ...(fields.bodyDigest !== undefined ? { bodyDigest: fields.bodyDigest } : {}),
         }
       : {}),
