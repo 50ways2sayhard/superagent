@@ -91,6 +91,7 @@ export class StderrTailBuffer {
   trimmed(maxChars?: number): string {
     const text = this.toString().trim()
     if (maxChars === undefined) return text
+    if (maxChars <= 0) return ''
     return text.slice(-maxChars)
   }
 }
@@ -174,7 +175,7 @@ export function terminateChildProcess(
     // Ignore already-closed stdin or broken pipe.
   }
 
-  if (hasExited()) return Promise.resolve()
+  if (hasExited() || proc.pid === undefined) return Promise.resolve()
 
   return new Promise<void>((resolve) => {
     let settled = false
@@ -187,6 +188,8 @@ export function terminateChildProcess(
       if (sigtermTimer) clearTimeout(sigtermTimer)
       if (sigkillTimer) clearTimeout(sigkillTimer)
       proc.off('exit', finish)
+      proc.off('error', finish)
+      proc.off('close', finish)
       resolve()
     }
 
@@ -215,6 +218,8 @@ export function terminateChildProcess(
     }
 
     proc.once('exit', finish)
+    proc.once('error', finish)
+    proc.once('close', finish)
 
     if (gracefulStopMs === 0) {
       sendSigterm()

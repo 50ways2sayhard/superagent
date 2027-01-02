@@ -224,6 +224,9 @@ export class McpClient {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: buildSafeStdioEnv(this.baseEnv, undefined, this.settings.env),
     })
+    proc.stdin.on('error', () => {
+      // Ignore EPIPE / ERR_STREAM_WRITE_AFTER_END when child exits during write or shutdown.
+    })
     this.proc = proc
     this.stderr.clear()
 
@@ -266,7 +269,11 @@ export class McpClient {
     const payload = JSON.stringify({ jsonrpc: '2.0', method, params })
     if (this.settings.transport === 'stdio') {
       if (!this.proc || this.proc.stdin.destroyed) return
-      this.proc.stdin.write(`${payload}\n`)
+      try {
+        this.proc.stdin.write(`${payload}\n`)
+      } catch {
+        // Notifications are best-effort.
+      }
       return
     }
     const url = this.settings.url
@@ -304,9 +311,13 @@ export class McpClient {
         timeoutMs,
         () => new Error(`MCP request "${method}" timed out after ${timeoutMs}ms`),
       )
-      proc.stdin.write(`${body}\n`, (err) => {
-        if (err) this.pending.reject(id, err)
-      })
+      try {
+        proc.stdin.write(`${body}\n`, (err) => {
+          if (err) this.pending.reject(id, err)
+        })
+      } catch (err) {
+        this.pending.reject(id, err instanceof Error ? err : new Error(String(err)))
+      }
       const res = await promise
       if (res.error)
         throw new Error(

@@ -1,7 +1,8 @@
 // Unit tests for shared stdio child-process helpers (env allowlist, stderr tail, pending RPCs, termination).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { buildPluginEnv } from '../../src/adapters/sources/plugin/client.ts'
 import {
   MAX_STDERR_BYTES,
@@ -77,6 +78,8 @@ test('StderrTailBuffer retains the last maxBytes across Buffer/string appends an
   assert.equal(buf.toString(), 'lo world  ')
   assert.equal(buf.trimmed(), 'lo world')
   assert.equal(buf.trimmed(5), 'world')
+  assert.equal(buf.trimmed(0), '')
+  assert.equal(buf.trimmed(-3), '')
 
   // Single oversized chunk retains only its tail.
   buf.append('0123456789abcdef')
@@ -195,4 +198,47 @@ test('terminateChildProcess sends SIGTERM and escalates to SIGKILL when SIGTERM 
   const info = await exitInfo
   assert.equal(sawSigterm, true, 'expected child to receive SIGTERM before SIGKILL')
   assert.equal(info.signal, 'SIGKILL')
+})
+
+test('terminateChildProcess resolves promptly on spawn ENOENT and error events without hanging', async () => {
+  const proc = spawn('/nonexistent-superagent-binary-enoent-check', [], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const errorPromise = new Promise<NodeJS.ErrnoException>((resolve) => {
+    proc.once('error', (err) => resolve(err as NodeJS.ErrnoException))
+  })
+
+  const startedAt = Date.now()
+  await terminateChildProcess(proc, { gracefulStopMs: 5_000, sigkillDelayMs: 5_000 })
+  const elapsedMs = Date.now() - startedAt
+  assert.ok(elapsedMs < 500, `expected immediate resolve on ENOENT, took ${elapsedMs}ms`)
+
+  const err = await errorPromise
+  assert.equal(err.code, 'ENOENT')
+
+  // Calling again after the error event has fired must also resolve immediately.
+  const startedAgain = Date.now()
+  await terminateChildProcess(proc, { gracefulStopMs: 5_000, sigkillDelayMs: 5_000 })
+  assert.ok(Date.now() - startedAgain < 500)
+
+  // Also verify error listener settles and cleans up when pid is defined.
+  const fakeProc = Object.assign(new EventEmitter(), {
+    pid: 999_999,
+    exitCode: null,
+    signalCode: null,
+    stdin: { end() {} },
+    kill() {
+      return true
+    },
+  }) as unknown as ChildProcess
+
+  const termPromise = terminateChildProcess(fakeProc, {
+    gracefulStopMs: 5_000,
+    sigkillDelayMs: 5_000,
+  })
+  fakeProc.emit('error', new Error('synthetic spawn error'))
+  await termPromise
+  assert.equal(fakeProc.listenerCount('exit'), 0)
+  assert.equal(fakeProc.listenerCount('error'), 0)
+  assert.equal(fakeProc.listenerCount('close'), 0)
 })
