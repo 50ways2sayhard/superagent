@@ -2359,4 +2359,175 @@ test('PR thread ownership enforces checks on GHES/SSH-alias remotes, scopes cach
   assert.equal(ghResolvedCalls[0]?.[0], 'pr')
   assert.equal(ghResolvedCalls[0]?.[1], 'view')
   assert.equal(ghResolvedRes.prUrl, 'https://github.com/upstream-org/superagent/pull/12')
+
+  // 6. Dotted remote names with gh-resolved (e.g. remote.my.upstream.gh-resolved = base) also skip origin fast-path
+  const dottedRemoteRepo = makeTempDir(t, 'sa-git-pr-gh-resolved-dotted-')
+  initRepo(dottedRemoteRepo)
+  git(dottedRemoteRepo, ['remote', 'add', 'origin', 'https://github.com/fork-user/superagent.git'])
+  git(dottedRemoteRepo, [
+    'remote',
+    'add',
+    'my.upstream',
+    'https://github.com/upstream-org/superagent.git',
+  ])
+  git(dottedRemoteRepo, ['config', 'remote.my.upstream.gh-resolved', 'base'])
+
+  const dottedCalls: string[][] = []
+  const dottedRes = await listPrReviewThreads({
+    path: dottedRemoteRepo,
+    prNumber: 15,
+    allowHostPaths: true,
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
+      dottedCalls.push(args)
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 15,
+            url: 'https://github.com/upstream-org/superagent/pull/15',
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      assert.ok(
+        args.includes('owner=upstream-org'),
+        'dotted remote name with gh-resolved=base must fall back to gh pr view',
+      )
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 15,
+                url: 'https://github.com/upstream-org/superagent/pull/15',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }),
+  })
+  assert.ok(!('error' in dottedRes))
+  assert.equal(dottedCalls.length, 2)
+  assert.equal(dottedCalls[0]?.[0], 'pr')
+  assert.equal(dottedCalls[0]?.[1], 'view')
+
+  // 7. Authority userinfo with multiple '@' strips up to the last '@' per RFC 3986
+  const multiAtGithubRepo = makeTempDir(t, 'sa-git-pr-multi-at-github-')
+  initRepo(multiAtGithubRepo)
+  git(multiAtGithubRepo, [
+    'remote',
+    'add',
+    'origin',
+    'https://user@corp.com:token@github.com/acme/superagent.git',
+  ])
+
+  const multiAtGithubCalls: string[][] = []
+  const multiAtGithubRes = await listPrReviewThreads({
+    path: multiAtGithubRepo,
+    prNumber: 21,
+    allowHostPaths: true,
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
+      multiAtGithubCalls.push(args)
+      assert.equal(args[0], 'api')
+      assert.equal(args[1], 'graphql')
+      assert.ok(args.includes('owner=acme'))
+      assert.ok(args.includes('name=superagent'))
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 21,
+                url: 'https://github.com/acme/superagent/pull/21',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }),
+  })
+  assert.ok(!('error' in multiAtGithubRes))
+  assert.equal(
+    multiAtGithubCalls.length,
+    1,
+    'multi-@ userinfo pointing to github.com should normalize host to github.com and use fast-path',
+  )
+
+  const multiAtSpoofRepo = makeTempDir(t, 'sa-git-pr-multi-at-spoof-')
+  initRepo(multiAtSpoofRepo)
+  git(multiAtSpoofRepo, [
+    'remote',
+    'add',
+    'origin',
+    'https://user@github.com@evil.com/acme/superagent.git',
+  ])
+
+  const multiAtSpoofCalls: string[][] = []
+  const multiAtSpoofRes = await listPrReviewThreads({
+    path: multiAtSpoofRepo,
+    prNumber: 22,
+    allowHostPaths: true,
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
+      multiAtSpoofCalls.push(args)
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 22,
+            url: 'https://github.com/acme/superagent/pull/22',
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 22,
+                url: 'https://github.com/acme/superagent/pull/22',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }),
+  })
+  assert.ok(!('error' in multiAtSpoofRes))
+  assert.equal(
+    multiAtSpoofCalls.length,
+    2,
+    'multi-@ userinfo pointing to evil.com must normalize host to evil.com and fall back to gh pr view',
+  )
+  assert.equal(multiAtSpoofCalls[0]?.[0], 'pr')
+  assert.equal(multiAtSpoofCalls[0]?.[1], 'view')
 })

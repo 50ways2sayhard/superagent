@@ -1378,12 +1378,7 @@ const PR_REVIEW_THREAD_OWNERSHIP_QUERY = `query($threadId: ID!) {
 }`
 
 function normalizeRemoteHostname(rawHost: string): string {
-  return rawHost
-    .trim()
-    .toLowerCase()
-    .replace(/^[^@]+@/, '')
-    .replace(/:\d+$/, '')
-    .replace(/\.+$/, '')
+  return rawHost.trim().toLowerCase().replace(/^.*@/, '').replace(/:\d+$/, '').replace(/\.+$/, '')
 }
 
 function isGithubRemoteHost(rawHost: string): boolean {
@@ -1448,16 +1443,12 @@ async function hasNonOriginGhResolvedRemote(
   run: ExecCommandFn,
   repoRoot: string,
 ): Promise<boolean> {
-  const res = await run('git', repoRoot, [
-    'config',
-    '--get-regexp',
-    '^remote\\.[^.]+\\.gh-resolved$',
-  ])
+  const res = await run('git', repoRoot, ['config', '--get-regexp', '^remote\\..+\\.gh-resolved$'])
   if (res.exitCode !== 0 || !res.stdout.trim()) return false
   for (const rawLine of res.stdout.split(/\r?\n/)) {
     const line = rawLine.trim()
     if (!line) continue
-    const match = /^remote\.([^.]+)\.gh-resolved\s+(.+)$/i.exec(line)
+    const match = /^remote\.(.+)\.gh-resolved\s+(.+)$/i.exec(line)
     if (!match) continue
     const remoteName = match[1]
     const resolvedVal = match[2].trim().toLowerCase()
