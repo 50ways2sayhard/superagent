@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const WRAPPER_SOURCE = resolve(REPO_ROOT, 'scripts/run-flutter.mjs')
+const FVM_SDK_RUNNER_SOURCE = resolve(REPO_ROOT, 'scripts/lib/fvm-sdk-runner.mjs')
 const FVMRC_SOURCE = resolve(REPO_ROOT, '.fvmrc')
 
 interface Sandbox {
@@ -31,18 +32,20 @@ interface Sandbox {
 function createSandbox(): Sandbox {
   const root = mkdtempSync(join(tmpdir(), 'superagent-run-flutter-'))
   const scriptsDir = join(root, 'scripts')
+  const scriptsLibDir = join(scriptsDir, 'lib')
   const guiDir = join(root, 'clients/gui')
   const homeDir = join(root, 'home')
   const pathDir = join(root, 'bin')
   const logFile = join(root, 'invocations.jsonl')
 
-  mkdirSync(scriptsDir, { recursive: true })
+  mkdirSync(scriptsLibDir, { recursive: true })
   mkdirSync(guiDir, { recursive: true })
   mkdirSync(homeDir, { recursive: true })
   mkdirSync(pathDir, { recursive: true })
 
   const scriptPath = join(scriptsDir, 'run-flutter.mjs')
   copyFileSync(WRAPPER_SOURCE, scriptPath)
+  copyFileSync(FVM_SDK_RUNNER_SOURCE, join(scriptsLibDir, 'fvm-sdk-runner.mjs'))
   copyFileSync(FVMRC_SOURCE, join(root, '.fvmrc'))
 
   return {
