@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -17,6 +17,8 @@ import 'package:superagent_gui/features/plans/ui/plan_cancel_dialog.dart';
 import 'package:superagent_gui/features/plans/ui/plan_header_actions.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class _CancelInvocation {
   final Object planRef;
@@ -108,7 +110,7 @@ _pumpHeaderActions(
       theme: ThemeData.light().copyWith(
         extensions: const [AppVisualTokens.light],
       ),
-      home: FTheme(
+      home: AppTheme(
         data: systemCjkLightDesktopTheme,
         child: ActionToastHost(
           child: MultiBlocProvider(
@@ -230,7 +232,7 @@ void main() {
 
         await _openCancelDialogFromMenu(tester);
 
-        final stopCheckbox = tester.widget<FCheckbox>(
+        final stopCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.cancel.stopRunningTickets')),
         );
         expect(stopCheckbox.value, isTrue);
@@ -439,7 +441,7 @@ void main() {
         await _openCancelDialogFromMenu(tester);
 
         expect(find.textContaining('当前有 3 个未结束的工单'), findsOneWidget);
-        final stopCheckbox = tester.widget<FCheckbox>(
+        final stopCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.cancel.stopRunningTickets')),
         );
         expect(stopCheckbox.value, isTrue);
@@ -497,7 +499,7 @@ void main() {
 
         await _openCancelDialogFromMenu(tester);
 
-        final agentCheckbox = tester.widget<FCheckbox>(
+        final agentCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.cancel.hook.agent-teardown.checkbox')),
         );
         expect(agentCheckbox.enabled, isFalse);
@@ -579,16 +581,16 @@ void main() {
               theme: ThemeData.light().copyWith(
                 extensions: const [AppVisualTokens.light],
               ),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: BlocProvider.value(
                   value: plans,
                   child: Scaffold(
                     body: Builder(
                       builder: (ctx) => Center(
-                        child: FButton(
+                        child: SaButton.custom(
                           key: const Key('test.openCancel'),
-                          onPress: () => confirmAndCancelPlan(ctx, plan),
+                          onPressed: () => confirmAndCancelPlan(ctx, plan),
                           child: const Text('Open'),
                         ),
                       ),
@@ -604,7 +606,7 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(tester.takeException(), isNull);
-          final dialogRect = tester.getRect(find.byType(FDialog));
+          final dialogRect = tester.getRect(find.byType(SaDialog));
           expect(dialogRect.left, greaterThanOrEqualTo(0.0));
           expect(dialogRect.right, lessThanOrEqualTo(viewport.width + 0.01));
           expect(dialogRect.top, greaterThanOrEqualTo(0.0));

@@ -8,7 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -17,6 +18,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/pasteboard_images.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
+import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
@@ -174,7 +176,7 @@ PlanDetailView _samplePlan() => const PlanDetailView(
 Future<void> _openWorkPlansMode(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('shell.nav.work')));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+  await tester.tap(find.byKey(const Key('shell.nav.plans')));
   await tester.pumpAndSettle();
 }
 
@@ -818,7 +820,7 @@ void main() {
                   darkMode ? AppVisualTokens.dark : AppVisualTokens.light,
                 ],
               ),
-              home: FTheme(
+              home: AppTheme(
                 data: darkMode
                     ? systemCjkDarkDesktopTheme
                     : systemCjkLightDesktopTheme,
@@ -991,7 +993,7 @@ void main() {
             theme: ThemeData.light().copyWith(
               extensions: const [AppVisualTokens.light],
             ),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SizedBox(
@@ -1053,7 +1055,7 @@ void main() {
         theme: ThemeData.light().copyWith(
           extensions: const [AppVisualTokens.light],
         ),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: Scaffold(
             body: SizedBox(
@@ -1678,38 +1680,24 @@ void main() {
       await tester.pump();
       await gesture.removePointer();
 
-      // Status renders as quiet inline text without a stadium pill capsule.
-      final statusFinder = find.descendant(
-        of: find.byKey(rowKey),
-        matching: find.text('待确认'),
-      );
-      expect(statusFinder, findsOneWidget);
+      // Chip signals status via a compact StatusDot instead of inline status text.
       expect(
-        find.ancestor(
-          of: statusFinder,
-          matching: find.byWidgetPredicate(
-            (w) => w is Container && w.decoration is BoxDecoration,
-          ),
+        find.descendant(
+          of: find.byKey(rowKey),
+          matching: find.byType(StatusDot),
         ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(rowKey), matching: find.text('待确认')),
         findsNothing,
       );
 
-      // Drawer header toggle folds and expands the active plan rows.
-      await tester.tap(
-        find.byKey(const Key('shell.composer.activePlans.toggle')),
-      );
-      await tester.pumpAndSettle();
+      // Horizontal pill strip has no collapsible header toggle.
       expect(
-        find.byKey(const Key('shell.composer.activePlans')),
-        findsOneWidget,
-      );
-      expect(find.byKey(rowKey), findsNothing);
-
-      await tester.tap(
         find.byKey(const Key('shell.composer.activePlans.toggle')),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      expect(find.byKey(rowKey), findsOneWidget);
     },
   );
 
@@ -3152,18 +3140,28 @@ void main() {
         findsNothing,
       );
 
-      // Even when only one row has 待你回答, all plan titles stay left-aligned.
+      // Even when only one chip has 待你回答, each plan title keeps the exact
+      // same leading offset inside its pill (the badge never shifts the title).
+      final humanChip = find.byKey(
+        const Key('shell.composer.activePlan.plan-human'),
+      );
+      final agentChip = find.byKey(
+        const Key('shell.composer.activePlan.plan-agent'),
+      );
       final humanTitle = find.descendant(
-        of: find.byKey(const Key('shell.composer.activePlan.plan-human')),
+        of: humanChip,
         matching: find.text('Human Question Plan'),
       );
       final agentTitle = find.descendant(
-        of: find.byKey(const Key('shell.composer.activePlan.plan-agent')),
+        of: agentChip,
         matching: find.text('Agent Question Plan'),
       );
       expect(
-        tester.getRect(humanTitle).left,
-        closeTo(tester.getRect(agentTitle).left, 0.5),
+        tester.getRect(humanTitle).left - tester.getRect(humanChip).left,
+        closeTo(
+          tester.getRect(agentTitle).left - tester.getRect(agentChip).left,
+          0.5,
+        ),
       );
     },
   );
@@ -4649,7 +4647,10 @@ void main() {
       expect(find.byKey(const Key('shell.rightDock.tabBar')), findsOneWidget);
       expect(find.byKey(const Key('shell.plansStage')), findsOneWidget);
 
-      // Switching to Kanban mode keeps the Right Dock open and interactive.
+      // Switching to Tasks Kanban keeps the Right Dock open and interactive.
+      // Even with the Right Dock open, List/Board stays directly reachable (icon-only).
+      await tester.tap(find.byKey(const Key('shell.nav.work')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shell.board.view.kanban')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.rightDock.tabBar')), findsOneWidget);
@@ -5229,7 +5230,7 @@ void main() {
       expect(sysLabel, findsOneWidget);
       final sysIcon = find.descendant(
         of: systemStrip,
-        matching: find.byIcon(FLucideIcons.triangleAlert),
+        matching: find.byIcon(LucideIcons.triangleAlert),
       );
       expect(sysIcon, findsOneWidget);
       expect(
@@ -5480,8 +5481,7 @@ void main() {
       );
 
       await tester.tap(openFileBtn);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('shell.artifactDialog')), findsNothing);
       final dock = tester
@@ -5897,16 +5897,18 @@ void main() {
   });
 
   testWidgets(
-    'Board opens unified 4-tab Right Dock without deps mode, and Plans hosts dependency topology view',
+    'Board opens unified 4-tab Right Dock without deps mode, and PlanDetailPane hosts dependency topology view',
     (tester) async {
+      final samplePlan = _samplePlan();
       final (:conn, transport: _) = await _connectedHub(
-        plans: [_samplePlan()],
-        tickets: const [
+        plans: [samplePlan],
+        tickets: [
           TicketSummary(
             id: 'T-dep-1',
             shortName: 'Define shared API schema',
             title: 'Define shared API schema',
             projectId: 'demo',
+            planId: samplePlan.id,
             phase: TicketPhase.ended,
             role: 'architect',
             updatedAt: 1700000100000,
@@ -5916,6 +5918,7 @@ void main() {
             shortName: 'Implement client integration',
             title: 'Implement client integration',
             projectId: 'demo',
+            planId: samplePlan.id,
             phase: TicketPhase.personReview,
             role: 'coder',
             dependsOn: ['T-dep-1'],
@@ -5941,8 +5944,12 @@ void main() {
       expect(find.byKey(const Key('shell.boardStage')), findsOneWidget);
       expect(find.byKey(const Key('shell.board.view.kanban')), findsOneWidget);
       expect(find.byKey(const Key('shell.board.view.list')), findsOneWidget);
-      expect(find.byKey(const Key('shell.board.view.plans')), findsOneWidget);
-      expect(find.byKey(const Key('shell.board.view.deps')), findsOneWidget);
+      // Split nav: Work hosts kanban/list; Plans hosts list/deps/artifacts.
+      expect(find.byKey(const Key('shell.board.view.kanban')), findsOneWidget);
+      expect(find.byKey(const Key('shell.board.view.list')), findsOneWidget);
+      expect(find.byKey(const Key('shell.board.view.plans')), findsNothing);
+      expect(find.byKey(const Key('shell.board.view.deps')), findsNothing);
+      expect(find.byKey(const Key('shell.nav.plans')), findsOneWidget);
 
       // 2. Selecting a ticket from Work opens the inline 4-tab TicketInspectorPane.
       await tester.tap(find.byKey(const Key('shell.board.card.T-dep-2')));
@@ -5972,25 +5979,27 @@ void main() {
       expect(find.byKey(const Key('shell.ticketInspector')), findsNothing);
 
       // 4. Unified Work stage hosts Plans (without duplicate plans.mode.deps toggle) and Dependency Topology modes.
-      await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+      await tester.tap(find.byKey(const Key('shell.nav.plans')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.plansStage')), findsOneWidget);
       expect(find.byKey(const Key('plans.mode.plans')), findsNothing);
       expect(find.byKey(const Key('plans.mode.deps')), findsNothing);
 
-      // 5. Opening a plan and switching to 蓝图 displays the canonical step DAG.
+      // 5. Opening a plan and switching to 蓝图 displays the canonical step DAG and ticket deps topology.
       await tester.tap(find.byKey(const Key('plans.item.auth-refactor')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('plans.detail.mode.blueprint')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('plans.detail.stepsGraph')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('plans.detail.backButton')));
+      final ticketDepsCard = find.byKey(
+        const Key('shell.board.deps.card.T-dep-1'),
+      );
+      await tester.ensureVisible(ticketDepsCard);
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('plans.detail.ticketDeps')), findsOneWidget);
 
-      // 6. Dependency Topology mode in Work stage opens clicked ticket in inline TicketInspectorPane.
-      await tester.tap(find.byKey(const Key('shell.board.view.deps')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shell.board.deps.card.T-dep-1')));
+      // 6. Ticket Dependency Topology inside PlanDetailPane opens clicked ticket in inline TicketInspectorPane.
+      await tester.tap(ticketDepsCard);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.ticketInspector')), findsOneWidget);
     },

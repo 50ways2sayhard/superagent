@@ -2,17 +2,22 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:mermaid_core/mermaid_core.dart' as mermaid_core;
 import 'package:mermaid_flutter/mermaid_flutter.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../platform/system_fonts.dart';
 import '../theme/app_visual_tokens.dart';
 import 'accessible_interactive_viewer.dart';
 import 'app_icon_button.dart';
 import 'focusable_interactive_control.dart';
+import 'app_dialog.dart';
 
 /// Result of parsing and laying out a Mermaid diagram into a [mermaid_core.RenderScene].
 typedef MermaidRenderResult = ({
@@ -643,7 +648,7 @@ String buildMermaidFontFamily() {
 /// UML arrows, composite state backgrounds, sequence masks, and dark-mode
 /// luminance checks.
 mermaid_core.MermaidTheme buildMermaidTheme(
-  FThemeData fTheme, {
+  AppThemeData fTheme, {
   AppVisualTokens? tokens,
 }) {
   final isDark = fTheme.colors.brightness == Brightness.dark;
@@ -786,21 +791,19 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
     mermaid_core.RenderScene scene,
     Color diagramBg,
   ) {
-    return showFDialog<void>(
+    return showAppDialog<void>(
       context: context,
-      builder: (ctx, style, animation) {
+      builder: (ctx) {
         final media = MediaQuery.sizeOf(ctx);
         final dialogWidth = math.min(media.width * 0.9, 1200.0);
         final dialogHeight = math.min(media.height * 0.85, 860.0);
-        return FDialog(
-          style: style,
-          animation: animation,
+        return SaDialog.custom(
           clipBehavior: Clip.antiAlias,
           constraints: BoxConstraints(
             maxWidth: dialogWidth,
             maxHeight: dialogHeight,
           ),
-          builder: (_, _) => SizedBox(
+          child: SizedBox(
             width: dialogWidth,
             height: dialogHeight,
             child: _MermaidFullscreenDialog(
@@ -860,7 +863,7 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
               Padding(
                 padding: const EdgeInsets.only(top: 1.5),
                 child: Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 13.5,
                   color: tokens.dangerText,
                 ),
@@ -1026,7 +1029,7 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        FLucideIcons.gitFork,
+                                        LucideIcons.gitFork,
                                         size: 13,
                                         color: tokens.textSecondary,
                                       ),
@@ -1084,14 +1087,14 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                             AppIconButton(
                               key: const Key('markdown.mermaid.toggleSource'),
                               semanticLabel: _showSource ? '查看图表' : '查看源码',
-                              variant: FButtonVariant.ghost,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.ghost,
+                              size: SaButtonSize.xs,
                               onPress: () =>
                                   setState(() => _showSource = !_showSource),
                               child: Icon(
                                 _showSource
-                                    ? FLucideIcons.image
-                                    : FLucideIcons.fileCode,
+                                    ? LucideIcons.image
+                                    : LucideIcons.fileCode,
                                 size: 13.5,
                                 color: tokens.textSecondary,
                               ),
@@ -1101,13 +1104,13 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                               AppIconButton(
                                 key: const Key('markdown.mermaid.expand'),
                                 semanticLabel: '放大查看',
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
+                                variant: SaButtonVariant.ghost,
+                                size: SaButtonSize.xs,
                                 onPress: () => unawaited(
                                   _openFullscreen(context, scene, diagramBg),
                                 ),
                                 child: Icon(
-                                  FLucideIcons.maximize2,
+                                  LucideIcons.maximize2,
                                   size: 13.5,
                                   color: tokens.textSecondary,
                                 ),
@@ -1118,11 +1121,11 @@ class _MermaidCodeBlockState extends State<MermaidCodeBlock> {
                           AppIconButton(
                             key: const Key('markdown.mermaid.copy'),
                             semanticLabel: _copied ? '已复制' : '复制代码',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: _copySource,
                             child: Icon(
-                              _copied ? FLucideIcons.check : FLucideIcons.copy,
+                              _copied ? LucideIcons.check : LucideIcons.copy,
                               size: 13.5,
                               color: _copied
                                   ? fTheme.colors.primary
@@ -1244,7 +1247,7 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
               child: Row(
                 children: [
                   Icon(
-                    FLucideIcons.gitFork,
+                    LucideIcons.gitFork,
                     size: 14,
                     color: tokens.textSecondary,
                   ),
@@ -1263,11 +1266,11 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                   AppIconButton(
                     key: const Key('markdown.mermaid.fullscreen.toggleSource'),
                     semanticLabel: _showSource ? '查看图表' : '查看源码',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => setState(() => _showSource = !_showSource),
                     child: Icon(
-                      _showSource ? FLucideIcons.image : FLucideIcons.fileCode,
+                      _showSource ? LucideIcons.image : LucideIcons.fileCode,
                       size: 14,
                       color: tokens.textSecondary,
                     ),
@@ -1276,11 +1279,11 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                   AppIconButton(
                     key: const Key('markdown.mermaid.fullscreen.copy'),
                     semanticLabel: _copied ? '已复制' : '复制代码',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: _copySource,
                     child: Icon(
-                      _copied ? FLucideIcons.check : FLucideIcons.copy,
+                      _copied ? LucideIcons.check : LucideIcons.copy,
                       size: 14,
                       color: _copied
                           ? fTheme.colors.primary
@@ -1291,11 +1294,11 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                   AppIconButton(
                     key: const Key('markdown.mermaid.fullscreen.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
                     child: Icon(
-                      FLucideIcons.x,
+                      LucideIcons.x,
                       size: 14,
                       color: tokens.textSecondary,
                     ),

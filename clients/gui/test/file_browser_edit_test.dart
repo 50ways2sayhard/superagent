@@ -1,7 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/directory_picker.dart';
@@ -151,7 +152,7 @@ void main() {
         value: bloc,
         child: MaterialApp(
           theme: buildAppMaterialTheme(fTheme),
-          home: FTheme(
+          home: AppTheme(
             data: fTheme,
             child: Scaffold(
               body: BlocBuilder<ConnectionBloc, HubConnectionState>(
@@ -780,7 +781,7 @@ void main() {
           value: connBloc,
           child: MaterialApp(
             theme: buildAppMaterialTheme(fTheme),
-            home: FTheme(
+            home: AppTheme(
               data: fTheme,
               child: Scaffold(
                 body: BlocBuilder<ConnectionBloc, HubConnectionState>(
@@ -947,12 +948,12 @@ void main() {
         final switchFinder = find.byKey(
           const Key('shell.fileBrowser.autoSaveToggle'),
         );
-        expect(tester.widget<FSwitch>(switchFinder).value, isFalse);
+        expect(tester.widget<SaSwitch>(switchFinder).value, isFalse);
 
         // Clicking the visible label still toggles the switch.
         await tester.tap(find.text('自动保存'));
         await tester.pumpAndSettle();
-        expect(tester.widget<FSwitch>(switchFinder).value, isTrue);
+        expect(tester.widget<SaSwitch>(switchFinder).value, isTrue);
       } finally {
         semantics.dispose();
       }

@@ -1,5 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -10,6 +12,8 @@ import '../../../plans/state/plans_bloc.dart';
 import '../../../plans/ui/plan_accept_hooks_dialog.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../state/plan_card_projection.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Resolved inputs passed to [InlinePlanCardShell] builders after subscribing
 /// to [PlansBloc] and projecting the live plan state.
@@ -138,8 +142,8 @@ class InlinePlanCardShell extends StatelessWidget {
       variant: projection.needsHumanAction
           ? EditorialCardVariant.elevated
           : EditorialCardVariant.soft,
-      radius: 16.0,
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+      radius: SaTokens.radiusDefault,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -206,12 +210,14 @@ Widget buildPlanCardAcceptButton(
   required int planId,
   required bool mutating,
 }) {
-  return FButton(
+  return SaButton.custom(
     key: buttonKey,
-    variant: FButtonVariant.primary,
-    size: FButtonSizeVariant.xs,
+    variant: SaButtonVariant.primary,
+    size: SaButtonSize.xs,
     mainAxisSize: MainAxisSize.min,
-    onPress: mutating ? null : () => confirmAndAcceptPlanById(context, planId),
+    onPressed: mutating
+        ? null
+        : () => confirmAndAcceptPlanById(context, planId),
     child: const Text('验收通过'),
   );
 }
@@ -225,12 +231,12 @@ Widget buildPlanCardApproveAutoButton({
   required bool mutating,
   required String label,
 }) {
-  return FButton(
+  return SaButton.custom(
     key: buttonKey,
-    variant: FButtonVariant.primary,
-    size: FButtonSizeVariant.xs,
+    variant: SaButtonVariant.primary,
+    size: SaButtonSize.xs,
     mainAxisSize: MainAxisSize.min,
-    onPress: mutating
+    onPressed: mutating
         ? null
         : () => plansBloc.add(PlanExecuted(planId, mode: 'auto')),
     child: Text(label),
@@ -246,12 +252,12 @@ Widget buildPlanCardOpenButton({
   required int planId,
   required String label,
 }) {
-  return FButton(
+  return SaButton.custom(
     key: buttonKey,
-    variant: FButtonVariant.secondary,
-    size: FButtonSizeVariant.xs,
+    variant: SaButtonVariant.secondary,
+    size: SaButtonSize.xs,
     mainAxisSize: MainAxisSize.min,
-    onPress: () {
+    onPressed: () {
       plansBloc.add(PlanSelected(planId));
       layoutCubit.openWork(mode: 'plans');
     },

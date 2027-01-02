@@ -1,9 +1,13 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -31,6 +35,7 @@ import '../../../preview/ui/preview_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
 import 'active_context_dock_tab.dart';
+import '../../../../core/widgets/app_dialog.dart';
 
 /// Unified single Right Dock multi-tab container: a 52px tab bar (contextual
 /// `计划产出与任务` / `工单详情` plus on-demand `当前上下文`, files, diff, and
@@ -85,15 +90,11 @@ class RightDockPane extends StatelessWidget {
             child: MacOsWindowDragArea(
               child: Row(
                 children: [
+                  const SizedBox(width: 14),
                   Expanded(
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        12,
-                        0,
-                        4,
-                        0,
-                      ),
+                      padding: const EdgeInsetsDirectional.fromSTEB(0, 0, 4, 0),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -123,15 +124,15 @@ class RightDockPane extends StatelessWidget {
                       builder: (context, rightInspectorWide) => AppIconButton(
                         key: const Key('shell.rightDock.wideToggleButton'),
                         semanticLabel: rightInspectorWide ? '还原面板宽度' : '加宽面板',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: () => context
                             .read<ShellLayoutCubit>()
                             .toggleRightInspectorWide(),
                         child: Icon(
                           rightInspectorWide
-                              ? FLucideIcons.minimize2
-                              : FLucideIcons.maximize2,
+                              ? LucideIcons.minimize2
+                              : LucideIcons.maximize2,
                           size: 14,
                         ),
                       ),
@@ -139,12 +140,12 @@ class RightDockPane extends StatelessWidget {
                   AppIconButton(
                     key: const Key('shell.closeRightInspectorButton'),
                     semanticLabel: '收起右侧面板',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => context
                         .read<ShellLayoutCubit>()
                         .toggleRightInspector(sizeClass: sizeClass),
-                    child: const Icon(FLucideIcons.x, size: 14),
+                    child: const Icon(LucideIcons.x, size: 14),
                   ),
                   const SizedBox(width: 4),
                 ],
@@ -340,24 +341,21 @@ class _DockTabChipState extends State<_DockTabChip> {
   }
 
   IconData get _icon => switch (tab.kind) {
-    RightPanelTabKind.plan => FLucideIcons.listTodo,
-    RightPanelTabKind.ticket => FLucideIcons.ticket,
-    RightPanelTabKind.context => FLucideIcons.layers,
-    RightPanelTabKind.files => FLucideIcons.folderTree,
-    RightPanelTabKind.diff => FLucideIcons.fileDiff,
-    RightPanelTabKind.terminal => FLucideIcons.terminal,
-    RightPanelTabKind.preview => FLucideIcons.globe,
+    RightPanelTabKind.plan => LucideIcons.listTodo,
+    RightPanelTabKind.ticket => LucideIcons.ticket,
+    RightPanelTabKind.context => LucideIcons.layers,
+    RightPanelTabKind.files => LucideIcons.folderTree,
+    RightPanelTabKind.diff => LucideIcons.fileDiff,
+    RightPanelTabKind.terminal => LucideIcons.terminal,
+    RightPanelTabKind.preview => LucideIcons.globe,
   };
 
   Future<void> _renameTerminal(BuildContext context) async {
     final cubit = context.read<RightDockCubit>();
-    final saved = await showFDialog<String>(
+    final saved = await showAppDialog<String>(
       context: context,
-      builder: (dialogCtx, style, animation) => _RenameTerminalDialog(
-        initialTitle: tab.customTitle ?? '',
-        style: style,
-        animation: animation,
-      ),
+      builder: (dialogCtx) =>
+          _RenameTerminalDialog(initialTitle: tab.customTitle ?? ''),
     );
     if (saved != null) {
       cubit.renameTab(tab.id, saved);
@@ -383,8 +381,8 @@ class _DockTabChipState extends State<_DockTabChip> {
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       onTap: () => cubit.selectTab(tab.id),
       builder: (context, hovered, _) => Container(
-        constraints: const BoxConstraints(minHeight: 32),
-        padding: EdgeInsets.fromLTRB(9, 6, tab.pinned ? 9 : 4, 6),
+        constraints: const BoxConstraints(minHeight: 30),
+        padding: EdgeInsets.fromLTRB(9, 3, tab.pinned ? 9 : 3, 3),
         decoration: BoxDecoration(
           color: active
               ? context.visualTokens.active
@@ -457,7 +455,7 @@ class _DockTabChipState extends State<_DockTabChip> {
           }
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 9),
           child: chip,
         ),
       ),
@@ -484,7 +482,7 @@ class _TabRenameButton extends StatelessWidget {
         onPress: onPress,
         padding: const EdgeInsets.all(4),
         child: Icon(
-          FLucideIcons.pencil,
+          LucideIcons.pencil,
           size: 11,
           color: theme.colors.mutedForeground,
         ),
@@ -507,11 +505,11 @@ class _TabCloseButton extends StatelessWidget {
       child: AppIconButton(
         key: Key('shell.rightDock.close.$tabId'),
         semanticLabel: '关闭标签页',
-        variant: FButtonVariant.ghost,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.ghost,
+        size: SaButtonSize.xs,
         onPress: () => context.read<RightDockCubit>().closeTab(tabId),
         child: Icon(
-          FLucideIcons.x,
+          LucideIcons.x,
           size: 11,
           color: theme.colors.mutedForeground,
         ),
@@ -701,9 +699,7 @@ void _openDockFiles(BuildContext actionContext) {
 
 void _openDockDiff(BuildContext actionContext) {
   final layoutState = actionContext.read<ShellLayoutCubit?>()?.state;
-  final viewingPlans =
-      layoutState?.section == NavSection.work &&
-      layoutState?.boardViewMode == 'plans';
+  final viewingPlans = layoutState?.section == NavSection.plans;
   final planDetail = viewingPlans
       ? actionContext.read<PlansBloc?>()?.state.detail
       : null;
@@ -790,7 +786,7 @@ void _openDockTerminal(BuildContext actionContext) {
 
 int? _activePlanDetailId(BuildContext context) {
   final layout = context.read<ShellLayoutCubit?>()?.state;
-  if (layout?.section != NavSection.work || layout?.boardViewMode != 'plans') {
+  if (layout?.section != NavSection.plans) {
     return null;
   }
   final plans = context.read<PlansBloc?>()?.state;
@@ -805,8 +801,6 @@ class _EmptyDockLauncher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
     final isAdmin = context.select(
       (ConnectionBloc b) => b.state.user?.admin == true,
     );
@@ -814,72 +808,142 @@ class _EmptyDockLauncher extends StatelessWidget {
     final canOpenTerminal =
         kTerminalNativeSupported && isAdmin && dock.canAddTerminalTab;
 
-    Widget launcherItem({
+    final t = context.saTokens;
+    final groupRadius = BorderRadius.circular(SaTokens.radiusDefault);
+
+    Widget launcherRow({
       required Key key,
       required IconData icon,
       required String title,
       required String subtitle,
       required VoidCallback? onTap,
+      required bool showBottomDivider,
     }) {
       final enabled = onTap != null;
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: FocusableInteractiveControl(
-          key: key,
-          enabled: enabled,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          onTap: onTap ?? () {},
-          builder: (ctx, hovered, _) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: enabled && hovered ? tokens.hover : tokens.softCard,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 16,
-                  color: enabled ? tokens.textPrimary : tokens.textTertiary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: theme.typography.body.sm.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: enabled
-                              ? tokens.textPrimary
-                              : tokens.textTertiary,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        subtitle,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11.5,
-                          color: tokens.textTertiary,
-                        ),
-                      ),
-                    ],
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FocusableInteractiveControl(
+            key: key,
+            button: true,
+            enabled: enabled,
+            semanticLabel: title,
+            borderRadius: BorderRadius.zero,
+            onTap: onTap ?? () {},
+            builder: (ctx, hovered, _) => AnimatedContainer(
+              duration: SaMotion.navRow,
+              curve: SaMotion.linear,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              color: enabled && hovered ? t.surfaceContainerLow : t.surface,
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: t.surfaceContainer,
+                      borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      icon,
+                      size: 14,
+                      color: enabled ? t.onSurface : t.outline,
+                    ),
                   ),
-                ),
-                if (enabled)
-                  Icon(
-                    FLucideIcons.chevronRight,
-                    size: 14,
-                    color: tokens.textTertiary,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          textHeightBehavior: SaTypography.textHeightBehavior,
+                          style: SaTypography.labelMd.copyWith(
+                            fontWeight: SaTypography.weightMedium,
+                            color: enabled ? t.onSurface : t.outline,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          subtitle,
+                          textHeightBehavior: SaTypography.textHeightBehavior,
+                          style: SaTypography.bodySm.copyWith(
+                            fontSize: 11.5,
+                            color: t.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-              ],
+                  if (enabled)
+                    Icon(
+                      LucideIcons.chevronRight,
+                      size: 14,
+                      color: hovered ? t.onSurface : t.outline,
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
+          if (showBottomDivider) Container(height: 1, color: t.outlineVariant),
+        ],
       );
     }
+
+    final items =
+        <
+          ({
+            Key key,
+            IconData icon,
+            String title,
+            String subtitle,
+            VoidCallback? onTap,
+          })
+        >[
+          if (activePlanId != null)
+            (
+              key: const Key('shell.rightDock.launch.plan'),
+              icon: LucideIcons.listTodo,
+              title: '计划产出与任务',
+              subtitle: '查看核心产物、步骤报告与任务列表',
+              onTap: () => context.read<RightDockCubit>().openPlanTab(
+                planId: activePlanId,
+              ),
+            ),
+          (
+            key: const Key('shell.rightDock.launch.files'),
+            icon: LucideIcons.folderTree,
+            title: '文件浏览器',
+            subtitle: '浏览项目目录并预览源码文件',
+            onTap: dock.canAddFilesTab ? () => _openDockFiles(context) : null,
+          ),
+          (
+            key: const Key('shell.rightDock.launch.diff'),
+            icon: LucideIcons.fileDiff,
+            title: 'Git Diff',
+            subtitle: '查看工作区或计划/工单代码变更',
+            onTap: dock.canAddDiffTab ? () => _openDockDiff(context) : null,
+          ),
+          (
+            key: const Key('shell.rightDock.launch.context'),
+            icon: LucideIcons.layers,
+            title: '当前上下文',
+            subtitle: 'Token 水位、Prompt Cache 与提示词分区',
+            onTap: () => context.read<RightDockCubit>().openContextTab(),
+          ),
+          (
+            key: const Key('shell.rightDock.launch.terminal'),
+            icon: LucideIcons.terminal,
+            title: '终端',
+            subtitle: !kTerminalNativeSupported
+                ? '当前 Web 端暂不支持'
+                : !isAdmin
+                ? '仅管理员可用'
+                : '在项目工作区中打开终端',
+            onTap: canOpenTerminal ? () => _openDockTerminal(context) : null,
+          ),
+        ];
 
     return SingleChildScrollView(
       key: const Key('shell.rightDock.launcher'),
@@ -891,61 +955,47 @@ class _EmptyDockLauncher extends StatelessWidget {
             level: 2,
             child: Text(
               '选择右侧面板',
-              style: theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
+              textHeightBehavior: SaTypography.textHeightBehavior,
+              style: SaTypography.labelLg.copyWith(
+                fontWeight: SaTypography.weightSemibold,
+                color: t.onSurface,
               ),
             ),
           ),
           const SizedBox(height: 4),
           Text(
             '按需打开工具或查看当前会话上下文',
-            style: theme.typography.body.xs.copyWith(
-              color: tokens.textTertiary,
-            ),
+            textHeightBehavior: SaTypography.textHeightBehavior,
+            style: SaTypography.bodySm.copyWith(color: t.onSurfaceVariant),
           ),
           const SizedBox(height: 16),
-          if (activePlanId != null)
-            launcherItem(
-              key: const Key('shell.rightDock.launch.plan'),
-              icon: FLucideIcons.listTodo,
-              title: '计划产出与任务',
-              subtitle: '查看核心产物、步骤报告与任务列表',
-              onTap: () => context.read<RightDockCubit>().openPlanTab(
-                planId: activePlanId,
+          Container(
+            decoration: BoxDecoration(
+              color: t.surface,
+              borderRadius: groupRadius,
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: groupRadius,
+              border: Border.all(color: t.outlineVariant),
+            ),
+            child: ClipRRect(
+              borderRadius: groupRadius,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    launcherRow(
+                      key: items[i].key,
+                      icon: items[i].icon,
+                      title: items[i].title,
+                      subtitle: items[i].subtitle,
+                      onTap: items[i].onTap,
+                      showBottomDivider: i < items.length - 1,
+                    ),
+                ],
               ),
             ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.files'),
-            icon: FLucideIcons.folderTree,
-            title: '文件浏览器',
-            subtitle: '浏览项目目录并预览源码文件',
-            onTap: dock.canAddFilesTab ? () => _openDockFiles(context) : null,
-          ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.diff'),
-            icon: FLucideIcons.fileDiff,
-            title: 'Git Diff',
-            subtitle: '查看工作区或计划/工单代码变更',
-            onTap: dock.canAddDiffTab ? () => _openDockDiff(context) : null,
-          ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.context'),
-            icon: FLucideIcons.layers,
-            title: '当前上下文',
-            subtitle: 'Token 水位、Prompt Cache 与提示词分区',
-            onTap: () => context.read<RightDockCubit>().openContextTab(),
-          ),
-          launcherItem(
-            key: const Key('shell.rightDock.launch.terminal'),
-            icon: FLucideIcons.terminal,
-            title: '终端',
-            subtitle: !kTerminalNativeSupported
-                ? '当前 Web 端暂不支持'
-                : !isAdmin
-                ? '仅管理员可用'
-                : '在项目工作区中打开终端',
-            onTap: canOpenTerminal ? () => _openDockTerminal(context) : null,
           ),
         ],
       ),
@@ -963,133 +1013,92 @@ class _AddTabButton extends StatelessWidget {
     final isAdmin = context.select(
       (ConnectionBloc b) => b.state.user?.admin == true,
     );
-    return FPopoverMenu(
-      menuAnchor: Alignment.topRight,
-      childAnchor: Alignment.bottomRight,
-      spacing: const FPortalSpacing(6),
-      menuBuilder: (menuContext, controller, _) {
+    return SaMenu(
+      alignEnd: true,
+      popupGap: 6,
+      entriesBuilder: (_) {
         final actionContext = context;
         final activePlanId = _activePlanDetailId(actionContext);
         final hasPlanTab = dock.tabById(RightPanelTab.planIdConst) != null;
-        return [
-          FItemGroup(
-            divider: FItemDivider.none,
-            children: [
-              if (activePlanId != null && !hasPlanTab)
-                FItem(
-                  key: const Key('shell.rightDock.add.plan'),
-                  prefix: const Icon(FLucideIcons.listTodo, size: 15),
-                  title: const Text('计划产出与任务'),
-                  onPress: () {
-                    controller.hide();
-                    actionContext.read<RightDockCubit>().openPlanTab(
-                      planId: activePlanId,
-                    );
-                  },
-                ),
-              FItem(
-                key: const Key('shell.rightDock.add.files'),
-                enabled: dock.canAddFilesTab,
-                prefix: const Icon(FLucideIcons.folderTree, size: 15),
-                title: const Text('文件浏览器'),
-                subtitle: dock.canAddFilesTab ? null : const Text('已达标签上限 (8)'),
-                onPress: dock.canAddFilesTab
-                    ? () {
-                        controller.hide();
-                        _openDockFiles(actionContext);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.diff'),
-                enabled: dock.canAddDiffTab,
-                prefix: const Icon(FLucideIcons.fileDiff, size: 15),
-                title: const Text('Git Diff'),
-                subtitle: dock.canAddDiffTab ? null : const Text('已达标签上限 (8)'),
-                onPress: dock.canAddDiffTab
-                    ? () {
-                        controller.hide();
-                        _openDockDiff(actionContext);
-                      }
-                    : null,
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.preview'),
-                enabled: dock.canAddPreviewTab,
-                prefix: const Icon(FLucideIcons.globe, size: 15),
-                title: const Text('预览'),
-                subtitle: dock.canAddPreviewTab
-                    ? null
-                    : const Text('已达标签上限 (8)'),
-                onPress: dock.canAddPreviewTab
-                    ? () {
-                        controller.hide();
-                        final resolved = resolveDefaultDockContext(
-                          selectedTicket: actionContext
-                              .read<TicketDetailBloc>()
-                              .state
-                              .ticket,
-                          selectedProjectScope: actionContext
-                              .read<TicketBoardCubit>()
-                              .state
-                              .selectedProjectScope,
-                          projects: actionContext
-                              .read<GovernanceBloc>()
-                              .state
-                              .projects,
-                        );
-                        actionContext.read<RightDockCubit>().openPreviewTab(
-                          rootPath: resolved.path,
-                          projectName: resolved.projectName,
-                        );
-                      }
-                    : null,
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.context'),
-                prefix: const Icon(FLucideIcons.layers, size: 15),
-                title: const Text('当前上下文'),
-                onPress: () {
-                  controller.hide();
-                  actionContext.read<RightDockCubit>().openContextTab();
-                },
-              ),
-              FItem(
-                key: const Key('shell.rightDock.add.terminal'),
-                enabled:
-                    kTerminalNativeSupported &&
-                    isAdmin &&
-                    dock.canAddTerminalTab,
-                prefix: const Icon(FLucideIcons.terminal, size: 15),
-                title: const Text('终端'),
-                subtitle: !kTerminalNativeSupported
-                    ? const Text('当前 Web 端暂不支持')
-                    : !isAdmin
-                    ? const Text('仅管理员可用')
-                    : (!dock.canAddTerminalTab
-                          ? const Text('已达终端上限 (4)')
-                          : null),
-                onPress:
-                    kTerminalNativeSupported &&
-                        isAdmin &&
-                        dock.canAddTerminalTab
-                    ? () {
-                        controller.hide();
-                        _openDockTerminal(actionContext);
-                      }
-                    : null,
-              ),
-            ],
+        return <SaMenuEntry>[
+          if (activePlanId != null && !hasPlanTab)
+            SaMenuItem(
+              key: const Key('shell.rightDock.add.plan'),
+              icon: const Icon(LucideIcons.listTodo, size: 15),
+              label: '计划产出与任务',
+              onSelected: () => actionContext
+                  .read<RightDockCubit>()
+                  .openPlanTab(planId: activePlanId),
+            ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.files'),
+            enabled: dock.canAddFilesTab,
+            icon: const Icon(LucideIcons.folderTree, size: 15),
+            label: '文件浏览器',
+            subtitle: dock.canAddFilesTab ? null : '已达标签上限 (8)',
+            onSelected: () => _openDockFiles(actionContext),
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.diff'),
+            enabled: dock.canAddDiffTab,
+            icon: const Icon(LucideIcons.fileDiff, size: 15),
+            label: 'Git Diff',
+            subtitle: dock.canAddDiffTab ? null : '已达标签上限 (8)',
+            onSelected: () => _openDockDiff(actionContext),
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.preview'),
+            enabled: dock.canAddPreviewTab,
+            icon: const Icon(LucideIcons.globe, size: 15),
+            label: '预览',
+            subtitle: dock.canAddPreviewTab ? null : '已达标签上限 (8)',
+            onSelected: () {
+              final resolved = resolveDefaultDockContext(
+                selectedTicket: actionContext
+                    .read<TicketDetailBloc>()
+                    .state
+                    .ticket,
+                selectedProjectScope: actionContext
+                    .read<TicketBoardCubit>()
+                    .state
+                    .selectedProjectScope,
+                projects: actionContext.read<GovernanceBloc>().state.projects,
+              );
+              actionContext.read<RightDockCubit>().openPreviewTab(
+                rootPath: resolved.path,
+                projectName: resolved.projectName,
+              );
+            },
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.context'),
+            icon: const Icon(LucideIcons.layers, size: 15),
+            label: '当前上下文',
+            onSelected: () =>
+                actionContext.read<RightDockCubit>().openContextTab(),
+          ),
+          SaMenuItem(
+            key: const Key('shell.rightDock.add.terminal'),
+            enabled:
+                kTerminalNativeSupported && isAdmin && dock.canAddTerminalTab,
+            icon: const Icon(LucideIcons.terminal, size: 15),
+            label: '终端',
+            subtitle: !kTerminalNativeSupported
+                ? '当前 Web 端暂不支持'
+                : !isAdmin
+                ? '仅管理员可用'
+                : (!dock.canAddTerminalTab ? '已达终端上限 (4)' : null),
+            onSelected: () => _openDockTerminal(actionContext),
           ),
         ];
       },
-      builder: (context, controller, _) => AppIconButton(
+      triggerBuilder: (context, _, toggle) => AppIconButton(
         key: const Key('shell.rightDock.addTabButton'),
         semanticLabel: '添加标签页',
-        variant: FButtonVariant.ghost,
-        size: FButtonSizeVariant.xs,
-        onPress: controller.toggle,
-        child: const Icon(FLucideIcons.plus, size: 15),
+        variant: SaButtonVariant.ghost,
+        size: SaButtonSize.xs,
+        onPress: toggle,
+        child: const Icon(LucideIcons.plus, size: 15),
       ),
     );
   }
@@ -1097,14 +1106,8 @@ class _AddTabButton extends StatelessWidget {
 
 class _RenameTerminalDialog extends StatefulWidget {
   final String initialTitle;
-  final FDialogStyle style;
-  final Animation<double> animation;
 
-  const _RenameTerminalDialog({
-    required this.initialTitle,
-    required this.style,
-    required this.animation,
-  });
+  const _RenameTerminalDialog({required this.initialTitle});
 
   @override
   State<_RenameTerminalDialog> createState() => _RenameTerminalDialogState();
@@ -1127,59 +1130,51 @@ class _RenameTerminalDialogState extends State<_RenameTerminalDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return FDialog(
-      style: widget.style,
-      animation: widget.animation,
-      builder: (_, _) => Semantics(
-        role: SemanticsRole.dialog,
-        container: true,
-        explicitChildNodes: true,
-        scopesRoute: true,
-        namesRoute: true,
-        label: '重命名终端标签',
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SemanticHeading(
-                level: 2,
-                child: Text(
-                  '重命名终端标签',
-                  style: context.theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+    return SaDialog.custom(
+      semanticLabel: '重命名终端标签',
+      namesRoute: true,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                '重命名终端标签',
+                style: context.theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(height: 10),
-              FTextField(
-                control: FTextFieldControl.managed(controller: _controller),
-                label: const Text('自定义名称'),
-                hint: '留空恢复自动命名',
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  FButton(
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 8),
-                  FButton(
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(_controller.text),
-                    child: const Text('保存'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 10),
+            SaTextField(
+              controller: _controller,
+              labelWidget: const Text('自定义名称'),
+              hint: '留空恢复自动命名',
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                SaButton.custom(
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                SaButton.custom(
+                  size: SaButtonSize.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPressed: () => Navigator.of(context).pop(_controller.text),
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
 
 import '../theme/app_visual_tokens.dart';
 import '../models/hub_models.dart';
@@ -37,7 +39,7 @@ class TicketWorkerChip extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              worker.isReview ? FLucideIcons.scanEye : FLucideIcons.cpu,
+              worker.isReview ? LucideIcons.scanEye : LucideIcons.cpu,
               size: 10.5,
               color: tokens.textTertiary,
             ),

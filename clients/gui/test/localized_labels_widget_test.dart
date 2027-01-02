@@ -2,7 +2,8 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -34,7 +35,7 @@ Widget _wrap(Widget child) {
       useMaterial3: true,
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: child),
     ),
@@ -286,7 +287,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: MultiBlocProvider(
               providers: [
@@ -450,7 +451,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final field = tester.widget<FTextField>(
+      final field = tester.widget<SaTextField>(
         find.byKey(const Key('shell.questionCard.rememberKey.Q-loc-1')),
       );
       expect(field.hint, questionPreferenceKeyHint);
@@ -526,8 +527,8 @@ void main() {
       await tester.pumpWidget(
         _wrap(
           Builder(
-            builder: (ctx) => FButton(
-              onPress: () async {
+            builder: (ctx) => SaButton.custom(
+              onPressed: () async {
                 result = await showMergePrConfirmDialog(ctx, pr: pr);
               },
               child: const Text('打开合并弹窗'),

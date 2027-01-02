@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -76,7 +77,7 @@ Widget _wrapWithTheme({
         useMaterial3: true,
         extensions: [tokens],
       ),
-      builder: (context, widget) => FTheme(data: fTheme, child: widget!),
+      builder: (context, widget) => AppTheme(data: fTheme, child: widget!),
       home: Scaffold(body: child),
     ),
   );
@@ -791,7 +792,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final detectScroll = find.descendant(
-        of: find.byType(FDialog),
+        of: find.byType(SaDialog),
         matching: find.byType(SingleChildScrollView),
       );
       expect(detectScroll, findsWidgets);
@@ -799,7 +800,7 @@ void main() {
         detectScroll.first,
       );
       expect(outerDetectScroll.padding, const EdgeInsets.all(20));
-      final detectDialogRect = tester.getRect(find.byType(FDialog));
+      final detectDialogRect = tester.getRect(find.byType(SaDialog));
       expect(detectDialogRect.width, lessThanOrEqualTo(280.0));
       expect(tester.takeException(), isNull);
 
@@ -826,7 +827,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final startScroll = find.descendant(
-        of: find.byType(FDialog),
+        of: find.byType(SaDialog),
         matching: find.byType(SingleChildScrollView),
       );
       expect(startScroll, findsOneWidget);
@@ -834,7 +835,7 @@ void main() {
         startScroll,
       );
       expect(startScrollWidget.padding, const EdgeInsets.all(20));
-      final startDialogRect = tester.getRect(find.byType(FDialog));
+      final startDialogRect = tester.getRect(find.byType(SaDialog));
       expect(startDialogRect.width, lessThanOrEqualTo(280.0));
       expect(tester.takeException(), isNull);
 
@@ -1249,7 +1250,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
-      final autoVerifySwitch = tester.widget<FSwitch>(
+      final autoVerifySwitch = tester.widget<SaSwitch>(
         find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
       );
       expect(autoVerifySwitch.enabled, isFalse);

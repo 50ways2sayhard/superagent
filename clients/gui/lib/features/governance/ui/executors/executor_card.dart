@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 
@@ -7,6 +9,8 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../shared/thinking_level_options.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Formats a USD budget cap with at least 2 decimal places while preserving
 /// significant sub-cent precision (e.g. `5.0 -> 5.00`, `0.001 -> 0.001`).
@@ -23,6 +27,7 @@ String _formatBudgetUsd(double value) {
 class ExecutorCard extends StatelessWidget {
   final FleetProfileView profile;
   final bool isAdmin;
+  final bool grouped;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -30,6 +35,7 @@ class ExecutorCard extends StatelessWidget {
     super.key,
     required this.profile,
     required this.isAdmin,
+    this.grouped = false,
     required this.onEdit,
     required this.onDelete,
   });
@@ -65,7 +71,7 @@ class ExecutorCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            FLucideIcons.shieldAlert,
+            LucideIcons.shieldAlert,
             key: Key('shell.executors.permissionWarning.${profile.id}'),
             size: 12,
             color: tokens.dangerText,
@@ -106,14 +112,15 @@ class ExecutorCard extends StatelessWidget {
       if (profile.args.isNotEmpty) '附加参数：${profile.args.join(" ")}',
     ];
 
+    final t = context.saTokens;
     return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? context.visualTokens.panel
-            : context.visualTokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusCard),
-        border: Border.all(color: context.visualTokens.borderSubtle),
-      ),
+      decoration: grouped
+          ? null
+          : BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: t.outlineVariant),
+            ),
       key: Key('shell.executors.card.${profile.id}'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -134,8 +141,8 @@ class ExecutorCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      FBadge(
-                        variant: FBadgeVariant.secondary,
+                      SaBadge.custom(
+                        variant: SaBadgeVariant.neutral,
                         child: Text(executorAgentLabel(profile.agent)),
                       ),
                     ],
@@ -143,20 +150,20 @@ class ExecutorCard extends StatelessWidget {
                 ),
                 if (isAdmin) ...[
                   const SizedBox(width: 4),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.executors.edit.${profile.id}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onEdit,
+                    onPressed: onEdit,
                     child: const Text('编辑'),
                   ),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.executors.delete.${profile.id}'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: onDelete,
+                    onPressed: onDelete,
                     child: Text(
                       '删除',
                       style: TextStyle(color: theme.colors.destructive),

@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -20,6 +23,8 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/ticket_detail_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Reusable context snapshot viewer showing Token utilization, Prompt Cache
 /// hit rate, Stable/Adaptive prompt zones, and admin main-session compaction.
@@ -163,7 +168,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             if (effectiveTarget == 'main' && widget.isAdmin)
               DockToolbarAction(
                 key: compactKey,
-                icon: FLucideIcons.minimize2,
+                icon: LucideIcons.minimize2,
                 label: '压缩上下文',
                 tooltip: '手动压缩主会话历史（保留核心定论与 L0 状态简报）',
                 semanticLabel: '压缩上下文',
@@ -175,7 +180,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
               ),
             DockToolbarAction(
               key: Key('$prefix.contextRefresh'),
-              icon: FLucideIcons.refreshCw,
+              icon: LucideIcons.refreshCw,
               label: '刷新上下文快照',
               semanticLabel: '刷新上下文快照',
               onPress: widget.loadingContext
@@ -332,16 +337,12 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             ),
           ),
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
-            child: FDeterminateProgress(
-              value: ratio,
-              style: .delta(
-                constraints: const .tightFor(height: 5),
-                trackDecoration: .shapeDelta(color: tokens.hairline),
-                fillDecoration: .shapeDelta(color: barColor),
-              ),
-            ),
+          SaProgress(
+            value: ratio,
+            showPercentage: false,
+            height: 5,
+            trackColor: tokens.hairline,
+            fillColor: barColor,
           ),
           const SizedBox(height: 8),
           SizedBox(
@@ -389,7 +390,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.cpu,
+                  LucideIcons.cpu,
                   size: 11,
                   color: theme.colors.mutedForeground,
                 ),
@@ -481,6 +482,9 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
             decoration: BoxDecoration(
               color: tokens.card,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               border: Border.all(color: tokens.borderSubtle),
             ),
             clipBehavior: Clip.antiAlias,
@@ -564,8 +568,8 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                                     '${widget.keyPrefix}.contextCopy.$zoneId.${sec.id}',
                                   ),
                                   semanticLabel: '复制此段内容',
-                                  variant: FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.ghost,
+                                  size: SaButtonSize.xs,
                                   onPress: () {
                                     Clipboard.setData(
                                       ClipboardData(text: sec.text),
@@ -574,7 +578,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                                         ?.showInfo('已复制「${sec.label}」');
                                   },
                                   child: Icon(
-                                    FLucideIcons.copy,
+                                    LucideIcons.copy,
                                     size: 11,
                                     color: theme.colors.mutedForeground,
                                   ),

@@ -1,11 +1,7 @@
 import 'package:flutter/widgets.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
-/// Project-wide replacement for Material's `Tooltip(message:)`.
-///
-/// Forui's tooltip takes a builder rather than a plain message string; keeping
-/// that adaptation in one place avoids repeating portal boilerplate across the
-/// shell while preserving the simple call-site shape.
+/// Project-wide tooltip wrapper backed by [SaTooltip] from `superagent_ui`.
 class AppTooltip extends StatelessWidget {
   final String message;
   final Widget child;
@@ -24,16 +20,31 @@ class AppTooltip extends StatelessWidget {
     this.childAnchor = Alignment.topCenter,
   });
 
+  SaTooltipPlacement _resolvePlacement() {
+    if (tipAnchor == Alignment.topCenter ||
+        childAnchor == Alignment.bottomCenter) {
+      return SaTooltipPlacement.bottom;
+    }
+    if (tipAnchor == Alignment.centerRight ||
+        childAnchor == Alignment.centerLeft) {
+      return SaTooltipPlacement.left;
+    }
+    if (tipAnchor == Alignment.centerLeft ||
+        childAnchor == Alignment.centerRight) {
+      return SaTooltipPlacement.right;
+    }
+    return SaTooltipPlacement.top;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!enabled) return child;
-    final tooltip = FTooltip(
-      tipAnchor: tipAnchor,
-      childAnchor: childAnchor,
-      tipBuilder: (context, _) => Text(message),
+    if (!enabled || message.trim().isEmpty) return child;
+    final tooltip = SaTooltip(
+      message: message,
+      placement: _resolvePlacement(),
       child: child,
     );
-    if (excludeFromSemantics || message.trim().isEmpty) {
+    if (excludeFromSemantics) {
       return tooltip;
     }
     return Semantics(tooltip: message, child: tooltip);

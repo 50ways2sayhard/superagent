@@ -732,8 +732,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(layoutCubit.state.section, NavSection.work);
-        expect(layoutCubit.state.boardViewMode, 'plans');
+        expect(layoutCubit.state.section, NavSection.plans);
         expect(plansBloc.state.selectedPlanId, 7);
 
         // 9. Returning to resumed restores foreground state.

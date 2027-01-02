@@ -11,8 +11,10 @@ import '../../../core/storage/ui_preferences_storage.dart';
 import '../../../core/ui_labels.dart';
 
 enum NavSection {
-  workbench('对话', '主会话与工单'),
-  work('工作', '看板、列表、计划与依赖拓扑'),
+  workbench('主会话', '主会话与工单'),
+  work('任务', '看板与列表'),
+  plans('计划', '执行计划与依赖'),
+  artifacts('产物', '跨工单与计划交付产物'),
   projects('项目', '工作区与负责人'),
   mainSession('主会话', '主会话调度模型'),
   fleet('角色', '团队角色与协作'),
@@ -52,10 +54,12 @@ enum NavSection {
       this == hubService;
 }
 
-/// Ordered primary top-level navigation destinations bound to Cmd/Ctrl+1..5.
+/// Ordered primary top-level navigation destinations bound to Cmd/Ctrl+1..7.
 const List<NavSection> primaryNavSections = <NavSection>[
   NavSection.workbench,
   NavSection.work,
+  NavSection.plans,
+  NavSection.artifacts,
   NavSection.cron,
   NavSection.decisions,
   NavSection.observability,
@@ -355,7 +359,7 @@ class ShellLayoutState extends Equatable {
   final double leftSidebarWidth;
   final double rightInspectorWidth;
   final bool conversationMinimapEnabled;
-  final String boardViewMode;
+  final String boardViewMode; // 'kanban' | 'list'
   final bool boardShowTokens;
   final bool rightInspectorWide;
   final String? monoFontFamily;
@@ -554,10 +558,7 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
       'light' => false,
       _ => null,
     };
-    final boardView = switch (savedBoardView) {
-      'list' || 'plans' || 'deps' || 'artifacts' => savedBoardView!,
-      _ => 'kanban',
-    };
+    final boardView = savedBoardView == 'list' ? 'list' : 'kanban';
     return ShellLayoutState(
       leftSidebarOpen: savedSidebar ?? true,
       rightInspectorOpen: savedRightOpen ?? false,
@@ -632,17 +633,30 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
     emit(state.copyWith(clearPendingMainSessionJump: true));
   }
 
-  /// Navigates to the unified Work stage (`NavSection.work`), optionally
-  /// switching its view mode (`kanban` | `list` | `plans` | `deps` | `artifacts`).
+  /// Navigates to the Tasks stage (`NavSection.work`, `kanban` | `list`).
+  /// Legacy modes (`plans` | `deps` -> `NavSection.plans`, `artifacts` ->
+  /// `NavSection.artifacts`) automatically route to their top-level sections.
   void openWork({String? mode}) {
+    if (mode == 'plans' || mode == 'deps') {
+      openPlans();
+      return;
+    }
+    if (mode == 'artifacts') {
+      selectSection(NavSection.artifacts);
+      return;
+    }
     final normalizedMode = switch (mode) {
-      'kanban' || 'list' || 'plans' || 'deps' || 'artifacts' => mode,
+      'kanban' || 'list' => mode,
       _ => null,
     };
+    final effectiveExisting =
+        (state.boardViewMode == 'list' || state.boardViewMode == 'kanban')
+        ? state.boardViewMode
+        : 'kanban';
     emit(
       state.copyWith(
         section: NavSection.work,
-        boardViewMode: normalizedMode ?? state.boardViewMode,
+        boardViewMode: normalizedMode ?? effectiveExisting,
         mobileDrawerOpen: false,
         leftSidebarManualOverrideOpen: false,
         overlayInspectorOpen: false,
@@ -655,6 +669,19 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
         unawaited(storage.saveBoardViewMode(normalizedMode));
       }
     }
+  }
+
+  /// Navigates to the Plans stage (`NavSection.plans`).
+  void openPlans() {
+    emit(
+      state.copyWith(
+        section: NavSection.plans,
+        mobileDrawerOpen: false,
+        leftSidebarManualOverrideOpen: false,
+        overlayInspectorOpen: false,
+        clearPendingMainSessionJump: true,
+      ),
+    );
   }
 
   void setMainSessionNeedsAttentionOnly(bool value) {
@@ -989,10 +1016,15 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
   }
 
   void setBoardViewMode(String mode) {
-    final normalized = switch (mode) {
-      'list' || 'plans' || 'deps' || 'artifacts' => mode,
-      _ => 'kanban',
-    };
+    if (mode == 'plans' || mode == 'deps') {
+      openPlans();
+      return;
+    }
+    if (mode == 'artifacts') {
+      selectSection(NavSection.artifacts);
+      return;
+    }
+    final normalized = mode == 'list' ? 'list' : 'kanban';
     if (normalized == state.boardViewMode) return;
     emit(state.copyWith(boardViewMode: normalized));
     final storage = _storage;

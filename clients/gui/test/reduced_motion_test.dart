@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -27,7 +28,7 @@ Widget _host(
     ),
     home: MediaQuery(
       data: MediaQueryData(disableAnimations: disableAnimations),
-      child: FTheme(
+      child: AppTheme(
         data: fTheme,
         child: Scaffold(
           body: Align(
@@ -106,7 +107,7 @@ void main() {
             const Shimmer(
               child: Row(
                 children: [
-                  Icon(FLucideIcons.clock, size: 12),
+                  Icon(LucideIcons.clock, size: 12),
                   SizedBox(width: 8),
                   Text('Agent 正在运行…'),
                 ],
@@ -131,7 +132,7 @@ void main() {
         );
         // Shimmer child content remains visible and readable.
         expect(find.text('Agent 正在运行…'), findsOneWidget);
-        expect(find.byIcon(FLucideIcons.clock), findsOneWidget);
+        expect(find.byIcon(LucideIcons.clock), findsOneWidget);
       },
     );
 

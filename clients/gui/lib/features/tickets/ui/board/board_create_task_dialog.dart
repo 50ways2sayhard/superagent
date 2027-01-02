@@ -1,6 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -197,56 +200,62 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                 Row(
                   children: [
                     Expanded(
-                      child: FSelect<String>(
+                      child: SaSelect<String>(
                         key: const Key('shell.board.create.projectSelect'),
-                        label: const Text('关联项目'),
-                        items: projectItems,
-                        control: FSelectControl.lifted(
-                          value: projectItems.containsValue(_selectedScope)
-                              ? _selectedScope
-                              : _noneSentinel,
-                          onChange: (v) {
-                            if (v != null) {
-                              setState(() => _selectedScope = v);
-                              _syncGuard();
-                            }
-                          },
-                        ),
+                        labelWidget: const Text('关联项目'),
+                        options: [
+                          for (final entry in (projectItems).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: projectItems.containsValue(_selectedScope)
+                            ? _selectedScope
+                            : _noneSentinel,
+                        onChangedNullable: (v) {
+                          if (v != null) {
+                            setState(() => _selectedScope = v);
+                            _syncGuard();
+                          }
+                        },
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: FSelect<String>(
+                      child: SaSelect<String>(
                         key: const Key('shell.board.create.roleSelect'),
-                        label: const Text('指定角色'),
-                        items: roleItems,
-                        control: FSelectControl.lifted(
-                          value: roleItems.containsValue(_selectedRole)
-                              ? _selectedRole
-                              : _noneSentinel,
-                          onChange: (v) {
-                            if (v != null) {
-                              setState(() => _selectedRole = v);
-                              _syncGuard();
-                            }
-                          },
-                        ),
+                        labelWidget: const Text('指定角色'),
+                        options: [
+                          for (final entry in (roleItems).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: roleItems.containsValue(_selectedRole)
+                            ? _selectedRole
+                            : _noneSentinel,
+                        onChangedNullable: (v) {
+                          if (v != null) {
+                            setState(() => _selectedRole = v);
+                            _syncGuard();
+                          }
+                        },
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 14),
-                FTextField.multiline(
+                SaTextField(
                   key: const Key('shell.board.create.promptField'),
-                  control: FTextFieldControl.managed(
-                    controller: _promptController,
-                    onChange: (_) {
-                      if (_error != null) setState(() => _error = null);
-                      _syncGuard();
-                    },
-                  ),
-                  label: const Text('任务要求'),
-                  description: Text(
+                  controller: _promptController,
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                    _syncGuard();
+                  },
+                  labelWidget: const Text('任务要求'),
+                  descriptionWidget: Text(
                     '支持 Markdown，描述要完成的目标、验收标准或上下文',
                     style: helperStyle,
                   ),
@@ -256,33 +265,21 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                 ),
                 if (depItems.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  FMultiSelect<String>(
+                  SaMultiSelect<String>(
                     key: const Key('shell.board.create.depsSelect'),
-                    label: const Text('前置依赖'),
-                    description: Text(
+                    labelWidget: const Text('前置依赖'),
+                    descriptionWidget: Text(
                       '可选：所选工单全部完成后再自动启动本任务',
                       style: helperStyle,
                     ),
-                    hint: const Text('选择前置工单（可多选）'),
+                    hintWidget: const Text('选择前置工单（可多选）'),
                     items: depItems,
-                    control: FMultiValueControl.lifted(
-                      value: _selectedDeps,
-                      onChange: (next) {
-                        setState(() => _selectedDeps = next);
-                        _syncGuard();
-                      },
-                    ),
-                    contentEmptyBuilder: (_, style) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 12,
-                      ),
-                      child: Text(
-                        '暂无可选前置工单',
-                        style: style.emptyTextStyle,
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
+                    selectedValues: _selectedDeps,
+                    emptyText: '暂无可选前置工单',
+                    onChanged: (next) {
+                      setState(() => _selectedDeps = next);
+                      _syncGuard();
+                    },
                   ),
                 ],
                 const SizedBox(height: 14),
@@ -297,27 +294,27 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.board.create.mode.immediate'),
                       variant: _startMode == 'immediate'
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         setState(() => _startMode = 'immediate');
                         _syncGuard();
                       },
                       child: const Text('就绪即开始'),
                     ),
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.board.create.mode.backlog'),
                       variant: _startMode == 'backlog'
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () {
+                      onPressed: () {
                         setState(() => _startMode = 'backlog');
                         _syncGuard();
                       },
@@ -353,20 +350,20 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.board.create.cancelButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: _submitting ? null : widget.guard.requestClose,
+                onPressed: _submitting ? null : widget.guard.requestClose,
                 child: const Text('取消'),
               ),
               const SizedBox(width: 10),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.board.create.submitButton'),
-                size: FButtonSizeVariant.sm,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: _submitting ? null : _handleSubmit,
+                onPressed: _submitting ? null : _handleSubmit,
                 child: Text(_submitting ? '创建中…' : '创建任务'),
               ),
             ],
