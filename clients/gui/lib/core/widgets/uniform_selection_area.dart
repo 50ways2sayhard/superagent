@@ -40,6 +40,8 @@ class _UniformSelectionAreaState extends State<UniformSelectionArea> {
   UniformSelectionRegistrar get debugRegistrar => _registrar;
 
   final UniformSelectionRegistrar _registrar = UniformSelectionRegistrar();
+  late final _UniformCopySelectionAction _copyAction =
+      _UniformCopySelectionAction(_registrar);
   final GlobalKey _hostKey = GlobalKey();
   final LayerLink _toolbarLink = LayerLink();
 
@@ -301,19 +303,11 @@ class _UniformSelectionAreaState extends State<UniformSelectionArea> {
     // Intercept keyboard CopySelectionTextIntent (Cmd/Ctrl+C) via Actions so
     // Flutter's overridable SelectableRegion copy action delegates to our
     // geometry-aware, visually ordered plain-text copy instead of gluing
-    // separate selectable leaves onto one line.
+    // separate selectable leaves onto one line. When selection is empty or
+    // focus is inside a nested EditableText, isEnabled/invoke defers to the
+    // default behavior.
     return Actions(
-      actions: <Type, Action<Intent>>{
-        CopySelectionTextIntent: CallbackAction<CopySelectionTextIntent>(
-          onInvoke: (intent) {
-            final text = _registrar.selectedPlainText();
-            if (text.isNotEmpty) {
-              Clipboard.setData(ClipboardData(text: text));
-            }
-            return null;
-          },
-        ),
-      },
+      actions: <Type, Action<Intent>>{CopySelectionTextIntent: _copyAction},
       child: SelectionArea(
         contextMenuBuilder: (menuContext, selectableRegionState) {
           // The floating drag-selection chip is redundant once the context
@@ -382,6 +376,70 @@ class _UniformSelectionAreaState extends State<UniformSelectionArea> {
         child: host(),
       ),
     );
+  }
+}
+
+class _UniformCopySelectionAction
+    extends ContextAction<CopySelectionTextIntent> {
+  _UniformCopySelectionAction(this._registrar);
+
+  final UniformSelectionRegistrar _registrar;
+
+  static bool _isFocusInEditableText() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) {
+      return false;
+    }
+    if (focusContext.widget is EditableText) {
+      return true;
+    }
+    return focusContext.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
+  @override
+  bool isEnabled(CopySelectionTextIntent intent, [BuildContext? context]) {
+    if (_isFocusInEditableText()) {
+      final caller = callingAction;
+      if (caller is ContextAction<CopySelectionTextIntent>) {
+        return caller.isEnabled(intent, context);
+      }
+      if (caller is Action<CopySelectionTextIntent>) {
+        return caller.isEnabled(intent);
+      }
+      return false;
+    }
+    return _registrar.selectedPlainText().isNotEmpty;
+  }
+
+  @override
+  bool consumesKey(CopySelectionTextIntent intent) {
+    if (_isFocusInEditableText()) {
+      final caller = callingAction;
+      if (caller is Action<CopySelectionTextIntent>) {
+        return caller.consumesKey(intent);
+      }
+      return false;
+    }
+    return super.consumesKey(intent);
+  }
+
+  @override
+  Object? invoke(CopySelectionTextIntent intent, [BuildContext? context]) {
+    if (_isFocusInEditableText()) {
+      final caller = callingAction;
+      if (caller is ContextAction<CopySelectionTextIntent>) {
+        return caller.invoke(intent, context);
+      }
+      if (caller is Action<CopySelectionTextIntent>) {
+        return caller.invoke(intent);
+      }
+      return null;
+    }
+    final text = _registrar.selectedPlainText();
+    if (text.isNotEmpty) {
+      Clipboard.setData(ClipboardData(text: text));
+    }
+    return null;
   }
 }
 

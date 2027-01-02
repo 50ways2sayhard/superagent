@@ -547,6 +547,7 @@ void main() {
     'keyboard Ctrl+C copies multi-line selection with newlines even without QuoteIntentScope',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -630,7 +631,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(copied, 'bravo charlie delta echo\nfoxtrot ');
-      debugDefaultTargetPlatformOverride = null;
     },
   );
 
@@ -638,6 +638,7 @@ void main() {
     'selectedPlainText orders virtualized ListView rows visually after scrolling up',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -760,7 +761,90 @@ void main() {
             'row-52 payload text\n'
             'row-53 payload text',
       ]);
-      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
+  testWidgets(
+    'CopySelectionTextIntent passes through when selection is empty or focus is in a nested EditableText',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      final textController = TextEditingController(text: 'editable field text');
+      addTearDown(textController.dispose);
+      final focusNode = FocusNode();
+      addTearDown(focusNode.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: UniformSelectionArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('outer static text'),
+                      TextField(
+                        key: const Key('nested.textField'),
+                        controller: textController,
+                        focusNode: focusNode,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // With empty selection and no EditableText focused, Ctrl+C is disabled
+      // and must not write to the clipboard.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(copied, isNull);
+
+      // Focus the nested TextField, select text inside it, and press Ctrl+C:
+      // UniformSelectionArea must defer to EditableText's default copy action.
+      focusNode.requestFocus();
+      await tester.pumpAndSettle();
+      textController.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 8,
+      );
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(copied, 'editable');
     },
   );
 

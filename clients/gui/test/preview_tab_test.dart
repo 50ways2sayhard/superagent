@@ -1478,6 +1478,7 @@ void main() {
     'ServerLogsDrawer preserves visual order and newlines on Ctrl+C after scrolling up, handles duplicate seqs, and keeps auto-scroll across wrapped lines',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       await tester.binding.setSurfaceSize(const Size(640, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -1615,7 +1616,6 @@ void main() {
           .toPlainText();
       expect(lines.first, contains(topExpected.trim()));
       expect(lines.last, contains(nextExpected.trim()));
-      debugDefaultTargetPlatformOverride = null;
     },
   );
 }
