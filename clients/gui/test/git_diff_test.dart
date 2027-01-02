@@ -653,9 +653,10 @@ void main() {
       cubit.updateReviewComment(firstId, 'Updated first comment');
       expect(cubit.state.reviewComments.first.body, 'Updated first comment');
 
-      final batch = cubit.takeReviewBatchMessage();
+      final batch = cubit.formatReviewBatch();
       expect(batch, contains('Updated first comment'));
       expect(batch, contains('Second comment'));
+      cubit.clearReviewComments();
       expect(cubit.state.reviewComments, isEmpty);
 
       // Mutations
@@ -2613,8 +2614,11 @@ index 3333333..4444444 100644
         'Working draft 2',
       ]);
 
-      // commitChanges clears ONLY working drafts for projPath; base & otherProjPath remain
-      expect(await cubit.commitChanges(message: 'feat: commit'), isTrue);
+      // commitAndPush clears ONLY working drafts for projPath; base & otherProjPath remain
+      expect(
+        await cubit.commitAndPush(message: 'feat: commit', push: false),
+        isTrue,
+      );
       expect(cubit.state.reviewComments, isEmpty);
 
       await cubit.setScope(GitDiffScope.base);

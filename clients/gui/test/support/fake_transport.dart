@@ -3916,30 +3916,6 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
-  Future<DecisionLogEntryView> addDecisionLog({
-    required String kind,
-    required String topic,
-    required String quote,
-    String? scope,
-    String? ticketId,
-  }) async {
-    calls.add('decision-log/add:$kind:$topic');
-    if (addDecisionError != null) {
-      throw addDecisionError!;
-    }
-    final entry = DecisionLogEntryView(
-      id: currentDecisions.length + 1,
-      kind: kind,
-      topic: topic,
-      quote: quote,
-      by: user.login,
-      at: 9000,
-    );
-    currentDecisions = [...currentDecisions, entry];
-    return entry;
-  }
-
-  @override
   Future<DecisionLogEntryView> updateDecisionLog({
     required int id,
     String? kind,

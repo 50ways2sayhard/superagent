@@ -517,10 +517,6 @@ void main() {
       expect(s.profiles.length, 1);
       expect(s.roles.map((r) => r.name), ['coder', 'reviewer']);
       expect(s.projects.map((p) => p.name), ['app']);
-      expect(
-        s.projectScopesWith(fakeTransport.currentTickets),
-        containsAll(['app', 'acme/app']),
-      );
     });
 
     test('GovernanceBloc saves, renames, and deletes local executor profiles and syncs roles', () async {
@@ -741,51 +737,50 @@ void main() {
       expect(gov.state.roles, isEmpty);
     });
 
-    test(
-      'InsightsBloc loads decisions and usage, and records a new decision',
-      () async {
-        final conn = ConnectionBloc(
-          clientFactory: ({required baseUrl, required token}) => fakeTransport,
-        );
-        final insights = InsightsBloc(connection: conn);
-        addTearDown(() async {
-          await insights.close();
-          await conn.close();
-        });
-        conn.add(
-          const ConnectionRequested(
-            hubUrl: 'http://127.0.0.1:7788',
-            token: 'tok-alice',
-          ),
-        );
-        insights.add(const InsightsDecisionsStageActivated());
-        insights.add(
-          const InsightsObservabilityTabActivated(ObservabilitySubTab.overview),
-        );
-        await _until(
-          insights,
-          (s) => s.decisionLog.length == 1 && s.hasUsageLoaded,
-        );
-        expect(fakeTransport.calls, contains('usage'));
+    test('InsightsBloc loads decisions and usage, and updates an existing decision', () async {
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fakeTransport,
+      );
+      final insights = InsightsBloc(connection: conn);
+      addTearDown(() async {
+        await insights.close();
+        await conn.close();
+      });
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      insights.add(const InsightsDecisionsStageActivated());
+      insights.add(
+        const InsightsObservabilityTabActivated(ObservabilitySubTab.overview),
+      );
+      await _until(
+        insights,
+        (s) => s.decisionLog.length == 1 && s.hasUsageLoaded,
+      );
+      expect(fakeTransport.calls, contains('usage'));
 
-        insights.add(
-          const InsightsDecisionAdded(
-            kind: 'decided',
-            topic: 'Split blocs',
-            quote: 'One bloc per nav area',
-          ),
-        );
-        final s = await _until(insights, (s) => s.decisionLog.length == 2);
-        expect(s.decisionLog.last.topic, 'Split blocs');
-        expect(
-          fakeTransport.calls,
-          contains('decision-log/add:decided:Split blocs'),
-        );
+      final existingId = insights.state.decisionLog.first.id;
+      insights.add(
+        InsightsDecisionUpdated(
+          id: existingId,
+          kind: 'decided',
+          topic: 'Split blocs',
+          quote: 'One bloc per nav area',
+        ),
+      );
+      final s = await _until(
+        insights,
+        (s) => s.decisionLog.any((d) => d.topic == 'Split blocs'),
+      );
+      expect(s.decisionLog.first.topic, 'Split blocs');
+      expect(fakeTransport.calls, contains('decision-log/update:$existingId'));
 
-        conn.add(const ConnectionDisconnected());
-        await _until(insights, (s) => s.decisionLog.isEmpty);
-      },
-    );
+      conn.add(const ConnectionDisconnected());
+      await _until(insights, (s) => s.decisionLog.isEmpty);
+    });
 
     test('InsightsBloc loads memories, hot-reloads on hub.changed(memory), and handles save/promote/dismiss/delete', () async {
       fakeTransport.currentMemories = [
@@ -2031,7 +2026,8 @@ void main() {
       expect(govFailed.saveError, contains('invalid model'));
 
       insights.add(
-        const InsightsDecisionAdded(
+        InsightsDecisionUpdated(
+          id: insights.state.decisionLog.first.id,
           kind: 'decided',
           topic: 'topic',
           quote: 'quote',

@@ -838,12 +838,13 @@ void main() {
         await tester.pump();
         expect(dialogFinder, findsOneWidget);
 
-        // 1) Unrelated decision.add succeeds -> dialog stays open.
+        // 1) Unrelated memory.save succeeds -> dialog stays open.
         env.insights.add(
-          const InsightsDecisionAdded(
-            kind: 'decided',
-            topic: 'CI',
-            quote: 'Always run tests',
+          const InsightsMemorySaved(
+            horizon: 'long_term',
+            scopeKind: 'global',
+            key: 'ci.rule',
+            abstractText: 'Always run tests',
           ),
         );
         await tester.pump();

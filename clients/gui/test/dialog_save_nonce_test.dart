@@ -1257,7 +1257,7 @@ void main() {
     );
 
     testWidgets(
-      'PromoteMemoryDialog ignores unrelated InsightsDecisionAdded success and InsightsMemorySaved error',
+      'PromoteMemoryDialog ignores unrelated InsightsMemorySaved success and error',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -1357,12 +1357,13 @@ void main() {
         );
         await tester.pump();
 
-        // 1) Unrelated decision.add succeeds -> dialog stays open.
+        // 1) Unrelated memory.save succeeds -> dialog stays open.
         insights.add(
-          const InsightsDecisionAdded(
-            kind: 'rule',
-            topic: 'ci',
-            quote: 'always test',
+          const InsightsMemorySaved(
+            horizon: 'long_term',
+            scopeKind: 'global',
+            key: 'ci.rule',
+            abstractText: 'Always test',
           ),
         );
         await tester.pump();
