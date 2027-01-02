@@ -138,7 +138,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 
 配合 [`.github/dependabot.yml`](.github/dependabot.yml) 以独立定时与手动触发方式运行（每日 UTC 03:00 定时巡检及 `workflow_dispatch` 手动触发，不作为 PR 或 Release 硬门禁，避免 npm audit API 故障/限流或新传递依赖公告阻塞无关 PR、热修与紧急发布）：
 
-- **`npm-audit`**（`ubuntu-latest`，只读 `contents: read`，Node.js `24`）：`npm ci` → `npm run audit:deps`（本地复现：`npm run audit:deps`）
+- **`npm-audit`**（`ubuntu-latest`，只读 `contents: read`，Node.js `24`）：`npm ci --ignore-scripts` → `npm run audit:deps`（本地复现：`npm run audit:deps`）
 
 ### 发布流水线与本地 Release 校验（[`.github/workflows/release.yml`](.github/workflows/release.yml)）
 

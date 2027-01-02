@@ -970,7 +970,7 @@ runs:
   steps:
     - name: Install dependencies
       shell: bash
-      run: npm ci
+      run: npm ci --ignore-scripts
 `
   validateWorkflowNpmAuditGate(
     '.github/workflows/dependency-audit.yml',
