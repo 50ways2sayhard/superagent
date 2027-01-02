@@ -2,7 +2,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -298,11 +300,15 @@ void main() {
         expect(find.text('right_dock_cubit.dart'), findsWidgets);
         expect(find.text('workspace.ts'), findsOneWidget);
         expect(
-          find.byKey(const Key('shell.gitDiff.viewModeToggle')),
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
           findsOneWidget,
         );
 
-        // Toggle Split view at >= 640px
+        // Toggle Split view at >= 640px via unified toolbar dropdown
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(
@@ -311,6 +317,10 @@ void main() {
         );
 
         // Switch back to Unified view
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.unified')));
         await tester.pumpAndSettle();
         expect(
@@ -357,6 +367,8 @@ void main() {
         repoRoot: projPath,
         files: [],
       );
+      await tester.tap(find.byKey(const Key('shell.gitDiff.toolbarOverflow')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shell.gitDiff.refreshButton')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.gitDiff.notGitRepo')), findsOneWidget);
@@ -414,10 +426,9 @@ void main() {
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: darkTheme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.dark],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(darkTheme)
+                  .copyWith(extensions: const [AppVisualTokens.dark]),
+              home: AppTheme(
                 data: darkTheme,
                 child: Scaffold(
                   body: SizedBox(
@@ -460,7 +471,11 @@ void main() {
         expect(quotedText, contains('L15'));
         expect(quotedText, contains('final String activeTabId;'));
 
-        // Click Open in IDE in toolbar
+        // Click Open in IDE in toolbar dropdown menu
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.openInIdeButton')),
         );
@@ -738,10 +753,9 @@ index 3333333..4444444 100644
         BlocProvider<ConnectionBloc>.value(
           value: conn,
           child: MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: Scaffold(
                 body: SizedBox(
@@ -919,7 +933,11 @@ index 3333333..4444444 100644
           },
         );
 
-        // Switch to Split view
+        // Switch to Split view via toolbar dropdown menu
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
 
@@ -993,6 +1011,8 @@ index 3333333..4444444 100644
         expect(find.text('检查通过 (4/4)'), findsOneWidget);
 
         // Open PR
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.openPrButton')));
         await tester.pumpAndSettle();
         expect(launchedUrls, [
@@ -1000,6 +1020,8 @@ index 3333333..4444444 100644
         ]);
 
         // Commit & Push dialog
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
         );
@@ -1020,6 +1042,8 @@ index 3333333..4444444 100644
         expect(fakePassing.calls.any((c) => c.startsWith('gitPush:')), isTrue);
 
         // Merge PR confirmation dialog
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mergePrButton')));
         await tester.pumpAndSettle();
         await tester.tap(
@@ -1084,6 +1108,8 @@ index 3333333..4444444 100644
           },
         );
         expect(find.text('检查失败 (1/2)'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.fixChecksButton')),
         );
@@ -1107,6 +1133,8 @@ index 3333333..4444444 100644
           ),
         );
         await pumpDiffTab(tester, fake: fakeNoPr);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.createPrButton')));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -1136,6 +1164,8 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
           findsOneWidget,
         );
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
           findsOneWidget,
@@ -1160,16 +1190,15 @@ index 3333333..4444444 100644
         final theme = buildSystemCjkTheme(dark: false);
         await tester.pumpWidget(
           MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: Scaffold(
                 body: Builder(
-                  builder: (ctx) => FButton(
+                  builder: (ctx) => SaButton.custom(
                     key: const Key('open-artifact-dialog'),
-                    onPress: () => showArtifactDetailDialog(
+                    onPressed: () => showArtifactDetailDialog(
                       ctx,
                       deliverable,
                       onLaunchUrl: (uri) async {
@@ -1251,6 +1280,9 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.revertFileButton')),
           findsNothing,
         );
+        // Open PR (read-only) and skipped checks label still render
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
           findsNothing,
@@ -1259,7 +1291,6 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.mergePrButton')),
           findsNothing,
         );
-        // Open PR (read-only) and skipped checks label still render
         expect(
           find.byKey(const Key('shell.gitDiff.openPrButton')),
           findsOneWidget,
@@ -1301,7 +1332,7 @@ index 3333333..4444444 100644
         // Enter edit mode on the saved comment card
         await tester.tap(find.text('编辑'));
         await tester.pumpAndSettle();
-        await tester.enterText(find.byType(FTextField), 'Edited body');
+        await tester.enterText(find.byType(SaTextField), 'Edited body');
         await tester.pumpAndSettle();
 
         // Ctrl+Enter saves the edit and does NOT submit the review batch
@@ -1342,12 +1373,12 @@ index 3333333..4444444 100644
         final theme = buildSystemCjkTheme(dark: false);
         await tester.pumpWidget(
           MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
-              child: FScaffold(
+              child: ColoredBox(
+                color: AppVisualTokens.light.canvas,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1456,14 +1487,14 @@ index 3333333..4444444 100644
         // Enter edit mode on the second comment card (the first card keeps its Delete action)
         await tester.tap(find.text('编辑').last);
         await tester.pumpAndSettle();
-        expect(find.byType(FTextField), findsOneWidget);
+        expect(find.byType(SaTextField), findsOneWidget);
 
         // 1. Delete the first card -> must not throw and second card keeps its own keyed edit state
         await tester.tap(find.text('删除').first);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('First comment'), findsNothing);
-        expect(find.byType(FTextField), findsOneWidget);
+        expect(find.byType(SaTextField), findsOneWidget);
 
         // 2. Switch files while the remaining card is still in edit mode -> must unmount cleanly without throwing
         await tester.tap(find.text('other.dart'));
@@ -1475,7 +1506,7 @@ index 3333333..4444444 100644
         await tester.pumpAndSettle();
         await tester.tap(find.text('编辑'));
         await tester.pumpAndSettle();
-        expect(find.byType(FTextField), findsOneWidget);
+        expect(find.byType(SaTextField), findsOneWidget);
 
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.clearReviewButton')),
@@ -1933,10 +1964,9 @@ index 3333333..4444444 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -1999,14 +2029,6 @@ index 3333333..4444444 100644
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('shell.gitDiff.compareMode.threeDot')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('shell.gitDiff.compareMode.twoDot')),
-          findsOneWidget,
-        );
-        expect(
           find.byKey(const Key('shell.gitDiff.repoSection.svc-a')),
           findsOneWidget,
         );
@@ -2014,6 +2036,22 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.repoSection.svc-b')),
           findsOneWidget,
         );
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.compareMode.threeDot')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.compareMode.twoDot')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
 
         // Cross-branch read-only hides write buttons & ghNoticeBanner, shows external PR button
         expect(
@@ -2021,15 +2059,17 @@ index 3333333..4444444 100644
           findsOneWidget,
         );
         expect(
+          find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
+        expect(
           find.byKey(const Key('shell.gitDiff.commitPushButton')),
           findsNothing,
         );
         expect(
           find.byKey(const Key('shell.gitDiff.createPrButton')),
-          findsNothing,
-        );
-        expect(
-          find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
           findsNothing,
         );
         expect(
@@ -2192,10 +2232,9 @@ index 3333333..4444444 100644
 
         Widget buildBar(GitStatusView status) {
           return MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: Scaffold(
                 body: GitPrActionBar(
@@ -2241,13 +2280,24 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.diffCountBadge')),
           findsOneWidget,
         );
-        expect(find.text('1 个差异文件'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffCountBadge')),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('1 个差异文件'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
           findsNothing,
         );
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(find.text('推送'), findsOneWidget);
         expect(find.text('提交并推送'), findsNothing);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
 
         // 2. Dirty working tree with 2 uncommitted changes + 1 diff file
         await tester.pumpWidget(
@@ -2268,12 +2318,28 @@ index 3333333..4444444 100644
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('1 个差异文件'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffCountBadge')),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('1 个差异文件'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
           findsOneWidget,
         );
-        expect(find.text('2 个未提交变更'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('2 个未提交变更'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         expect(find.text('提交并推送'), findsOneWidget);
       },
     );
@@ -2582,10 +2648,9 @@ index 3333333..4444444 100644
         Widget buildHost(String rootPath) => BlocProvider<ConnectionBloc>.value(
           value: conn,
           child: MaterialApp(
-            theme: theme.toApproximateMaterialTheme().copyWith(
-              extensions: const [AppVisualTokens.light],
-            ),
-            home: FTheme(
+            theme: buildAppMaterialTheme(theme)
+                .copyWith(extensions: const [AppVisualTokens.light]),
+            home: AppTheme(
               data: theme,
               child: ActionToastHost(
                 child: Scaffold(
@@ -2820,6 +2885,8 @@ index 3333333..4444444 100644
         await tester.pumpAndSettle();
 
         // 1. Without an active ticket selected -> workbench CI repair toast copy
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.fixChecksButton')),
         );
@@ -2839,6 +2906,8 @@ index 3333333..4444444 100644
         dock.openDiffTab(rootPath: projPath, projectName: 'superagent');
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.fixChecksButton')),
         );
@@ -3044,10 +3113,9 @@ index 3333333..4444444 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3098,6 +3166,10 @@ index 3333333..4444444 100644
 
         // Switch to split mode and verify virtualization + zero IntrinsicHeight
         unifiedLinesBuilt = 0;
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
 
@@ -3187,10 +3259,9 @@ index 1111111..2222222 100644
           return BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3274,10 +3345,9 @@ index 1111111..2222222 100644
               BlocProvider<TicketDetailBloc>.value(value: ticketDetail),
             ],
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3365,10 +3435,9 @@ index 1111111..2222222 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3433,6 +3502,10 @@ index 1111111..2222222 100644
         expect(highlightCalls, equals(callsAfterInitial));
 
         // Switching to split mode on the same diff also reuses cached spans
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(highlightCalls, equals(callsAfterInitial));
@@ -3686,10 +3759,9 @@ index 1111111..2222222 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3750,6 +3822,14 @@ index 1111111..2222222 100644
 
         // Hover line 5 and open InlineReviewCommentEditor, then type draft text
         final line5 = find.byKey(const Key('shell.gitDiff.line.5'));
+        final diffScrollable = find
+            .descendant(
+              of: find.byKey(const Key('shell.gitDiff.unifiedScroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(line5, 80, scrollable: diffScrollable);
+        await tester.pumpAndSettle();
         final gesture = await tester.createGesture(
           kind: PointerDeviceKind.mouse,
         );
@@ -3771,7 +3851,11 @@ index 1111111..2222222 100644
         final deleteFirstFinder = find.byKey(
           Key('shell.gitDiff.commentDelete.$firstCommentId'),
         );
-        await tester.ensureVisible(deleteFirstFinder);
+        await tester.scrollUntilVisible(
+          deleteFirstFinder,
+          -80,
+          scrollable: diffScrollable,
+        );
         await tester.pumpAndSettle();
         await tester.tap(deleteFirstFinder);
         await tester.pumpAndSettle();
@@ -3799,6 +3883,10 @@ index 1111111..2222222 100644
         expect(find.text('Edited card draft text'), findsOneWidget);
 
         // Toggle Unified -> Split -> drafts must also survive mode switch
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(find.text('Unsaved inline editor draft'), findsOneWidget);
@@ -3851,10 +3939,9 @@ index 1111111..2222222 100644
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -3928,15 +4015,14 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
               home: MediaQuery(
                 data: const MediaQueryData(
                   size: Size(1280, 800),
                   textScaler: TextScaler.linear(1.5),
                 ),
-                child: FTheme(
+                child: AppTheme(
                   data: theme,
                   child: Scaffold(
                     body: SizedBox(
@@ -3962,6 +4048,10 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(
@@ -4018,10 +4108,9 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -4126,10 +4215,9 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -4189,12 +4277,20 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         await tester.pumpAndSettle();
 
         // Toggle Unified -> Split -> Unified; the unsaved card edit must survive.
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(
           find.text('Unsaved card edit after same-file tap'),
           findsOneWidget,
         );
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.unified')));
         await tester.pumpAndSettle();
         expect(
@@ -4212,7 +4308,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
 
         final editorField = find.descendant(
           of: find.byKey(const Key('shell.gitDiff.commentEditor')),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         expect(editorField, findsOneWidget);
         await tester.enterText(editorField, 'Draft kept on same-line re-tap');
@@ -4223,6 +4319,10 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
         await tester.pumpAndSettle();
 
         // Toggle to split mode and verify the draft text did not vanish.
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.toolbarOverflow')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(find.text('Draft kept on same-line re-tap'), findsOneWidget);
@@ -4416,10 +4516,9 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
           return BlocProvider<ConnectionBloc>.value(
             value: conn,
             child: MaterialApp(
-              theme: theme.toApproximateMaterialTheme().copyWith(
-                extensions: const [AppVisualTokens.light],
-              ),
-              home: FTheme(
+              theme: buildAppMaterialTheme(theme)
+                  .copyWith(extensions: const [AppVisualTokens.light]),
+              home: AppTheme(
                 data: theme,
                 child: Scaffold(
                   body: SizedBox(
@@ -4457,7 +4556,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
 
         final editorFieldA = find.descendant(
           of: find.byKey(const Key('shell.gitDiff.commentEditor')),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         expect(editorFieldA, findsOneWidget);
         await tester.enterText(editorFieldA, 'Repo A secret draft');
@@ -4506,7 +4605,7 @@ diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
 
         final editorFieldCompare = find.descendant(
           of: find.byKey(const Key('shell.gitDiff.commentEditor')),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         expect(editorFieldCompare, findsOneWidget);
         await tester.enterText(editorFieldCompare, 'Compare ref draft');

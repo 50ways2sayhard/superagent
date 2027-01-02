@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -189,7 +190,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -313,7 +314,7 @@ void main() {
 
           await tester.pumpWidget(
             MaterialApp(
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkDarkDesktopTheme,
                 child: ActionToastHost(
                   child: MultiBlocProvider(
@@ -424,7 +425,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkDarkDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -584,7 +585,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkDarkDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -662,7 +663,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -816,7 +817,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -975,7 +976,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -1111,7 +1112,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -1247,7 +1248,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -1381,7 +1382,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -1542,7 +1543,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -1606,10 +1607,10 @@ void main() {
         expect(find.byType(ErrorCallout), findsOneWidget);
         expect(find.text('/tmp/build-artifacts'), findsOneWidget);
         expect(find.text('临时构建目录'), findsOneWidget);
-        final tempBtn = tester.widget<FButton>(
+        final tempBtn = tester.widget<SaButton>(
           find.byKey(const Key('plans.targets.addKind.temp')),
         );
-        expect(tempBtn.variant, FButtonVariant.secondary);
+        expect(tempBtn.variant, SaButtonVariant.secondary);
         expect(
           fake.calls.where((c) => c.startsWith('plans/targets/save:')),
           isEmpty,
@@ -1638,10 +1639,10 @@ void main() {
         expect(find.byKey(const Key('plans.targets.addError')), findsOneWidget);
         expect(find.text('build-tmp'), findsOneWidget);
         expect(find.text('临时构建目录'), findsOneWidget);
-        final tempBtnAfter = tester.widget<FButton>(
+        final tempBtnAfter = tester.widget<SaButton>(
           find.byKey(const Key('plans.targets.addKind.temp')),
         );
-        expect(tempBtnAfter.variant, FButtonVariant.secondary);
+        expect(tempBtnAfter.variant, SaButtonVariant.secondary);
 
         // Restore path -> clears error -> confirm closes dialog and dispatches.
         await tester.enterText(
@@ -1709,7 +1710,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -1817,7 +1818,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider.value(
                 value: plansBloc,
@@ -1912,7 +1913,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider.value(
                 value: plansBloc,
@@ -2026,7 +2027,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider.value(
                 value: plansBloc,
@@ -2053,7 +2054,7 @@ void main() {
         await tester.tap(find.text('ACCEPT'));
         await tester.pumpAndSettle();
 
-        final agentCheckbox = tester.widget<FCheckbox>(
+        final agentCheckbox = tester.widget<SaCheckbox>(
           find.byKey(const Key('plans.accept.hook.agent-clean.checkbox')),
         );
         expect(agentCheckbox.enabled, isFalse);
@@ -2167,7 +2168,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: ActionToastHost(
               child: MultiBlocProvider(
@@ -2343,7 +2344,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -2574,7 +2575,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -2707,7 +2708,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: ActionToastHost(
                 child: MultiBlocProvider(
@@ -2884,7 +2885,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
+          home: AppTheme(
             data: systemCjkLightDesktopTheme,
             child: ActionToastHost(
               child: MultiBlocProvider(

@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -143,14 +144,14 @@ Future<S> _until<S>(BlocBase<S> bloc, bool Function(S state) predicate) {
 Widget _wrapThemed({required Widget child, bool dark = false}) {
   final fTheme = dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme;
   return MaterialApp(
-    theme: fTheme.toApproximateMaterialTheme().copyWith(
+    theme: buildAppMaterialTheme(fTheme).copyWith(
       extensions: [dark ? AppVisualTokens.dark : AppVisualTokens.light],
     ),
-    builder: (context, content) => FTheme(
+    builder: (context, content) => AppTheme(
       data: fTheme,
       child: ActionToastHost(child: content!),
     ),
-    home: FScaffold(childPad: false, child: child),
+    home: Scaffold(body: child),
   );
 }
 

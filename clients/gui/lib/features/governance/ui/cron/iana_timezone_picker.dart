@@ -1,8 +1,8 @@
-import 'dart:async';
-
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/timezone/iana_timezone.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -73,83 +73,73 @@ class _IanaTimezonePickerState extends State<IanaTimezonePicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        FPopover(
-          popoverAnchor: Alignment.topLeft,
-          childAnchor: Alignment.bottomLeft,
-          spacing: const FPortalSpacing(4),
-          hideRegion: FPopoverHideRegion.excludeChild,
-          popoverBuilder: (menuContext, popoverController) =>
-              _IanaTimezoneDropdownBody(
-                options: _allOptions,
-                selectedTimezone: currentTz,
-                onSelect: (tzId) {
-                  unawaited(popoverController.hide());
-                  _selectTimezone(tzId);
-                },
-              ),
-          builder: (ctx, popoverController, _) => FTextField(
+        SaPopover(
+          alignEnd: false,
+          popupGap: 4,
+          minWidth: 340,
+          maxWidth: 340,
+          bare: true,
+          contentBuilder: (menuContext, close) => _IanaTimezoneDropdownBody(
+            options: _allOptions,
+            selectedTimezone: currentTz,
+            onSelect: (tzId) {
+              close();
+              _selectTimezone(tzId);
+            },
+          ),
+          triggerBuilder: (ctx, _, toggle) => SaTextField(
             key: const Key('shell.cron.tzField'),
             enabled: widget.enabled,
-            control: FTextFieldControl.managed(
-              controller: widget.controller,
-              onChange: (value) {
-                if (value.text == _lastText) return;
-                _lastText = value.text;
-                widget.onChanged();
-              },
-            ),
-            label: const Text('时区'),
-            description: Text(
+            controller: widget.controller,
+            onChanged: (value) {
+              if (value == _lastText) return;
+              _lastText = value;
+              widget.onChanged();
+            },
+            labelWidget: const Text('时区'),
+            descriptionWidget: Text(
               offsetHint != null
                   ? '当前偏移：$offsetHint · 从内置 IANA 时区库选择，留空为本机时区'
                   : '从内置 IANA 时区库选择，留空为本机时区',
               style: helperStyle,
             ),
             hint: '留空为本机时区（例如：America/New_York、Asia/Shanghai）',
-            prefixBuilder: (_, _, _) => Padding(
-              padding: const EdgeInsets.only(left: 10, right: 6),
-              child: Icon(
-                FLucideIcons.globe,
-                size: 14,
-                color: theme.colors.mutedForeground,
-              ),
+            leading: Icon(
+              LucideIcons.globe,
+              size: 14,
+              color: theme.colors.mutedForeground,
             ),
-            suffixBuilder: (_, _, _) => Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.enabled && currentTz.isNotEmpty)
-                    AppIconButton.compact(
-                      key: const Key('shell.cron.tzClear'),
-                      semanticLabel: '清除时区',
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
-                      padding: const EdgeInsets.all(4),
-                      onPress: () => _selectTimezone(''),
-                      child: Icon(
-                        FLucideIcons.x,
-                        size: 13,
-                        color: theme.colors.mutedForeground,
-                      ),
-                    ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.enabled && currentTz.isNotEmpty)
                   AppIconButton.compact(
-                    key: const Key('shell.cron.tzDropdown'),
-                    semanticLabel: '选择内置 IANA 时区',
+                    key: const Key('shell.cron.tzClear'),
+                    semanticLabel: '清除时区',
                     borderRadius: BorderRadius.circular(
                       AppVisualTokens.radiusXs,
                     ),
                     padding: const EdgeInsets.all(4),
-                    onPress: widget.enabled ? popoverController.toggle : null,
+                    onPress: () => _selectTimezone(''),
                     child: Icon(
-                      FLucideIcons.chevronDown,
-                      size: 14,
+                      LucideIcons.x,
+                      size: 13,
                       color: theme.colors.mutedForeground,
                     ),
                   ),
-                ],
-              ),
+                AppIconButton.compact(
+                  key: const Key('shell.cron.tzDropdown'),
+                  semanticLabel: '选择内置 IANA 时区',
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                  padding: const EdgeInsets.all(4),
+                  onPress: widget.enabled ? toggle : null,
+                  child: Icon(
+                    LucideIcons.chevronDown,
+                    size: 14,
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -207,24 +197,19 @@ class _IanaTimezoneDropdownBodyState extends State<_IanaTimezoneDropdownBody> {
         maxHeight: 300,
         header: Padding(
           padding: const EdgeInsets.all(8),
-          child: FTextField(
+          child: SaTextField(
             key: const Key('shell.cron.tzSearchField'),
-            label: const Text('搜索 IANA 时区'),
+            labelWidget: const Text('搜索 IANA 时区'),
             hint: '输入城市、区域或 UTC 偏移（如 London、+8）…',
-            control: FTextFieldControl.managed(
-              controller: _searchCtrl,
-              onChange: (v) {
-                if (v.text == _query) return;
-                setState(() => _query = v.text);
-              },
-            ),
-            prefixBuilder: (_, _, _) => Padding(
-              padding: const EdgeInsets.only(left: 8, right: 6),
-              child: Icon(
-                FLucideIcons.search,
-                size: 13,
-                color: theme.colors.mutedForeground,
-              ),
+            controller: _searchCtrl,
+            onChanged: (v) {
+              if (v == _query) return;
+              setState(() => _query = v);
+            },
+            leading: Icon(
+              LucideIcons.search,
+              size: 13,
+              color: theme.colors.mutedForeground,
             ),
           ),
         ),
@@ -316,7 +301,7 @@ class _TimezoneRow extends StatelessWidget {
             ),
           ),
           if (selected)
-            Icon(FLucideIcons.check, size: 13, color: tokens.textPrimary),
+            Icon(LucideIcons.check, size: 13, color: tokens.textPrimary),
         ],
       ),
     );

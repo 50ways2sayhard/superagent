@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -14,6 +17,8 @@ import '../shared/governance_detail_chrome.dart';
 import '../shared/governance_detail_lifecycle.dart';
 import '../shared/plan_selector_field.dart';
 import 'iana_timezone_picker.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
@@ -406,11 +411,9 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                     ? const SizedBox(
                         width: 14,
                         height: 14,
-                        child: FCircularProgress(
-                          size: FCircularProgressSizeVariant.xs,
-                        ),
+                        child: SaSpinner(size: SaSpinnerSize.sm),
                       )
-                    : const Icon(FLucideIcons.play, size: 14),
+                    : const Icon(LucideIcons.play, size: 14),
                 title: Text(widget.isRunning ? '执行中…' : '立即执行'),
                 onPress: widget.isRunning
                     ? null
@@ -418,7 +421,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
               ),
               GovernanceDetailMenuAction(
                 prefix: Icon(
-                  FLucideIcons.trash2,
+                  LucideIcons.trash2,
                   size: 14,
                   color: tokens.dangerText,
                 ),
@@ -433,7 +436,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
         // Header summary card
         GovernanceDetailHeroCard(
           crossAxisAlignment: CrossAxisAlignment.center,
-          icon: FLucideIcons.calendarClock,
+          icon: LucideIcons.calendarClock,
           iconSize: 20,
           active: _enabled,
           switchKey: const Key('shell.cron.enabledSwitch'),
@@ -506,26 +509,24 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                 ),
               ),
               const SizedBox(height: 12),
-              FTextField(
+              SaTextField(
                 key: const Key('shell.cron.nameField'),
                 enabled: isAdmin,
-                control: FTextFieldControl.managed(
-                  controller: _nameCtrl,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('任务标识'),
-                description: Text('仅支持字母、数字、. _ -', style: helperStyle),
+                controller: _nameCtrl,
+                onChanged: (_) => setState(() {}),
+                labelWidget: const Text('任务标识'),
+                descriptionWidget: Text('仅支持字母、数字、. _ -', style: helperStyle),
                 hint: '例如：daily-digest',
               ),
               const SizedBox(height: 12),
-              FTextField.multiline(
+              SaTextField(
                 key: const Key('shell.cron.promptField'),
                 enabled: isAdmin,
                 minLines: 3,
                 maxLines: 5,
-                control: FTextFieldControl.managed(controller: _promptCtrl),
-                label: const Text('执行指令'),
-                description: Text(
+                controller: _promptCtrl,
+                labelWidget: const Text('执行指令'),
+                descriptionWidget: Text(
                   'Prompt，可留空以使用 rules.yaml 规则',
                   style: helperStyle,
                 ),
@@ -550,23 +551,26 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '指定角色',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.roleSelect'),
-                            control: FSelectControl.lifted(
-                              value: _role ?? '',
-                              onChange: (v) {
-                                if (!isAdmin) return;
-                                setState(() {
-                                  _role = (v == null || v.isEmpty) ? null : v;
-                                });
-                              },
-                            ),
+                            semanticLabel: '指定角色',
+                            enabled: isAdmin,
+                            value: _role ?? '',
                             format: (v) => v.isEmpty ? '自动分配' : v,
-                            children: [
-                              FSelectItem(title: const Text('自动分配'), value: ''),
+                            options: [
+                              const SaSelectOption<String>(
+                                value: '',
+                                label: '自动分配',
+                              ),
                               for (final r in roleNames)
-                                FSelectItem(title: Text(r), value: r),
+                                SaSelectOption<String>(value: r, label: r),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() {
+                                _role = v.isEmpty ? null : v;
+                              });
+                            },
                           ),
                         ),
                       ],
@@ -586,28 +590,26 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '关联项目',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.projectSelect'),
-                            control: FSelectControl.lifted(
-                              value: _project ?? '',
-                              onChange: (v) {
-                                if (!isAdmin) return;
-                                setState(() {
-                                  _project = (v == null || v.isEmpty)
-                                      ? null
-                                      : v;
-                                });
-                              },
-                            ),
+                            semanticLabel: '关联项目',
+                            enabled: isAdmin,
+                            value: _project ?? '',
                             format: (v) => v.isEmpty ? '无特定项目' : v,
-                            children: [
-                              FSelectItem(
-                                title: const Text('无特定项目'),
+                            options: [
+                              const SaSelectOption<String>(
                                 value: '',
+                                label: '无特定项目',
                               ),
                               for (final p in projectNames)
-                                FSelectItem(title: Text(p), value: p),
+                                SaSelectOption<String>(value: p, label: p),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() {
+                                _project = v.isEmpty ? null : v;
+                              });
+                            },
                           ),
                         ),
                       ],
@@ -627,27 +629,27 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '工单模式',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.ticketModeSelect'),
-                            control: FSelectControl.lifted(
-                              value: _ticketMode,
-                              onChange: (v) {
-                                if (!isAdmin || v == null) return;
-                                setState(() => _ticketMode = v);
-                              },
-                            ),
+                            semanticLabel: '工单模式',
+                            enabled: isAdmin,
+                            value: _ticketMode,
                             format: (v) =>
                                 v == 'long_lived' ? '复用长期工单' : '每次新建工单',
-                            children: const [
-                              FSelectItem(
-                                title: Text('每次新建工单'),
+                            options: const [
+                              SaSelectOption<String>(
                                 value: 'per_run',
+                                label: '每次新建工单',
                               ),
-                              FSelectItem(
-                                title: Text('复用长期工单'),
+                              SaSelectOption<String>(
                                 value: 'long_lived',
+                                label: '复用长期工单',
                               ),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() => _ticketMode = v);
+                            },
                           ),
                         ),
                       ],
@@ -667,25 +669,34 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                         const SizedBox(height: 4),
                         Semantics(
                           label: '投递目标',
-                          child: FSelect<String>.rich(
+                          child: SaSelect<String>(
                             key: const Key('shell.cron.targetKindSelect'),
-                            control: FSelectControl.lifted(
-                              value: _targetKind,
-                              onChange: (v) {
-                                if (!isAdmin || v == null) return;
-                                setState(() => _targetKind = v);
-                              },
-                            ),
+                            semanticLabel: '投递目标',
+                            enabled: isAdmin,
+                            value: _targetKind,
                             format: (v) => switch (v) {
                               'main' => '主会话',
                               'plan' => '指定计划',
                               _ => '工单',
                             },
-                            children: const [
-                              FSelectItem(title: Text('工单'), value: 'ticket'),
-                              FSelectItem(title: Text('主会话'), value: 'main'),
-                              FSelectItem(title: Text('指定计划'), value: 'plan'),
+                            options: const [
+                              SaSelectOption<String>(
+                                value: 'ticket',
+                                label: '工单',
+                              ),
+                              SaSelectOption<String>(
+                                value: 'main',
+                                label: '主会话',
+                              ),
+                              SaSelectOption<String>(
+                                value: 'plan',
+                                label: '指定计划',
+                              ),
                             ],
+                            onChanged: (v) {
+                              if (!isAdmin) return;
+                              setState(() => _targetKind = v);
+                            },
                           ),
                         ),
                       ],
@@ -753,14 +764,14 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                     (_CronScheduleMode.interval, '固定间隔'),
                     (_CronScheduleMode.expression, '自定义 Cron'),
                   ])
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.cron.mode.${entry.$1.name}'),
                       variant: _mode == entry.$1
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: isAdmin
+                      onPressed: isAdmin
                           ? () => setState(() => _mode = entry.$1)
                           : null,
                       child: Text(entry.$2),
@@ -774,14 +785,14 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                   runSpacing: 6,
                   children: [
                     for (var d = 0; d < 7; d++)
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.cron.weekday.$d'),
                         variant: _weekdays.contains(d)
-                            ? FButtonVariant.primary
-                            : FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                            ? SaButtonVariant.primary
+                            : SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isAdmin
+                        onPressed: isAdmin
                             ? () => setState(() {
                                 if (!_weekdays.remove(d)) _weekdays.add(d);
                               })
@@ -794,28 +805,27 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
               ],
               if (_mode == _CronScheduleMode.daily ||
                   _mode == _CronScheduleMode.weekly) ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.cron.timesField'),
                   enabled: isAdmin,
-                  control: FTextFieldControl.managed(
-                    controller: _timesCtrl,
-                    onChange: (_) => setState(() {}),
+                  controller: _timesCtrl,
+                  onChanged: (_) => setState(() {}),
+                  labelWidget: const Text('触发时间'),
+                  descriptionWidget: Text(
+                    'HH:MM 格式，多个用逗号分隔',
+                    style: helperStyle,
                   ),
-                  label: const Text('触发时间'),
-                  description: Text('HH:MM 格式，多个用逗号分隔', style: helperStyle),
                   hint: '09:00, 18:00',
                 ),
               ] else if (_mode == _CronScheduleMode.interval) ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.cron.intervalField'),
                   enabled: isAdmin,
                   keyboardType: TextInputType.number,
-                  control: FTextFieldControl.managed(
-                    controller: _intervalMinsCtrl,
-                    onChange: (_) => setState(() {}),
-                  ),
-                  label: const Text('间隔分钟数'),
-                  description: Text('请输入大于 0 的整数分钟数', style: helperStyle),
+                  controller: _intervalMinsCtrl,
+                  onChanged: (_) => setState(() {}),
+                  labelWidget: const Text('间隔分钟数'),
+                  descriptionWidget: Text('请输入大于 0 的整数分钟数', style: helperStyle),
                   hint: '60',
                 ),
                 if (intervalError != null) ...[
@@ -829,15 +839,16 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                   ),
                 ],
               ] else ...[
-                FTextField(
+                SaTextField(
                   key: const Key('shell.cron.exprField'),
                   enabled: isAdmin,
-                  control: FTextFieldControl.managed(
-                    controller: _cronExprCtrl,
-                    onChange: (_) => setState(() {}),
+                  controller: _cronExprCtrl,
+                  onChanged: (_) => setState(() {}),
+                  labelWidget: const Text('Cron 表达式'),
+                  descriptionWidget: Text(
+                    '标准 5 段格式：分 时 日 月 周',
+                    style: helperStyle,
                   ),
-                  label: const Text('Cron 表达式'),
-                  description: Text('标准 5 段格式：分 时 日 月 周', style: helperStyle),
                   hint: '0 9 * * 1-5',
                 ),
               ],
@@ -932,12 +943,12 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
           const SizedBox(height: 16),
           GovernanceDetailActionBar(
             leading: !widget.isCreating && existingJob != null
-                ? FButton(
+                ? SaButton.custom(
                     key: const Key('shell.cron.deleteButton'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.sm,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: widget.isBusy
+                    onPressed: widget.isBusy
                         ? null
                         : () => widget.onDelete(existingJob.job),
                     child: Text(
@@ -948,47 +959,45 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                 : null,
             trailing: [
               if (widget.isCreating || existingJob == null) ...[
-                FButton(
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
+                SaButton.custom(
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : _handleBack,
+                  onPressed: widget.isBusy ? null : _handleBack,
                   child: const Text('取消'),
                 ),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.cron.saveButton'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : _submitSave,
+                  onPressed: widget.isBusy ? null : _submitSave,
                   child: Text(widget.isBusy ? '创建中…' : '创建任务'),
                 ),
               ] else ...[
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.cron.editorRunNow'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: widget.isRunning
+                  leading: widget.isRunning
                       ? const SizedBox(
                           width: 12,
                           height: 12,
-                          child: FCircularProgress(
-                            size: FCircularProgressSizeVariant.xs,
-                          ),
+                          child: SaSpinner(size: SaSpinnerSize.sm),
                         )
-                      : const Icon(FLucideIcons.play, size: 12),
-                  onPress: (widget.isBusy || widget.isRunning)
+                      : const Icon(LucideIcons.play, size: 12),
+                  onPressed: (widget.isBusy || widget.isRunning)
                       ? null
                       : () => widget.onRunNow(existingJob.job),
                   child: Text(widget.isRunning ? '执行中…' : '立即执行'),
                 ),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.cron.saveButton'),
-                  variant: FButtonVariant.primary,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.primary,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : _submitSave,
+                  onPressed: widget.isBusy ? null : _submitSave,
                   child: Text(widget.isBusy ? '保存中…' : '保存任务'),
                 ),
               ],

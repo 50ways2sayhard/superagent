@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -18,6 +20,10 @@ import '../../state/governance_search_query.dart';
 import 'hook_editor_dialog.dart';
 import 'hook_test_result_panel.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
 
 /// Settings → Hooks management stage: configure global & project lifecycle Hooks
 /// and inspect recent execution runs with log viewing and manual retry.
@@ -111,17 +117,16 @@ class _HooksStageState extends State<HooksStage> {
     try {
       final log = await bloc.readHookRunLog(run.id);
       if (!mounted) return;
-      await showFDialog<void>(
+      await showAppDialog<void>(
         context: context,
-        builder: (dialogCtx, style, animation) => FDialog(
-          animation: animation,
+        builder: (dialogCtx) => SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 380,
             maxWidth: 680,
             maxHeight: 540,
           ),
-          builder: (innerCtx, _) => SingleChildScrollView(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -129,7 +134,7 @@ class _HooksStageState extends State<HooksStage> {
               children: [
                 Text(
                   '$hookTabLabel日志 · ${run.hookName}',
-                  style: innerCtx.theme.typography.body.md.copyWith(
+                  style: dialogCtx.theme.typography.body.md.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -137,7 +142,7 @@ class _HooksStageState extends State<HooksStage> {
                 ConstrainedBox(
                   constraints: BoxConstraints(
                     maxHeight: responsiveDialogMaxHeight(
-                      innerCtx,
+                      dialogCtx,
                       maxHeight: 360,
                       reservedHeight: 140,
                     ),
@@ -148,7 +153,7 @@ class _HooksStageState extends State<HooksStage> {
                           ? log!.content
                           : '（无日志输出）',
                       style: buildMonoTextStyle(
-                        base: innerCtx.theme.typography.body.xs,
+                        base: dialogCtx.theme.typography.body.xs,
                       ),
                     ),
                   ),
@@ -157,10 +162,10 @@ class _HooksStageState extends State<HooksStage> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
+                    SaButton.custom(
+                      variant: SaButtonVariant.outline,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(),
+                      onPressed: () => Navigator.of(dialogCtx).pop(),
                       child: const Text('关闭'),
                     ),
                   ],
@@ -257,26 +262,15 @@ class _HooksStageState extends State<HooksStage> {
                 : MediaQuery.sizeOf(context).width;
             final compactToolbar = effectiveWidth < 520;
             return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.softCard,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusLg,
-                    ),
-                  ),
-                  child: Text(
-                    countLabel,
-                    key: const Key('shell.hooks.countPill'),
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textPrimary,
-                    ),
+                Text(
+                  countLabel,
+                  key: const Key('shell.hooks.countPill'),
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: context.saTokens.onSurfaceVariant,
                   ),
                 ),
                 SizedBox(width: compactToolbar ? 8 : 12),
@@ -303,21 +297,21 @@ class _HooksStageState extends State<HooksStage> {
                   AppIconButton(
                     key: const Key('shell.hooks.refreshRuns'),
                     semanticLabel: '刷新运行记录',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => context.read<GovernanceBloc>().add(
                       const GovernanceHookRunsRequested(),
                     ),
-                    child: const Icon(FLucideIcons.refreshCw, size: 14),
+                    child: const Icon(LucideIcons.refreshCw, size: 14),
                   )
                 else
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.hooks.refreshRuns'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.refreshCw, size: 13),
-                    onPress: () => context.read<GovernanceBloc>().add(
+                    leading: const Icon(LucideIcons.refreshCw, size: 13),
+                    onPressed: () => context.read<GovernanceBloc>().add(
                       const GovernanceHookRunsRequested(),
                     ),
                     child: const Text('刷新运行记录'),
@@ -355,14 +349,14 @@ class _HooksStageState extends State<HooksStage> {
           emptyBuilder: (_) => !hooksSupported
               ? StageEmptyCard(
                   cardKey: const Key('shell.hooks.unsupportedEmpty'),
-                  icon: FLucideIcons.triangleAlert,
+                  icon: LucideIcons.triangleAlert,
                   title: '当前 Hub 暂不支持$lifecycleHooksLabel',
                   description:
                       '请升级并重启 Hub（superagent daemon restart）后，即可在此配置全局或项目级$lifecycleHooksLabel。',
                 )
               : StageEmptyCard.roleAware(
                   cardKey: const Key('shell.hooks.empty'),
-                  icon: FLucideIcons.webhook,
+                  icon: LucideIcons.webhook,
                   title: '暂未配置$hookTabLabel',
                   isAdmin: isAdmin,
                   adminDescription:
@@ -372,35 +366,47 @@ class _HooksStageState extends State<HooksStage> {
           contentBuilder: (_, _) => filtered.isEmpty
               ? StageEmptyCard(
                   cardKey: const Key('shell.hooks.emptyFiltered'),
-                  icon: FLucideIcons.webhook,
+                  icon: LucideIcons.webhook,
                   title: '没有匹配的$hookTabLabel配置',
                   description: '当前筛选条件下未找到匹配的$hookTabLabel规则，可清除筛选条件后重试。',
                   liveStatus: true,
-                  action: FButton(
+                  action: SaButton.custom(
                     key: const Key('shell.hooks.clearFilters'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => setState(() => _searchQuery = ''),
+                    onPressed: () => setState(() => _searchQuery = ''),
                     child: const Text('清除筛选'),
                   ),
                 )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final hook in filtered)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Container(
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: context.saTokens.outlineVariant),
+                      bottom: BorderSide(
+                        color: context.saTokens.outlineVariant,
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final (idx, hook) in filtered.indexed)
+                        Container(
                           key: Key('shell.hooks.card.${hook.id}'),
-                          padding: const EdgeInsets.all(14),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 14,
+                          ),
                           decoration: BoxDecoration(
-                            color: tokens.panel,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusMd,
-                            ),
-                            border: Border.all(color: tokens.borderSubtle),
+                            border: idx > 0
+                                ? Border(
+                                    top: BorderSide(
+                                      color: context.saTokens.outlineVariant,
+                                    ),
+                                  )
+                                : null,
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -421,8 +427,8 @@ class _HooksStageState extends State<HooksStage> {
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
-                                    FBadge(
-                                      variant: FBadgeVariant.secondary,
+                                    SaBadge.custom(
+                                      variant: SaBadgeVariant.neutral,
                                       child: Text(
                                         hook.scope == 'global'
                                             ? '全局'
@@ -430,13 +436,13 @@ class _HooksStageState extends State<HooksStage> {
                                       ),
                                     ),
                                     if (!hook.enabled)
-                                      FBadge(
-                                        variant: FBadgeVariant.outline,
+                                      SaBadge.custom(
+                                        variant: SaBadgeVariant.outline,
                                         child: const Text('已停用'),
                                       ),
                                     for (final ev in hook.on)
-                                      FBadge(
-                                        variant: FBadgeVariant.outline,
+                                      SaBadge.custom(
+                                        variant: SaBadgeVariant.outline,
                                         child: Text(hookEventLabel(ev)),
                                       ),
                                   ],
@@ -475,8 +481,8 @@ class _HooksStageState extends State<HooksStage> {
                                           ),
                                           label: hook.enabled ? '停用' : '启用',
                                           icon: hook.enabled
-                                              ? FLucideIcons.circlePause
-                                              : FLucideIcons.circlePlay,
+                                              ? LucideIcons.circlePause
+                                              : LucideIcons.circlePlay,
                                           onPress: isSaving
                                               ? null
                                               : () => context
@@ -495,7 +501,7 @@ class _HooksStageState extends State<HooksStage> {
                                             'shell.hooks.card.${hook.id}.edit',
                                           ),
                                           label: '编辑',
-                                          icon: FLucideIcons.pencil,
+                                          icon: LucideIcons.pencil,
                                           onPress: isSaving
                                               ? null
                                               : () => _openEditor(hook),
@@ -505,7 +511,7 @@ class _HooksStageState extends State<HooksStage> {
                                             'shell.hooks.card.${hook.id}.delete',
                                           ),
                                           label: '删除',
-                                          icon: FLucideIcons.trash2,
+                                          icon: LucideIcons.trash2,
                                           destructive: true,
                                           onPress: isSaving
                                               ? null
@@ -544,8 +550,8 @@ class _HooksStageState extends State<HooksStage> {
                             ],
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
         ),
         const SizedBox(height: 20),
@@ -564,16 +570,16 @@ class _HooksStageState extends State<HooksStage> {
         else if (filteredRuns.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.hooks.runs.emptyFiltered'),
-            icon: FLucideIcons.webhook,
+            icon: LucideIcons.webhook,
             title: '没有匹配的执行记录',
             description: '当前筛选条件下未找到匹配的$hookTabLabel执行记录，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            action: SaButton.custom(
               key: const Key('shell.hooks.runs.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )
@@ -596,7 +602,7 @@ class _HooksStageState extends State<HooksStage> {
     required HookRunView run,
     required bool isAdmin,
     required bool isSaving,
-    required FThemeData theme,
+    required AppThemeData theme,
     required AppVisualTokens tokens,
   }) {
     final runActions = <CompactActionItem>[
@@ -604,14 +610,14 @@ class _HooksStageState extends State<HooksStage> {
         CompactActionItem(
           key: Key('shell.hooks.run.${run.id}.log'),
           label: '日志',
-          icon: FLucideIcons.fileText,
+          icon: LucideIcons.fileText,
           onPress: () => _showLog(run),
         ),
       if (run.canRetry && isAdmin)
         CompactActionItem(
           key: Key('shell.hooks.run.${run.id}.retry'),
           label: '重试',
-          icon: FLucideIcons.rotateCcw,
+          icon: LucideIcons.rotateCcw,
           onPress: isSaving
               ? null
               : () => context.read<GovernanceBloc>().add(
@@ -619,61 +625,58 @@ class _HooksStageState extends State<HooksStage> {
                 ),
         ),
     ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        key: Key('shell.hooks.run.${run.id}'),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: tokens.panel,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-          border: Border.all(color: tokens.borderSubtle),
+    return Container(
+      key: Key('shell.hooks.run.${run.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: context.saTokens.outlineVariant),
         ),
-        child: CompactActionCluster(
-          collapseBelowWidth: 420,
-          overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
-          leading: Row(
-            children: [
-              FBadge(
-                variant: run.status == 'failed' || run.status == 'timed_out'
-                    ? FBadgeVariant.destructive
-                    : run.status == 'succeeded'
-                    ? FBadgeVariant.secondary
-                    : FBadgeVariant.outline,
-                child: Text(run.statusLabel),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+      ),
+      child: CompactActionCluster(
+        collapseBelowWidth: 420,
+        overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
+        leading: Row(
+          children: [
+            SaBadge.custom(
+              variant: run.status == 'failed' || run.status == 'timed_out'
+                  ? SaBadgeVariant.error
+                  : run.status == 'succeeded'
+                  ? SaBadgeVariant.neutral
+                  : SaBadgeVariant.outline,
+              child: Text(run.statusLabel),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (run.durationMs != null || run.error != null)
                     Text(
-                      '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+                      [
+                        if (run.durationMs != null)
+                          '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
+                        if (run.error != null) run.error!,
+                      ].join(' · '),
                       style: theme.typography.body.xs.copyWith(
-                        fontWeight: FontWeight.w600,
+                        color: theme.colors.mutedForeground,
                       ),
                     ),
-                    if (run.durationMs != null || run.error != null)
-                      Text(
-                        [
-                          if (run.durationMs != null)
-                            '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
-                          if (run.error != null) run.error!,
-                        ].join(' · '),
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
-                  ],
-                ),
+                ],
               ),
-            ],
-          ),
-          primaryAction: runActions.isNotEmpty ? runActions.first : null,
-          secondaryActions: runActions.length > 1
-              ? runActions.sublist(1)
-              : const [],
+            ),
+          ],
         ),
+        primaryAction: runActions.isNotEmpty ? runActions.first : null,
+        secondaryActions: runActions.length > 1
+            ? runActions.sublist(1)
+            : const [],
       ),
     );
   }

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/ui/shared/governance_unsaved_guard.dart';
@@ -11,6 +13,8 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Semantic severity levels for shell and workspace readiness banners.
 enum ShellBannerSeverity { danger, warning, info }
@@ -222,7 +226,7 @@ class ShellStatusBanner extends StatelessWidget {
 
 /// Single prioritized global banner host. Renders only the highest-priority
 /// active alert in the top slot and exposes remaining active alerts via a
-/// trailing Forui [FPopover] overflow button.
+/// trailing [SaPopover] overflow button.
 class ShellBannerHost extends StatelessWidget {
   final HubConnectionState conn;
   final bool isMainSessionSection;
@@ -307,12 +311,11 @@ class ShellBannerHost extends StatelessWidget {
       final viewportWidth = MediaQuery.sizeOf(context).width;
       final popoverMaxWidth = (viewportWidth - 24).clamp(0.0, 460.0);
       final overflowLabel = formatShellBannerOverflowLabel(secondary);
-      overflowTrigger = FPopover(
-        popoverAnchor: Alignment.topRight,
-        childAnchor: Alignment.bottomRight,
-        hideRegion: FPopoverHideRegion.excludeChild,
-        constraints: FPortalConstraints(maxWidth: popoverMaxWidth),
-        popoverBuilder: (popoverContext, controller) {
+      overflowTrigger = SaPopover(
+        alignEnd: true,
+        padding: EdgeInsets.zero,
+        maxWidth: popoverMaxWidth,
+        contentBuilder: (popoverContext, close) {
           final tokens = popoverContext.visualTokens;
           final clampedWidth = (MediaQuery.sizeOf(popoverContext).width - 24)
               .clamp(0.0, 460.0);
@@ -342,7 +345,7 @@ class ShellBannerHost extends StatelessWidget {
                           horizontal: 12,
                           vertical: 10,
                         ),
-                        onActionTriggered: controller.hide,
+                        onActionTriggered: close,
                         navigationContext: context,
                       ),
                     ),
@@ -351,12 +354,12 @@ class ShellBannerHost extends StatelessWidget {
             ),
           );
         },
-        builder: (context, controller, child) => FButton(
+        triggerBuilder: (context, _, toggle) => SaButton.custom(
           key: const Key('shell.bannerOverflowTrigger'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: controller.toggle,
+          onPressed: toggle,
           child: Text(overflowLabel),
         ),
       );
@@ -390,7 +393,7 @@ class ErrorNotificationBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.errorBanner'),
       severity: ShellBannerSeverity.danger,
-      icon: FLucideIcons.triangleAlert,
+      icon: LucideIcons.triangleAlert,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
       liveStatusLabel: message,
@@ -401,13 +404,13 @@ class ErrorNotificationBanner extends StatelessWidget {
         AppIconButton(
           key: const Key('shell.errorBanner.dismiss'),
           semanticLabel: '关闭错误提示',
-          variant: FButtonVariant.ghost,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.ghost,
+          size: SaButtonSize.xs,
           onPress: () {
             onActionTriggered?.call();
             context.read<ConnectionBloc>().add(const ConnectionErrorCleared());
           },
-          child: Icon(FLucideIcons.x, size: 14, color: tokens.dangerText),
+          child: Icon(LucideIcons.x, size: 14, color: tokens.dangerText),
         ),
       ],
     );
@@ -438,7 +441,7 @@ class HubUnreachableBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.hubOfflineBanner'),
       severity: ShellBannerSeverity.danger,
-      icon: FLucideIcons.wifiOff,
+      icon: LucideIcons.wifiOff,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
       liveStatusLabel: message,
@@ -447,12 +450,12 @@ class HubUnreachableBanner extends StatelessWidget {
       overflowTrigger: overflowTrigger,
       actions: [
         if (conn.localHubSupported && conn.isLocalMode)
-          FButton(
+          SaButton.custom(
             key: const Key('shell.hubRestartLocalButton'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: conn.checkingHealth
+            onPressed: conn.checkingHealth
                 ? null
                 : () async {
                     final bloc = context.read<ConnectionBloc>();
@@ -474,21 +477,19 @@ class HubUnreachableBanner extends StatelessWidget {
                   },
             child: const Text('重启本机服务'),
           ),
-        FButton(
+        SaButton.custom(
           key: const Key('shell.hubRetryButton'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          prefix: conn.checkingHealth
+          leading: conn.checkingHealth
               ? const SizedBox(
                   width: 12,
                   height: 12,
-                  child: FCircularProgress(
-                    size: FCircularProgressSizeVariant.xs,
-                  ),
+                  child: SaSpinner(size: SaSpinnerSize.sm),
                 )
               : null,
-          onPress: conn.checkingHealth
+          onPressed: conn.checkingHealth
               ? null
               : () {
                   onActionTriggered?.call();
@@ -527,7 +528,7 @@ class RealtimeDegradedBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.realtimeDegradedBanner'),
       severity: ShellBannerSeverity.warning,
-      icon: FLucideIcons.wifiOff,
+      icon: LucideIcons.wifiOff,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
       liveStatusLabel: message,
@@ -535,12 +536,12 @@ class RealtimeDegradedBanner extends StatelessWidget {
       padding: padding,
       overflowTrigger: overflowTrigger,
       actions: [
-        FButton(
+        SaButton.custom(
           key: const Key('shell.realtimeRefreshButton'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: () {
+          onPressed: () {
             onActionTriggered?.call();
             context.read<ConnectionBloc>().add(const ConnectionRefreshed());
           },
@@ -581,7 +582,7 @@ class PauseBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.pauseBanner'),
       severity: ShellBannerSeverity.warning,
-      icon: FLucideIcons.circlePause,
+      icon: LucideIcons.circlePause,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.status : null,
       liveStatusLabel: message,
@@ -633,18 +634,18 @@ class MainSessionDegradedBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.mainSessionDegradedBanner'),
       severity: ShellBannerSeverity.warning,
-      icon: FLucideIcons.triangleAlert,
+      icon: LucideIcons.triangleAlert,
       message: '主会话未启用$reasonSuffix：对话路由、角色协作与 /plan 已停用。请在主会话配置中填写模型凭证以立即启用。',
       showBottomBorder: showBottomBorder,
       padding: padding,
       overflowTrigger: overflowTrigger,
       actions: [
-        FButton(
+        SaButton.custom(
           key: const Key('shell.mainSessionDegradedBanner.configure'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: () async {
+          onPressed: () async {
             final navContext = navigationContext ?? context;
             final cubit = navContext.read<ShellLayoutCubit>();
             onActionTriggered?.call();
@@ -707,25 +708,25 @@ class WorkspaceReadinessBanner extends StatelessWidget {
     return ShellStatusBanner(
       containerKey: const Key('shell.workspaceReadinessBanner'),
       severity: ShellBannerSeverity.info,
-      icon: FLucideIcons.sparkles,
+      icon: LucideIcons.sparkles,
       message: message,
       actions: [
         if (isAdmin)
-          FButton(
+          SaButton.custom(
             key: const Key('shell.workspaceReadinessBanner.action'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: onOpenSetup,
+            onPressed: onOpenSetup,
             child: Text(actionLabel),
           ),
         AppIconButton(
           key: const Key('shell.workspaceReadinessBanner.dismiss'),
           semanticLabel: '关闭初始化提示',
-          variant: FButtonVariant.ghost,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.ghost,
+          size: SaButtonSize.xs,
           onPress: onDismiss,
-          child: Icon(FLucideIcons.x, size: 14, color: tokens.statusInfo),
+          child: Icon(LucideIcons.x, size: 14, color: tokens.statusInfo),
         ),
       ],
     );

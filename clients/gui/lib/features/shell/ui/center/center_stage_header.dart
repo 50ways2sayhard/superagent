@@ -1,8 +1,13 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../../core/theme/app_theme.dart';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
 import '../../../../core/platform/shortcut_platform.dart';
@@ -27,7 +32,6 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../conversation/ui/activity_widgets.dart';
-import 'project_scope_selector.dart';
 
 /// Top header bar of the center stage: section title, mobile/sidebar toggle,
 /// active ticket phase badge, quick close action, and admin Pause/Resume.
@@ -67,58 +71,49 @@ class CenterStageHeader extends StatelessWidget {
     this.onOpenQuickSearch,
   });
 
-  List<FItem> _buildSessionToggleItems(
+  List<SaMenuEntry> _buildSessionToggleItems(
     BuildContext actionContext,
     AppVisualTokens tokens, {
-    required VoidCallback onHide,
     required bool includeFilter,
     required bool includeQuiet,
   }) {
     final layoutCubit = actionContext.read<ShellLayoutCubit>();
     return [
       if (includeFilter)
-        FItem(
+        SaMenuItem(
           key: const Key('shell.overflow.filterNeedsAttention'),
           selected: layout.mainSessionNeedsAttentionOnly,
-          prefix: Icon(
-            FLucideIcons.listFilter,
+          icon: Icon(
+            LucideIcons.listFilter,
             size: 15,
             color: layout.mainSessionNeedsAttentionOnly
                 ? tokens.textPrimary
                 : tokens.textSecondary,
           ),
-          title: const Text('仅看待我处理'),
-          suffix: layout.mainSessionNeedsAttentionOnly
-              ? Icon(FLucideIcons.check, size: 14, color: tokens.textPrimary)
+          label: '仅看待我处理',
+          trailing: layout.mainSessionNeedsAttentionOnly
+              ? Icon(LucideIcons.check, size: 14, color: tokens.textPrimary)
               : const SizedBox(width: 14),
-          onPress: () {
-            onHide();
-            layoutCubit.setMainSessionNeedsAttentionOnly(
-              !layout.mainSessionNeedsAttentionOnly,
-            );
-          },
+          onSelected: () => layoutCubit.setMainSessionNeedsAttentionOnly(
+            !layout.mainSessionNeedsAttentionOnly,
+          ),
         ),
       if (includeQuiet)
-        FItem(
+        SaMenuItem(
           key: const Key('shell.overflow.quietMode'),
           selected: layout.mainSessionQuietMode,
-          prefix: Icon(
-            layout.mainSessionQuietMode
-                ? FLucideIcons.eyeOff
-                : FLucideIcons.eye,
+          icon: Icon(
+            layout.mainSessionQuietMode ? LucideIcons.eyeOff : LucideIcons.eye,
             size: 15,
             color: layout.mainSessionQuietMode
                 ? tokens.textPrimary
                 : tokens.textSecondary,
           ),
-          title: const Text('安静模式'),
-          suffix: layout.mainSessionQuietMode
-              ? Icon(FLucideIcons.check, size: 14, color: tokens.textPrimary)
+          label: '安静模式',
+          trailing: layout.mainSessionQuietMode
+              ? Icon(LucideIcons.check, size: 14, color: tokens.textPrimary)
               : const SizedBox(width: 14),
-          onPress: () {
-            onHide();
-            layoutCubit.toggleMainSessionQuietMode();
-          },
+          onSelected: () => layoutCubit.toggleMainSessionQuietMode(),
         ),
     ];
   }
@@ -135,27 +130,41 @@ class CenterStageHeader extends StatelessWidget {
               (t) => !t.phase.isInactive && t.phase.needsPerson && !t.isSnoozed,
             )
             .length;
-    final activeProjectScope = board.selectedProjectScope;
     final nonArchivedTickets = board.tickets
         .where((t) => !t.phase.isArchived)
         .toList();
-    final hiddenOtherProjectCount =
-        activeProjectScope != null && activeProjectScope.trim().isNotEmpty
-        ? (attentionSummary?.hiddenInOtherProjects(activeProjectScope) ??
-              board.tickets
-                  .where(
-                    (t) =>
-                        !t.phase.isInactive &&
-                        t.phase.needsPerson &&
-                        !t.isSnoozed &&
-                        t.projectLabel != activeProjectScope.trim(),
-                  )
-                  .length)
-        : 0;
+    final activePlans = plans.plans.where((p) => p.status.isActive).toList();
+    final runningPlansCount = activePlans
+        .where(
+          (p) =>
+              p.status == PlanStatus.executing ||
+              p.status == PlanStatus.drafting,
+        )
+        .length;
+    final pendingPlansCount = activePlans
+        .where(
+          (p) =>
+              p.status == PlanStatus.pendingReview ||
+              p.status == PlanStatus.pendingAcceptance ||
+              p.status == PlanStatus.needsAttention,
+        )
+        .length;
+    final workingTicketsCount = nonArchivedTickets
+        .where((t) => t.phase.isWorking)
+        .length;
+    final ticketNeedsYouCount = nonArchivedTickets
+        .where((t) => t.phase.needsPerson && !t.isSnoozed)
+        .length;
+    final cronEnabledCount = gov.cronJobs.where((j) => j.enabled).length;
+    final activeMemoryCount = insights.memories
+        .where((m) => m.status == 'active')
+        .length;
 
     final headerTitle = switch (layout.section) {
       NavSection.workbench => '主会话',
-      NavSection.work => '工作',
+      NavSection.work => '任务',
+      NavSection.plans => '计划',
+      NavSection.artifacts => '产物',
       NavSection.projects => '设置 · 项目管理 (${gov.projects.length})',
       NavSection.mainSession => '设置 · 主会话',
       NavSection.fleet => '设置 · 角色管理 (${gov.roles.length})',
@@ -166,21 +175,63 @@ class CenterStageHeader extends StatelessWidget {
         '设置 · 插件 (${buildUnifiedPluginEntries(gov.installedPlugins, gov.integrations).length})',
       NavSection.skills => '设置 · 本地技能 (${gov.skills.length})',
       NavSection.hooks => '设置 · $lifecycleHooksLabel (${gov.hooks.length})',
-      NavSection.decisions =>
-        '记忆 (${insights.memories.where((m) => m.status == 'active').length + insights.decisionLog.length})',
-      NavSection.cron => '定时任务 (${gov.cronActiveCount})',
+      NavSection.decisions => '记忆',
+      NavSection.cron => '定时任务',
       NavSection.observability => '健康与用量',
       NavSection.appearance => '设置 · 外观',
       NavSection.notifications => '设置 · 通知',
       NavSection.general => '设置 · 连接与账号',
       NavSection.hubService => '设置 · 本机服务与策略',
     };
+    final healthAlertCount = conn.hubStatus?.items.length ?? 0;
+    final pendingPromotionCount = insights.pendingPromotionCount;
+    final deliverablesCount = context.select<TicketDetailBloc?, int>(
+      (b) =>
+          b?.state.globalDeliverables
+              .where((d) => d.kind != 'handoff')
+              .length ??
+          0,
+    );
+    final String? headerBreadcrumbSummary = switch (layout.section) {
+      NavSection.workbench =>
+        needsPersonCount > 0 || workingTicketsCount > 0
+            ? [
+                if (needsPersonCount > 0) '$needsPersonCount 项待处理',
+                if (workingTicketsCount > 0) '$workingTicketsCount 执行中',
+              ].join(' · ')
+            : '就绪',
+      NavSection.work => [
+        '${nonArchivedTickets.length} 项任务',
+        if (ticketNeedsYouCount > 0) '$ticketNeedsYouCount 待处理',
+        if (workingTicketsCount > 0) '$workingTicketsCount 执行中',
+      ].join(' · '),
+      NavSection.plans => [
+        '${plans.plans.length} 个计划',
+        if (runningPlansCount > 0) '$runningPlansCount 进行中',
+        if (pendingPlansCount > 0) '$pendingPlansCount 待确认',
+      ].join(' · '),
+      NavSection.artifacts =>
+        deliverablesCount > 0 ? '$deliverablesCount 项产物' : '交付产物库',
+      NavSection.cron => [
+        '${gov.effectiveCronCount} 个定时任务',
+        if (cronEnabledCount > 0) '$cronEnabledCount 启用',
+        if (gov.effectiveActiveWatchCount > 0)
+          '${gov.effectiveActiveWatchCount} 个监听',
+      ].join(' · '),
+      NavSection.decisions => [
+        '$activeMemoryCount 条记忆',
+        if (insights.decisionLog.isNotEmpty)
+          '${insights.decisionLog.length} 条决策',
+        if (pendingPromotionCount > 0) '$pendingPromotionCount 待晋升',
+      ].join(' · '),
+      NavSection.observability =>
+        healthAlertCount > 0 ? '$healthAlertCount 项告警' : '系统正常',
+      _ => null,
+    };
     final actionContext = context;
     final isCompact = sizeClass == WindowSizeClass.compact;
     final activePlan =
-        (layout.section == NavSection.work &&
-            layout.boardViewMode == 'plans' &&
-            plans.selectedPlanId != null)
+        (layout.section == NavSection.plans && plans.selectedPlanId != null)
         ? plans.detail
         : null;
     // Non-settings views always keep the sidebar (or 68px rail) mounted at the
@@ -204,8 +255,6 @@ class CenterStageHeader extends StatelessWidget {
         layout.section == NavSection.workbench && layout.mainSessionQuietMode;
     final compactHasActiveToggle =
         compactHasActiveFilter || compactHasActiveQuiet;
-    final healthAlertCount = conn.hubStatus?.items.length ?? 0;
-    final pendingPromotionCount = insights.pendingPromotionCount;
     final hasUrgentDrawerCue = needsPersonCount > 0 || healthAlertCount > 0;
     final hasDrawerCue = hasUrgentDrawerCue || pendingPromotionCount > 0;
     final drawerCueParts = <String>[
@@ -259,7 +308,7 @@ class CenterStageHeader extends StatelessWidget {
                             _HeaderIconButton(
                               key: const Key('shell.openMobileDrawerButton'),
                               focusNode: mobileDrawerButtonFocusNode,
-                              icon: FLucideIcons.menu,
+                              icon: LucideIcons.menu,
                               size: 18,
                               hitSize: 44,
                               semanticLabel: drawerSemanticLabel,
@@ -296,16 +345,16 @@ class CenterStageHeader extends StatelessWidget {
                         padding: const EdgeInsetsDirectional.only(end: 10),
                         child: AppTooltip(
                           message: '返回对话工作台 (⌘1)',
-                          child: FButton(
+                          child: SaButton.custom(
                             key: const Key('shell.nav.workbench'),
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
-                            prefix: const Icon(
-                              FLucideIcons.arrowLeft,
+                            leading: const Icon(
+                              LucideIcons.arrowLeft,
                               size: 14,
                             ),
-                            onPress: () async {
+                            onPressed: () async {
                               final proceed =
                                   await confirmDiscardBeforeGovernanceNavigation(
                                     context,
@@ -319,31 +368,6 @@ class CenterStageHeader extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if (!layout.section.isSettings) ...[
-                      ProjectScopeSelector(
-                        projects: gov.projects,
-                        selectedScope: activeProjectScope,
-                        nonArchivedTickets: nonArchivedTickets,
-                        attentionSummary: attentionSummary,
-                        totalNeedsPersonFallback: needsPersonCount,
-                        hiddenOtherProjectAttention: hiddenOtherProjectCount,
-                        compact: isCompact,
-                        onSelectScope: (scope) => context
-                            .read<TicketBoardCubit>()
-                            .projectScopeChanged(scope),
-                        onOpenProjectsSettings: () async {
-                          final proceed =
-                              await confirmDiscardBeforeGovernanceNavigation(
-                                context,
-                              );
-                          if (!proceed || !context.mounted) return;
-                          context.read<ShellLayoutCubit>().openSettings(
-                            NavSection.projects,
-                          );
-                        },
-                      ),
-                      SizedBox(width: isCompact ? 6 : 10),
-                    ],
                     Expanded(
                       child: activePlan != null
                           ? Row(
@@ -352,13 +376,13 @@ class CenterStageHeader extends StatelessWidget {
                                   AppIconButton(
                                     key: const Key('plans.detail.backButton'),
                                     semanticLabel: '返回计划列表',
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.ghost,
+                                    size: SaButtonSize.xs,
                                     onPress: () => context
                                         .read<PlansBloc>()
                                         .add(const PlanCleared()),
                                     child: const Icon(
-                                      FLucideIcons.arrowLeft,
+                                      LucideIcons.arrowLeft,
                                       size: 16,
                                     ),
                                   )
@@ -486,14 +510,6 @@ class CenterStageHeader extends StatelessWidget {
                                     hasActiveHiddenQuiet;
                                 return Row(
                                   children: [
-                                    if (layout.section == NavSection.work) ...[
-                                      Icon(
-                                        FLucideIcons.layoutGrid,
-                                        size: 15,
-                                        color: tokens.textTertiary,
-                                      ),
-                                      const SizedBox(width: 8),
-                                    ],
                                     Flexible(
                                       child: SemanticHeading(
                                         level: 1,
@@ -501,7 +517,7 @@ class CenterStageHeader extends StatelessWidget {
                                           headerTitle,
                                           style: theme.typography.body.md
                                               .copyWith(
-                                                fontSize: 15,
+                                                fontSize: 14,
                                                 fontWeight: FontWeight.w600,
                                                 color: tokens.textPrimary,
                                               ),
@@ -509,68 +525,31 @@ class CenterStageHeader extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    if (layout.section == NavSection.work) ...[
+                                    if (headerBreadcrumbSummary != null &&
+                                        !isCompact) ...[
                                       const SizedBox(width: 8),
                                       Text(
-                                        '${board.filteredTickets.length}',
-                                        style: theme.typography.body.sm
-                                            .copyWith(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w500,
-                                              color: tokens.textTertiary,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
+                                        '/',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: tokens.textTertiary,
+                                        ),
                                       ),
-                                    ],
-                                    if (layout.section ==
-                                            NavSection.workbench &&
-                                        activeProjectScope != null &&
-                                        activeProjectScope.isNotEmpty &&
-                                        hiddenOtherProjectCount > 0) ...[
                                       const SizedBox(width: 8),
                                       Flexible(
-                                        child: AppTooltip(
-                                          message:
-                                              '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
-                                          child: CompactInteractiveChip(
-                                            key: const Key(
-                                              'shell.header.hiddenProjectAttentionBadge',
-                                            ),
-                                            onTap: () => context
-                                                .read<TicketBoardCubit>()
-                                                .projectScopeChanged(null),
-                                            borderRadius: BorderRadius.circular(
-                                              AppVisualTokens.radiusFull,
-                                            ),
-                                            semanticLabel:
-                                                '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
-                                            child: Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 7,
-                                                    vertical: 2,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: tokens.dangerSurface,
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                      AppVisualTokens
-                                                          .radiusFull,
-                                                    ),
-                                              ),
-                                              child: Text(
-                                                '其他项目 !$hiddenOtherProjectCount',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: tokens.dangerText,
-                                                ),
-                                              ),
-                                            ),
+                                        child: Text(
+                                          headerBreadcrumbSummary,
+                                          key: const Key(
+                                            'shell.header.breadcrumbSummary',
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: tokens.textSecondary,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
                                         ),
                                       ),
@@ -600,24 +579,19 @@ class CenterStageHeader extends StatelessWidget {
                                     if (showContextualOverflow) ...[
                                       if (middleWidth >= 34)
                                         const SizedBox(width: 6),
-                                      FPopoverMenu(
-                                        menuAnchor: Alignment.topRight,
-                                        childAnchor: Alignment.bottomRight,
-                                        spacing: const FPortalSpacing(6),
-                                        menuBuilder: (context, controller, _) => [
-                                          FItemGroup(
-                                            children: _buildSessionToggleItems(
+                                      SaMenu(
+                                        alignEnd: true,
+                                        popupGap: 6,
+                                        entriesBuilder: (_) =>
+                                            _buildSessionToggleItems(
                                               actionContext,
                                               tokens,
-                                              onHide: controller.hide,
                                               includeFilter:
                                                   showHiddenFilterInOverflow,
                                               includeQuiet:
                                                   showHiddenQuietInOverflow,
                                             ),
-                                          ),
-                                        ],
-                                        builder: (context, controller, _) =>
+                                        triggerBuilder: (context, _, toggle) =>
                                             _OverflowTriggerButton(
                                               buttonKey: const Key(
                                                 'shell.header.sessionOverflowMenu',
@@ -635,7 +609,7 @@ class CenterStageHeader extends StatelessWidget {
                                                   hasActiveHiddenToggle,
                                               attentionActive:
                                                   hasActiveHiddenFilter,
-                                              onTap: controller.toggle,
+                                              onTap: toggle,
                                             ),
                                       ),
                                     ],
@@ -679,7 +653,7 @@ class CenterStageHeader extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(FLucideIcons.bellRing, size: 12),
+                            const Icon(LucideIcons.bellRing, size: 12),
                             const SizedBox(width: 5),
                             Text(
                               compactNarrowPill
@@ -694,7 +668,7 @@ class CenterStageHeader extends StatelessWidget {
                     if (onOpenQuickSearch != null) ...[
                       _HeaderIconButton(
                         key: const Key('shell.header.quickSearchButton'),
-                        icon: FLucideIcons.search,
+                        icon: LucideIcons.search,
                         size: isCompact ? 18 : 16,
                         hitSize: isCompact ? 44 : 28,
                         semanticLabel: searchSemanticLabel,
@@ -706,7 +680,7 @@ class CenterStageHeader extends StatelessWidget {
                     if (sizeClass != WindowSizeClass.compact)
                       _HeaderIconButton(
                         key: const Key('shell.toggleRightInspectorButton'),
-                        icon: FLucideIcons.panelRight,
+                        icon: LucideIcons.panelRight,
                         size: 16,
                         semanticLabel: inspectorOpen ? '收起右侧面板' : '打开右侧面板',
                         active: inspectorOpen,
@@ -715,11 +689,10 @@ class CenterStageHeader extends StatelessWidget {
                             .toggleRightInspector(sizeClass: sizeClass),
                       ),
                     if (sizeClass == WindowSizeClass.compact)
-                      FPopoverMenu(
-                        menuAnchor: Alignment.bottomRight,
-                        childAnchor: Alignment.topRight,
-                        spacing: const FPortalSpacing(6),
-                        menuBuilder: (context, controller, _) {
+                      SaMenu(
+                        alignEnd: true,
+                        popupGap: 6,
+                        entriesBuilder: (_) {
                           Future<void> handleAction(String action) async {
                             final layoutCubit = actionContext
                                 .read<ShellLayoutCubit>();
@@ -771,68 +744,54 @@ class CenterStageHeader extends StatelessWidget {
                             }
                           }
 
-                          FItem item(
+                          SaMenuItem item(
                             String action,
                             String label, {
                             Key? key,
                             IconData? icon,
                             bool destructive = false,
-                          }) => FItem(
+                          }) => SaMenuItem(
                             key: key,
-                            variant: destructive
-                                ? FItemVariant.destructive
-                                : FItemVariant.primary,
-                            prefix: icon == null ? null : Icon(icon, size: 15),
-                            title: Text(label),
-                            onPress: () {
-                              controller.hide();
-                              handleAction(action);
-                            },
+                            destructive: destructive,
+                            icon: icon == null ? null : Icon(icon, size: 15),
+                            label: label,
+                            onSelected: () => handleAction(action),
                           );
 
-                          return [
-                            if (layout.section == NavSection.workbench)
-                              FItemGroup(
-                                children: _buildSessionToggleItems(
-                                  actionContext,
-                                  tokens,
-                                  onHide: controller.hide,
-                                  includeFilter: true,
-                                  includeQuiet: true,
-                                ),
+                          return <SaMenuEntry>[
+                            if (layout.section == NavSection.workbench) ...[
+                              ..._buildSessionToggleItems(
+                                actionContext,
+                                tokens,
+                                includeFilter: true,
+                                includeQuiet: true,
                               ),
-                            FItemGroup(
-                              children: [
-                                item(
-                                  'inspect',
-                                  '工具面板',
-                                  icon: FLucideIcons.panelRight,
-                                ),
-                                if (conn.user?.admin == true)
-                                  item(
-                                    conn.isPaused ? 'resume' : 'pause',
-                                    conn.isPaused ? '恢复运行 Hub' : '暂停 Hub',
-                                    icon: conn.isPaused
-                                        ? FLucideIcons.play
-                                        : FLucideIcons.pause,
-                                    destructive: !conn.isPaused,
-                                  ),
-                                item(
-                                  'theme',
-                                  '切换深浅色主题',
-                                  icon: FLucideIcons.sunMoon,
-                                ),
-                                item(
-                                  'disconnect',
-                                  '断开连接',
-                                  icon: FLucideIcons.logOut,
-                                  destructive: true,
-                                ),
-                              ],
+                              const SaMenuDivider(),
+                            ],
+                            item(
+                              'inspect',
+                              '工具面板',
+                              icon: LucideIcons.panelRight,
+                            ),
+                            if (conn.user?.admin == true)
+                              item(
+                                conn.isPaused ? 'resume' : 'pause',
+                                conn.isPaused ? '恢复运行 Hub' : '暂停 Hub',
+                                icon: conn.isPaused
+                                    ? LucideIcons.play
+                                    : LucideIcons.pause,
+                                destructive: !conn.isPaused,
+                              ),
+                            item('theme', '切换深浅色主题', icon: LucideIcons.sunMoon),
+                            item(
+                              'disconnect',
+                              '断开连接',
+                              icon: LucideIcons.logOut,
+                              destructive: true,
                             ),
                           ];
                         },
-                        builder: (context, controller, _) =>
+                        triggerBuilder: (context, _, toggle) =>
                             _OverflowTriggerButton(
                               buttonKey: const Key('shell.compactOverflowMenu'),
                               tooltip: '更多操作',
@@ -845,7 +804,7 @@ class CenterStageHeader extends StatelessWidget {
                               hitSize: 44,
                               showActiveDot: compactHasActiveToggle,
                               attentionActive: compactHasActiveFilter,
-                              onTap: controller.toggle,
+                              onTap: toggle,
                             ),
                       ),
                   ],
@@ -942,7 +901,7 @@ class _OverflowTriggerButton extends StatelessWidget {
       children: [
         _HeaderIconButton(
           key: buttonKey,
-          icon: FLucideIcons.ellipsis,
+          icon: LucideIcons.ellipsis,
           size: iconSize,
           hitSize: hitSize,
           semanticLabel: semanticLabel,
@@ -1134,7 +1093,7 @@ class _MainSessionQuietToggle extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                quietMode ? FLucideIcons.eyeOff : FLucideIcons.eye,
+                quietMode ? LucideIcons.eyeOff : LucideIcons.eye,
                 size: 11.5,
                 color: quietMode ? tokens.textPrimary : tokens.textTertiary,
               ),

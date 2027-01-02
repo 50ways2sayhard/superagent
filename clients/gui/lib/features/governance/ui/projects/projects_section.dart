@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
@@ -15,6 +16,8 @@ import '../hooks/hook_editor_dialog.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'project_card.dart';
 import 'project_editor_card.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Manages viewing, creating, editing, and deleting `projects.yaml` entries.
 class ProjectsSection extends StatefulWidget {
@@ -111,7 +114,6 @@ class _ProjectsSectionState extends State<ProjectsSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
     final conn = widget.conn;
     final gov = widget.gov;
     final isAdmin = conn.user?.admin == true;
@@ -145,21 +147,15 @@ class _ProjectsSectionState extends State<ProjectsSection> {
         ],
         const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              child: Text(
-                countLabel,
-                key: const Key('shell.projects.countPill'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
-                ),
+            Text(
+              countLabel,
+              key: const Key('shell.projects.countPill'),
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: context.saTokens.onSurfaceVariant,
               ),
             ),
             const SizedBox(width: 12),
@@ -194,79 +190,75 @@ class _ProjectsSectionState extends State<ProjectsSection> {
             child: Center(child: AsyncLoadingIndicator(label: '正在加载项目列表…')),
           )
         else if (gov.projects.isEmpty)
-          FCard(
-            key: const Key('shell.projects.emptyCard'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: Column(
-                children: [
-                  Icon(
-                    FLucideIcons.folderGit2,
-                    size: 28,
-                    color: theme.colors.mutedForeground,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    '暂未配置项目',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '添加本地目录或远程 Git 仓库，即可在对话中通过 @项目名 自动补全，并由指定的项目负责人优先处理。',
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  if (isAdmin) ...[
-                    const SizedBox(height: 12),
-                    FButton(
-                      key: const Key('shell.projects.emptyCreateButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.plus, size: 14),
-                      onPress: _openEditor,
-                      child: const Text('新建项目'),
-                    ),
-                  ],
-                ],
-              ),
+          StageEmptyCard.roleAware(
+            cardKey: const Key('shell.projects.emptyCard'),
+            icon: LucideIcons.folderGit2,
+            title: '暂未配置项目',
+            isAdmin: isAdmin,
+            borderless: true,
+            adminDescription:
+                '添加本地目录或远程 Git 仓库，即可在对话中通过 @项目名 自动补全，并由指定的项目负责人优先处理。',
+            readOnlyDescription: '暂未配置项目，请联系管理员添加。',
+            adminAction: SaButton.custom(
+              key: const Key('shell.projects.emptyCreateButton'),
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.sm,
+              mainAxisSize: MainAxisSize.min,
+              leading: const Icon(LucideIcons.plus, size: 14),
+              onPressed: _openEditor,
+              child: const Text('新建项目'),
             ),
           )
         else if (filtered.isEmpty)
           StageEmptyCard(
             cardKey: const Key('shell.projects.emptyFiltered'),
-            icon: FLucideIcons.folderGit2,
+            icon: LucideIcons.folderGit2,
             title: '没有匹配的项目',
             description: '当前筛选条件下未找到匹配的项目，可清除筛选条件后重试。',
             liveStatus: true,
-            action: FButton(
+            borderless: true,
+            action: SaButton.custom(
               key: const Key('shell.projects.clearFilters'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _searchQuery = ''),
+              onPressed: () => setState(() => _searchQuery = ''),
               child: const Text('清除筛选'),
             ),
           )
         else
-          for (final project in filtered)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: ProjectCard(
-                project: project,
-                ownerAvatar: gov.avatarForRole(project.ownerRole),
-                hookCount: gov.hooksForProject(project).length,
-                isAdmin: isAdmin,
-                onStartChat: () => widget.onStartChatWithProject(project),
-                onEdit: () => _openEditor(project),
-                onDelete: () => _confirmDelete(project),
-                onManageHooks: () => _addHookForProject(project),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: context.saTokens.outlineVariant),
+                bottom: BorderSide(color: context.saTokens.outlineVariant),
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < filtered.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      height: 1,
+                      color: context.saTokens.outlineVariant,
+                    ),
+                  ProjectCard(
+                    project: filtered[i],
+                    ownerAvatar: gov.avatarForRole(filtered[i].ownerRole),
+                    hookCount: gov.hooksForProject(filtered[i]).length,
+                    isAdmin: isAdmin,
+                    grouped: true,
+                    onStartChat: () =>
+                        widget.onStartChatWithProject(filtered[i]),
+                    onEdit: () => _openEditor(filtered[i]),
+                    onDelete: () => _confirmDelete(filtered[i]),
+                    onManageHooks: () => _addHookForProject(filtered[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
       ],
     );
   }

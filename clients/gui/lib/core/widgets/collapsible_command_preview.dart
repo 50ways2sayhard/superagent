@@ -1,8 +1,13 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import '../platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Displays a shell command in monospace, collapsing multi-line or long
 /// commands behind a compact expand/collapse toggle.
@@ -74,16 +79,16 @@ class _CollapsibleCommandPreviewState extends State<CollapsibleCommandPreview> {
               style: textStyle,
             ),
           const SizedBox(height: 4),
-          FButton(
+          SaButton.custom(
             key: widget.toggleKey,
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            prefix: Icon(
-              _expanded ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
+            leading: Icon(
+              _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
               size: 12,
             ),
-            onPress: () => setState(() => _expanded = !_expanded),
+            onPressed: () => setState(() => _expanded = !_expanded),
             child: Text(_expanded ? '收起命令' : expandLabel),
           ),
         ],

@@ -1,15 +1,19 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/app_divider.dart';
-import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/list_page_scaffold.dart';
+import '../../../../core/widgets/motion_preferences.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -181,6 +185,7 @@ class _CronStageState extends State<CronStage> {
   };
   late CronStageTab _activeTab;
   String _searchQuery = '';
+  String _watchSearchQuery = '';
   String? _selectedJobName;
   String? _pendingRenameTarget;
   String? _pendingFormSaveTargetId;
@@ -420,8 +425,9 @@ class _CronStageState extends State<CronStage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
+    final reducedMotion = !shouldRunRepeatingMotion(context);
     final isAdmin = widget.conn.user?.admin == true;
     final gov = widget.gov;
     final jobs = gov.cronJobs;
@@ -471,347 +477,511 @@ class _CronStageState extends State<CronStage> {
       );
     }
 
-    final pendingWakeupCount = gov.wakeups
+    final pendingWakeups = gov.wakeups
         .where((w) => w.status == 'pending')
-        .length;
-    final activeWatchCount = gov.watches
+        .toList();
+    final activeWatches = gov.watches
         .where((w) => w.status == 'active')
-        .length;
+        .toList();
+    final pendingWakeupCount = pendingWakeups.length;
+    final activeWatchCount = activeWatches.length;
     final activeRuntimeCount = pendingWakeupCount + activeWatchCount;
+    final enabledCount = jobs.where((j) => j.enabled).length;
+    final disabledCount = jobs.length - enabledCount;
 
     final parsedQuery = parseCronSearchQuery(_searchQuery);
     final filteredJobs = jobs
         .where((j) => matchesCronSearchQuery(parsedQuery, j))
         .toList();
-    final hasAnyEnabled = jobs.any((j) => j.enabled);
+    final parsedWatchQuery = parseWatchWakeupSearchQuery(_watchSearchQuery);
+    final filteredWakeupCount = pendingWakeups
+        .where(
+          (wu) => matchesWakeupSearchQuery(
+            parsedWatchQuery,
+            wu,
+            ownerTitle: wu.ownerKind == 'plan'
+                ? resolvePlanTitle(plans, int.tryParse(wu.ownerId))
+                : null,
+          ),
+        )
+        .length;
+    final filteredWatchCount = activeWatches
+        .where(
+          (w) => matchesWatchSearchQuery(
+            parsedWatchQuery,
+            w,
+            ownerTitle: w.ownerKind == 'plan'
+                ? resolvePlanTitle(plans, int.tryParse(w.ownerId))
+                : null,
+          ),
+        )
+        .length;
+    final filteredRuntimeCount = filteredWakeupCount + filteredWatchCount;
+    final hasAnyEnabled = enabledCount > 0;
     final countLabel = parsedQuery.hasActiveFilters
         ? '已配置 · ${filteredJobs.length} / ${jobs.length}'
         : '已配置 · ${jobs.length}';
+    final watchCountLabel = parsedWatchQuery.hasActiveFilters
+        ? '活跃中 · $filteredRuntimeCount / $activeRuntimeCount'
+        : '活跃中 · $activeRuntimeCount';
+
+    final monoMuted = buildMonoTextStyle(
+      fontSize: 11.5,
+      height: 1.3,
+      color: sa.onSurfaceVariant,
+    );
+
+    final overflowMenu =
+        isAdmin && _activeTab == CronStageTab.jobs && hasAnyEnabled
+        ? SaMenu(
+            alignEnd: true,
+            popupGap: 6,
+            entriesBuilder: (_) => <SaMenuEntry>[
+              SaMenuItem(
+                key: const Key('shell.cron.menu.disableAll'),
+                icon: const Icon(LucideIcons.power, size: 14),
+                label: '全部停用',
+                onSelected: () => _handleDisableAll(context, jobs),
+              ),
+            ],
+            triggerBuilder: (_, _, toggle) => AppTooltip(
+              message: '更多操作',
+              child: FocusableInteractiveControl(
+                key: const Key('shell.cron.moreMenu'),
+                semanticLabel: '更多操作',
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                onTap: toggle,
+                builder: (_, hovered, focused) => SaAnimatedSurface(
+                  baseColor: sa.surface,
+                  color: hovered
+                      ? sa.surfaceContainerHigh
+                      : sa.surfaceContainer,
+                  borderColor: focused ? sa.outline : sa.outlineVariant,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  width: 30,
+                  height: 30,
+                  child: Center(
+                    child: Icon(
+                      LucideIcons.ellipsis,
+                      size: 14,
+                      color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null;
+
+    final subTabs = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SegmentedPillControl<CronStageTab>(
+        key: const Key('shell.cron.subTabs'),
+        selected: _activeTab,
+        onSelected: _selectTab,
+        items: [
+          SegmentedPillItem<CronStageTab>(
+            key: const Key('shell.cron.tab.jobs'),
+            value: CronStageTab.jobs,
+            label: '周期任务',
+            trailing: jobs.isNotEmpty
+                ? Text(
+                    '${jobs.length}',
+                    style: buildMonoTextStyle(
+                      fontSize: 10.5,
+                      color: sa.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  )
+                : null,
+          ),
+          SegmentedPillItem<CronStageTab>(
+            key: const Key('shell.cron.tab.watches'),
+            value: CronStageTab.watches,
+            label: '临时复查与监听',
+            trailing: activeRuntimeCount > 0
+                ? Container(
+                    key: const Key('shell.cron.watchesBadge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 0.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.statusInfoSurface,
+                      borderRadius: BorderRadius.circular(SaTokens.radiusFull),
+                    ),
+                    child: Text(
+                      '$activeRuntimeCount',
+                      style: buildMonoTextStyle(
+                        fontSize: 10,
+                        color: tokens.statusInfo,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ).copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
+
+    final searchBar = StructuredSearchBar(
+      query: _searchQuery,
+      schema: kCronSearchSchema,
+      facets: buildCronSearchFacets(jobs),
+      fieldKey: const Key('shell.cron.search'),
+      clearButtonKey: const Key('shell.cron.search.clear'),
+      filterToggleKey: const Key('shell.cron.filterToggle'),
+      suggestionsKey: const Key('shell.cron.suggestions'),
+      activeFiltersKey: const Key('shell.cron.activeFilters'),
+      suggestionKeyPrefix: 'shell.cron.suggestion',
+      chipKeyPrefix: 'shell.cron.chip',
+      hint: '搜索任务，或输入 status: target:…',
+      onQueryChanged: (q) => setState(() => _searchQuery = q),
+    );
+
+    final watchSearchBar = StructuredSearchBar(
+      query: _watchSearchQuery,
+      schema: kWatchWakeupSearchSchema,
+      facets: buildWatchWakeupSearchFacets(pendingWakeups, activeWatches),
+      fieldKey: const Key('shell.cron.watches.search'),
+      clearButtonKey: const Key('shell.cron.watches.search.clear'),
+      filterToggleKey: const Key('shell.cron.watches.filterToggle'),
+      suggestionsKey: const Key('shell.cron.watches.suggestions'),
+      activeFiltersKey: const Key('shell.cron.watches.activeFilters'),
+      suggestionKeyPrefix: 'shell.cron.watches.suggestion',
+      chipKeyPrefix: 'shell.cron.watches.chip',
+      hint: '搜索复查或监听，或输入 type: owner:…',
+      onQueryChanged: (q) => setState(() => _watchSearchQuery = q),
+    );
+
+    final watchRefreshButton = AppTooltip(
+      message: '刷新监听与复查',
+      child: FocusableInteractiveControl(
+        key: const Key('shell.cron.watches.refresh'),
+        semanticLabel: '刷新监听与复查',
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        onTap: () => context.read<GovernanceBloc>().add(
+          const GovernanceWatchesReloadRequested(),
+        ),
+        builder: (_, hovered, focused) => SaAnimatedSurface(
+          baseColor: sa.surface,
+          color: hovered ? sa.surfaceContainerHigh : sa.surfaceContainer,
+          borderColor: focused ? sa.outline : sa.outlineVariant,
+          borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+          width: 30,
+          height: 30,
+          child: Center(
+            child: Icon(
+              LucideIcons.refreshCw,
+              size: 13.5,
+              color: hovered ? sa.onSurface : sa.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const colScheduleWidth = 148.0;
+    const colTargetWidth = 112.0;
+    const colLastRunWidth = 128.0;
+    const colActionsWidth = 104.0;
+    const colGap = 16.0;
+
+    final headerStyle = SaTypography.labelSm.copyWith(
+      fontSize: 12,
+      color: sa.onSurfaceVariant,
+      fontWeight: SaTypography.weightMedium,
+    );
 
     return _maybeListenGovernance(
       context,
-      StageScrollBody(
-        scrollKey: const Key('shell.cronStage'),
-        controller: widget.scrollController,
-        children: [
-          StageHeader(
-            title: '定时任务',
-            primaryAction: isAdmin && _activeTab == CronStageTab.jobs
-                ? StageHeaderAction(
-                    key: const Key('shell.cron.newButton'),
-                    label: '新建任务',
-                    onPress: _openCreateDetail,
-                  )
-                : null,
-            overflowMenu:
-                isAdmin && _activeTab == CronStageTab.jobs && hasAnyEnabled
-                ? FPopoverMenu(
-                    menuAnchor: Alignment.topRight,
-                    childAnchor: Alignment.bottomRight,
-                    spacing: const FPortalSpacing(4),
-                    divider: FItemDivider.none,
-                    menuBuilder: (menuContext, controller, _) => [
-                      FItemGroup(
-                        divider: FItemDivider.none,
-                        children: [
-                          FItem(
-                            key: const Key('shell.cron.menu.disableAll'),
-                            prefix: const Icon(FLucideIcons.power, size: 14),
-                            title: const Text('全部停用'),
-                            onPress: () {
-                              controller.hide();
-                              _handleDisableAll(context, jobs);
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
-                    builder: (ctx, controller, _) => AppIconButton(
-                      key: const Key('shell.cron.moreMenu'),
-                      semanticLabel: '更多操作',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      onPress: controller.toggle,
-                      child: const Icon(FLucideIcons.ellipsis, size: 16),
-                    ),
-                  )
-                : null,
+      ListPageScaffold(
+        header: StageHeader(
+          title: '定时任务',
+          headingLevel: 1,
+          titleStyle: TextStyle(
+            fontSize: 24,
+            fontWeight: SaTypography.weightSemibold,
+            height: 30 / 24,
+            letterSpacing: -0.36,
+            color: sa.onSurface,
           ),
-          const SizedBox(height: 12),
-
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedPillControl<CronStageTab>(
-              key: const Key('shell.cron.subTabs'),
-              selected: _activeTab,
-              onSelected: _selectTab,
-              items: [
-                SegmentedPillItem<CronStageTab>(
-                  key: const Key('shell.cron.tab.jobs'),
-                  value: CronStageTab.jobs,
-                  label: '周期任务',
-                  icon: FLucideIcons.calendarClock,
-                  trailing: jobs.isNotEmpty
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.softCard,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusLg,
-                            ),
-                          ),
-                          child: Text(
-                            '${jobs.length}',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.textSecondary,
-                            ),
-                          ),
-                        )
-                      : null,
-                ),
-                SegmentedPillItem<CronStageTab>(
-                  key: const Key('shell.cron.tab.watches'),
-                  value: CronStageTab.watches,
-                  label: '临时复查与监听',
-                  icon: FLucideIcons.bellRing,
-                  trailing: activeRuntimeCount > 0
-                      ? Container(
-                          key: const Key('shell.cron.watchesBadge'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.statusInfoSurface,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusLg,
-                            ),
-                          ),
-                          child: Text(
-                            '$activeRuntimeCount',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: tokens.statusInfo,
-                            ),
-                          ),
-                        )
-                      : null,
-                ),
-              ],
-            ),
+          subtitle: '按周期调度自动任务，或管理临时复查与外部监听。',
+          primaryAction: isAdmin && _activeTab == CronStageTab.jobs
+              ? StageHeaderAction(
+                  key: const Key('shell.cron.newButton'),
+                  label: '新建任务',
+                  onPress: _openCreateDetail,
+                )
+              : null,
+          overflowMenu: overflowMenu,
+        ),
+        metrics: [
+          ListPageMetric(
+            dotKind: enabledCount > 0
+                ? SaStatusKind.running
+                : SaStatusKind.idle,
+            count: enabledCount,
+            label: '已启用',
+            countColor: sa.secondary,
           ),
-          const SizedBox(height: 14),
-
-          if (_activeTab == CronStageTab.jobs) ...[
-            if (!isAdmin) ...[
-              const StageReadOnlyBanner(
-                message: '当前为只读视图（仅管理员可新建、修改、删除或触发周期任务）',
+          ListPageMetric(
+            count: disabledCount,
+            label: '已停用',
+            countColor: sa.onSurface,
+          ),
+          ListPageMetric(
+            dotKind: activeRuntimeCount > 0 ? SaStatusKind.pending : null,
+            count: activeRuntimeCount,
+            label: '复查与监听',
+            countColor: sa.tertiary,
+          ),
+        ],
+        summaryTrailing: _activeTab == CronStageTab.jobs
+            ? SearchResultStatus(
+                message: countLabel,
+                textKey: const Key('shell.cron.countPill'),
+                style: monoMuted.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              )
+            : SearchResultStatus(
+                message: watchCountLabel,
+                textKey: const Key('shell.cron.watches.countPill'),
+                style: monoMuted.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
-              const SizedBox(height: 12),
-            ],
-
-            // Toolbar: count pill + GitHub-style search bar
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        searchBar: _activeTab == CronStageTab.jobs ? searchBar : watchSearchBar,
+        filterBar: subTabs,
+        toolbarTrailing: _activeTab == CronStageTab.watches
+            ? watchRefreshButton
+            : null,
+        tableHeaderBuilder: (_, layout) {
+          if (_activeTab != CronStageTab.jobs ||
+              gov.isLoading ||
+              filteredJobs.isEmpty ||
+              !layout.showHeaderAndPrimaryCol) {
+            return const SizedBox.shrink();
+          }
+          return Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: sa.outlineVariant)),
+            ),
+            child: Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.softCard,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusLg,
-                    ),
-                  ),
-                  child: Text(
-                    countLabel,
-                    key: const Key('shell.cron.countPill'),
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
+                Expanded(child: Text('任务', style: headerStyle)),
+                const SizedBox(width: colGap),
+                SizedBox(
+                  width: colScheduleWidth,
+                  child: Text('调度', style: headerStyle),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 380),
-                      child: StructuredSearchBar(
-                        query: _searchQuery,
-                        schema: kCronSearchSchema,
-                        facets: buildCronSearchFacets(jobs),
-                        fieldKey: const Key('shell.cron.search'),
-                        clearButtonKey: const Key('shell.cron.search.clear'),
-                        filterToggleKey: const Key('shell.cron.filterToggle'),
-                        suggestionsKey: const Key('shell.cron.suggestions'),
-                        activeFiltersKey: const Key('shell.cron.activeFilters'),
-                        suggestionKeyPrefix: 'shell.cron.suggestion',
-                        chipKeyPrefix: 'shell.cron.chip',
-                        hint: '搜索任务，或输入 status: target:…',
-                        onQueryChanged: (q) => setState(() => _searchQuery = q),
-                      ),
-                    ),
+                if (layout.showSecondaryCol) ...[
+                  const SizedBox(width: colGap),
+                  SizedBox(
+                    width: colTargetWidth,
+                    child: Text('目标', style: headerStyle),
+                  ),
+                ],
+                if (layout.showMetaCols) ...[
+                  const SizedBox(width: colGap),
+                  SizedBox(
+                    width: colLastRunWidth,
+                    child: Text('上次触发', style: headerStyle),
+                  ),
+                ],
+                const SizedBox(width: colGap),
+                SizedBox(
+                  width: colActionsWidth,
+                  child: Text(
+                    '操作',
+                    textAlign: TextAlign.right,
+                    style: headerStyle,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-
-            if (CronStageFeedbackTracker.isCronAction(gov.lastSaveAction) &&
-                gov.saveError != null) ...[
-              InlineErrorBanner(
-                key: const Key('shell.cron.saveErrorBanner'),
-                message: gov.saveError!,
-                dismissKey: const Key('shell.cron.saveErrorBanner.dismiss'),
-                onDismiss: () => context.read<GovernanceBloc>().add(
-                  const GovernanceSaveErrorCleared(),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            AsyncSliceSection<List<CronJobView>>(
-              slice: gov.cronJobsSlice,
-              isEmpty: (items) => items.isEmpty,
-              errorTitle: '加载定时任务失败',
-              staleErrorTitle: '定时任务刷新失败',
-              errorCardKey: const Key('shell.cron.loadError'),
-              retryButtonKey: const Key('shell.cron.retry'),
-              staleBannerKey: const Key('shell.cron.staleError'),
-              onRetry: () => context.read<GovernanceBloc>().add(
-                const GovernanceCronReloadRequested(),
-              ),
-              skeletonKey: const Key('shell.cron.loading'),
-              emptyBuilder: (_) => StageEmptyCard.roleAware(
-                cardKey: const Key('shell.cron.empty'),
-                icon: FLucideIcons.calendarClock,
-                title: '暂无定时任务',
-                isAdmin: isAdmin,
-                adminDescription: '点击右上角「新建任务」配置周期调度。',
-                readOnlyDescription: '暂未配置周期调度，请联系管理员新建。',
-              ),
-              contentBuilder: (_, _) => filteredJobs.isEmpty
-                  ? Container(
-                      key: const Key('shell.cron.emptyFiltered'),
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: tokens.softCard,
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusLg,
+          );
+        },
+        bodyBuilder: (_, layout) => ListView(
+          key: const Key('shell.cronStage'),
+          controller: widget.scrollController,
+          padding: EdgeInsets.fromLTRB(
+            layout.outerPad,
+            0,
+            layout.outerPad,
+            layout.outerPad,
+          ),
+          children: [
+            ListPageScaffold.centered(
+              1020,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_activeTab == CronStageTab.jobs) ...[
+                    if (!isAdmin) ...[
+                      const StageReadOnlyBanner(
+                        message: '当前为只读视图（仅管理员可新建、修改、删除或触发周期任务）',
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (CronStageFeedbackTracker.isCronAction(
+                          gov.lastSaveAction,
+                        ) &&
+                        gov.saveError != null) ...[
+                      InlineErrorBanner(
+                        key: const Key('shell.cron.saveErrorBanner'),
+                        message: gov.saveError!,
+                        dismissKey: const Key(
+                          'shell.cron.saveErrorBanner.dismiss',
                         ),
-                        border: Border.all(color: tokens.borderSubtle),
-                      ),
-                      child: Column(
-                        children: [
-                          SearchResultStatus(
-                            message: '未找到匹配的定时任务',
-                            style: theme.typography.body.xs.copyWith(
-                              color: tokens.textTertiary,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          FButton(
-                            key: const Key('shell.cron.clearFilters'),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => setState(() => _searchQuery = ''),
-                            child: const Text('清除筛选'),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Container(
-                      decoration: BoxDecoration(
-                        color: tokens.elevated,
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusLg,
+                        onDismiss: () => context.read<GovernanceBloc>().add(
+                          const GovernanceSaveErrorCleared(),
                         ),
-                        border: Border.all(color: tokens.borderSubtle),
                       ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < filteredJobs.length; i++) ...[
-                            if (i > 0) const AppDivider(),
-                            _CronJobRow(
-                              job: filteredJobs[i],
-                              plans: plans,
-                              isAdmin: isAdmin,
-                              isBusy: gov.isSaving,
-                              isRunning: gov.runningCronJobs.contains(
-                                filteredJobs[i].job,
+                      const SizedBox(height: 12),
+                    ],
+                    AsyncSliceSection<List<CronJobView>>(
+                      slice: gov.cronJobsSlice,
+                      isEmpty: (items) => items.isEmpty,
+                      errorTitle: '加载定时任务失败',
+                      staleErrorTitle: '定时任务刷新失败',
+                      errorCardKey: const Key('shell.cron.loadError'),
+                      retryButtonKey: const Key('shell.cron.retry'),
+                      staleBannerKey: const Key('shell.cron.staleError'),
+                      onRetry: () => context.read<GovernanceBloc>().add(
+                        const GovernanceCronReloadRequested(),
+                      ),
+                      skeletonKey: const Key('shell.cron.loading'),
+                      emptyBuilder: (_) => ListPageEmptyState(
+                        key: const Key('shell.cron.empty'),
+                        title: '暂无定时任务',
+                        description: isAdmin
+                            ? '点击右上角「新建任务」配置周期调度。'
+                            : '暂未配置周期调度，请联系管理员新建。',
+                      ),
+                      contentBuilder: (_, _) => filteredJobs.isEmpty
+                          ? ListPageEmptyState(
+                              key: const Key('shell.cron.emptyFiltered'),
+                              title: '未找到匹配的定时任务',
+                              action: SaButton.custom(
+                                key: const Key('shell.cron.clearFilters'),
+                                variant: SaButtonVariant.outline,
+                                size: SaButtonSize.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPressed: () =>
+                                    setState(() => _searchQuery = ''),
+                                child: const Text('清除筛选'),
                               ),
-                              onTap: () => _openJobDetail(filteredJobs[i]),
-                              onRunNow: () =>
-                                  _confirmRunJobNow(filteredJobs[i].job),
-                              onToggle: (next) =>
-                                  context.read<GovernanceBloc>().add(
-                                    GovernanceCronJobSaved(
-                                      job: filteredJobs[i].copyWith(
-                                        enabled: next,
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final job in filteredJobs)
+                                  Container(
+                                    decoration: BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color: sa.outlineVariant,
+                                        ),
                                       ),
                                     ),
+                                    child: _CronJobRow(
+                                      job: job,
+                                      plans: plans,
+                                      isAdmin: isAdmin,
+                                      isBusy: gov.isSaving,
+                                      isRunning: gov.runningCronJobs.contains(
+                                        job.job,
+                                      ),
+                                      reducedMotion: reducedMotion,
+                                      colScheduleWidth: colScheduleWidth,
+                                      colTargetWidth: colTargetWidth,
+                                      colLastRunWidth: colLastRunWidth,
+                                      colActionsWidth: colActionsWidth,
+                                      colGap: colGap,
+                                      showSchedule:
+                                          layout.showHeaderAndPrimaryCol,
+                                      showTarget: layout.showSecondaryCol,
+                                      showLastRun: layout.showMetaCols,
+                                      onTap: () => _openJobDetail(job),
+                                      onRunNow: () =>
+                                          _confirmRunJobNow(job.job),
+                                      onToggle: (next) =>
+                                          context.read<GovernanceBloc>().add(
+                                            GovernanceCronJobSaved(
+                                              job: job.copyWith(enabled: next),
+                                            ),
+                                          ),
+                                    ),
                                   ),
+                              ],
                             ),
-                          ],
-                        ],
+                    ),
+                  ] else ...[
+                    if (CronStageFeedbackTracker.isCronAction(
+                          gov.lastSaveAction,
+                        ) &&
+                        gov.saveError != null) ...[
+                      InlineErrorBanner(
+                        key: const Key('shell.cron.watches.saveErrorBanner'),
+                        message: gov.saveError!,
+                        dismissKey: const Key(
+                          'shell.cron.watches.saveErrorBanner.dismiss',
+                        ),
+                        onDismiss: () => context.read<GovernanceBloc>().add(
+                          const GovernanceSaveErrorCleared(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    CronWatchesTab(
+                      wakeups: gov.wakeups,
+                      watches: gov.watches,
+                      cancellingWatchKeys: gov.cancellingWatchKeys,
+                      showToolbar: false,
+                      searchQuery: _watchSearchQuery,
+                      onClearFilters: () =>
+                          setState(() => _watchSearchQuery = ''),
+                      onRefresh: () => context.read<GovernanceBloc>().add(
+                        const GovernanceWatchesReloadRequested(),
+                      ),
+                      onCancelWakeup: (id) =>
+                          context.read<GovernanceBloc>().add(
+                            GovernanceWatchCancelled(id: id, kind: 'wakeup'),
+                          ),
+                      onCancelWatch: (id) => context.read<GovernanceBloc>().add(
+                        GovernanceWatchCancelled(id: id, kind: 'watch'),
                       ),
                     ),
-            ),
-          ] else ...[
-            if (CronStageFeedbackTracker.isCronAction(gov.lastSaveAction) &&
-                gov.saveError != null) ...[
-              InlineErrorBanner(
-                key: const Key('shell.cron.watches.saveErrorBanner'),
-                message: gov.saveError!,
-                dismissKey: const Key(
-                  'shell.cron.watches.saveErrorBanner.dismiss',
-                ),
-                onDismiss: () => context.read<GovernanceBloc>().add(
-                  const GovernanceSaveErrorCleared(),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            CronWatchesTab(
-              wakeups: gov.wakeups,
-              watches: gov.watches,
-              cancellingWatchKeys: gov.cancellingWatchKeys,
-              onRefresh: () => context.read<GovernanceBloc>().add(
-                const GovernanceWatchesReloadRequested(),
-              ),
-              onCancelWakeup: (id) => context.read<GovernanceBloc>().add(
-                GovernanceWatchCancelled(id: id, kind: 'wakeup'),
-              ),
-              onCancelWatch: (id) => context.read<GovernanceBloc>().add(
-                GovernanceWatchCancelled(id: id, kind: 'watch'),
+                  ],
+                ],
               ),
             ),
           ],
-        ],
+        ),
       ),
     );
   }
 }
 
-class _CronJobRow extends StatelessWidget {
+class _CronJobRow extends StatefulWidget {
   final CronJobView job;
   final List<PlanSummary> plans;
   final bool isAdmin;
   final bool isBusy;
   final bool isRunning;
+  final bool reducedMotion;
+  final double colScheduleWidth;
+  final double colTargetWidth;
+  final double colLastRunWidth;
+  final double colActionsWidth;
+  final double colGap;
+  final bool showSchedule;
+  final bool showTarget;
+  final bool showLastRun;
   final VoidCallback onTap;
   final VoidCallback onRunNow;
   final ValueChanged<bool> onToggle;
@@ -822,183 +992,268 @@ class _CronJobRow extends StatelessWidget {
     required this.isAdmin,
     required this.isBusy,
     required this.isRunning,
+    required this.reducedMotion,
+    required this.colScheduleWidth,
+    required this.colTargetWidth,
+    required this.colLastRunWidth,
+    required this.colActionsWidth,
+    required this.colGap,
+    required this.showSchedule,
+    required this.showTarget,
+    required this.showLastRun,
     required this.onTap,
     required this.onRunNow,
     required this.onToggle,
   });
 
   @override
+  State<_CronJobRow> createState() => _CronJobRowState();
+}
+
+class _CronJobRowState extends State<_CronJobRow> {
+  bool _rowHovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
+    final t = context.saTokens;
+    final job = widget.job;
     final targetLabel = switch (job.targetKind) {
-      'main' => '投递主会话',
-      'plan' => '投递至 ${resolvePlanTitle(plans, job.targetPlanId)}',
-      _ => null,
+      'main' => '主会话',
+      'plan' => resolvePlanTitle(widget.plans, job.targetPlanId),
+      _ => '—',
     };
     final metaParts = <String>[
-      job.scheduleSummary,
       if (job.role != null && job.role!.isNotEmpty) job.role!,
       if (job.project != null && job.project!.isNotEmpty) '@${job.project!}',
-      if (job.lastRunAt != null)
-        '上次触发：${formatTimestampShort(job.lastRunAt!)}${job.lastTicketId != null ? ' · ${job.lastTicketId}' : ''}',
+      if (!widget.showSchedule) job.scheduleSummary,
     ];
+    final hoverBg = t.isDark ? t.surfaceContainer : t.surfaceContainerLow;
+    final dotKind = widget.isRunning
+        ? SaStatusKind.running
+        : (job.enabled ? SaStatusKind.verified : SaStatusKind.idle);
 
-    return Row(
-      children: [
-        Expanded(
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: Key('shell.cron.item.${job.job}'),
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: tokens.softCard,
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusMd,
-                        ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        FLucideIcons.calendarClock,
-                        size: 18,
-                        color: job.enabled
-                            ? tokens.textPrimary
-                            : tokens.textTertiary,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+    return MouseRegion(
+      onEnter: (_) => setState(() => _rowHovered = true),
+      onExit: (_) => setState(() => _rowHovered = false),
+      child: SaAnimatedSurface(
+        baseColor: t.surface,
+        color: _rowHovered ? hoverBg : t.surface,
+        borderWidth: 0,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // Clickable main area (sibling to action buttons so disabled
+            // runNow taps never leak through to open the detail view).
+            Expanded(
+              child: FocusableInteractiveControl(
+                key: Key('shell.cron.item.${job.job}'),
+                onTap: widget.onTap,
+                borderRadius: BorderRadius.zero,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 12, 0, 12),
+                  child: SelectionContainer.disabled(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Col 1: Status dot + job name + prompt/meta
+                        Expanded(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Flexible(
-                                child: Text(
-                                  job.job,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.typography.body.sm.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: tokens.textPrimary,
-                                  ),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: SaStatusDot(
+                                  kind: dotKind,
+                                  size: 7,
+                                  reducedMotionOverride: widget.reducedMotion,
                                 ),
                               ),
-                              if (targetLabel != null) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tokens.softCard,
-                                    borderRadius: BorderRadius.circular(
-                                      AppVisualTokens.radiusXs,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      job.job,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textHeightBehavior:
+                                          SaTypography.textHeightBehavior,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: SaTypography.weightMedium,
+                                        color: t.onSurface,
+                                        height: 1.35,
+                                      ),
                                     ),
-                                  ),
-                                  child: Text(
-                                    targetLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontSize: 10.5,
-                                      color: tokens.textSecondary,
-                                    ),
-                                  ),
+                                    if (job.prompt != null &&
+                                        job.prompt!.trim().isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        job.prompt!.trim(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: t.onSurfaceVariant,
+                                          height: 1.3,
+                                        ),
+                                      ),
+                                    ],
+                                    if (metaParts.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        metaParts.join(' · '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: buildMonoTextStyle(
+                                          fontSize: 11.5,
+                                          color: t.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                              ],
+                              ),
                             ],
                           ),
-                          if (job.prompt != null &&
-                              job.prompt!.trim().isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              job.prompt!.trim(),
+                        ),
+                        if (widget.showSchedule) ...[
+                          SizedBox(width: widget.colGap),
+                          SizedBox(
+                            width: widget.colScheduleWidth,
+                            child: Text(
+                              job.scheduleSummary,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.typography.body.xs.copyWith(
-                                color: tokens.textSecondary,
+                              style: buildMonoTextStyle(
+                                fontSize: 11.5,
+                                color: t.onSurfaceVariant,
                               ),
-                            ),
-                          ],
-                          const SizedBox(height: 3),
-                          Text(
-                            metaParts.join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11.5,
-                              color: tokens.textTertiary,
                             ),
                           ),
                         ],
-                      ),
+                        if (widget.showTarget) ...[
+                          SizedBox(width: widget.colGap),
+                          SizedBox(
+                            width: widget.colTargetWidth,
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: SaBadge(
+                                label: targetLabel,
+                                variant: SaBadgeVariant.neutral,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (widget.showLastRun) ...[
+                          SizedBox(width: widget.colGap),
+                          SizedBox(
+                            width: widget.colLastRunWidth,
+                            child: job.lastRunAt != null
+                                ? Text(
+                                    formatTimestampShort(job.lastRunAt!),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: buildMonoTextStyle(
+                                      fontSize: 12,
+                                      color: t.onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  )
+                                : Text(
+                                    '—',
+                                    style: buildMonoTextStyle(
+                                      fontSize: 12,
+                                      color: t.onSurfaceVariant,
+                                    ),
+                                  ),
+                          ),
+                        ],
+                      ],
                     ),
+                  ),
+                ),
+              ),
+            ),
+            // Sibling action column (never bubbles taps to row detail view).
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: SizedBox(
+                width: widget.colActionsWidth + widget.colGap,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.isAdmin) ...[
+                      AppTooltip(
+                        message: widget.isRunning ? '正在执行定时任务' : '立即执行定时任务',
+                        child: FocusableInteractiveControl(
+                          key: Key('shell.cron.runNow.${job.job}'),
+                          semanticLabel: widget.isRunning
+                              ? '正在执行定时任务'
+                              : '立即执行定时任务',
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusXs,
+                          ),
+                          onTap: (widget.isBusy || widget.isRunning)
+                              ? null
+                              : widget.onRunNow,
+                          builder: (_, btnHovered, _) =>
+                              SaAnimatedSurface.overlay(
+                                active: btnHovered,
+                                washColor: t.isDark
+                                    ? const Color(0x22FFFFFF)
+                                    : const Color(0x14000000),
+                                width: 24,
+                                height: 24,
+                                borderRadius: BorderRadius.circular(
+                                  SaTokens.radiusXs,
+                                ),
+                                child: Center(
+                                  child: widget.isRunning
+                                      ? const SizedBox(
+                                          width: 12,
+                                          height: 12,
+                                          child: SaSpinner(
+                                            size: SaSpinnerSize.sm,
+                                          ),
+                                        )
+                                      : Icon(
+                                          LucideIcons.play,
+                                          size: 13,
+                                          color: btnHovered
+                                              ? t.onSurface
+                                              : t.onSurfaceVariant,
+                                        ),
+                                ),
+                              ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SaSwitch(
+                        key: Key('shell.cron.toggle.${job.job}'),
+                        semanticLabel: '启用定时任务 ${job.job}',
+                        value: job.enabled,
+                        onChanged: widget.isBusy ? null : widget.onToggle,
+                      ),
+                    ] else
+                      SaBadge(
+                        label: job.enabled ? '启用' : '已停用',
+                        variant: job.enabled
+                            ? SaBadgeVariant.success
+                            : SaBadgeVariant.neutral,
+                      ),
                   ],
                 ),
               ),
             ),
-          ),
+          ],
         ),
-        Padding(
-          padding: const EdgeInsets.only(right: 16),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isAdmin) ...[
-                AppIconButton(
-                  key: Key('shell.cron.runNow.${job.job}'),
-                  semanticLabel: isRunning ? '正在执行定时任务' : '立即执行定时任务',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  onPress: (isBusy || isRunning) ? null : onRunNow,
-                  child: isRunning
-                      ? const SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: FCircularProgress(
-                            size: FCircularProgressSizeVariant.xs,
-                          ),
-                        )
-                      : const Icon(FLucideIcons.play, size: 13),
-                ),
-                const SizedBox(width: 10),
-                Transform.scale(
-                  scale: 0.68,
-                  alignment: Alignment.centerRight,
-                  child: FSwitch(
-                    key: Key('shell.cron.toggle.${job.job}'),
-                    semanticsLabel: '启用定时任务 ${job.job}',
-                    value: job.enabled,
-                    onChange: isBusy ? null : onToggle,
-                  ),
-                ),
-              ] else
-                FBadge(
-                  variant: job.enabled
-                      ? FBadgeVariant.secondary
-                      : FBadgeVariant.outline,
-                  child: Text(job.enabled ? '启用' : '已停用'),
-                ),
-              const SizedBox(width: 6),
-              Icon(
-                FLucideIcons.chevronRight,
-                size: 15,
-                color: tokens.textTertiary,
-              ),
-            ],
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -34,7 +36,7 @@ class ControlActionReceiptStrip extends StatelessWidget {
             width: 16,
             child: Center(
               child: Icon(
-                FLucideIcons.circleCheck,
+                LucideIcons.circleCheck,
                 size: 13.5,
                 color: tokens.statusSuccess,
               ),

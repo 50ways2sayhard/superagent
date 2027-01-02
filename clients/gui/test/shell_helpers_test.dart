@@ -9,7 +9,9 @@ import 'package:flutter/services.dart' show MethodChannel, SystemChannels;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -17,6 +19,7 @@ import 'package:superagent_gui/core/platform/directory_picker.dart';
 import 'package:superagent_gui/core/platform/image_picker.dart';
 import 'package:superagent_gui/core/platform/macos_window_chrome.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
 import 'package:superagent_gui/core/platform/text_selection_colors.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/ui_labels.dart';
@@ -1258,7 +1261,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SizedBox(
@@ -2221,8 +2224,8 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: RoleCard(
                   role: const RoleView(
@@ -2314,8 +2317,8 @@ void main() {
         );
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SingleChildScrollView(
                   child: ExecutorEditorCard(
@@ -2363,8 +2366,8 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2457,8 +2460,8 @@ void main() {
             BlocProvider.value(value: layout),
           ],
           child: MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2522,8 +2525,7 @@ void main() {
       await tester.tap(find.byKey(const Key('shell.ticketTile.plan.T-201')));
       await tester.pumpAndSettle();
 
-      expect(layout.state.section, NavSection.work);
-      expect(layout.state.boardViewMode, 'plans');
+      expect(layout.state.section, NavSection.plans);
       expect(ticketTaps, 0, reason: 'the plan chip owns the tap');
     });
 
@@ -2559,8 +2561,8 @@ void main() {
         var ticketTaps = 0;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2694,8 +2696,8 @@ void main() {
           theme: ThemeData.light().copyWith(
             extensions: const [AppVisualTokens.light],
           ),
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: Scaffold(
               body: BlocProvider.value(
                 value: detail,
@@ -2764,8 +2766,8 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -2904,8 +2906,8 @@ void main() {
               BlocProvider.value(value: layout),
             ],
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Center(
                     child: SizedBox(
@@ -2961,8 +2963,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.ticketTile.plan.T-501')));
         await tester.pumpAndSettle();
 
-        expect(layout.state.section, NavSection.work);
-        expect(layout.state.boardViewMode, 'plans');
+        expect(layout.state.section, NavSection.plans);
         expect(ticketTaps, 0, reason: 'the plan chip owns the tap');
       },
     );
@@ -3007,8 +3008,8 @@ void main() {
           MultiBlocProvider(
             providers: [BlocProvider.value(value: plansBloc)],
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Center(
                     child: SizedBox(
@@ -3103,8 +3104,8 @@ void main() {
           MultiBlocProvider(
             providers: [BlocProvider.value(value: plansBloc)],
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: Center(
                     child: SizedBox(
@@ -3185,8 +3186,8 @@ void main() {
         BlocProvider.value(
           value: layout,
           child: MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: BoardStage(
                   board: const TicketBoardState(tickets: [ran, notYet]),
@@ -3241,9 +3242,14 @@ void main() {
       expect(systemCjkDarkDesktopTheme.colors.brightness, Brightness.dark);
       expect(textSelectionHighlight(Brightness.light), const Color(0x59539AF8));
       expect(textSelectionHighlight(Brightness.dark), const Color(0x6663A8F8));
-      expect(theme.textFieldStyles.md.cursorColor, const Color(0xFF539AF8));
       expect(
-        buildSystemCjkTheme(dark: true).textFieldStyles.md.cursorColor,
+        buildAppMaterialTheme(theme).textSelectionTheme.cursorColor,
+        const Color(0xFF539AF8),
+      );
+      expect(
+        buildAppMaterialTheme(buildSystemCjkTheme(dark: true))
+            .textSelectionTheme
+            .cursorColor,
         const Color(0xFF63A8F8),
       );
 
@@ -3283,8 +3289,8 @@ void main() {
     ) async {
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: const Scaffold(
               body: SizedBox(
                 width: 400,
@@ -3301,17 +3307,17 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(
         tester
-            .widgetList<FCheckbox>(find.byType(FCheckbox))
+            .widgetList<SaCheckbox>(find.byType(SaCheckbox))
             .map((checkbox) => checkbox.value),
         [true, false],
       );
       expect(find.byType(Checkbox), findsNothing);
 
       // Markdown renders the source, so a tap must not flip the box.
-      await tester.tap(find.byType(FCheckbox).first, warnIfMissed: false);
+      await tester.tap(find.byType(SaCheckbox).first, warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(
-        tester.widgetList<FCheckbox>(find.byType(FCheckbox)).first.value,
+        tester.widgetList<SaCheckbox>(find.byType(SaCheckbox)).first.value,
         isTrue,
       );
     });
@@ -3320,12 +3326,12 @@ void main() {
       'adapts GptMarkdownTheme and Material Theme to Forui light and dark themes',
       (tester) async {
         for (final fTheme in [
-          FTheme.neutral.light.desktop,
-          FTheme.neutral.dark.desktop,
+          systemCjkLightDesktopTheme,
+          systemCjkDarkDesktopTheme,
         ]) {
           await tester.pumpWidget(
             MaterialApp(
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: const Scaffold(
                   body: MarkdownMessageBody(data: '# Title\n\nBody text'),
@@ -3411,12 +3417,12 @@ void main() => print('hi');
 ''';
 
         for (final fTheme in [
-          FTheme.neutral.light.desktop,
-          FTheme.neutral.dark.desktop,
+          systemCjkLightDesktopTheme,
+          systemCjkDarkDesktopTheme,
         ]) {
           await tester.pumpWidget(
             MaterialApp(
-              home: FTheme(
+              home: AppTheme(
                 data: fTheme,
                 child: const Scaffold(
                   body: SingleChildScrollView(
@@ -3451,8 +3457,8 @@ void main() => print('hi');
 
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: const Scaffold(
                 body: SingleChildScrollView(
                   child: SizedBox(
@@ -3486,8 +3492,8 @@ third_line
 ```''';
       await tester.pumpWidget(
         MaterialApp(
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: const Scaffold(
               body: SizedBox(
                 width: 620,
@@ -3529,8 +3535,8 @@ third_line
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: const Scaffold(
                 body: MarkdownMessageBody(data: '删除`foo`、`bar`'),
               ),
@@ -3570,8 +3576,8 @@ third_line
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: const Scaffold(
                 body: MarkdownMessageBody(
                   data: '见下图\n![Image](img_v3_0218m_deadbeef)',
@@ -3584,7 +3590,7 @@ third_line
 
         expect(tester.takeException(), isNull);
         expect(find.text('图片暂不可用'), findsOneWidget);
-        expect(find.byIcon(FLucideIcons.imageOff), findsOneWidget);
+        expect(find.byIcon(LucideIcons.imageOff), findsOneWidget);
         expect(find.byType(Image), findsNothing);
       },
     );
@@ -3596,8 +3602,8 @@ third_line
             'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.dark.desktop,
+            home: AppTheme(
+              data: systemCjkDarkDesktopTheme,
               child: const Scaffold(
                 body: MarkdownMessageBody(data: '![ok]($pngDataUrl)'),
               ),
@@ -3615,16 +3621,16 @@ third_line
 
   group('personSourceIcon', () {
     test('maps each source family to a distinct glyph', () {
-      expect(personSourceIcon('gui'), FLucideIcons.user);
-      expect(personSourceIcon('cli'), FLucideIcons.terminal);
-      expect(personSourceIcon('github'), FLucideIcons.circleDot);
-      expect(personSourceIcon('cron'), FLucideIcons.clock);
-      expect(personSourceIcon('internal'), FLucideIcons.bot);
-      expect(personSourceIcon('superagent'), FLucideIcons.bot);
-      expect(personSourceIcon('decision_log'), FLucideIcons.bot);
-      expect(personSourceIcon('webhook'), FLucideIcons.webhook);
-      expect(personSourceIcon(null), FLucideIcons.user);
-      expect(personSourceIcon('something-new'), FLucideIcons.user);
+      expect(personSourceIcon('gui'), LucideIcons.user);
+      expect(personSourceIcon('cli'), LucideIcons.terminal);
+      expect(personSourceIcon('github'), LucideIcons.circleDot);
+      expect(personSourceIcon('cron'), LucideIcons.clock);
+      expect(personSourceIcon('internal'), LucideIcons.bot);
+      expect(personSourceIcon('superagent'), LucideIcons.bot);
+      expect(personSourceIcon('decision_log'), LucideIcons.bot);
+      expect(personSourceIcon('webhook'), LucideIcons.webhook);
+      expect(personSourceIcon(null), LucideIcons.user);
+      expect(personSourceIcon('something-new'), LucideIcons.user);
     });
 
     test('only interactive human channels get the person accent', () {
@@ -3958,8 +3964,8 @@ third_line
         FleetProfileView? saved;
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: SingleChildScrollView(
                   child: ExecutorEditorCard(
@@ -4049,8 +4055,8 @@ third_line
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Column(
                   children: [
@@ -4647,8 +4653,8 @@ third_line
         );
         await tester.pumpWidget(
           MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(body: ConversationBubble(item: item)),
             ),
           ),
@@ -4689,14 +4695,14 @@ third_line
       expect(job.scheduleSummary, 'Cron: 0 9 * * 1-5');
       expect(job.toJson()['cron'], '0 9 * * 1-5');
 
-      // Friday 2026-11-06 08:30 -> next 3 runs of "0 9 * * 1-5" are Fri, Mon, Tue 09:00.
-      final now = DateTime(2026, 11, 6, 8, 30);
+      // Friday 2026-11-06 08:30 UTC -> next 3 runs of "0 9 * * 1-5" are Fri, Mon, Tue 09:00 UTC.
+      final now = DateTime.utc(2026, 11, 6, 8, 30);
       final res = previewCronNextRunsLocal(job, now, count: 3);
       expect(res.error, isNull);
-      expect(res.runs, [
-        DateTime(2026, 11, 6, 9, 0),
-        DateTime(2026, 11, 9, 9, 0),
-        DateTime(2026, 11, 10, 9, 0),
+      expect(res.runs.map((d) => d.toUtc()).toList(), [
+        DateTime.utc(2026, 11, 6, 9, 0),
+        DateTime.utc(2026, 11, 9, 9, 0),
+        DateTime.utc(2026, 11, 10, 9, 0),
       ]);
 
       final bad = previewCronNextRunsLocal(
@@ -5186,14 +5192,14 @@ third_line
 
     test('fileTypeIconFor lucide fallback covers what the SVG set does not', () {
       // Languages without a themed icon still read as code, not generic files.
-      expect(fileTypeIconFor('schema.proto'), FLucideIcons.fileCode2);
-      expect(fileTypeIconFor('main.zig'), FLucideIcons.fileCode2);
-      expect(fileTypeIconFor('app.scala'), FLucideIcons.fileCode2);
+      expect(fileTypeIconFor('schema.proto'), LucideIcons.fileCode2);
+      expect(fileTypeIconFor('main.zig'), LucideIcons.fileCode2);
+      expect(fileTypeIconFor('app.scala'), LucideIcons.fileCode2);
       // Hidden dotfiles read as config; unknown and extensionless stay generic.
-      expect(fileTypeIconFor('.env'), FLucideIcons.fileCog);
-      expect(fileTypeIconFor('.gitignore'), FLucideIcons.fileCog);
-      expect(fileTypeIconFor('CHANGELOG'), FLucideIcons.file);
-      expect(fileTypeIconFor('data.xyz'), FLucideIcons.file);
+      expect(fileTypeIconFor('.env'), LucideIcons.fileCog);
+      expect(fileTypeIconFor('.gitignore'), LucideIcons.fileCog);
+      expect(fileTypeIconFor('CHANGELOG'), LucideIcons.file);
+      expect(fileTypeIconFor('data.xyz'), LucideIcons.file);
     });
 
     test('keywords, strings, comments and numbers get distinct colors', () {
@@ -5541,15 +5547,15 @@ third_line
 
   group('AppVisualTokens', () {
     test('light and dark palettes expose the DESIGN.md surfaces', () {
-      expect(AppVisualTokens.light.sidebar, const Color(0xFFF9F9F9));
+      expect(AppVisualTokens.light.sidebar, const Color(0xFFF9F9F8));
       expect(AppVisualTokens.light.canvas, const Color(0xFFFFFFFF));
-      expect(AppVisualTokens.dark.canvas, const Color(0xFF212121));
-      expect(AppVisualTokens.dark.userBubble, const Color(0xFF2F2F2F));
-      expect(AppVisualTokens.light.userBubble, const Color(0xFFF4F4F4));
-      expect(AppVisualTokens.light.actionBg, const Color(0xFF0D0D0D));
+      expect(AppVisualTokens.dark.canvas, const Color(0xFF0D0D0D));
+      expect(AppVisualTokens.dark.userBubble, const Color(0xFF1C1C1F));
+      expect(AppVisualTokens.light.userBubble, const Color(0xFFF4F4F5));
+      expect(AppVisualTokens.light.actionBg, const Color(0xFF18181B));
       expect(AppVisualTokens.dark.actionBg, const Color(0xFFFFFFFF));
-      expect(AppVisualTokens.light.hairline, const Color(0xFFECECEC));
-      expect(AppVisualTokens.dark.hairline, const Color(0xFF2E2E2E));
+      expect(AppVisualTokens.light.hairline, const Color(0xFFE4E4E7));
+      expect(AppVisualTokens.dark.hairline, const Color(0xFF27272A));
       expect(AppVisualTokens.readingMaxWidth, 768.0);
       expect(AppVisualTokens.headerHeight, 52.0);
       expect(AppVisualTokens.macOsTrafficLightsInset, 76.0);
@@ -5559,11 +5565,11 @@ third_line
       final mid = AppVisualTokens.light.lerp(AppVisualTokens.dark, 0.5);
       expect(
         mid.canvas,
-        Color.lerp(const Color(0xFFFFFFFF), const Color(0xFF212121), 0.5),
+        Color.lerp(const Color(0xFFFFFFFF), const Color(0xFF0D0D0D), 0.5),
       );
       expect(
         mid.userBubble,
-        Color.lerp(const Color(0xFFF4F4F4), const Color(0xFF2F2F2F), 0.5),
+        Color.lerp(const Color(0xFFF4F4F5), const Color(0xFF1C1C1F), 0.5),
       );
       final atZero = AppVisualTokens.light.lerp(AppVisualTokens.dark, 0);
       expect(atZero.canvas, const Color(0xFFFFFFFF));
@@ -5585,7 +5591,7 @@ third_line
         );
         // Default light MaterialApp brightness falls back to the light palette.
         expect(resolved.canvas, const Color(0xFFFFFFFF));
-        expect(resolved.sidebar, const Color(0xFFF9F9F9));
+        expect(resolved.sidebar, const Color(0xFFF9F9F8));
       },
     );
   });
@@ -5656,8 +5662,8 @@ third_line
           BlocProvider<ShellLayoutCubit>.value(
             value: layoutCubit,
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
                     builder: (context, layout) => CenterStageHeader(
@@ -5747,8 +5753,8 @@ third_line
           BlocProvider<ShellLayoutCubit>.value(
             value: layoutCubit,
             child: MaterialApp(
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
                     builder: (context, layout) => CenterStageHeader(
@@ -5839,8 +5845,8 @@ third_line
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(extensions: const [AppVisualTokens.light]),
-          home: FTheme(
-            data: FTheme.neutral.light.desktop,
+          home: AppTheme(
+            data: systemCjkLightDesktopTheme,
             child: const Scaffold(
               body: AttentionDecisionBar(ticket: pendingApproval),
             ),
@@ -5852,18 +5858,18 @@ third_line
         find.textContaining('待审批：请在主会话确认卡片中审批变更提案（确认后工单将自动结束）'),
         findsOneWidget,
       );
-      final openProposalBtn = tester.widget<FButton>(
+      final openProposalBtn = tester.widget<SaButton>(
         find.byKey(const Key('shell.attentionOpenProposalButton')),
       );
-      final closeBtn = tester.widget<FButton>(
+      final closeBtn = tester.widget<SaButton>(
         find.byKey(const Key('shell.attentionApproveButton')),
       );
-      final archiveBtn = tester.widget<FButton>(
+      final archiveBtn = tester.widget<SaButton>(
         find.byKey(const Key('shell.attentionArchiveButton')),
       );
-      expect(openProposalBtn.variant, FButtonVariant.primary);
-      expect(closeBtn.variant, FButtonVariant.outline);
-      expect(archiveBtn.variant, FButtonVariant.outline);
+      expect(openProposalBtn.variant, SaButtonVariant.primary);
+      expect(closeBtn.variant, SaButtonVariant.outline);
+      expect(archiveBtn.variant, SaButtonVariant.outline);
       expect(find.text('前往主会话审批'), findsOneWidget);
       expect(find.text('直接结束'), findsOneWidget);
       expect(find.text('归档'), findsOneWidget);
@@ -5963,8 +5969,8 @@ third_line
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: const Scaffold(
                   body: AttentionDecisionBar(ticket: pendingApproval),
                 ),
@@ -6000,8 +6006,8 @@ third_line
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: const Scaffold(
                   body: AttentionDecisionBar(ticket: unmatchedTicket),
                 ),
@@ -6032,8 +6038,8 @@ third_line
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: const Scaffold(
                 body: AttentionDecisionBar(ticket: normalReview),
               ),
@@ -6045,10 +6051,10 @@ third_line
           find.byKey(const Key('shell.attentionOpenProposalButton')),
           findsNothing,
         );
-        final approveBtn = tester.widget<FButton>(
+        final approveBtn = tester.widget<SaButton>(
           find.byKey(const Key('shell.attentionApproveButton')),
         );
-        expect(approveBtn.variant, FButtonVariant.primary);
+        expect(approveBtn.variant, SaButtonVariant.primary);
         expect(find.text('验收通过并结束'), findsOneWidget);
         expect(find.text('归档'), findsOneWidget);
       },
@@ -6093,8 +6099,8 @@ third_line
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
-                data: FTheme.neutral.light.desktop,
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
                 child: const Scaffold(
                   body: AttentionDecisionBar(ticket: pendingApproval),
                 ),
@@ -6330,7 +6336,7 @@ third_line
                     isDark ? AppVisualTokens.dark : AppVisualTokens.light,
                   ],
                 ),
-                home: FTheme(
+                home: AppTheme(
                   data: buildSystemCjkTheme(dark: isDark),
                   child: Scaffold(
                     body: SizedBox(
@@ -7211,8 +7217,8 @@ third_line
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
+            home: AppTheme(
+              data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
                   child: SizedBox(
@@ -7448,7 +7454,7 @@ third_line
               child: MaterialApp(
                 theme: ThemeData(extensions: const [AppVisualTokens.light]),
                 builder: (context, child) =>
-                    FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                    AppTheme(data: systemCjkLightDesktopTheme, child: child!),
                 home: const Scaffold(
                   body: SingleChildScrollView(
                     child: ExecutorsSection(conn: connState, gov: govState),
@@ -7572,7 +7578,7 @@ third_line
               child: MaterialApp(
                 theme: ThemeData(extensions: const [AppVisualTokens.light]),
                 builder: (context, child) =>
-                    FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                    AppTheme(data: systemCjkLightDesktopTheme, child: child!),
                 home: const Scaffold(
                   body: SingleChildScrollView(
                     child: ExecutorsSection(conn: connState, gov: govState),

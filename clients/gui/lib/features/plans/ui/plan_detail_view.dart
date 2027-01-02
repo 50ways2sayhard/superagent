@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
@@ -28,6 +30,7 @@ import '../../../core/widgets/status_indicators.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
 import '../../conversation/ui/activity_widgets.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
+import 'dependency_plan_view.dart';
 import 'plan_accept_hooks_dialog.dart';
 import 'plan_conversation_tab.dart';
 import 'plan_execution_drawer.dart' show resolvePlanArtifactForDialog;
@@ -36,6 +39,8 @@ import 'plan_metadata_strip.dart';
 import 'plan_steps_graph.dart';
 import 'plan_timeline_view.dart';
 import '../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 enum _PlanDetailMode { execute, blueprint }
 
@@ -83,6 +88,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   bool _metaExpanded = false;
   bool _hooksExpanded = false;
   bool _timelineExpanded = false;
+  bool _ticketDepsExpanded = false;
+  final Object _archiveViewOwner = Object();
+  TicketBoardCubit? _boardCubit;
   final ScrollController _blueprintScrollController = ScrollController();
   final GlobalKey _hooksSectionKey = GlobalKey();
   int _hooksScrollRequestId = 0;
@@ -103,17 +111,38 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _hasCompletionSummary(plan) &&
       plan.status != PlanStatus.pendingAcceptance;
 
+  bool _planHasTicketDeps(PlanDetailView plan) {
+    return widget.board.tickets.any(
+      (t) => t.planId == plan.id && t.dependsOn.isNotEmpty,
+    );
+  }
+
+  void _syncTicketDepsArchiveView() {
+    final active =
+        _mode == _PlanDetailMode.blueprint &&
+        _ticketDepsExpanded &&
+        _planHasTicketDeps(widget.data.detail);
+    _boardCubit?.setArchiveViewActive(active, owner: _archiveViewOwner);
+  }
+
   @override
   void initState() {
     super.initState();
     _mode = _leadsWithSummary(widget.data.detail)
         ? _PlanDetailMode.blueprint
         : _PlanDetailMode.execute;
+    _ticketDepsExpanded = _planHasTicketDeps(widget.data.detail);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final nextBoardCubit = context.read<TicketBoardCubit?>();
+    if (!identical(nextBoardCubit, _boardCubit)) {
+      _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
+      _boardCubit = nextBoardCubit;
+    }
+    _syncTicketDepsArchiveView();
     final bloc = context.read<GovernanceBloc?>();
     _govBloc = bloc;
     if (!_slicesActivated && bloc != null) {
@@ -133,6 +162,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _metaExpanded = false;
       _hooksExpanded = false;
       _timelineExpanded = false;
+      _ticketDepsExpanded = _planHasTicketDeps(nextPlan);
       _mode = _leadsWithSummary(nextPlan)
           ? _PlanDetailMode.blueprint
           : _PlanDetailMode.execute;
@@ -140,6 +170,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         _leadsWithSummary(nextPlan)) {
       _mode = _PlanDetailMode.blueprint;
     }
+    _syncTicketDepsArchiveView();
   }
 
   @override
@@ -149,6 +180,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
     }
     _hooksScrollFollowupTimer?.cancel();
+    _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
     _blueprintScrollController.dispose();
     super.dispose();
   }
@@ -168,6 +200,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _mode = _PlanDetailMode.blueprint;
       _hooksExpanded = true;
     });
+    _syncTicketDepsArchiveView();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _hooksScrollRequestId != requestId) return;
       unawaited(
@@ -282,6 +315,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final plan = widget.data.detail;
     final hooksSupported = widget.gov.hooksSupported;
     final needsAttentionTickets = plan.tasks
@@ -323,6 +357,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         final availableWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
+        final subbarPadH = availableWidth < 500.0 ? 16.0 : 24.0;
         final visibleInlineRoles = availableWidth >= 680.0
             ? inlineRoles.take(2).toList()
             : const <String>[];
@@ -331,248 +366,260 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
 
         return Material(
           type: MaterialType.transparency,
-          child: Column(
+          child: Container(
             key: Key('plans.detail.${plan.slug}'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 40px sub-header: two-mode toggle (`执行` / `蓝图`) + compact roles,
-              // plan-scoped Hooks link, expandable metadata toggle, and inline drawer toggle.
-              Container(
-                height: 40,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: tokens.canvas,
-                  border: Border(bottom: BorderSide(color: tokens.hairline)),
-                ),
-                child: Row(
-                  children: [
-                    SegmentedPillControl<_PlanDetailMode>(
-                      selected: _mode,
-                      onSelected: (nextMode) {
-                        if (nextMode != _PlanDetailMode.blueprint) {
-                          _cancelPendingHooksScroll();
-                        }
-                        setState(() => _mode = nextMode);
-                        if (nextMode == _PlanDetailMode.execute) {
-                          context.read<PlansBloc>().add(
-                            PlanConversationRequested(plan.id),
-                          );
-                          context.read<PlansBloc>().add(
-                            PlanActivityRequested(plan.id),
-                          );
-                        }
-                      },
-                      items: const [
-                        SegmentedPillItem<_PlanDetailMode>(
-                          value: _PlanDetailMode.execute,
-                          label: '执行',
-                          key: Key('plans.detail.mode.execute'),
-                        ),
-                        SegmentedPillItem<_PlanDetailMode>(
-                          value: _PlanDetailMode.blueprint,
-                          label: '蓝图',
-                          key: Key('plans.detail.mode.blueprint'),
-                        ),
-                      ],
+            color: sa.surface,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 46px sub-header (.pchat-subbar): two-mode toggle (`执行` / `蓝图`)
+                // + unified 26px capsule pills (@role, 钩子, 详情).
+                Container(
+                  constraints: const BoxConstraints(minHeight: 46),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: subbarPadH,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: sa.surface,
+                    border: Border(
+                      bottom: BorderSide(color: sa.outlineVariant),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        reverse: true,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final roleName in visibleInlineRoles) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 3,
+                  ),
+                  child: Row(
+                    children: [
+                      SegmentedPillControl<_PlanDetailMode>(
+                        selected: _mode,
+                        onSelected: (nextMode) {
+                          if (nextMode != _PlanDetailMode.blueprint) {
+                            _cancelPendingHooksScroll();
+                          }
+                          setState(() => _mode = nextMode);
+                          _syncTicketDepsArchiveView();
+                          if (nextMode == _PlanDetailMode.execute) {
+                            context.read<PlansBloc>().add(
+                              PlanConversationRequested(plan.id),
+                            );
+                            context.read<PlansBloc>().add(
+                              PlanActivityRequested(plan.id),
+                            );
+                          }
+                        },
+                        items: const [
+                          SegmentedPillItem<_PlanDetailMode>(
+                            value: _PlanDetailMode.execute,
+                            label: '执行',
+                            key: Key('plans.detail.mode.execute'),
+                          ),
+                          SegmentedPillItem<_PlanDetailMode>(
+                            value: _PlanDetailMode.blueprint,
+                            label: '蓝图',
+                            key: Key('plans.detail.mode.blueprint'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final roleName in visibleInlineRoles) ...[
+                                Container(
+                                  height: 26,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: sa.surfaceContainerLow,
+                                    borderRadius: BorderRadius.circular(
+                                      SaTokens.radiusFull,
+                                    ),
+                                    border: Border.all(
+                                      color: sa.outlineVariant,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      RoleAvatar(
+                                        roleName: roleName,
+                                        avatar: widget.gov.avatarForRole(
+                                          roleName,
+                                        ),
+                                        size: 16,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '@$roleName',
+                                        style: buildMonoTextStyle(
+                                          base: theme.typography.body.xs,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: sa.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                decoration: BoxDecoration(
-                                  color: tokens.softCard,
+                                const SizedBox(width: 6),
+                              ],
+                              if (overflowRoleCount > 0 &&
+                                  visibleInlineRoles.isNotEmpty) ...[
+                                Text(
+                                  '+$overflowRoleCount',
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 11.5,
+                                    color: sa.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              AppTooltip(
+                                message: '查看计划生效$hookTabLabel与目标工作区',
+                                child: FocusableInteractiveControl(
+                                  key: const Key('plans.detail.hooksLink'),
                                   borderRadius: BorderRadius.circular(
-                                    AppVisualTokens.radiusFull,
+                                    SaTokens.radiusFull,
                                   ),
-                                  border: Border.all(
-                                    color: tokens.borderSubtle,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    RoleAvatar(
-                                      roleName: roleName,
-                                      avatar: widget.gov.avatarForRole(
-                                        roleName,
+                                  onTap: _openAndScrollToHooks,
+                                  builder: (_, hovered, _) {
+                                    final active =
+                                        _mode == _PlanDetailMode.blueprint &&
+                                        _hooksExpanded;
+                                    final fg = !hooksSupported
+                                        ? tokens.statusWarning
+                                        : (active || hovered
+                                              ? sa.onSurface
+                                              : sa.onSurfaceVariant);
+                                    return MinTargetBox(
+                                      child: SaAnimatedSurface(
+                                        baseColor: sa.surface,
+                                        color: active || hovered
+                                            ? sa.surfaceContainer
+                                            : sa.surfaceContainerLow,
+                                        borderColor: sa.outlineVariant,
+                                        borderRadius: BorderRadius.circular(
+                                          SaTokens.radiusFull,
+                                        ),
+                                        height: 26,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              LucideIcons.webhook,
+                                              size: 13,
+                                              color: fg,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              !hooksSupported
+                                                  ? '$hookTabLabel · 不支持'
+                                                  : (plan.hooks.isNotEmpty
+                                                        ? '$hookTabLabel (${plan.hooks.length})'
+                                                        : hookTabLabel),
+                                              style: theme.typography.body.xs
+                                                  .copyWith(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w500,
+                                                    color: fg,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                      size: 14,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      '@$roleName',
-                                      style: buildMonoTextStyle(
-                                        base: theme.typography.body.xs,
-                                        fontSize: 11,
-                                        color: tokens.textPrimary,
-                                      ),
-                                    ),
-                                  ],
+                                    );
+                                  },
                                 ),
                               ),
                               const SizedBox(width: 6),
-                            ],
-                            if (overflowRoleCount > 0 &&
-                                visibleInlineRoles.isNotEmpty) ...[
-                              Text(
-                                '+$overflowRoleCount',
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  color: tokens.textTertiary,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            AppTooltip(
-                              message: '查看计划生效$hookTabLabel与目标工作区',
-                              child: FocusableInteractiveControl(
-                                key: const Key('plans.detail.hooksLink'),
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusXs,
-                                ),
-                                onTap: _openAndScrollToHooks,
-                                child: MinTargetBox(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          (_mode == _PlanDetailMode.blueprint &&
-                                              _hooksExpanded)
-                                          ? tokens.active
-                                          : tokens.softCard,
-                                      borderRadius: BorderRadius.circular(
-                                        AppVisualTokens.radiusXs,
-                                      ),
-                                      border: Border.all(
-                                        color: tokens.borderSubtle,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          FLucideIcons.webhook,
-                                          size: 12,
-                                          color: hooksSupported
-                                              ? tokens.textSecondary
-                                              : tokens.statusWarning,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          !hooksSupported
-                                              ? '$hookTabLabel · 不支持'
-                                              : (plan.hooks.isNotEmpty
-                                                    ? '$hookTabLabel (${plan.hooks.length})'
-                                                    : hookTabLabel),
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w500,
-                                                color: hooksSupported
-                                                    ? tokens.textSecondary
-                                                    : tokens.statusWarning,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
+                              AppTooltip(
+                                message: _metaExpanded ? '收起计划元信息' : '展开计划元信息',
+                                child: FocusableInteractiveControl(
+                                  key: const Key('plans.detail.metaToggle'),
+                                  borderRadius: BorderRadius.circular(
+                                    SaTokens.radiusFull,
                                   ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            AppTooltip(
-                              message: _metaExpanded ? '收起计划元信息' : '展开计划元信息',
-                              child: FocusableInteractiveControl(
-                                key: const Key('plans.detail.metaToggle'),
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusXs,
-                                ),
-                                expanded: _metaExpanded,
-                                onTap: () => setState(
-                                  () => _metaExpanded = !_metaExpanded,
-                                ),
-                                child: MinTargetBox(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _metaExpanded
-                                          ? tokens.active
-                                          : tokens.softCard,
-                                      borderRadius: BorderRadius.circular(
-                                        AppVisualTokens.radiusXs,
-                                      ),
-                                      border: Border.all(
-                                        color: tokens.borderSubtle,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          watchCount > 0
-                                              ? '详情 · 监听 $watchCount'
-                                              : '详情',
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w500,
-                                                color: _metaExpanded
-                                                    ? tokens.textPrimary
-                                                    : tokens.textSecondary,
-                                              ),
-                                        ),
-                                        const SizedBox(width: 3),
-                                        AnimatedDisclosureChevron(
-                                          expanded: _metaExpanded,
-                                          size: 12,
-                                          color: tokens.textTertiary,
-                                        ),
-                                      ],
-                                    ),
+                                  expanded: _metaExpanded,
+                                  onTap: () => setState(
+                                    () => _metaExpanded = !_metaExpanded,
                                   ),
+                                  builder: (_, hovered, _) {
+                                    final fg = _metaExpanded || hovered
+                                        ? sa.onSurface
+                                        : sa.onSurfaceVariant;
+                                    return MinTargetBox(
+                                      child: SaAnimatedSurface(
+                                        baseColor: sa.surface,
+                                        color: _metaExpanded || hovered
+                                            ? sa.surfaceContainer
+                                            : sa.surfaceContainerLow,
+                                        borderColor: sa.outlineVariant,
+                                        borderRadius: BorderRadius.circular(
+                                          SaTokens.radiusFull,
+                                        ),
+                                        height: 26,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              watchCount > 0
+                                                  ? '详情 · 监听 $watchCount'
+                                                  : '详情',
+                                              style: theme.typography.body.xs
+                                                  .copyWith(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w500,
+                                                    color: fg,
+                                                  ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            AnimatedDisclosureChevron(
+                                              expanded: _metaExpanded,
+                                              size: 12,
+                                              color: fg,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              // Compact expandable metadata strip (roles, watches, source ticket)
-              AnimatedDisclosure(
-                expanded: _metaExpanded,
-                builder: (_) => PlanMetadataStrip(plan: plan, gov: widget.gov),
-              ),
-              // Unified two-mode body
-              Expanded(
-                child: switch (_mode) {
-                  _PlanDetailMode.execute => _buildExecuteMode(context, plan),
-                  _PlanDetailMode.blueprint => _buildBlueprintMode(
-                    context,
-                    plan,
-                    needsAttentionTickets,
+                    ],
                   ),
-                },
-              ),
-            ],
+                ),
+                // Compact expandable metadata strip (roles, watches, source ticket)
+                AnimatedDisclosure(
+                  expanded: _metaExpanded,
+                  builder: (_) =>
+                      PlanMetadataStrip(plan: plan, gov: widget.gov),
+                ),
+                // Unified two-mode body
+                Expanded(
+                  child: switch (_mode) {
+                    _PlanDetailMode.execute => _buildExecuteMode(context, plan),
+                    _PlanDetailMode.blueprint => _buildBlueprintMode(
+                      context,
+                      plan,
+                      needsAttentionTickets,
+                    ),
+                  },
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -596,131 +643,72 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     );
   }
 
-  Widget _buildBlueprintMode(
+  static Widget _blueprintCenter(Widget child) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 860),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
+
+  List<Widget> _buildPlanTicketDepsSection(
     BuildContext context,
     PlanDetailView plan,
-    List<TicketSummary> needsAttentionTickets,
   ) {
+    final planTickets = widget.board.tickets
+        .where((t) => t.planId == plan.id)
+        .toList();
+    if (planTickets.isEmpty) return const [];
     final theme = context.theme;
-    final tokens = context.visualTokens;
-    final hooksSupported = widget.gov.hooksSupported;
-    final hasSummary = _hasCompletionSummary(plan);
-
-    return ListView(
-      key: const Key('plans.detail.blueprintView'),
-      controller: _blueprintScrollController,
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (hasSummary) ...[
-          _buildSummarySection(context, plan),
-          const SizedBox(height: 16),
-        ],
-        if (needsAttentionTickets.isNotEmpty) ...[
-          _buildNeedsAttentionBanner(context, needsAttentionTickets),
-        ],
-        // Plan summary & spec overview
-        if (plan.summary.isNotEmpty) ...[
-          Text(
-            plan.summary,
-            style: theme.typography.body.sm.copyWith(
-              color: theme.colors.mutedForeground,
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: theme.colors.card,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: plan.bodyMarkdown.trim().isNotEmpty
-              ? MarkdownMessageBody(data: plan.bodyMarkdown)
-              : Text(
-                  '暂无计划正文，点击右上角「更多操作 → 编辑」或通过 `/plan` 补充方案内容。',
-                  style: theme.typography.body.sm.copyWith(
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-        ),
-        const SizedBox(height: 16),
-        // Canonical interactive step dependency graph
-        Row(
-          children: [
-            Text(
-              '步骤依赖拓扑',
-              style: theme.typography.body.sm.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '(${plan.steps.length})',
-              style: theme.typography.body.xs.copyWith(
-                color: tokens.textTertiary,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Container(
-          height: plan.steps.isEmpty ? 120 : 480,
-          decoration: BoxDecoration(
-            color: tokens.panel,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: _buildStepsTab(context, plan),
-        ),
-        const SizedBox(height: 16),
+    final sa = context.saTokens;
+    final showTokens = context.select<ShellLayoutCubit?, bool>(
+      (c) => c?.state.boardShowTokens ?? false,
+    );
+    return [
+      const SizedBox(height: 16),
+      _blueprintCenter(
         Column(
-          key: _hooksSectionKey,
+          key: const Key('plans.detail.ticketDeps'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
             FocusableInteractiveControl(
-              key: const Key('plans.detail.blueprint.hooksToggle'),
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-              expanded: _hooksExpanded,
-              onTap: () => setState(() => _hooksExpanded = !_hooksExpanded),
-              child: Container(
+              key: const Key('plans.detail.ticketDeps.toggle'),
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              expanded: _ticketDepsExpanded,
+              onTap: () {
+                setState(() => _ticketDepsExpanded = !_ticketDepsExpanded);
+                _syncTicketDepsArchiveView();
+              },
+              builder: (_, hovered, _) => SaAnimatedSurface(
+                baseColor: sa.surface,
+                color: hovered ? sa.surfaceContainer : sa.surfaceContainerLow,
+                borderColor: sa.outlineVariant,
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 9,
                 ),
-                decoration: BoxDecoration(
-                  color: tokens.softCard,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                  border: Border.all(color: tokens.borderSubtle),
-                ),
                 child: Row(
                   children: [
                     AnimatedDisclosureChevron(
-                      expanded: _hooksExpanded,
+                      expanded: _ticketDepsExpanded,
                       size: 14,
-                      color: tokens.textTertiary,
+                      color: sa.onSurfaceVariant,
                     ),
                     const SizedBox(width: 6),
                     Icon(
-                      FLucideIcons.webhook,
+                      LucideIcons.gitFork,
                       size: 13,
-                      color: hooksSupported
-                          ? tokens.textSecondary
-                          : tokens.statusWarning,
+                      color: sa.onSurfaceVariant,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        hooksSupported
-                            ? '$hookTabLabel与目标工作区 (${plan.hooks.length}${plan.hookRuns.isNotEmpty ? ' · 运行记录 ${plan.hookRuns.length}' : ''})'
-                            : '$hookTabLabel与目标工作区（当前 Hub 不支持）',
+                        '工单依赖拓扑 (${planTickets.length})',
                         style: theme.typography.body.xs.copyWith(
                           fontWeight: FontWeight.w600,
-                          color: tokens.textSecondary,
+                          color: sa.onSurface,
                         ),
                       ),
                     ),
@@ -729,77 +717,279 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
               ),
             ),
             AnimatedDisclosure(
-              expanded: _hooksExpanded,
+              expanded: _ticketDepsExpanded,
               builder: (_) => Container(
+                height: 360,
                 margin: const EdgeInsets.only(top: 8),
                 decoration: BoxDecoration(
-                  color: tokens.panel,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                  border: Border.all(color: tokens.borderSubtle),
+                  color: sa.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusMd),
                 ),
-                child: PlanHooksPanel(
-                  plan: plan,
-                  embedded: true,
-                  hooksSupported: hooksSupported,
-                  onRetryHooksCheck: () => context.read<GovernanceBloc>().add(
-                    const GovernanceHooksReloadRequested(),
-                  ),
-                  onOpenHooksSettings: () => _openHooksSettings(context),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(SaTokens.radiusMd),
+                  border: Border.all(color: sa.outlineVariant),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: BoardDependencyPlanView(
+                  tickets: planTickets,
+                  allTickets: widget.board.tickets,
+                  showTokens: showTokens,
+                  onOpenTicket: (t) => openTicketInRightPanel(context, t.id),
+                  onStartBacklog: (t) =>
+                      context.read<TicketBoardCubit>().startBacklogTicket(t.id),
                 ),
               ),
             ),
           ],
         ),
-        if (plan.timeline.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          FocusableInteractiveControl(
-            key: const Key('plans.detail.blueprint.timelineToggle'),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-            expanded: _timelineExpanded,
-            onTap: () => setState(() => _timelineExpanded = !_timelineExpanded),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Row(
-                children: [
-                  AnimatedDisclosureChevron(
-                    expanded: _timelineExpanded,
-                    size: 14,
-                    color: tokens.textTertiary,
+      ),
+    ];
+  }
+
+  Widget _buildBlueprintMode(
+    BuildContext context,
+    PlanDetailView plan,
+    List<TicketSummary> needsAttentionTickets,
+  ) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final sa = context.saTokens;
+    final hooksSupported = widget.gov.hooksSupported;
+    final hasSummary = _hasCompletionSummary(plan);
+    final padH = MediaQuery.sizeOf(context).width < 500 ? 16.0 : 24.0;
+
+    return ListView(
+      key: const Key('plans.detail.blueprintView'),
+      controller: _blueprintScrollController,
+      padding: EdgeInsets.fromLTRB(padH, 24, padH, 32),
+      children: [
+        if (hasSummary) ...[
+          _blueprintCenter(_buildSummarySection(context, plan)),
+          const SizedBox(height: 24),
+          _blueprintCenter(
+            Divider(height: 1, thickness: 1, color: sa.outlineVariant),
+          ),
+          const SizedBox(height: 20),
+        ],
+        if (needsAttentionTickets.isNotEmpty)
+          _blueprintCenter(
+            _buildNeedsAttentionBanner(context, needsAttentionTickets),
+          ),
+        // Plan summary & spec overview (rendered directly on sa.surface like .md-prose)
+        _blueprintCenter(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (plan.summary.isNotEmpty) ...[
+                Text(
+                  plan.summary,
+                  style: theme.typography.body.sm.copyWith(
+                    fontSize: 13.5,
+                    height: 1.55,
+                    color: sa.onSurfaceVariant,
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '执行时间线 (${plan.timeline.length})',
-                      style: theme.typography.body.xs.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textSecondary,
-                      ),
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (plan.bodyMarkdown.trim().isNotEmpty)
+                MarkdownMessageBody(data: plan.bodyMarkdown)
+              else
+                Text(
+                  '暂无计划正文，点击右上角「更多操作 → 编辑」或通过 `/plan` 补充方案内容。',
+                  style: theme.typography.body.sm.copyWith(
+                    color: sa.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        _blueprintCenter(
+          Divider(height: 1, thickness: 1, color: sa.outlineVariant),
+        ),
+        const SizedBox(height: 20),
+        // Canonical interactive step dependency graph
+        _blueprintCenter(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '步骤依赖拓扑',
+                    style: theme.typography.body.sm.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: sa.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '(${plan.steps.length})',
+                    style: theme.typography.body.xs.copyWith(
+                      color: sa.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
               ),
-            ),
+              const SizedBox(height: 10),
+              Container(
+                height: plan.steps.isEmpty ? 120 : 480,
+                decoration: BoxDecoration(
+                  color: sa.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusMd),
+                ),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(SaTokens.radiusMd),
+                  border: Border.all(color: sa.outlineVariant),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: _buildStepsTab(context, plan),
+              ),
+            ],
           ),
-          AnimatedDisclosure(
-            expanded: _timelineExpanded,
-            builder: (_) => Container(
-              margin: const EdgeInsets.only(top: 8),
-              height: 280,
-              decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                border: Border.all(color: tokens.borderSubtle),
+        ),
+        ..._buildPlanTicketDepsSection(context, plan),
+        const SizedBox(height: 16),
+        _blueprintCenter(
+          Column(
+            key: _hooksSectionKey,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FocusableInteractiveControl(
+                key: const Key('plans.detail.blueprint.hooksToggle'),
+                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                expanded: _hooksExpanded,
+                onTap: () => setState(() => _hooksExpanded = !_hooksExpanded),
+                builder: (_, hovered, _) => SaAnimatedSurface(
+                  baseColor: sa.surface,
+                  color: hovered ? sa.surfaceContainer : sa.surfaceContainerLow,
+                  borderColor: sa.outlineVariant,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  child: Row(
+                    children: [
+                      AnimatedDisclosureChevron(
+                        expanded: _hooksExpanded,
+                        size: 14,
+                        color: sa.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        LucideIcons.webhook,
+                        size: 13,
+                        color: hooksSupported
+                            ? sa.onSurfaceVariant
+                            : tokens.statusWarning,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          hooksSupported
+                              ? '$hookTabLabel与目标工作区 (${plan.hooks.length}${plan.hookRuns.isNotEmpty ? ' · 运行记录 ${plan.hookRuns.length}' : ''})'
+                              : '$hookTabLabel与目标工作区（当前 Hub 不支持）',
+                          style: theme.typography.body.xs.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: sa.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              child: PlanTimelineView(
-                timeline: plan.timeline,
-                steps: plan.steps,
-                tasks: plan.tasks,
+              AnimatedDisclosure(
+                expanded: _hooksExpanded,
+                builder: (_) => Container(
+                  margin: const EdgeInsets.only(top: 8),
+                  decoration: BoxDecoration(
+                    color: sa.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                    border: Border.all(color: sa.outlineVariant),
+                  ),
+                  child: PlanHooksPanel(
+                    plan: plan,
+                    embedded: true,
+                    hooksSupported: hooksSupported,
+                    onRetryHooksCheck: () => context.read<GovernanceBloc>().add(
+                      const GovernanceHooksReloadRequested(),
+                    ),
+                    onOpenHooksSettings: () => _openHooksSettings(context),
+                  ),
+                ),
               ),
+            ],
+          ),
+        ),
+        if (plan.timeline.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _blueprintCenter(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FocusableInteractiveControl(
+                  key: const Key('plans.detail.blueprint.timelineToggle'),
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  expanded: _timelineExpanded,
+                  onTap: () =>
+                      setState(() => _timelineExpanded = !_timelineExpanded),
+                  builder: (_, hovered, _) => SaAnimatedSurface(
+                    baseColor: sa.surface,
+                    color: hovered
+                        ? sa.surfaceContainer
+                        : sa.surfaceContainerLow,
+                    borderColor: sa.outlineVariant,
+                    borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: [
+                        AnimatedDisclosureChevron(
+                          expanded: _timelineExpanded,
+                          size: 14,
+                          color: sa.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '执行时间线 (${plan.timeline.length})',
+                            style: theme.typography.body.xs.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: sa.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                AnimatedDisclosure(
+                  expanded: _timelineExpanded,
+                  builder: (_) => Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    height: 280,
+                    decoration: BoxDecoration(
+                      color: sa.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(
+                        SaTokens.radiusDefault,
+                      ),
+                      border: Border.all(color: sa.outlineVariant),
+                    ),
+                    child: PlanTimelineView(
+                      timeline: plan.timeline,
+                      steps: plan.steps,
+                      tasks: plan.tasks,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -812,14 +1002,14 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     List<TicketSummary> needsAttentionTickets,
   ) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
-      padding: const EdgeInsets.all(12),
-      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: tokens.alertSurface,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-        border: Border.all(color: tokens.alertBorder),
+        color: sa.calloutErrorWash,
+        borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+        border: Border(left: BorderSide(color: sa.error, width: 3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -828,7 +1018,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
             '有 ${needsAttentionTickets.length} 个关联任务等待人工介入',
             style: theme.typography.body.sm.copyWith(
               fontWeight: FontWeight.w600,
-              color: tokens.dangerText,
+              color: sa.error,
             ),
           ),
           const SizedBox(height: 6),
@@ -837,7 +1027,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
               padding: const EdgeInsets.only(top: 4),
               child: InkWell(
                 onTap: () => openTicketInRightPanel(context, t.id),
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                borderRadius: BorderRadius.circular(SaTokens.radiusXs),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
@@ -848,10 +1038,16 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                       Expanded(
                         child: Text(
                           '• ${t.displayTitle} (${t.displayPhaseLabel})',
-                          style: theme.typography.body.xs,
+                          style: theme.typography.body.xs.copyWith(
+                            color: sa.onSurface,
+                          ),
                         ),
                       ),
-                      const Icon(FLucideIcons.chevronRight, size: 14),
+                      Icon(
+                        LucideIcons.chevronRight,
+                        size: 14,
+                        color: sa.onSurfaceVariant,
+                      ),
                     ],
                   ),
                 ),
@@ -902,19 +1098,17 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   Widget _buildSummarySection(BuildContext context, PlanDetailView plan) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final isPendingAcceptance = plan.status == PlanStatus.pendingAcceptance;
     final toneColors = statusToneColors(
       isPendingAcceptance ? StatusTone.warning : StatusTone.success,
       tokens,
     );
-    final bannerAccent = toneColors.color;
-    final bannerText = toneColors.text;
+    final bannerAccent = isPendingAcceptance ? sa.tertiary : toneColors.color;
+    final bannerText = isPendingAcceptance ? sa.tertiary : toneColors.text;
     final bannerSurface = isPendingAcceptance
-        ? tokens.statusWarningSurface
-        : tokens.statusSuccessSurface;
-    final bannerBorder = isPendingAcceptance
-        ? tokens.statusWarningBorder
-        : tokens.statusSuccessBorder;
+        ? sa.calloutTertiaryWash
+        : sa.calloutSecondaryWash;
     final summaryMarkdown = (plan.completionSummary?.trim().isNotEmpty ?? false)
         ? plan.completionSummary!.trim()
         : _fallbackCompletionSummary(plan);
@@ -939,11 +1133,11 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           decoration: BoxDecoration(
             color: bannerSurface,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-            border: Border.all(color: bannerBorder),
+            borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+            border: Border(left: BorderSide(color: bannerAccent, width: 3)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -953,8 +1147,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 children: [
                   Icon(
                     isPendingAcceptance
-                        ? FLucideIcons.circleDashedCheck
-                        : FLucideIcons.circleCheck,
+                        ? LucideIcons.circleDashedCheck
+                        : LucideIcons.circleCheck,
                     color: bannerAccent,
                     size: 18,
                   ),
@@ -992,22 +1186,22 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                     runSpacing: 6,
                     children: [
                       if (isPendingAcceptance)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('plans.detail.summaryAccept'),
-                          variant: FButtonVariant.primary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.primary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: mutating
+                          onPressed: mutating
                               ? null
                               : () => confirmAndAcceptPlan(context, plan),
                           child: const Text('验收通过'),
                         ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('plans.detail.copySummary'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () {
+                        onPressed: () {
                           Clipboard.setData(
                             ClipboardData(text: summaryMarkdown),
                           );
@@ -1017,12 +1211,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                         child: const Text('复制总结'),
                       ),
                       if (plan.status == PlanStatus.completed)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('plans.detail.summaryArchive'),
-                          variant: FButtonVariant.secondary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.secondary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: mutating
+                          onPressed: mutating
                               ? null
                               : () => context.read<PlansBloc>().add(
                                   PlanArchived(plan.id),
@@ -1055,27 +1249,19 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: theme.colors.card,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: MarkdownMessageBody(data: summaryMarkdown),
-        ),
+        const SizedBox(height: 16),
+        MarkdownMessageBody(data: summaryMarkdown),
         // Option 1: memory promotion suggestions live below the completion
         // summary so they scroll with the document instead of inflating chrome.
         if (planPromotions.isNotEmpty) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           Container(
             key: Key('plans.detail.memoryPromotions.${plan.id}'),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: tokens.softCard,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-              border: Border.all(color: tokens.hairline),
+              color: sa.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+              border: Border.all(color: sa.outlineVariant),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1083,7 +1269,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 Row(
                   children: [
                     Icon(
-                      FLucideIcons.brain,
+                      LucideIcons.brain,
                       size: 13,
                       color: theme.colors.primary,
                     ),
@@ -1108,7 +1294,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Icon(
-                              FLucideIcons.arrowUpRight,
+                              LucideIcons.arrowUpRight,
                               size: 12,
                               color: tokens.textTertiary,
                             ),
@@ -1168,23 +1354,23 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                             AppIconButton(
                               key: Key('plans.detail.dismissPromotion.${m.id}'),
                               semanticLabel: '忽略这条提炼建议',
-                              variant: FButtonVariant.ghost,
-                              size: FButtonSizeVariant.xs,
+                              variant: SaButtonVariant.ghost,
+                              size: SaButtonSize.xs,
                               onPress: () => context.read<InsightsBloc>().add(
                                 InsightsMemoryPromotionDismissed(m.id),
                               ),
                               child: Icon(
-                                FLucideIcons.x,
+                                LucideIcons.x,
                                 size: 13,
                                 color: tokens.textTertiary,
                               ),
                             ),
                             const SizedBox(width: 6),
-                            FButton(
+                            SaButton.custom(
                               key: Key('plans.detail.promoteMemory.${m.id}'),
-                              size: FButtonSizeVariant.xs,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => context.read<InsightsBloc>().add(
+                              onPressed: () => context.read<InsightsBloc>().add(
                                 InsightsMemoryPromoted(id: m.id),
                               ),
                               child: const Text('提炼'),
@@ -1248,12 +1434,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     return widget.board.byId(tid);
   }
 
-  FBadgeVariant _stepPhaseBadgeVariant(TicketPhase? phase) {
-    if (phase == null) return FBadgeVariant.outline;
-    if (phase.needsPerson) return FBadgeVariant.destructive;
-    if (phase.isWorking) return FBadgeVariant.primary;
-    if (phase.isEnded || phase.isArchived) return FBadgeVariant.secondary;
-    return FBadgeVariant.outline;
+  SaBadgeVariant _stepPhaseBadgeVariant(TicketPhase? phase) {
+    if (phase == null) return SaBadgeVariant.outline;
+    if (phase.needsPerson) return SaBadgeVariant.error;
+    if (phase.isWorking) return SaBadgeVariant.primary;
+    if (phase.isEnded || phase.isArchived) return SaBadgeVariant.neutral;
+    return SaBadgeVariant.outline;
   }
 
   Widget _buildStepJumpChip(
@@ -1283,8 +1469,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           children: [
             Icon(
               isUpstream
-                  ? FLucideIcons.cornerUpLeft
-                  : FLucideIcons.cornerDownRight,
+                  ? LucideIcons.cornerUpLeft
+                  : LucideIcons.cornerDownRight,
               size: 11,
               color: tokens.textTertiary,
             ),
@@ -1462,8 +1648,11 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         decoration: BoxDecoration(
           color: isDark ? tokens.card : tokens.elevated,
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-          border: Border.all(color: tokens.borderSubtle),
           boxShadow: tokens.popoverShadow,
+        ),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+          border: Border.all(color: tokens.borderSubtle),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
@@ -1528,7 +1717,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           ),
                         ],
                         const SizedBox(width: 6),
-                        FBadge(
+                        SaBadge.custom(
                           variant: _stepPhaseBadgeVariant(effectivePhase),
                           child: Text(
                             boundTicket?.displayPhaseLabel ??
@@ -1541,8 +1730,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           AppIconButton(
                             key: const Key('plans.detail.stepDetail.prev'),
                             semanticLabel: '上一步骤',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress: selectedIdx > 0
                                 ? () => setState(
                                     () => _selectedStepKey =
@@ -1550,7 +1739,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   )
                                 : null,
                             child: const Icon(
-                              FLucideIcons.chevronLeft,
+                              LucideIcons.chevronLeft,
                               size: 14,
                             ),
                           ),
@@ -1566,8 +1755,8 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           AppIconButton(
                             key: const Key('plans.detail.stepDetail.next'),
                             semanticLabel: '下一步骤',
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             onPress:
                                 selectedIdx >= 0 &&
                                     selectedIdx < orderedSteps.length - 1
@@ -1577,7 +1766,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   )
                                 : null,
                             child: const Icon(
-                              FLucideIcons.chevronRight,
+                              LucideIcons.chevronRight,
                               size: 14,
                             ),
                           ),
@@ -1586,11 +1775,11 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                         AppIconButton(
                           key: const Key('plans.detail.stepDetail.close'),
                           semanticLabel: '关闭步骤详情',
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           onPress: () =>
                               setState(() => _selectedStepKey = null),
-                          child: const Icon(FLucideIcons.x, size: 14),
+                          child: const Icon(LucideIcons.x, size: 14),
                         ),
                       ],
                     ),
@@ -1634,7 +1823,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           child: Row(
                             children: [
                               Icon(
-                                FLucideIcons.ticket,
+                                LucideIcons.ticket,
                                 size: 14,
                                 color: tokens.textSecondary,
                               ),
@@ -1676,14 +1865,14 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                               if (boundTicket != null) ...[
                                 if (boundTicket.isBacklog) ...[
                                   const SizedBox(width: 8),
-                                  FButton(
+                                  SaButton.custom(
                                     key: Key(
                                       'plans.detail.stepDetail.startTicket.${boundTicket.id}',
                                     ),
-                                    variant: FButtonVariant.primary,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.primary,
+                                    size: SaButtonSize.xs,
                                     mainAxisSize: MainAxisSize.min,
-                                    onPress: () => _startSingleBacklogTicket(
+                                    onPressed: () => _startSingleBacklogTicket(
                                       context,
                                       boundTicket,
                                     ),
@@ -1691,14 +1880,14 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   ),
                                 ],
                                 const SizedBox(width: 8),
-                                FButton(
+                                SaButton.custom(
                                   key: Key(
                                     'plans.detail.stepDetail.openTicket.${boundTicket.id}',
                                   ),
-                                  variant: FButtonVariant.secondary,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.secondary,
+                                  size: SaButtonSize.xs,
                                   mainAxisSize: MainAxisSize.min,
-                                  onPress: () => openTicketInRightPanel(
+                                  onPressed: () => openTicketInRightPanel(
                                     context,
                                     boundTicket.id,
                                   ),
@@ -1840,12 +2029,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                               children: [
                                                 Icon(
                                                   act.isThinking
-                                                      ? FLucideIcons.sparkles
+                                                      ? LucideIcons.sparkles
                                                       : (act.isTool
                                                             ? activityToolVisual(
                                                                 act.toolName,
                                                               ).icon
-                                                            : FLucideIcons.bot),
+                                                            : LucideIcons.bot),
                                                   size: 11,
                                                   color:
                                                       act.meta?.isError == true
@@ -1907,7 +2096,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                           child: Row(
                             children: [
                               Icon(
-                                FLucideIcons.circleDashed,
+                                LucideIcons.circleDashed,
                                 size: 13.5,
                                 color: tokens.textTertiary,
                               ),
@@ -2208,7 +2397,7 @@ class _StepTimelineCompactRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final label = planTimelineEventLabel(entry.kind);
     final transition = planTimelineTransitionText(entry.data);
     final metaSegments = planTimelineMetadataSegments(entry.data);
@@ -2216,9 +2405,9 @@ class _StepTimelineCompactRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: tokens.softCard,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-        border: Border.all(color: tokens.hairline),
+        color: sa.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+        border: Border.all(color: sa.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2235,7 +2424,7 @@ class _StepTimelineCompactRow extends StatelessWidget {
                       label,
                       style: theme.typography.body.xs.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                        color: sa.onSurface,
                       ),
                     ),
                     if (transition != null)
@@ -2245,16 +2434,16 @@ class _StepTimelineCompactRow extends StatelessWidget {
                           vertical: 1.5,
                         ),
                         decoration: BoxDecoration(
-                          color: tokens.hover,
+                          color: sa.surfaceContainer,
                           borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusFull,
+                            SaTokens.radiusFull,
                           ),
                         ),
                         child: Text(
                           transition,
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 10.5,
-                            color: tokens.textSecondary,
+                            color: sa.onSurfaceVariant,
                           ),
                         ),
                       ),
@@ -2266,7 +2455,7 @@ class _StepTimelineCompactRow extends StatelessWidget {
                 formatTimestampShort(entry.at),
                 style: theme.typography.body.xs.copyWith(
                   fontSize: 11,
-                  color: tokens.textTertiary,
+                  color: sa.onSurfaceVariant,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -2283,7 +2472,7 @@ class _StepTimelineCompactRow extends StatelessWidget {
                     seg,
                     style: theme.typography.body.xs.copyWith(
                       fontSize: 11,
-                      color: tokens.textSecondary,
+                      color: sa.onSurfaceVariant,
                     ),
                   ),
               ],

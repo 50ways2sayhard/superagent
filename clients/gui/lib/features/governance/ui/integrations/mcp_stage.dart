@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
@@ -20,6 +21,8 @@ import 'mcp_detail_view.dart';
 import 'mcp_json_import_dialog.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Paseo-inspired MCP tools stage: unified grouped card list with search,
 /// compact switches, overflow menu for add/sync/disable-all, and in-page detail view.
@@ -181,7 +184,6 @@ class _McpStageState extends State<McpStage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;
     final gov = widget.gov;
     final mcps = gov.integrations.where((i) => i.isMcp).toList();
@@ -287,7 +289,7 @@ class _McpStageState extends State<McpStage> {
                 ? StageHeaderAction(
                     key: const Key('shell.mcps.importJsonButton'),
                     label: '导入 JSON',
-                    icon: FLucideIcons.braces,
+                    icon: LucideIcons.braces,
                     onPress: () => _openImportJsonDialog(context),
                   )
                 : null,
@@ -299,53 +301,39 @@ class _McpStageState extends State<McpStage> {
                   )
                 : null,
             overflowMenu: isAdmin
-                ? FPopoverMenu(
-                    menuAnchor: Alignment.topRight,
-                    childAnchor: Alignment.bottomRight,
-                    spacing: const FPortalSpacing(4),
-                    divider: FItemDivider.none,
-                    menuBuilder: (menuContext, controller, _) => [
-                      FItemGroup(
-                        divider: FItemDivider.none,
-                        children: [
-                          FItem(
-                            key: const Key('shell.mcps.menu.sync'),
-                            prefix: const Icon(
-                              FLucideIcons.refreshCw,
-                              size: 14,
-                            ),
-                            title: const Text('同步全部'),
-                            onPress: () {
-                              controller.hide();
-                              _feedback.trackPendingAction(
-                                'integration.sync',
-                                '已同步 MCP 工具',
-                              );
-                              context.read<GovernanceBloc>().add(
-                                const GovernanceIntegrationsSynced(),
-                              );
-                            },
-                          ),
-                          if (hasAnyEnabled)
-                            FItem(
-                              key: const Key('shell.mcps.menu.disableAll'),
-                              prefix: const Icon(FLucideIcons.power, size: 14),
-                              title: const Text('全部停用'),
-                              onPress: () {
-                                controller.hide();
-                                _handleDisableAll(context, mcps);
-                              },
-                            ),
-                        ],
+                ? SaMenu(
+                    alignEnd: true,
+                    popupGap: 4,
+                    entriesBuilder: (_) => <SaMenuEntry>[
+                      SaMenuItem(
+                        key: const Key('shell.mcps.menu.sync'),
+                        icon: const Icon(LucideIcons.refreshCw, size: 14),
+                        label: '同步全部',
+                        onSelected: () {
+                          _feedback.trackPendingAction(
+                            'integration.sync',
+                            '已同步 MCP 工具',
+                          );
+                          context.read<GovernanceBloc>().add(
+                            const GovernanceIntegrationsSynced(),
+                          );
+                        },
                       ),
+                      if (hasAnyEnabled)
+                        SaMenuItem(
+                          key: const Key('shell.mcps.menu.disableAll'),
+                          icon: const Icon(LucideIcons.power, size: 14),
+                          label: '全部停用',
+                          onSelected: () => _handleDisableAll(context, mcps),
+                        ),
                     ],
-                    builder: (ctx, controller, _) => AppIconButton(
+                    triggerBuilder: (ctx, _, toggle) => AppIconButton(
                       key: const Key('shell.mcps.moreMenu'),
                       semanticLabel: '更多操作',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      onPress: controller.toggle,
-                      child: const Icon(FLucideIcons.ellipsis, size: 16),
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      onPress: toggle,
+                      child: const Icon(LucideIcons.ellipsis, size: 16),
                     ),
                   )
                 : null,
@@ -359,25 +347,16 @@ class _McpStageState extends State<McpStage> {
             const SizedBox(height: 12),
           ],
 
-          // Toolbar: Configured count pill + GitHub-style search box
+          // Toolbar: quiet count summary + GitHub-style search box
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.softCard,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                ),
-                child: Text(
-                  countLabel,
-                  style: theme.typography.body.xs.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: tokens.textPrimary,
-                  ),
+              Text(
+                countLabel,
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: context.saTokens.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 12),
@@ -436,54 +415,51 @@ class _McpStageState extends State<McpStage> {
             skeletonKey: const Key('shell.mcps.loading'),
             emptyBuilder: (_) => StageEmptyCard.roleAware(
               cardKey: const Key('shell.mcps.empty'),
-              icon: FLucideIcons.globe,
+              icon: LucideIcons.globe,
               title: '暂无 MCP 服务',
               isAdmin: isAdmin,
               adminDescription: '点击右上角「添加服务」手动配置，或点击「导入 JSON」批量导入来自 Claude Code / Cursor 的配置。',
               readOnlyDescription: '暂未配置 MCP 服务，请联系管理员添加。',
-              adminAction: FButton(
+              adminAction: SaButton.custom(
                 key: const Key('shell.mcps.empty.importJson'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.braces, size: 14),
-                onPress: () => _openImportJsonDialog(context),
+                leading: const Icon(LucideIcons.braces, size: 14),
+                onPressed: () => _openImportJsonDialog(context),
                 child: const Text('导入 JSON'),
               ),
             ),
             contentBuilder: (_, _) => filtered.isEmpty
-                ? Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: tokens.softCard,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusLg,
-                      ),
-                      border: Border.all(color: tokens.borderSubtle),
-                    ),
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(
                       child: SearchResultStatus(
                         message: '未找到匹配的 MCP 服务',
                         style: theme.typography.body.xs.copyWith(
-                          color: tokens.textTertiary,
+                          color: context.saTokens.onSurfaceVariant,
                         ),
                       ),
                     ),
                   )
-                : Container(
+                : DecoratedBox(
                     decoration: BoxDecoration(
-                      color: tokens.elevated,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusLg,
+                      border: Border(
+                        top: BorderSide(color: context.saTokens.outlineVariant),
+                        bottom: BorderSide(
+                          color: context.saTokens.outlineVariant,
+                        ),
                       ),
-                      border: Border.all(color: tokens.borderSubtle),
                     ),
-                    clipBehavior: Clip.antiAlias,
                     child: Column(
                       children: [
                         for (var i = 0; i < filtered.length; i++) ...[
-                          if (i > 0) const AppDivider(),
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              thickness: 1,
+                              color: context.saTokens.outlineVariant,
+                            ),
                           _McpRow(
                             item: filtered[i],
                             isAdmin: isAdmin,
@@ -629,16 +605,16 @@ class _McpRow extends StatelessWidget {
               Transform.scale(
                 scale: 0.68,
                 alignment: Alignment.centerRight,
-                child: FSwitch(
+                child: SaSwitch(
                   key: Key('shell.mcps.toggle.${item.id}'),
-                  semanticsLabel: '启用 ${item.name}',
+                  semanticLabel: '启用 ${item.name}',
                   value: item.enabled,
-                  onChange: isAdmin && !isBusy ? onToggle : null,
+                  onChanged: isAdmin && !isBusy ? onToggle : null,
                 ),
               ),
               const SizedBox(width: 6),
               Icon(
-                FLucideIcons.chevronRight,
+                LucideIcons.chevronRight,
                 size: 15,
                 color: tokens.textTertiary,
               ),

@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -60,7 +61,7 @@ Widget _wrapThemed({
     builder: (context, content) => MediaQuery(
       data: MediaQuery.of(context)
           .copyWith(disableAnimations: disableAnimations),
-      child: FTheme(
+      child: AppTheme(
         data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
         child: ActionToastHost(child: content!),
       ),
@@ -694,7 +695,7 @@ void main() {
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.circleCheck),
+            matching: find.byIcon(LucideIcons.circleCheck),
           ),
           findsNothing,
         );
@@ -724,14 +725,14 @@ void main() {
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.circleDashed),
+            matching: find.byIcon(LucideIcons.circleDashed),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.circleCheck),
+            matching: find.byIcon(LucideIcons.circleCheck),
           ),
           findsNothing,
         );
@@ -766,21 +767,21 @@ void main() {
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.circleCheck),
+            matching: find.byIcon(LucideIcons.circleCheck),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.triangleAlert),
+            matching: find.byIcon(LucideIcons.triangleAlert),
           ),
           findsNothing,
         );
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.circleDashed),
+            matching: find.byIcon(LucideIcons.circleDashed),
           ),
           findsNothing,
         );
@@ -811,14 +812,14 @@ void main() {
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.triangleAlert),
+            matching: find.byIcon(LucideIcons.triangleAlert),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.circleCheck),
+            matching: find.byIcon(LucideIcons.circleCheck),
           ),
           findsNothing,
         );
@@ -913,7 +914,7 @@ void main() {
         expect(
           find.descendant(
             of: doctorCard,
-            matching: find.byIcon(FLucideIcons.circleCheck),
+            matching: find.byIcon(LucideIcons.circleCheck),
           ),
           findsOneWidget,
         );

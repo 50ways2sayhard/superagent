@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/local_hub/local_hub_supervisor.dart';
@@ -199,7 +199,7 @@ class _SpyLocalHubSupervisor implements LocalHubSupervisor {
 Widget _wrapTestApp(Widget child) {
   return MaterialApp(
     theme: ThemeData(extensions: const [AppVisualTokens.light]),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: ActionToastHost(child: Scaffold(body: child)),
     ),
@@ -1214,7 +1214,7 @@ void main() {
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: BlocBuilder<ConnectionBloc, HubConnectionState>(
