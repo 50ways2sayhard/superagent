@@ -133,10 +133,7 @@ class TicketDetailState extends Equatable {
   final Map<String, TraceEntryView> runDetails;
   final Set<String> loadingRunIds;
   final Map<String, RunStreamState> runStreams;
-  final AsyncDataSlice<SessionContextView?>? _explicitContextSnapshotSlice;
-  final SessionContextView? _contextSnapshotFallback;
-  final bool _loadingContextFallback;
-  final String? _contextErrorFallback;
+  final AsyncDataSlice<SessionContextView?> contextSnapshotSlice;
   final String contextTarget;
   final bool compactingContext;
   final List<DeliverableView> deliverables;
@@ -196,12 +193,11 @@ class TicketDetailState extends Equatable {
     this.runDetails = const {},
     this.loadingRunIds = const {},
     this.runStreams = const {},
-    AsyncDataSlice<SessionContextView?>? contextSnapshotSlice,
-    SessionContextView? contextSnapshot,
+    this.contextSnapshotSlice = const AsyncDataSlice<SessionContextView?>(
+      data: null,
+    ),
     this.contextTarget = 'ticket',
-    bool loadingContext = false,
     this.compactingContext = false,
-    String? contextError,
     this.deliverables = const [],
     this.globalDeliverables = const [],
     this.globalDeliverablesLoaded = false,
@@ -242,22 +238,9 @@ class TicketDetailState extends Equatable {
     this.lastFeedbackLabel,
     this.actionOutcomeNonce = 0,
     this.lastActionOutcome,
-  }) : _explicitContextSnapshotSlice = contextSnapshotSlice,
-       _contextSnapshotFallback = contextSnapshot,
-       _loadingContextFallback = loadingContext,
-       _contextErrorFallback = contextError;
+  });
 
-  /// Async slice backing the ticket/main context inspector snapshot.
-  AsyncDataSlice<SessionContextView?> get contextSnapshotSlice =>
-      _explicitContextSnapshotSlice ??
-      AsyncDataSlice<SessionContextView?>(
-        data: _contextSnapshotFallback,
-        isLoading: _loadingContextFallback,
-        hasLoaded: _contextSnapshotFallback != null,
-        error: _contextErrorFallback,
-      );
-
-  /// Backward-compatible read-only accessors backed by [contextSnapshotSlice].
+  /// Read-only accessors backed by [contextSnapshotSlice].
   SessionContextView? get contextSnapshot => contextSnapshotSlice.data;
   bool get loadingContext => contextSnapshotSlice.isLoading;
   String? get contextError => contextSnapshotSlice.error;
@@ -297,13 +280,8 @@ class TicketDetailState extends Equatable {
     Set<String>? loadingRunIds,
     Map<String, RunStreamState>? runStreams,
     AsyncDataSlice<SessionContextView?>? contextSnapshotSlice,
-    SessionContextView? contextSnapshot,
-    bool clearContextSnapshot = false,
     String? contextTarget,
-    bool? loadingContext,
     bool? compactingContext,
-    String? contextError,
-    bool clearContextError = false,
     List<DeliverableView>? deliverables,
     List<DeliverableView>? globalDeliverables,
     bool? globalDeliverablesLoaded,
@@ -354,45 +332,6 @@ class TicketDetailState extends Equatable {
     TicketActionOutcome? lastActionOutcome,
     bool clearLastActionOutcome = false,
   }) {
-    AsyncDataSlice<SessionContextView?>? nextContextSlice =
-        contextSnapshotSlice;
-    if (nextContextSlice == null) {
-      if (clearContextSnapshot ||
-          contextSnapshot != null ||
-          loadingContext != null ||
-          contextError != null ||
-          clearContextError) {
-        var slice = clearContextSnapshot
-            ? AsyncDataSlice<SessionContextView?>(
-                data: null,
-                isLoading: this.contextSnapshotSlice.isLoading,
-                hasLoaded: false,
-                error: null,
-              )
-            : this.contextSnapshotSlice;
-        if (contextSnapshot != null) {
-          slice = slice.loaded(contextSnapshot);
-        }
-        if (loadingContext == true) {
-          slice = slice.loading();
-        } else if (loadingContext == false && slice.isLoading) {
-          slice = AsyncDataSlice<SessionContextView?>(
-            data: slice.data,
-            isLoading: false,
-            hasLoaded: slice.hasLoaded,
-            error: slice.error,
-          );
-        }
-        if (clearContextError) {
-          slice = slice.clearError();
-        } else if (contextError != null) {
-          slice = slice.failed(contextError);
-        }
-        nextContextSlice = slice;
-      } else {
-        nextContextSlice = _explicitContextSnapshotSlice;
-      }
-    }
     return TicketDetailState(
       openTicketId: openTicketId,
       ticket: clearTicket ? null : (ticket ?? this.ticket),
@@ -404,14 +343,7 @@ class TicketDetailState extends Equatable {
       runDetails: runDetails ?? this.runDetails,
       loadingRunIds: loadingRunIds ?? this.loadingRunIds,
       runStreams: runStreams ?? this.runStreams,
-      contextSnapshotSlice: nextContextSlice,
-      contextSnapshot: clearContextSnapshot
-          ? null
-          : (contextSnapshot ?? _contextSnapshotFallback),
-      loadingContext: loadingContext ?? _loadingContextFallback,
-      contextError: clearContextError
-          ? null
-          : (contextError ?? _contextErrorFallback),
+      contextSnapshotSlice: contextSnapshotSlice ?? this.contextSnapshotSlice,
       contextTarget: contextTarget ?? this.contextTarget,
       compactingContext: compactingContext ?? this.compactingContext,
       deliverables: deliverables ?? this.deliverables,

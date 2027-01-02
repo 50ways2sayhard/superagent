@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/integration_stage_feedback.dart';
 
@@ -15,6 +16,7 @@ void main() {
     name: 'Telegram',
   );
   const integrations = [mcpItem, pluginItem];
+  const integrationsSlice = AsyncDataSlice(data: integrations, hasLoaded: true);
 
   bool isMcp(IntegrationView item) => item.isMcp;
   bool isPlugin(IntegrationView item) => !item.isMcp;
@@ -49,13 +51,13 @@ void main() {
   group('IntegrationStageFeedbackTracker.isScopedError', () {
     test('scopes targeted errors to matching MCP or plugin stage', () {
       const mcpErr = GovernanceState(
-        integrations: integrations,
+        integrationsSlice: integrationsSlice,
         saveError: 'mcp failed',
         lastSaveAction: 'integration.save',
         lastSaveTargetId: 'mcp-gitlab',
       );
       const pluginErr = GovernanceState(
-        integrations: integrations,
+        integrationsSlice: integrationsSlice,
         saveError: 'plugin failed',
         lastSaveAction: 'integration.save',
         lastSaveTargetId: 'plugin-telegram',
@@ -81,12 +83,12 @@ void main() {
 
     test('treats global or unknown-target integration errors as in-scope', () {
       const globalSyncErr = GovernanceState(
-        integrations: integrations,
+        integrationsSlice: integrationsSlice,
         saveError: 'sync failed',
         lastSaveAction: 'integration.sync',
       );
       const unknownTargetErr = GovernanceState(
-        integrations: integrations,
+        integrationsSlice: integrationsSlice,
         saveError: 'deleted item failed',
         lastSaveAction: 'integration.delete',
         lastSaveTargetId: 'missing-id',
@@ -108,13 +110,13 @@ void main() {
 
     test('ignores non-integration errors or null saveError', () {
       const nonIntegrationErr = GovernanceState(
-        integrations: integrations,
+        integrationsSlice: integrationsSlice,
         saveError: 'role save failed',
         lastSaveAction: 'role.save',
         lastSaveTargetId: 'mcp-gitlab',
       );
       const noError = GovernanceState(
-        integrations: integrations,
+        integrationsSlice: integrationsSlice,
         lastSaveAction: 'integration.save',
         lastSaveTargetId: 'mcp-gitlab',
       );
@@ -133,7 +135,7 @@ void main() {
   group('IntegrationStageFeedbackTracker.reconcile', () {
     test('seeds initial nonces without emitting stale toasts', () {
       const initial = GovernanceState(
-        integrations: integrations,
+        integrationsSlice: integrationsSlice,
         saveSuccessNonce: 5,
         integrationSyncSuccessNonce: 3,
         saveErrorNonce: 2,
@@ -279,7 +281,7 @@ void main() {
 
       final errorToasts = tracker.reconcile(
         const GovernanceState(
-          integrations: integrations,
+          integrationsSlice: integrationsSlice,
           saveErrorNonce: 1,
           saveError: '保存失败',
           lastSaveAction: 'integration.save',
@@ -294,7 +296,7 @@ void main() {
       expect(
         tracker.reconcile(
           const GovernanceState(
-            integrations: integrations,
+            integrationsSlice: integrationsSlice,
             saveErrorNonce: 1,
             saveSuccessNonce: 2,
             lastSaveAction: 'integration.save',
@@ -314,7 +316,7 @@ void main() {
       expect(
         tracker.reconcile(
           const GovernanceState(
-            integrations: integrations,
+            integrationsSlice: integrationsSlice,
             saveErrorNonce: 1,
             saveError: '插件保存失败',
             lastSaveAction: 'integration.save',
@@ -330,7 +332,7 @@ void main() {
       expect(
         tracker.reconcile(
           const GovernanceState(
-            integrations: integrations,
+            integrationsSlice: integrationsSlice,
             saveErrorNonce: 1,
             saveSuccessNonce: 1,
             lastSaveAction: 'integration.save',

@@ -922,11 +922,9 @@ void main() {
                 BlocBuilder<TicketDetailBloc, TicketDetailState>(
                   builder: (context, state) => ContextSnapshotView(
                     selectedTicket: state.ticket,
-                    contextSnapshot: state.contextSnapshot,
+                    contextSnapshotSlice: state.contextSnapshotSlice,
                     contextTarget: state.contextTarget,
-                    loadingContext: state.loadingContext,
                     compactingContext: state.compactingContext,
-                    contextError: state.contextError,
                     isAdmin: true,
                   ),
                 ),

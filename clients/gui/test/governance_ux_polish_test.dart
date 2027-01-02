@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
@@ -296,15 +297,18 @@ void main() {
                   user: HubUser(login: 'viewer', admin: false),
                 ),
                 gov: const GovernanceState(
-                  cronJobs: [
-                    CronJobView(
-                      job: 'readonly-job',
-                      enabled: true,
-                      targetKind: 'plan',
-                      targetPlanId: 15,
-                      at: ['09:00'],
-                    ),
-                  ],
+                  cronJobsSlice: AsyncDataSlice(
+                    data: [
+                      CronJobView(
+                        job: 'readonly-job',
+                        enabled: true,
+                        targetKind: 'plan',
+                        targetPlanId: 15,
+                        at: ['09:00'],
+                      ),
+                    ],
+                    hasLoaded: true,
+                  ),
                 ),
                 scrollController: scrollCtrl,
               ),

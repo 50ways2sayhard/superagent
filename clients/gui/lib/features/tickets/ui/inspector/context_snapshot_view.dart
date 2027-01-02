@@ -33,10 +33,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 /// inside the Right Dock's pinned Active Context tab.
 class ContextSnapshotView extends StatefulWidget {
   final TicketSummary? selectedTicket;
-  final AsyncDataSlice<SessionContextView?>? _explicitContextSnapshotSlice;
-  final SessionContextView? _contextSnapshotFallback;
-  final bool _loadingContextFallback;
-  final String? _contextErrorFallback;
+  final AsyncDataSlice<SessionContextView?> contextSnapshotSlice;
   final String contextTarget;
   final bool compactingContext;
   final bool isAdmin;
@@ -45,27 +42,14 @@ class ContextSnapshotView extends StatefulWidget {
   const ContextSnapshotView({
     super.key,
     required this.selectedTicket,
-    AsyncDataSlice<SessionContextView?>? contextSnapshotSlice,
-    SessionContextView? contextSnapshot,
+    this.contextSnapshotSlice = const AsyncDataSlice<SessionContextView?>(
+      data: null,
+    ),
     required this.contextTarget,
-    bool loadingContext = false,
     required this.compactingContext,
-    String? contextError,
     this.isAdmin = false,
     this.keyPrefix = 'shell.inspector',
-  }) : _explicitContextSnapshotSlice = contextSnapshotSlice,
-       _contextSnapshotFallback = contextSnapshot,
-       _loadingContextFallback = loadingContext,
-       _contextErrorFallback = contextError;
-
-  AsyncDataSlice<SessionContextView?> get contextSnapshotSlice =>
-      _explicitContextSnapshotSlice ??
-      AsyncDataSlice<SessionContextView?>(
-        data: _contextSnapshotFallback,
-        isLoading: _loadingContextFallback,
-        hasLoaded: _contextSnapshotFallback != null,
-        error: _contextErrorFallback,
-      );
+  });
 
   SessionContextView? get contextSnapshot => contextSnapshotSlice.data;
   bool get loadingContext => contextSnapshotSlice.isLoading;

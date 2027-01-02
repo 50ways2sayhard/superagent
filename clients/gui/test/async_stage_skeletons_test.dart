@@ -5,6 +5,7 @@ import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/async_state_widgets.dart';
@@ -236,7 +237,10 @@ void main() {
           wrapGovernance(
             HooksStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: true),
+              gov: const GovernanceState(
+                isLoading: true,
+                hooksSlice: AsyncDataSlice(data: [], isLoading: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -251,7 +255,11 @@ void main() {
           wrapGovernance(
             HooksStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: false, hasLoaded: true),
+              gov: const GovernanceState(
+                isLoading: false,
+                hasLoaded: true,
+                hooksSlice: AsyncDataSlice(data: [], hasLoaded: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -269,16 +277,20 @@ void main() {
               gov: const GovernanceState(
                 isLoading: true,
                 hasLoaded: true,
-                hooks: [
-                  HookConfigView(
-                    id: 'h1',
-                    name: '清理脚本',
-                    enabled: true,
-                    scope: 'global',
-                    on: ['plan.completed'],
-                    action: HookCommandActionView(command: './clean.sh'),
-                  ),
-                ],
+                hooksSlice: AsyncDataSlice(
+                  data: [
+                    HookConfigView(
+                      id: 'h1',
+                      name: '清理脚本',
+                      enabled: true,
+                      scope: 'global',
+                      on: ['plan.completed'],
+                      action: HookCommandActionView(command: './clean.sh'),
+                    ),
+                  ],
+                  isLoading: true,
+                  hasLoaded: true,
+                ),
               ),
               scrollController: scrollController,
             ),
@@ -298,7 +310,10 @@ void main() {
           wrapGovernance(
             CronStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: true),
+              gov: const GovernanceState(
+                isLoading: true,
+                cronJobsSlice: AsyncDataSlice(data: [], isLoading: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -312,7 +327,11 @@ void main() {
           wrapGovernance(
             CronStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: false, hasLoaded: true),
+              gov: const GovernanceState(
+                isLoading: false,
+                hasLoaded: true,
+                cronJobsSlice: AsyncDataSlice(data: [], hasLoaded: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -329,13 +348,17 @@ void main() {
               gov: const GovernanceState(
                 isLoading: true,
                 hasLoaded: true,
-                cronJobs: [
-                  CronJobView(
-                    job: 'nightly-sync',
-                    cron: '0 2 * * *',
-                    prompt: 'Run nightly sync',
-                  ),
-                ],
+                cronJobsSlice: AsyncDataSlice(
+                  data: [
+                    CronJobView(
+                      job: 'nightly-sync',
+                      cron: '0 2 * * *',
+                      prompt: 'Run nightly sync',
+                    ),
+                  ],
+                  isLoading: true,
+                  hasLoaded: true,
+                ),
               ),
               scrollController: scrollController,
             ),
@@ -358,7 +381,10 @@ void main() {
           wrapGovernance(
             McpStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: true),
+              gov: const GovernanceState(
+                isLoading: true,
+                integrationsSlice: AsyncDataSlice(data: [], isLoading: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -372,7 +398,11 @@ void main() {
           wrapGovernance(
             McpStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: false, hasLoaded: true),
+              gov: const GovernanceState(
+                isLoading: false,
+                hasLoaded: true,
+                integrationsSlice: AsyncDataSlice(data: [], hasLoaded: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -389,14 +419,18 @@ void main() {
               gov: const GovernanceState(
                 isLoading: true,
                 hasLoaded: true,
-                integrations: [
-                  IntegrationView(
-                    id: 'mcp-1',
-                    kind: 'mcp',
-                    name: 'mcp-1',
-                    enabled: true,
-                  ),
-                ],
+                integrationsSlice: AsyncDataSlice(
+                  data: [
+                    IntegrationView(
+                      id: 'mcp-1',
+                      kind: 'mcp',
+                      name: 'mcp-1',
+                      enabled: true,
+                    ),
+                  ],
+                  isLoading: true,
+                  hasLoaded: true,
+                ),
               ),
               scrollController: scrollController,
             ),
@@ -417,7 +451,10 @@ void main() {
           wrapGovernance(
             PluginsStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: true),
+              gov: const GovernanceState(
+                isLoading: true,
+                integrationsSlice: AsyncDataSlice(data: [], isLoading: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -431,7 +468,11 @@ void main() {
           wrapGovernance(
             PluginsStage(
               conn: _adminConn,
-              gov: const GovernanceState(isLoading: false, hasLoaded: true),
+              gov: const GovernanceState(
+                isLoading: false,
+                hasLoaded: true,
+                integrationsSlice: AsyncDataSlice(data: [], hasLoaded: true),
+              ),
               scrollController: scrollController,
             ),
           ),
@@ -615,7 +656,7 @@ void main() {
             state: const InsightsState(
               isLoading: false,
               hasLoaded: true,
-              usage: loadedUsage,
+              usageSlice: AsyncDataSlice(data: loadedUsage, hasLoaded: true),
             ),
           ),
         );
@@ -636,7 +677,11 @@ void main() {
             state: const InsightsState(
               isLoading: true,
               hasLoaded: true,
-              usage: loadedUsage,
+              usageSlice: AsyncDataSlice(
+                data: loadedUsage,
+                isLoading: true,
+                hasLoaded: true,
+              ),
             ),
           ),
         );
