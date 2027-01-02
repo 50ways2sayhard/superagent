@@ -144,18 +144,14 @@ export function getExternalWatchById(db: Db, id: string): ExternalWatchRecord | 
   return row ? rowToRecord(row) : null
 }
 
-export function listExternalWatches(
-  db: Db,
-  opts?: {
-    ownerKind?: WatchOwnerKind
-    ownerId?: string
-    ownerLogin?: string
-    integrationId?: string
-    mode?: WatchMode
-    status?: WatchStatus
-    limit?: number
-  },
-): ExternalWatchRecord[] {
+function buildExternalWatchFilterClauses(opts?: {
+  ownerKind?: WatchOwnerKind
+  ownerId?: string
+  ownerLogin?: string
+  integrationId?: string
+  mode?: WatchMode
+  status?: WatchStatus
+}): { where: string; params: (string | number)[] } {
   const clauses: string[] = []
   const params: (string | number)[] = []
   if (opts?.ownerKind) {
@@ -195,12 +191,46 @@ export function listExternalWatches(
     params.push(opts.status)
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+  return { where, params }
+}
+
+export function listExternalWatches(
+  db: Db,
+  opts?: {
+    ownerKind?: WatchOwnerKind
+    ownerId?: string
+    ownerLogin?: string
+    integrationId?: string
+    mode?: WatchMode
+    status?: WatchStatus
+    limit?: number
+  },
+): ExternalWatchRecord[] {
+  const { where, params } = buildExternalWatchFilterClauses(opts)
   const limit = Math.max(1, Math.min(200, opts?.limit ?? 100))
   params.push(limit)
   const rows = db
     .prepare(`SELECT * FROM external_watch ${where} ORDER BY created_at DESC LIMIT ?`)
     .all(...params) as unknown as RawWatchRow[]
   return rows.map(rowToRecord)
+}
+
+export function countExternalWatches(
+  db: Db,
+  opts?: {
+    ownerKind?: WatchOwnerKind
+    ownerId?: string
+    ownerLogin?: string
+    integrationId?: string
+    mode?: WatchMode
+    status?: WatchStatus
+  },
+): number {
+  const { where, params } = buildExternalWatchFilterClauses(opts)
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM external_watch ${where}`).get(...params) as
+    | { cnt?: number }
+    | undefined
+  return Number(row?.cnt ?? 0)
 }
 
 export function listDueMcpWatches(db: Db, now: number, limit = 20): ExternalWatchRecord[] {
