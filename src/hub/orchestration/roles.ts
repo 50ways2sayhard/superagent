@@ -1001,6 +1001,24 @@ function isPlanScopedPlacement(
   return !!p && typeof p.planId === 'number' && p.mode !== 'plan'
 }
 
+function reportPlacementSnapshotKey(p: TicketPlacement, revName: string): string {
+  const ws = p.workspace
+  const wsKey = !ws
+    ? ''
+    : ws.kind === 'local'
+      ? `local:${ws.name}:${ws.path}`
+      : `git:${ws.name}:${ws.gitUrl}:${ws.branch ?? ''}`
+  return JSON.stringify([
+    revName,
+    p.role ?? '',
+    p.projectId ?? '',
+    p.project ?? '',
+    wsKey,
+    p.mode ?? '',
+    p.planId ?? null,
+  ])
+}
+
 function appendRoleOutcomeConversation(
   c: Ctx,
   ticketId: string,
@@ -2066,462 +2084,453 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
     },
 
     async report(ticketId: string, role: string, args): Promise<RoleToolResult> {
-      if (!liveTicket(c, ticketId)) return { ok: false, error: `ticket ${ticketId} is not live` }
-      const initialPlacement = ticketPlacement(c, ticketId)
-      if (!initialPlacement) return { ok: false, error: `no placement for ${ticketId}` }
-      const initialRevName = reviewRoleName(c)
-
-      let precomputedReviewFileLinks: UiActionLink[] | undefined
-      let precomputedReportFileLinks: UiActionLink[] | undefined
+      const STALE_PLACEMENT = Symbol('stale_report_placement')
+      const MAX_REPORT_PLACEMENT_ATTEMPTS = 3
       let precomputedDiffCheck: { verified: GitDiffTarget[]; errors: string[] } | undefined
 
-      if (role === initialRevName && initialPlacement.role !== role) {
-        if (args.status === 'ready') {
-          const verdict = args.verdict ?? 'approve'
-          const reviewText = args.summary ?? verdict
-          precomputedReviewFileLinks = await reportFileLinksAsync(c, initialPlacement, reviewText)
-        }
-      } else if (initialPlacement.role === role) {
-        const initialPlanScoped = isPlanScopedPlacement(initialPlacement)
-        const initialHasPlanSession = Boolean(
-          initialPlanScoped && c.planSessions && typeof initialPlacement.planId === 'number',
-        )
-        const initialNormalizedDeliverable = args.deliverable
-          ? {
-              ...args.deliverable,
-              ...(initialHasPlanSession && !args.deliverable.kind
-                ? { kind: 'handoff' as const }
-                : {}),
-            }
-          : undefined
-        const initialFullText = initialNormalizedDeliverable
-          ? renderDeliverable(initialNormalizedDeliverable)
-          : (args.summary ?? `${ticketId} is ${args.status}.`)
-        precomputedReportFileLinks =
-          (args.status as string) === 'progress'
-            ? []
-            : await reportFileLinksAsync(c, initialPlacement, initialFullText)
-        if (Array.isArray(args.diffTargets) && args.diffTargets.length > 0) {
-          precomputedDiffCheck = await verifyGitDiffTargets(args.diffTargets)
-        }
-      }
-
-      return tx(c.db, () => {
+      for (let attempt = 0; attempt < MAX_REPORT_PLACEMENT_ATTEMPTS; attempt++) {
         if (!liveTicket(c, ticketId)) return { ok: false, error: `ticket ${ticketId} is not live` }
-        const p = ticketPlacement(c, ticketId)
-        if (!p) return { ok: false, error: `no placement for ${ticketId}` }
-        const revName = reviewRoleName(c)
+        const initialPlacement = ticketPlacement(c, ticketId)
+        if (!initialPlacement) return { ok: false, error: `no placement for ${ticketId}` }
+        const initialRevName = reviewRoleName(c)
+        const initialSnapshot = reportPlacementSnapshotKey(initialPlacement, initialRevName)
 
-        if (role === revName && p.role !== role) {
-          const cycle = getReviewCycle(c, ticketId)
-          if (!cycle || cycle.status !== 'reviewing')
+        let precomputedReviewFileLinks: UiActionLink[] | undefined
+        let precomputedReportFileLinks: UiActionLink[] | undefined
+
+        if (role === initialRevName && initialPlacement.role !== role) {
+          const initialCycle = getReviewCycle(c, ticketId)
+          if (!initialCycle || initialCycle.status !== 'reviewing') {
             return { ok: false, error: `no active review for ${ticketId}` }
-          if (!cycle.reviewAssignmentId || !cycle.reviewWorkerReportId) {
+          }
+          if (!initialCycle.reviewAssignmentId || !initialCycle.reviewWorkerReportId) {
             return {
               ok: false,
               error: `reviewer must spawn a review worker and receive its ready report first`,
             }
           }
-          if (args.status !== 'ready') {
-            const reasons = [args.status]
-            journal(
-              c,
-              'review.unplaced',
-              { ticketId, assignmentId: cycle.reviewAssignmentId },
-              { reasons },
-            )
-            setStateJson(c.db, stateKey('review_cycle', ticketId), {
-              ...cycle,
-              status: 'unplaced',
-              reasons,
-            })
-            enqueueRoleCard(c, {
-              kind: 'worker_report',
-              ticketId,
-              role: p.role!,
-              assignmentId: cycle.authorAssignmentId,
-              reportId: cycle.authorReportId,
-              status: 'ready',
-              review: { status: 'unplaced', rounds: cycle.round, reasons },
-            })
-            notePhase(c, ticketId)
-            return { ok: true }
-          }
-          const verdict = args.verdict ?? 'approve'
-          const reportId = insertReport(c.db, {
-            ticketId,
-            assignmentId: cycle.reviewAssignmentId,
-            status: 'ready',
-            data: { status: 'ready', verdict, summary: args.summary },
-            at: c.now(),
-            origin: 'review',
-          })
-          journal(
-            c,
-            'review.verdict',
-            { ticketId, assignmentId: cycle.reviewAssignmentId },
-            { round: cycle.round, verdict },
-          )
-          const maxRounds = c.settings.review?.maxRounds ?? 2
-          if (verdict === 'approve' || cycle.round >= maxRounds) {
-            const reviewText = args.summary ?? verdict
-            const reviewBlocked = verdict === 'changes' && cycle.round >= maxRounds
-            appendRoleOutcomeConversation(c, ticketId, role, p, {
-              status: 'ready',
-              event: reviewBlocked ? 'blocked' : 'ready',
-              fullText: reviewText,
-              verdict,
-              needsPerson: reviewBlocked,
-              phaseHint: reviewBlocked ? 'person/review' : undefined,
-              notifyMainWhenPlanStep: false,
-              fileLinks: precomputedReviewFileLinks,
-            })
-          } else {
-            const text = (args.summary ?? `Round ${cycle.round} review requested changes`)
-              .trim()
-              .slice(0, 2000)
-            if (text) {
-              insertActivity(c.db, {
-                ticketId,
-                assignmentId: `role:${role}`,
-                kind: 'text',
-                text,
-                at: c.now(),
-              })
+          if (args.status === 'ready') {
+            const verdict = args.verdict ?? 'approve'
+            const maxRounds = c.settings.review?.maxRounds ?? 2
+            if (verdict === 'approve' || initialCycle.round >= maxRounds) {
+              const reviewText = args.summary ?? verdict
+              precomputedReviewFileLinks = await reportFileLinksAsync(
+                c,
+                initialPlacement,
+                reviewText,
+              )
             }
           }
-          const nextCycle: ReviewCycle = {
-            ...cycle,
-            status: 'verdict_given',
-            reviewReportId: reportId,
-            verdict,
-            verdictSummary: args.summary,
-          }
-          setStateJson(c.db, stateKey('review_cycle', ticketId), nextCycle)
-          finishReviewVerdict(c, ticketId, nextCycle)
-          notePhase(c, ticketId)
-          return { ok: true, reportId }
-        }
-
-        if (p.role !== role) return { ok: false, error: `role ${role} does not own ${ticketId}` }
-        const roleCfg = c.roles.find((r) => r.name === role)
-        if (!roleCfg) return { ok: false, error: `unknown role ${role}` }
-        const cycle = getReviewCycle(c, ticketId)
-        const unreportedActiveWork = hasUnreportedActiveWorkAssignment(c.db, ticketId)
-        const hasWorkerReady = hasWorkerReadyReport(c.db, ticketId)
-        if (unreportedActiveWork) {
-          return {
-            ok: false,
-            error: `cannot report ${args.status} while a worker assignment is pending or running; end your turn and wait for the worker report`,
-          }
-        }
-        const isPlanMode = p.mode === 'plan'
-        const canDirectComplete = roleCfg.collaboration === 'solo' || isPlanMode
-        if (args.status === 'ready') {
-          if (
-            cycle &&
-            ['reviewing', 'verdict_given', 'reworking', 'wrapping_up'].includes(cycle.status)
-          ) {
-            return { ok: false, error: `cannot report ready while review is in ${cycle.status}` }
-          }
-          if (!canDirectComplete && !hasWorkerReady) {
-            return { ok: false, error: `cannot report ready before a worker reports ready` }
-          }
-        }
-
-        const latestWorkId = getLatestWorkAssignmentId(c.db, ticketId)
-        if (!canDirectComplete && !latestWorkId)
-          return { ok: false, error: `no worker assignment for ${ticketId}` }
-
-        let verifiedDiffTargets: GitDiffTarget[] = []
-        if (Array.isArray(args.diffTargets) && args.diffTargets.length > 0) {
-          const diffCheck = precomputedDiffCheck ?? { verified: [], errors: [] }
-          if (diffCheck.verified.length === 0) {
+        } else if (initialPlacement.role === role) {
+          const initialRoleCfg = c.roles.find((r) => r.name === role)
+          if (!initialRoleCfg) return { ok: false, error: `unknown role ${role}` }
+          const initialCycle = getReviewCycle(c, ticketId)
+          if (hasUnreportedActiveWorkAssignment(c.db, ticketId)) {
             return {
               ok: false,
-              error: `invalid diffTargets: ${diffCheck.errors.join('; ') || 'check repoPath and branch refs'}`,
+              error: `cannot report ${args.status} while a worker assignment is pending or running; end your turn and wait for the worker report`,
             }
           }
-          verifiedDiffTargets = diffCheck.verified
-        }
-
-        const pending = workInputsPending(c, ticketId)
-        const needsDirectAssignment =
-          canDirectComplete &&
-          (!latestWorkId || (args.status === 'ready' && !hasWorkerReady) || pending.length > 0)
-        let reportAssignmentId: string
-        if (needsDirectAssignment) {
-          const directId = `A-solo-${randomUUID().slice(0, 8)}`
-          const depth = pending.length
-            ? Math.max(
-                ...pending.map((i) =>
-                  i.triggerId ? (loadTrigger(c, i.triggerId).origin?.depth ?? 0) : 0,
-                ),
+          const initialHasWorkerReady = hasWorkerReadyReport(c.db, ticketId)
+          const initialIsPlanMode = initialPlacement.mode === 'plan'
+          const initialCanDirectComplete =
+            initialRoleCfg.collaboration === 'solo' || initialIsPlanMode
+          if (args.status === 'ready') {
+            if (
+              initialCycle &&
+              ['reviewing', 'verdict_given', 'reworking', 'wrapping_up'].includes(
+                initialCycle.status,
               )
-            : latestWorkId
-              ? runDepth(c, latestWorkId)
-              : 0
-          insertEndedDirectAssignmentWithDepth(c.db, {
-            id: directId,
-            ticketId,
-            endedReason: 'solo_direct',
-            createdAt: c.now(),
-            depth,
-          })
-          bindInputsToAssignment(
-            c.db,
-            pending.map((i) => i.id),
-            directId,
+            ) {
+              return {
+                ok: false,
+                error: `cannot report ready while review is in ${initialCycle.status}`,
+              }
+            }
+            if (!initialCanDirectComplete && !initialHasWorkerReady) {
+              return { ok: false, error: `cannot report ready before a worker reports ready` }
+            }
+          }
+          const initialLatestWorkId = getLatestWorkAssignmentId(c.db, ticketId)
+          if (!initialCanDirectComplete && !initialLatestWorkId) {
+            return { ok: false, error: `no worker assignment for ${ticketId}` }
+          }
+
+          const initialPlanScoped = isPlanScopedPlacement(initialPlacement)
+          const initialHasPlanSession = Boolean(
+            initialPlanScoped && c.planSessions && typeof initialPlacement.planId === 'number',
           )
-          reportAssignmentId = directId
+          const initialNormalizedDeliverable = args.deliverable
+            ? {
+                ...args.deliverable,
+                ...(initialHasPlanSession && !args.deliverable.kind
+                  ? { kind: 'handoff' as const }
+                  : {}),
+              }
+            : undefined
+          const initialFullText = initialNormalizedDeliverable
+            ? renderDeliverable(initialNormalizedDeliverable)
+            : (args.summary ?? `${ticketId} is ${args.status}.`)
+          precomputedReportFileLinks =
+            (args.status as string) === 'progress'
+              ? []
+              : await reportFileLinksAsync(c, initialPlacement, initialFullText)
+          if (
+            Array.isArray(args.diffTargets) &&
+            args.diffTargets.length > 0 &&
+            precomputedDiffCheck === undefined
+          ) {
+            precomputedDiffCheck = await verifyGitDiffTargets(args.diffTargets)
+          }
         } else {
-          reportAssignmentId = latestWorkId!
+          return { ok: false, error: `role ${role} does not own ${ticketId}` }
         }
 
-        const isPlanScoped = isPlanScopedPlacement(p)
-        const hasPlanSession = Boolean(
-          isPlanScoped && c.planSessions && typeof p.planId === 'number',
-        )
-        const normalizedDeliverable = args.deliverable
-          ? {
-              ...args.deliverable,
-              ...(hasPlanSession && !args.deliverable.kind ? { kind: 'handoff' as const } : {}),
-            }
-          : undefined
-        const fullText = normalizedDeliverable
-          ? renderDeliverable(normalizedDeliverable)
-          : (args.summary ?? `${ticketId} is ${args.status}.`)
-        const reportFileUiLinks =
-          (args.status as string) === 'progress' ? [] : (precomputedReportFileLinks ?? [])
-        const reportFiles = reportFileUiLinks
-          .map((link) => (typeof link.payload.path === 'string' ? link.payload.path : ''))
-          .filter(Boolean)
-        const reportDiffUiLinks =
-          (args.status as string) === 'progress'
-            ? []
-            : reportDiffLinks(verifiedDiffTargets, ticketId, p.project)
-        const reportData = {
-          status: args.status,
-          ...(args.summary !== undefined ? { summary: args.summary } : {}),
-          ...(args.verdict ? { verdict: args.verdict } : {}),
-          ...(normalizedDeliverable ? { deliverable: normalizedDeliverable } : {}),
-          ...(args.needsDecision === true ? { needsDecision: true } : {}),
-          ...(args.pr ? { pr: args.pr } : {}),
-          ...(reportFiles.length ? { files: reportFiles } : {}),
-          ...(verifiedDiffTargets.length ? { diffTargets: verifiedDiffTargets } : {}),
-        }
-        const reportId = insertReport(c.db, {
-          ticketId,
-          assignmentId: reportAssignmentId,
-          status: args.status,
-          data: reportData,
-          at: c.now(),
-          origin: 'role',
-        })
-        if ((args.status as string) !== 'progress') {
-          clearSnoozeInTx(c, 'ticket', ticketId, { reason: 'new_report' })
-        }
-        deleteState(c.db, stateKey('lead_waiting_target', ticketId))
-        deleteState(c.db, stateKey('role_session_failed', ticketId))
-        deleteState(c.db, stateKey('role_session_active', ticketId))
-        if (!findActiveAssignmentId(c.db, ticketId)) {
-          deleteState(c.db, stateKey('ticket_profile_override', ticketId))
-        }
-        deleteState(c.db, modelErrorCountKey(ticketId, role))
-        setStateJson(c.db, stateKey('role_final_report', ticketId), reportId)
-        journal(
-          c,
-          'role.reported',
-          { ticketId, ...(needsDirectAssignment ? { assignmentId: reportAssignmentId } : {}) },
-          {
-            role,
-            status: args.status,
-            reportId,
-            ...(args.verdict ? { verdict: args.verdict } : {}),
-            ...(needsDirectAssignment ? { direct: true } : {}),
-          },
-        )
-        let planCard: PlanCardPayload | undefined
-        if (isPlanMode && args.status === 'ready' && typeof p.planId === 'number') {
-          const planRow = getPlanById(c.db, p.planId)
-          if (planRow && planRow.status === 0) {
-            const fallbackBody = args.deliverable?.body ?? args.summary
-            const sub = submitPlanDraftInTx(c, p.planId, role, {
-              bodyMarkdown: fallbackBody,
-              summary: args.summary,
-            })
-            if (sub.ok) planCard = sub.card
+        const txResult = tx(c.db, (): RoleToolResult | typeof STALE_PLACEMENT => {
+          if (!liveTicket(c, ticketId))
+            return { ok: false, error: `ticket ${ticketId} is not live` }
+          const p = ticketPlacement(c, ticketId)
+          if (!p) return { ok: false, error: `no placement for ${ticketId}` }
+          const revName = reviewRoleName(c)
+          if (reportPlacementSnapshotKey(p, revName) !== initialSnapshot) {
+            return STALE_PLACEMENT
           }
-          planCard ??= buildPlanCard(c, p.planId)
-        }
-        let submittedPlanLinks: UiActionLink[] | undefined
-        if (!isPlanMode && args.status !== 'dropped') {
-          const subKey = stateKey('ticket_submitted_plans', ticketId)
-          const submittedPlans = getStateJson<
-            Array<{ planId: number; slug: string; title: string }>
-          >(c.db, subKey)
-          if (submittedPlans?.length) {
-            if (!isPlanScoped) {
-              const primary = submittedPlans.at(-1)!
-              planCard = buildPlanCard(c, primary.planId)
-            }
-            const extraPlans = planCard
-              ? submittedPlans.filter((sp) => sp.planId !== planCard!.planId)
-              : submittedPlans
-            if (extraPlans.length > 0) {
-              submittedPlanLinks = extraPlans.map((sp) => ({
-                kind: 'open_plan' as const,
-                label: `查看计划：${sp.title}`,
-                payload: { planId: sp.planId, slug: sp.slug },
-              }))
-            }
-            deleteState(c.db, subKey)
-          }
-        }
-        const channel = ticketChannel(c, ticketId)
-        const openFollows =
-          !isPlanScoped && ticketFollows(c, ticketId).filter((f) => !f.closed).length > 0
-        const reviewNeedsPerson =
-          cycle?.status === 'changes_exhausted' || cycle?.status === 'unplaced'
-        const needsPerson = openFollows || reviewNeedsPerson || args.needsDecision === true
-        const reportLinks = [...(args.pr ? [args.pr] : []), ...(args.deliverable?.links ?? [])]
-        const relayActive = Boolean(c.mainSession.relay)
-        const cardEvent: TaskCardPayload['event'] =
-          args.status === 'waiting' || args.status === 'blocked' || args.status === 'failed'
-            ? args.status
-            : 'ready'
-        const stepNeedsAttention = args.status !== 'ready' || needsPerson
-        const phaseHint =
-          args.status === 'waiting'
-            ? 'person/answer'
-            : args.status === 'blocked'
-              ? 'person/blocked'
-              : args.status === 'failed'
-                ? 'person/failed'
-                : needsPerson
-                  ? 'person/review'
-                  : 'ended'
-        const relayUiLinks = [
-          ...(submittedPlanLinks ?? []),
-          ...reportDiffUiLinks,
-          ...reportFileUiLinks,
-        ]
-        const outcomeUiLinks = [...(submittedPlanLinks ?? []), ...reportDiffUiLinks]
-        const baseRelayMeta: Omit<RelayDeliveryMeta, 'emitMainCard'> = {
-          speaker: 'role',
-          author: role,
-          role,
-          status: args.status,
-          event: cardEvent,
-          ...(args.verdict ? { verdict: args.verdict } : {}),
-          ...(args.deliverable?.title ? { deliverableTitle: args.deliverable.title } : {}),
-          ...(reportLinks.length ? { links: reportLinks } : {}),
-          needsPerson: stepNeedsAttention,
-          phaseHint,
-          ...(relayUiLinks.length ? { uiLinks: relayUiLinks } : {}),
-          rawText: fullText,
-        }
 
-        supersedePendingRelays(c, ticketId)
-        if (args.status === 'dropped') {
-          endTicket(c, ticketId, 'dropped')
-          archiveTicketRecord(c, ticketId, { by: 'system', at: c.now(), reason: 'dropped' })
-        } else if (args.status === 'ready') {
-          const { tell, longLived } =
-            getTicketMandateRaw<{ tell?: string; longLived?: boolean }>(c.db, ticketId) ?? {}
-          const keptQuiet = tell === 'needed' && !personWaiting(c, ticketId) && !reviewNeedsPerson
-          const text = args.deliverable
-            ? renderDeliverable(args.deliverable)
-            : (args.summary ?? 'Done.')
-          if (isPlanScoped) {
-            appendRoleOutcomeConversation(c, ticketId, role, p, {
-              status: args.status,
-              event: cardEvent,
-              fullText,
-              reportId,
-              verdict: args.verdict,
-              deliverableTitle: args.deliverable?.title,
-              links: reportLinks,
-              needsPerson: stepNeedsAttention,
-              phaseHint,
-              uiLinks: outcomeUiLinks,
-              fileLinks: reportFileUiLinks,
-              notifyMainWhenPlanStep: hasPlanSession ? false : stepNeedsAttention,
-            })
-            if (hasPlanSession) {
-              if (!needsPerson) clearPlanLeadAttempts(c, ticketId)
-              const stepRow =
-                typeof p.planStepId === 'number'
-                  ? getPlanStepSummary(c.db, p.planStepId)
-                  : undefined
-              enqueuePlanCard(c, {
-                kind: 'child_report',
-                planId: p.planId!,
-                ticketId,
-                ...(stepRow?.stepKey ? { stepKey: stepRow.stepKey } : {}),
-                reportId,
-                status: 'ready',
-                ...(stepNeedsAttention ? { needsPerson: true } : {}),
+          if (role === revName && p.role !== role) {
+            const cycle = getReviewCycle(c, ticketId)
+            if (!cycle || cycle.status !== 'reviewing')
+              return { ok: false, error: `no active review for ${ticketId}` }
+            if (!cycle.reviewAssignmentId || !cycle.reviewWorkerReportId) {
+              return {
+                ok: false,
+                error: `reviewer must spawn a review worker and receive its ready report first`,
+              }
+            }
+            if (args.status !== 'ready') {
+              const reasons = [args.status]
+              journal(
+                c,
+                'review.unplaced',
+                { ticketId, assignmentId: cycle.reviewAssignmentId },
+                { reasons },
+              )
+              setStateJson(c.db, stateKey('review_cycle', ticketId), {
+                ...cycle,
+                status: 'unplaced',
+                reasons,
               })
+              enqueueRoleCard(c, {
+                kind: 'worker_report',
+                ticketId,
+                role: p.role!,
+                assignmentId: cycle.authorAssignmentId,
+                reportId: cycle.authorReportId,
+                status: 'ready',
+                review: { status: 'unplaced', rounds: cycle.round, reasons },
+              })
+              notePhase(c, ticketId)
+              return { ok: true }
             }
-            if (keptQuiet) {
-              journal(
-                c,
-                'report.kept_quiet',
-                { ticketId, assignmentId: reportAssignmentId },
-                { rule_tell: 'needed' },
-              )
-            } else if (!needsPerson || isLocalGuiChannel(c, channel)) {
-              // Plan intermediate steps stay out of Router relay; urgent GUI step cards were already emitted synchronously above.
-              enqueueReply(c, ticketId, channel, text, { skipConversation: true })
-            } else {
-              speak(c, ticketId, channel, reportId, text, { ...baseRelayMeta, emitMainCard: false })
+            const verdict = args.verdict ?? 'approve'
+            const maxRounds = c.settings.review?.maxRounds ?? 2
+            if (
+              (verdict === 'approve' || cycle.round >= maxRounds) &&
+              precomputedReviewFileLinks === undefined
+            ) {
+              return STALE_PLACEMENT
             }
-          } else if (planCard) {
-            appendRoleOutcomeConversation(c, ticketId, role, p, {
-              status: args.status,
-              event: cardEvent,
-              fullText,
-              reportId,
-              verdict: args.verdict,
-              deliverableTitle: args.deliverable?.title,
-              links: reportLinks,
-              needsPerson: stepNeedsAttention,
-              phaseHint,
-              planCard,
-              uiLinks: outcomeUiLinks,
-              fileLinks: reportFileUiLinks,
+            const reportId = insertReport(c.db, {
+              ticketId,
+              assignmentId: cycle.reviewAssignmentId,
+              status: 'ready',
+              data: { status: 'ready', verdict, summary: args.summary },
+              at: c.now(),
+              origin: 'review',
             })
-            if (keptQuiet) {
-              journal(
-                c,
-                'report.kept_quiet',
-                { ticketId, assignmentId: reportAssignmentId },
-                { rule_tell: 'needed' },
-              )
-            } else if (isLocalGuiChannel(c, channel)) {
-              enqueueReply(c, ticketId, channel, text, { skipConversation: true })
-            } else {
-              speak(c, ticketId, channel, reportId, text, { ...baseRelayMeta, emitMainCard: false })
-            }
-          } else if (keptQuiet) {
             journal(
               c,
-              'report.kept_quiet',
-              { ticketId, assignmentId: reportAssignmentId },
-              { rule_tell: 'needed' },
+              'review.verdict',
+              { ticketId, assignmentId: cycle.reviewAssignmentId },
+              { round: cycle.round, verdict },
             )
+            if (verdict === 'approve' || cycle.round >= maxRounds) {
+              const reviewText = args.summary ?? verdict
+              const reviewBlocked = verdict === 'changes' && cycle.round >= maxRounds
+              appendRoleOutcomeConversation(c, ticketId, role, p, {
+                status: 'ready',
+                event: reviewBlocked ? 'blocked' : 'ready',
+                fullText: reviewText,
+                verdict,
+                needsPerson: reviewBlocked,
+                phaseHint: reviewBlocked ? 'person/review' : undefined,
+                notifyMainWhenPlanStep: false,
+                fileLinks: precomputedReviewFileLinks,
+              })
+            } else {
+              const text = (args.summary ?? `Round ${cycle.round} review requested changes`)
+                .trim()
+                .slice(0, 2000)
+              if (text) {
+                insertActivity(c.db, {
+                  ticketId,
+                  assignmentId: `role:${role}`,
+                  kind: 'text',
+                  text,
+                  at: c.now(),
+                })
+              }
+            }
+            const nextCycle: ReviewCycle = {
+              ...cycle,
+              status: 'verdict_given',
+              reviewReportId: reportId,
+              verdict,
+              verdictSummary: args.summary,
+            }
+            setStateJson(c.db, stateKey('review_cycle', ticketId), nextCycle)
+            finishReviewVerdict(c, ticketId, nextCycle)
+            notePhase(c, ticketId)
+            return { ok: true, reportId }
+          }
+
+          if (p.role !== role) return { ok: false, error: `role ${role} does not own ${ticketId}` }
+          const roleCfg = c.roles.find((r) => r.name === role)
+          if (!roleCfg) return { ok: false, error: `unknown role ${role}` }
+          const cycle = getReviewCycle(c, ticketId)
+          const unreportedActiveWork = hasUnreportedActiveWorkAssignment(c.db, ticketId)
+          const hasWorkerReady = hasWorkerReadyReport(c.db, ticketId)
+          if (unreportedActiveWork) {
+            return {
+              ok: false,
+              error: `cannot report ${args.status} while a worker assignment is pending or running; end your turn and wait for the worker report`,
+            }
+          }
+          const isPlanMode = p.mode === 'plan'
+          const canDirectComplete = roleCfg.collaboration === 'solo' || isPlanMode
+          if (args.status === 'ready') {
+            if (
+              cycle &&
+              ['reviewing', 'verdict_given', 'reworking', 'wrapping_up'].includes(cycle.status)
+            ) {
+              return { ok: false, error: `cannot report ready while review is in ${cycle.status}` }
+            }
+            if (!canDirectComplete && !hasWorkerReady) {
+              return { ok: false, error: `cannot report ready before a worker reports ready` }
+            }
+          }
+
+          const latestWorkId = getLatestWorkAssignmentId(c.db, ticketId)
+          if (!canDirectComplete && !latestWorkId)
+            return { ok: false, error: `no worker assignment for ${ticketId}` }
+
+          if ((args.status as string) !== 'progress' && precomputedReportFileLinks === undefined) {
+            return STALE_PLACEMENT
+          }
+
+          let verifiedDiffTargets: GitDiffTarget[] = []
+          if (Array.isArray(args.diffTargets) && args.diffTargets.length > 0) {
+            if (precomputedDiffCheck === undefined) {
+              return STALE_PLACEMENT
+            }
+            const diffCheck = precomputedDiffCheck
+            if (diffCheck.verified.length === 0) {
+              return {
+                ok: false,
+                error: `invalid diffTargets: ${diffCheck.errors.join('; ') || 'check repoPath and branch refs'}`,
+              }
+            }
+            verifiedDiffTargets = diffCheck.verified
+          }
+
+          const pending = workInputsPending(c, ticketId)
+          const needsDirectAssignment =
+            canDirectComplete &&
+            (!latestWorkId || (args.status === 'ready' && !hasWorkerReady) || pending.length > 0)
+          let reportAssignmentId: string
+          if (needsDirectAssignment) {
+            const directId = `A-solo-${randomUUID().slice(0, 8)}`
+            const depth = pending.length
+              ? Math.max(
+                  ...pending.map((i) =>
+                    i.triggerId ? (loadTrigger(c, i.triggerId).origin?.depth ?? 0) : 0,
+                  ),
+                )
+              : latestWorkId
+                ? runDepth(c, latestWorkId)
+                : 0
+            insertEndedDirectAssignmentWithDepth(c.db, {
+              id: directId,
+              ticketId,
+              endedReason: 'solo_direct',
+              createdAt: c.now(),
+              depth,
+            })
+            bindInputsToAssignment(
+              c.db,
+              pending.map((i) => i.id),
+              directId,
+            )
+            reportAssignmentId = directId
           } else {
-            const shortSoloGui =
-              isLocalGuiChannel(c, channel) &&
-              !needsPerson &&
-              !summarizeForMainCard(fullText, {
-                title: args.deliverable?.title,
-                links: reportLinks,
-              }).hasFullReport &&
-              !hasConcurrentRelayWork(c, ticketId)
-            const urgentGui = isLocalGuiChannel(c, channel) && needsPerson
-            if (shortSoloGui || urgentGui || !relayActive) {
+            reportAssignmentId = latestWorkId!
+          }
+
+          const isPlanScoped = isPlanScopedPlacement(p)
+          const hasPlanSession = Boolean(
+            isPlanScoped && c.planSessions && typeof p.planId === 'number',
+          )
+          const normalizedDeliverable = args.deliverable
+            ? {
+                ...args.deliverable,
+                ...(hasPlanSession && !args.deliverable.kind ? { kind: 'handoff' as const } : {}),
+              }
+            : undefined
+          const fullText = normalizedDeliverable
+            ? renderDeliverable(normalizedDeliverable)
+            : (args.summary ?? `${ticketId} is ${args.status}.`)
+          const reportFileUiLinks =
+            (args.status as string) === 'progress' ? [] : (precomputedReportFileLinks ?? [])
+          const reportFiles = reportFileUiLinks
+            .map((link) => (typeof link.payload.path === 'string' ? link.payload.path : ''))
+            .filter(Boolean)
+          const reportDiffUiLinks =
+            (args.status as string) === 'progress'
+              ? []
+              : reportDiffLinks(verifiedDiffTargets, ticketId, p.project)
+          const reportData = {
+            status: args.status,
+            ...(args.summary !== undefined ? { summary: args.summary } : {}),
+            ...(args.verdict ? { verdict: args.verdict } : {}),
+            ...(normalizedDeliverable ? { deliverable: normalizedDeliverable } : {}),
+            ...(args.needsDecision === true ? { needsDecision: true } : {}),
+            ...(args.pr ? { pr: args.pr } : {}),
+            ...(reportFiles.length ? { files: reportFiles } : {}),
+            ...(verifiedDiffTargets.length ? { diffTargets: verifiedDiffTargets } : {}),
+          }
+          const reportId = insertReport(c.db, {
+            ticketId,
+            assignmentId: reportAssignmentId,
+            status: args.status,
+            data: reportData,
+            at: c.now(),
+            origin: 'role',
+          })
+          if ((args.status as string) !== 'progress') {
+            clearSnoozeInTx(c, 'ticket', ticketId, { reason: 'new_report' })
+          }
+          deleteState(c.db, stateKey('lead_waiting_target', ticketId))
+          deleteState(c.db, stateKey('role_session_failed', ticketId))
+          deleteState(c.db, stateKey('role_session_active', ticketId))
+          if (!findActiveAssignmentId(c.db, ticketId)) {
+            deleteState(c.db, stateKey('ticket_profile_override', ticketId))
+          }
+          deleteState(c.db, modelErrorCountKey(ticketId, role))
+          setStateJson(c.db, stateKey('role_final_report', ticketId), reportId)
+          journal(
+            c,
+            'role.reported',
+            { ticketId, ...(needsDirectAssignment ? { assignmentId: reportAssignmentId } : {}) },
+            {
+              role,
+              status: args.status,
+              reportId,
+              ...(args.verdict ? { verdict: args.verdict } : {}),
+              ...(needsDirectAssignment ? { direct: true } : {}),
+            },
+          )
+          let planCard: PlanCardPayload | undefined
+          if (isPlanMode && args.status === 'ready' && typeof p.planId === 'number') {
+            const planRow = getPlanById(c.db, p.planId)
+            if (planRow && planRow.status === 0) {
+              const fallbackBody = args.deliverable?.body ?? args.summary
+              const sub = submitPlanDraftInTx(c, p.planId, role, {
+                bodyMarkdown: fallbackBody,
+                summary: args.summary,
+              })
+              if (sub.ok) planCard = sub.card
+            }
+            planCard ??= buildPlanCard(c, p.planId)
+          }
+          let submittedPlanLinks: UiActionLink[] | undefined
+          if (!isPlanMode && args.status !== 'dropped') {
+            const subKey = stateKey('ticket_submitted_plans', ticketId)
+            const submittedPlans = getStateJson<
+              Array<{ planId: number; slug: string; title: string }>
+            >(c.db, subKey)
+            if (submittedPlans?.length) {
+              if (!isPlanScoped) {
+                const primary = submittedPlans.at(-1)!
+                planCard = buildPlanCard(c, primary.planId)
+              }
+              const extraPlans = planCard
+                ? submittedPlans.filter((sp) => sp.planId !== planCard!.planId)
+                : submittedPlans
+              if (extraPlans.length > 0) {
+                submittedPlanLinks = extraPlans.map((sp) => ({
+                  kind: 'open_plan' as const,
+                  label: `查看计划：${sp.title}`,
+                  payload: { planId: sp.planId, slug: sp.slug },
+                }))
+              }
+              deleteState(c.db, subKey)
+            }
+          }
+          const channel = ticketChannel(c, ticketId)
+          const openFollows =
+            !isPlanScoped && ticketFollows(c, ticketId).filter((f) => !f.closed).length > 0
+          const reviewNeedsPerson =
+            cycle?.status === 'changes_exhausted' || cycle?.status === 'unplaced'
+          const needsPerson = openFollows || reviewNeedsPerson || args.needsDecision === true
+          const reportLinks = [...(args.pr ? [args.pr] : []), ...(args.deliverable?.links ?? [])]
+          const relayActive = Boolean(c.mainSession.relay)
+          const cardEvent: TaskCardPayload['event'] =
+            args.status === 'waiting' || args.status === 'blocked' || args.status === 'failed'
+              ? args.status
+              : 'ready'
+          const stepNeedsAttention = args.status !== 'ready' || needsPerson
+          const phaseHint =
+            args.status === 'waiting'
+              ? 'person/answer'
+              : args.status === 'blocked'
+                ? 'person/blocked'
+                : args.status === 'failed'
+                  ? 'person/failed'
+                  : needsPerson
+                    ? 'person/review'
+                    : 'ended'
+          const relayUiLinks = [
+            ...(submittedPlanLinks ?? []),
+            ...reportDiffUiLinks,
+            ...reportFileUiLinks,
+          ]
+          const outcomeUiLinks = [...(submittedPlanLinks ?? []), ...reportDiffUiLinks]
+          const baseRelayMeta: Omit<RelayDeliveryMeta, 'emitMainCard'> = {
+            speaker: 'role',
+            author: role,
+            role,
+            status: args.status,
+            event: cardEvent,
+            ...(args.verdict ? { verdict: args.verdict } : {}),
+            ...(args.deliverable?.title ? { deliverableTitle: args.deliverable.title } : {}),
+            ...(reportLinks.length ? { links: reportLinks } : {}),
+            needsPerson: stepNeedsAttention,
+            phaseHint,
+            ...(relayUiLinks.length ? { uiLinks: relayUiLinks } : {}),
+            rawText: fullText,
+          }
+
+          supersedePendingRelays(c, ticketId)
+          if (args.status === 'dropped') {
+            endTicket(c, ticketId, 'dropped')
+            archiveTicketRecord(c, ticketId, { by: 'system', at: c.now(), reason: 'dropped' })
+          } else if (args.status === 'ready') {
+            const { tell, longLived } =
+              getTicketMandateRaw<{ tell?: string; longLived?: boolean }>(c.db, ticketId) ?? {}
+            const keptQuiet = tell === 'needed' && !personWaiting(c, ticketId) && !reviewNeedsPerson
+            const text = args.deliverable
+              ? renderDeliverable(args.deliverable)
+              : (args.summary ?? 'Done.')
+            if (isPlanScoped) {
               appendRoleOutcomeConversation(c, ticketId, role, p, {
                 status: args.status,
                 event: cardEvent,
@@ -2534,70 +2543,172 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
                 phaseHint,
                 uiLinks: outcomeUiLinks,
                 fileLinks: reportFileUiLinks,
+                notifyMainWhenPlanStep: hasPlanSession ? false : stepNeedsAttention,
               })
-            }
-            if (shortSoloGui || urgentGui) {
-              enqueueReply(c, ticketId, channel, text, { skipConversation: true })
+              if (hasPlanSession) {
+                if (!needsPerson) clearPlanLeadAttempts(c, ticketId)
+                const stepRow =
+                  typeof p.planStepId === 'number'
+                    ? getPlanStepSummary(c.db, p.planStepId)
+                    : undefined
+                enqueuePlanCard(c, {
+                  kind: 'child_report',
+                  planId: p.planId!,
+                  ticketId,
+                  ...(stepRow?.stepKey ? { stepKey: stepRow.stepKey } : {}),
+                  reportId,
+                  status: 'ready',
+                  ...(stepNeedsAttention ? { needsPerson: true } : {}),
+                })
+              }
+              if (keptQuiet) {
+                journal(
+                  c,
+                  'report.kept_quiet',
+                  { ticketId, assignmentId: reportAssignmentId },
+                  { rule_tell: 'needed' },
+                )
+              } else if (!needsPerson || isLocalGuiChannel(c, channel)) {
+                // Plan intermediate steps stay out of Router relay; urgent GUI step cards were already emitted synchronously above.
+                enqueueReply(c, ticketId, channel, text, { skipConversation: true })
+              } else {
+                speak(c, ticketId, channel, reportId, text, {
+                  ...baseRelayMeta,
+                  emitMainCard: false,
+                })
+              }
+            } else if (planCard) {
+              appendRoleOutcomeConversation(c, ticketId, role, p, {
+                status: args.status,
+                event: cardEvent,
+                fullText,
+                reportId,
+                verdict: args.verdict,
+                deliverableTitle: args.deliverable?.title,
+                links: reportLinks,
+                needsPerson: stepNeedsAttention,
+                phaseHint,
+                planCard,
+                uiLinks: outcomeUiLinks,
+                fileLinks: reportFileUiLinks,
+              })
+              if (keptQuiet) {
+                journal(
+                  c,
+                  'report.kept_quiet',
+                  { ticketId, assignmentId: reportAssignmentId },
+                  { rule_tell: 'needed' },
+                )
+              } else if (isLocalGuiChannel(c, channel)) {
+                enqueueReply(c, ticketId, channel, text, { skipConversation: true })
+              } else {
+                speak(c, ticketId, channel, reportId, text, {
+                  ...baseRelayMeta,
+                  emitMainCard: false,
+                })
+              }
+            } else if (keptQuiet) {
+              journal(
+                c,
+                'report.kept_quiet',
+                { ticketId, assignmentId: reportAssignmentId },
+                { rule_tell: 'needed' },
+              )
             } else {
-              speak(c, ticketId, channel, reportId, text, {
+              const shortSoloGui =
+                isLocalGuiChannel(c, channel) &&
+                !needsPerson &&
+                !summarizeForMainCard(fullText, {
+                  title: args.deliverable?.title,
+                  links: reportLinks,
+                }).hasFullReport &&
+                !hasConcurrentRelayWork(c, ticketId)
+              const urgentGui = isLocalGuiChannel(c, channel) && needsPerson
+              if (shortSoloGui || urgentGui || !relayActive) {
+                appendRoleOutcomeConversation(c, ticketId, role, p, {
+                  status: args.status,
+                  event: cardEvent,
+                  fullText,
+                  reportId,
+                  verdict: args.verdict,
+                  deliverableTitle: args.deliverable?.title,
+                  links: reportLinks,
+                  needsPerson: stepNeedsAttention,
+                  phaseHint,
+                  uiLinks: outcomeUiLinks,
+                  fileLinks: reportFileUiLinks,
+                })
+              }
+              if (shortSoloGui || urgentGui) {
+                enqueueReply(c, ticketId, channel, text, { skipConversation: true })
+              } else {
+                speak(c, ticketId, channel, reportId, text, {
+                  ...baseRelayMeta,
+                  emitMainCard: relayActive,
+                })
+              }
+            }
+            if (!longLived && !needsPerson) endTicket(c, ticketId, 'ready')
+          } else {
+            appendRoleOutcomeConversation(c, ticketId, role, p, {
+              status: args.status,
+              event: cardEvent,
+              fullText,
+              reportId,
+              verdict: args.verdict,
+              deliverableTitle: args.deliverable?.title,
+              links: reportLinks,
+              needsPerson: true,
+              phaseHint,
+              planCard,
+              uiLinks: outcomeUiLinks,
+              fileLinks: reportFileUiLinks,
+              notifyMainWhenPlanStep: hasPlanSession ? false : true,
+            })
+            if (hasPlanSession) {
+              const stepRow =
+                typeof p.planStepId === 'number'
+                  ? getPlanStepSummary(c.db, p.planStepId)
+                  : undefined
+              const waitingAttempt =
+                args.status === 'waiting' ? getPlanLeadAttempts(c, ticketId) + 1 : undefined
+              enqueuePlanCard(c, {
+                kind: 'child_report',
+                planId: p.planId!,
+                ticketId,
+                ...(stepRow?.stepKey ? { stepKey: stepRow.stepKey } : {}),
+                reportId,
+                status: args.status,
+                needsPerson: true,
+                ...(waitingAttempt !== undefined
+                  ? {
+                      waitingAttempt,
+                      maxWaitingAttempts: MAX_PLAN_LEAD_CONTINUES,
+                      ...(waitingAttempt > MAX_PLAN_LEAD_CONTINUES ? { mustEscalate: true } : {}),
+                    }
+                  : {}),
+              })
+            }
+            const statusText = args.summary ?? `${ticketId} is ${args.status}.`
+            if (isLocalGuiChannel(c, channel)) {
+              enqueueReply(c, ticketId, channel, statusText, { skipConversation: true })
+            } else {
+              speak(c, ticketId, channel, reportId, statusText, {
                 ...baseRelayMeta,
-                emitMainCard: relayActive,
+                needsPerson: true,
+                emitMainCard: false,
               })
             }
           }
-          if (!longLived && !needsPerson) endTicket(c, ticketId, 'ready')
-        } else {
-          appendRoleOutcomeConversation(c, ticketId, role, p, {
-            status: args.status,
-            event: cardEvent,
-            fullText,
-            reportId,
-            verdict: args.verdict,
-            deliverableTitle: args.deliverable?.title,
-            links: reportLinks,
-            needsPerson: true,
-            phaseHint,
-            planCard,
-            uiLinks: outcomeUiLinks,
-            fileLinks: reportFileUiLinks,
-            notifyMainWhenPlanStep: hasPlanSession ? false : true,
-          })
-          if (hasPlanSession) {
-            const stepRow =
-              typeof p.planStepId === 'number' ? getPlanStepSummary(c.db, p.planStepId) : undefined
-            const waitingAttempt =
-              args.status === 'waiting' ? getPlanLeadAttempts(c, ticketId) + 1 : undefined
-            enqueuePlanCard(c, {
-              kind: 'child_report',
-              planId: p.planId!,
-              ticketId,
-              ...(stepRow?.stepKey ? { stepKey: stepRow.stepKey } : {}),
-              reportId,
-              status: args.status,
-              needsPerson: true,
-              ...(waitingAttempt !== undefined
-                ? {
-                    waitingAttempt,
-                    maxWaitingAttempts: MAX_PLAN_LEAD_CONTINUES,
-                    ...(waitingAttempt > MAX_PLAN_LEAD_CONTINUES ? { mustEscalate: true } : {}),
-                  }
-                : {}),
-            })
-          }
-          const statusText = args.summary ?? `${ticketId} is ${args.status}.`
-          if (isLocalGuiChannel(c, channel)) {
-            enqueueReply(c, ticketId, channel, statusText, { skipConversation: true })
-          } else {
-            speak(c, ticketId, channel, reportId, statusText, {
-              ...baseRelayMeta,
-              needsPerson: true,
-              emitMainCard: false,
-            })
-          }
-        }
-        notePhase(c, ticketId)
-        return { ok: true, reportId }
-      })
+          notePhase(c, ticketId)
+          return { ok: true, reportId }
+        })
+        if (txResult !== STALE_PLACEMENT) return txResult
+      }
+      return {
+        ok: false,
+        error: `ticket ${ticketId} placement changed while validating report; please retry`,
+      }
     },
 
     handback(

@@ -4431,24 +4431,237 @@ test('reportFileLinksAsync avoids blocking the event loop on large reports with 
     source: 'gui',
   }
 
-  const syncH = monitorEventLoopDelay({ resolution: 1 })
-  syncH.enable()
   const syncLinks = reportFileLinks(ctx, placement, largeReport)
-  syncH.disable()
 
-  let yieldedDuringAsync = false
-  const probe = setImmediate(() => {
-    yieldedDuringAsync = true
-  })
+  let yieldCount = 0
+  let running = true
+  const scheduleProbe = () => {
+    if (!running) return
+    setImmediate(() => {
+      if (!running) return
+      yieldCount += 1
+      scheduleProbe()
+    })
+  }
   const asyncH = monitorEventLoopDelay({ resolution: 1 })
   asyncH.enable()
-  const asyncLinks = await reportFileLinksAsync(ctx, placement, largeReport)
-  asyncH.disable()
-  clearImmediate(probe)
+  scheduleProbe()
+  let asyncLinks: Awaited<ReturnType<typeof reportFileLinksAsync>>
+  try {
+    asyncLinks = await reportFileLinksAsync(ctx, placement, largeReport)
+    await new Promise((r) => setTimeout(r, 2))
+  } finally {
+    running = false
+    asyncH.disable()
+  }
 
   assert.deepEqual(asyncLinks, syncLinks)
   assert.equal(asyncLinks.length, 1)
   assert.equal(asyncLinks[0].label, 'docs/final.md')
-  assert.equal(yieldedDuringAsync, true)
-  assert.ok(Number.isFinite(syncH.max) && Number.isFinite(asyncH.max))
+  assert.ok(yieldCount >= 2, `expected multiple event-loop yields, got ${yieldCount}`)
+  const asyncP95Ms = asyncH.percentile(95) / 1e6
+  assert.ok(
+    Number.isFinite(asyncP95Ms) && asyncP95Ms < 100,
+    `expected async p95 event-loop lag < 100 ms, got ${asyncP95Ms.toFixed(2)} ms`,
+  )
+})
+
+test('roleEngine.report recomputes file links when placement project/workspace changes during async I/O', async (t) => {
+  const projectA = mkdtempSync(join(tmpdir(), 'sa-toctou-a-'))
+  const projectB = mkdtempSync(join(tmpdir(), 'sa-toctou-b-'))
+  t.after(() => {
+    rmSync(projectA, { recursive: true, force: true })
+    rmSync(projectB, { recursive: true, force: true })
+  })
+  mkdirSync(join(projectA, 'plans'), { recursive: true })
+  mkdirSync(join(projectB, 'plans'), { recursive: true })
+  writeFileSync(join(projectA, 'plans', 'out.md'), '# from A\n')
+  writeFileSync(join(projectB, 'plans', 'out.md'), '# from B\n')
+
+  const main = new ScriptedMainSession()
+  main.routeRole = 'researcher'
+  let ticketId = ''
+  let dbPathRef = ''
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
+    if (card.kind !== 'dispatch') return
+    ticketId = card.ticketId
+    // Kick off report() without awaiting so it suspends at the first async fs call.
+    const reportPromise = engine.report(card.ticketId, card.role, {
+      status: 'ready',
+      summary: 'See `plans/out.md` for details.',
+    })
+    // Mutate ticket placement in SQLite while reportFileLinksAsync is in-flight.
+    const mutDb = new DatabaseSync(dbPathRef)
+    try {
+      const row = mutDb.prepare('SELECT placement FROM ticket WHERE id = ?').get(card.ticketId) as {
+        placement: string
+      }
+      const current = JSON.parse(row.placement) as Record<string, unknown>
+      mutDb.prepare('UPDATE ticket SET placement = ? WHERE id = ?').run(
+        JSON.stringify({
+          ...current,
+          project: 'beta',
+          workspace: { name: 'beta', kind: 'local', path: projectB },
+        }),
+        card.ticketId,
+      )
+    } finally {
+      mutDb.close()
+    }
+    const res = await reportPromise
+    assert.equal(res.ok, true)
+  })
+
+  const agent = new ScriptedAgent(() => [])
+  const { hub, dbPath } = setup(
+    roleSessions,
+    { 'w-coder': agent, 'w-rev': agent, 'w-res': agent },
+    {
+      mainSession: main,
+      settings: { ...SETTINGS, review: undefined },
+      projects: [
+        { name: 'alpha', kind: 'local', path: projectA },
+        { name: 'beta', kind: 'local', path: projectB },
+      ],
+    },
+  )
+  dbPathRef = dbPath
+  t.after(() => hub.close())
+
+  hub.receive(issueComment({ commentId: 7310, body: '@superagent @alpha test placement drift' }))
+  await hub.drain()
+  assert.ok(ticketId)
+
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const rows = db
+    .prepare(
+      "SELECT body FROM conversation WHERE json_extract(body, '$.ticketId') = ? AND json_extract(body, '$.to') = 'main' ORDER BY id",
+    )
+    .all(ticketId) as { body: string }[]
+  const roleItem = rows
+    .map(
+      (r) =>
+        JSON.parse(r.body) as {
+          speaker: string
+          uiLinks?: { kind: string; label: string; payload: Record<string, unknown> }[]
+        },
+    )
+    .find((i) => i.speaker === 'role')
+  assert.ok(roleItem)
+  const fileLinks = (roleItem.uiLinks ?? []).filter((l) => l.kind === 'open_file')
+  assert.equal(fileLinks.length, 1)
+  assert.equal(fileLinks[0].payload.project, 'beta')
+  assert.equal(fileLinks[0].payload.path, join(projectB, 'plans', 'out.md'))
+})
+
+test('roleEngine.report retries on owner path when reviewer is reassigned to own ticket during async I/O', async (t) => {
+  const repoDir = mkdtempSync(join(tmpdir(), 'sa-toctou-role-'))
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' })
+  mkdirSync(join(repoDir, 'docs'), { recursive: true })
+  writeFileSync(join(repoDir, 'docs', 'summary.md'), '# summary\n')
+  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-m', 'init'], {
+    cwd: repoDir,
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  })
+
+  const main = new ScriptedMainSession()
+  main.routeRole = 'coder'
+  let ticketId = ''
+  let dbPathRef = ''
+  let reviewerReportRes: { ok: boolean; error?: string } | undefined
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
+    if (card.kind === 'dispatch' && card.role === 'coder') {
+      ticketId = card.ticketId
+      const spawned = engine.spawn(card.ticketId, card.role, {
+        capability: 'coder.high',
+        prompt: 'do work',
+      })
+      assert.equal(spawned.ok, true)
+    } else if (card.kind === 'review_request' && card.role === 'reviewer') {
+      const spawned = engine.spawn(card.ticketId, card.role, {
+        prompt: 'review work',
+      })
+      assert.equal(spawned.ok, true)
+    } else if (card.kind === 'worker_report' && card.role === 'reviewer') {
+      // Reviewer starts report() while coder still owns the ticket.
+      const reportPromise = engine.report(card.ticketId, card.role, {
+        status: 'ready',
+        summary: 'Verified `docs/summary.md` after ownership transfer.',
+        diffTargets: [{ repoPath: repoDir, scope: 'working' }],
+      })
+      // While reportFileLinksAsync is awaiting on the reviewer path, reassign ownership to reviewer
+      // and clear the active review cycle so the owner path can commit cleanly.
+      const mutDb = new DatabaseSync(dbPathRef)
+      try {
+        const row = mutDb
+          .prepare('SELECT placement FROM ticket WHERE id = ?')
+          .get(card.ticketId) as { placement: string }
+        const current = JSON.parse(row.placement) as Record<string, unknown>
+        mutDb
+          .prepare('UPDATE ticket SET placement = ? WHERE id = ?')
+          .run(JSON.stringify({ ...current, role: 'reviewer' }), card.ticketId)
+        mutDb.prepare('DELETE FROM hub_state WHERE key = ?').run(`review_cycle:${card.ticketId}`)
+      } finally {
+        mutDb.close()
+      }
+      reviewerReportRes = await reportPromise
+    }
+  })
+
+  const wCoder = new ScriptedAgent((): AgentEvent[] => [
+    {
+      type: 'report',
+      status: 'ready',
+      pr: 'https://github.com/acme/app/pull/999',
+      summary: 'worker done',
+    },
+    { type: 'turn_end' },
+  ])
+  const wRev = new ScriptedAgent((): AgentEvent[] => [
+    { type: 'report', status: 'ready', verdict: 'approve', summary: 'looks good' },
+    { type: 'turn_end' },
+  ])
+  const { hub, dbPath } = setup(
+    roleSessions,
+    { 'w-coder': wCoder, 'w-rev': wRev, 'w-res': wCoder },
+    {
+      mainSession: main,
+      projects: [{ name: 'acme', kind: 'local', path: repoDir }],
+    },
+  )
+  dbPathRef = dbPath
+  t.after(() => hub.close())
+
+  hub.receive(issueComment({ commentId: 7311, body: '@superagent @acme test role reassignment' }))
+  await hub.drain()
+  assert.ok(ticketId)
+  assert.deepEqual(
+    reviewerReportRes?.ok,
+    true,
+    `expected report to retry on owner path and succeed, got: ${JSON.stringify(reviewerReportRes)}, cards: ${JSON.stringify(roleSessions.cards)}`,
+  )
+
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const reportRows = db
+    .prepare("SELECT data FROM report WHERE ticket_id = ? AND origin = 'role' ORDER BY id DESC")
+    .all(ticketId) as { data: string }[]
+  assert.ok(reportRows.length >= 1)
+  const reportData = JSON.parse(reportRows[0].data) as {
+    files?: string[]
+    diffTargets?: { repoPath: string }[]
+  }
+  assert.deepEqual(reportData.files, [join(repoDir, 'docs', 'summary.md')])
+  assert.equal(reportData.diffTargets?.length, 1)
+  assert.equal(reportData.diffTargets?.[0].repoPath, realpathSync(repoDir))
 })

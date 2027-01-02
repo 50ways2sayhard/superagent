@@ -1529,24 +1529,37 @@ test('verifyGitDiffTargets yields to the event loop on deep directories without 
     targetRef: 'main',
   }))
 
-  const syncH = monitorEventLoopDelay({ resolution: 1 })
-  syncH.enable()
   const syncRes = verifyGitDiffTargetsSync(targets)
-  syncH.disable()
 
-  let yieldedDuringAsync = false
-  const probe = setImmediate(() => {
-    yieldedDuringAsync = true
-  })
+  let yieldCount = 0
+  let running = true
+  const scheduleProbe = () => {
+    if (!running) return
+    setImmediate(() => {
+      if (!running) return
+      yieldCount += 1
+      scheduleProbe()
+    })
+  }
   const asyncH = monitorEventLoopDelay({ resolution: 1 })
   asyncH.enable()
-  const asyncRes = await verifyGitDiffTargets(targets)
-  asyncH.disable()
-  clearImmediate(probe)
+  scheduleProbe()
+  let asyncRes: Awaited<ReturnType<typeof verifyGitDiffTargets>>
+  try {
+    asyncRes = await verifyGitDiffTargets(targets)
+    await new Promise((r) => setTimeout(r, 2))
+  } finally {
+    running = false
+    asyncH.disable()
+  }
 
   assert.deepEqual(asyncRes, syncRes)
   assert.equal(asyncRes.verified.length, 20)
   // Async path yields to the event loop between libuv fs calls rather than blocking synchronously.
-  assert.equal(yieldedDuringAsync, true)
-  assert.ok(Number.isFinite(syncH.max) && Number.isFinite(asyncH.max))
+  assert.ok(yieldCount >= 2, `expected multiple event-loop yields, got ${yieldCount}`)
+  const asyncP95Ms = asyncH.percentile(95) / 1e6
+  assert.ok(
+    Number.isFinite(asyncP95Ms) && asyncP95Ms < 100,
+    `expected async p95 event-loop lag < 100 ms, got ${asyncP95Ms.toFixed(2)} ms`,
+  )
 })
