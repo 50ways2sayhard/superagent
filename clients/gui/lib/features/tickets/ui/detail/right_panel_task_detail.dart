@@ -26,6 +26,7 @@ import '../../../../core/models/composer_reply_target.dart';
 import '../../../conversation/ui/activity_widgets.dart';
 import '../../../conversation/ui/conversation_bubble.dart';
 import '../../../conversation/ui/conversation_pane.dart';
+import '../../../conversation/ui/export_transcript_dialog.dart';
 import '../../../conversation/state/conversation_timeline.dart';
 import '../../../conversation/state/conversation_timeline_projector.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
@@ -536,147 +537,168 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                   ),
                 ),
               Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    alignment: WrapAlignment.end,
-                    children: [
-                      if (t.isBacklog)
-                        SaButton.custom(
-                          key: Key('shell.rightPanel.start.${t.id}'),
-                          variant: SaButtonVariant.primary,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.play, size: 11),
-                          onPressed: _startBacklog,
-                          child: const Text('立即开始'),
-                        ),
-                      if (t.phase.isWorking)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.stopTicket'),
-                          variant: SaButtonVariant.destructive,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.square, size: 11),
-                          onPressed: detail.stopping
-                              ? null
-                              : () => context.read<TicketDetailBloc>().add(
-                                  TicketStopRequested(ticketId: t.id),
-                                ),
-                          child: Text(detail.stopping ? '停止中…' : '停止'),
-                        ),
-                      if (t.canRetry)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.retryTicket'),
-                          variant: SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.rotateCw, size: 11),
-                          onPressed: detail.retrying
-                              ? null
-                              : () => context.read<TicketDetailBloc>().add(
-                                  TicketRetryRequested(ticketId: t.id),
-                                ),
-                          child: Text(detail.retrying ? '重试中…' : '重试'),
-                        ),
-                      if (detail.todos.isEmpty && !t.phase.isArchived)
-                        SaButton.custom(
-                          key: Key('shell.rightPanel.toggleTodos.${t.id}'),
-                          variant: _showEmptyTodoChecklist
-                              ? SaButtonVariant.secondary
-                              : SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.listTodo, size: 11),
-                          onPressed: () => setState(
-                            () => _showEmptyTodoChecklist =
-                                !_showEmptyTodoChecklist,
-                          ),
-                          child: const Text('待办'),
-                        ),
-                      AppIconButton.compact(
-                        key: const Key('shell.rightPanel.copyDeepLink'),
-                        semanticLabel: '复制深链接',
-                        tooltip: '复制深链接',
-                        onPress: _copyDeepLink,
-                        child: Icon(
-                          LucideIcons.link,
-                          size: 12,
-                          color: context.visualTokens.textSecondary,
-                        ),
-                      ),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 2,
+                  runSpacing: 4,
+                  children: [
+                    if (t.isBacklog)
                       SaButton.custom(
-                        key: const Key('shell.rightPanel.branchTicket'),
-                        variant: SaButtonVariant.ghost,
+                        key: Key('shell.rightPanel.start.${t.id}'),
+                        variant: SaButtonVariant.primary,
                         size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        leading: const Icon(LucideIcons.gitBranch, size: 11),
-                        onPressed: t.phase.isWorking || detail.branching
-                            ? null
-                            : _branchTicket,
-                        child: Text(detail.branching ? '分支中…' : '分支'),
+                        leading: const Icon(LucideIcons.play, size: 11),
+                        onPressed: _startBacklog,
+                        child: const Text('立即开始'),
                       ),
+                    if (t.phase.isWorking)
                       SaButton.custom(
-                        key: const Key('shell.rightPanel.rewindTicket'),
-                        variant: SaButtonVariant.ghost,
+                        key: const Key('shell.rightPanel.stopTicket'),
+                        variant: SaButtonVariant.destructive,
                         size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        leading: const Icon(LucideIcons.history, size: 11),
-                        onPressed: detail.rewinding
+                        leading: const Icon(LucideIcons.square, size: 11),
+                        onPressed: detail.stopping
                             ? null
-                            : () => showCheckpointRewindDialog(
-                                context,
-                                ticket: t,
+                            : () => context.read<TicketDetailBloc>().add(
+                                TicketStopRequested(ticketId: t.id),
                               ),
-                        child: Text(detail.rewinding ? '回退中…' : '回退'),
+                        child: Text(detail.stopping ? '停止中…' : '停止'),
                       ),
-                      if (!t.phase.isInactive)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.closeTicket'),
-                          variant: SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.check, size: 11),
-                          onPressed: () => closeTicketWithGuard(
-                            context,
-                            ticket: t,
-                            ticketId: t.id,
-                          ),
-                          child: const Text('结束'),
+                    if (t.canRetry)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.retryTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.rotateCw, size: 11),
+                        onPressed: detail.retrying
+                            ? null
+                            : () => context.read<TicketDetailBloc>().add(
+                                TicketRetryRequested(ticketId: t.id),
+                              ),
+                        child: Text(detail.retrying ? '重试中…' : '重试'),
+                      ),
+                    if (detail.todos.isEmpty && !t.phase.isArchived)
+                      SaButton.custom(
+                        key: Key('shell.rightPanel.toggleTodos.${t.id}'),
+                        variant: _showEmptyTodoChecklist
+                            ? SaButtonVariant.secondary
+                            : SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.listTodo, size: 11),
+                        onPressed: () => setState(
+                          () => _showEmptyTodoChecklist =
+                              !_showEmptyTodoChecklist,
                         ),
-                      if (t.phase.canArchive && !t.phase.needsPerson)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.archiveTicket'),
-                          variant: SaButtonVariant.ghost,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(LucideIcons.archive, size: 11),
-                          onPressed: () => archiveTicketWithUndo(
-                            context,
-                            ticket: t,
-                            ticketId: t.id,
-                          ),
-                          child: const Text('归档'),
+                        child: const Text('待办'),
+                      ),
+                    AppIconButton.compact(
+                      key: const Key('shell.rightPanel.copyDeepLink'),
+                      semanticLabel: '复制深链接',
+                      tooltip: '复制深链接',
+                      onPress: _copyDeepLink,
+                      child: Icon(
+                        LucideIcons.link,
+                        size: 12,
+                        color: context.visualTokens.textSecondary,
+                      ),
+                    ),
+                    SaButton.custom(
+                      key: const Key('shell.rightPanel.branchTicket'),
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      leading: const Icon(LucideIcons.gitBranch, size: 11),
+                      onPressed: t.phase.isWorking || detail.branching
+                          ? null
+                          : _branchTicket,
+                      child: Text(detail.branching ? '分支中…' : '分支'),
+                    ),
+                    SaButton.custom(
+                      key: const Key('shell.rightPanel.rewindTicket'),
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      leading: const Icon(LucideIcons.history, size: 11),
+                      onPressed: detail.rewinding
+                          ? null
+                          : () =>
+                                showCheckpointRewindDialog(context, ticket: t),
+                      child: Text(detail.rewinding ? '回退中…' : '回退'),
+                    ),
+                    AppIconButton.compact(
+                      key: const Key('shell.rightPanel.exportTicket'),
+                      semanticLabel: '导出工单转录',
+                      tooltip: '导出工单转录 (/export)',
+                      onPress: () {
+                        final detailBloc = context.read<TicketDetailBloc>();
+                        showExportTranscriptDialog(
+                          context,
+                          loader:
+                              ({
+                                required includeTimestamps,
+                                required includeToolSummaries,
+                              }) => detailBloc.exportTicket(
+                                t.id,
+                                includeTimestamps: includeTimestamps,
+                                includeToolSummaries: includeToolSummaries,
+                              ),
+                        );
+                      },
+                      child: Icon(
+                        LucideIcons.download,
+                        size: 13,
+                        color: context.visualTokens.textSecondary,
+                      ),
+                    ),
+                    if (!t.phase.isInactive)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.closeTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.check, size: 11),
+                        onPressed: () => closeTicketWithGuard(
+                          context,
+                          ticket: t,
+                          ticketId: t.id,
                         ),
-                      if (t.phase.isArchived)
-                        SaButton.custom(
-                          key: const Key('shell.rightPanel.unarchiveTicket'),
-                          variant: SaButtonVariant.outline,
-                          size: SaButtonSize.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          leading: const Icon(
-                            LucideIcons.archiveRestore,
-                            size: 11,
-                          ),
-                          onPressed: () => context.read<TicketDetailBloc>().add(
-                            TicketUnarchiveRequested(ticketId: t.id),
-                          ),
-                          child: const Text('取消归档'),
+                        child: const Text('结束'),
+                      ),
+                    if (t.phase.canArchive && !t.phase.needsPerson)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.archiveTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.archive, size: 11),
+                        onPressed: () => archiveTicketWithUndo(
+                          context,
+                          ticket: t,
+                          ticketId: t.id,
                         ),
-                    ],
-                  ),
+                        child: const Text('归档'),
+                      ),
+                    if (t.phase.isArchived)
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.unarchiveTicket'),
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(
+                          LucideIcons.archiveRestore,
+                          size: 11,
+                        ),
+                        onPressed: () => context.read<TicketDetailBloc>().add(
+                          TicketUnarchiveRequested(ticketId: t.id),
+                        ),
+                        child: const Text('取消归档'),
+                      ),
+                  ],
                 ),
               ),
             ],

@@ -1325,6 +1325,22 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   TicketRepository? get _client =>
       _connection.currentSession.repositories?.tickets;
 
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(StateError('尚未连接到 Hub'));
+    }
+    return client.exportTicket(
+      ticketId,
+      includeTimestamps: includeTimestamps,
+      includeToolSummaries: includeToolSummaries,
+    );
+  }
+
   void _reportError(Object e, String fallback) {
     _connection.reportError(formatHubError(e, fallbackPrefix: fallback));
   }

@@ -1,4 +1,10 @@
 // Ticket lifecycle, listing, dependencies, snooze, and deliverables routes.
+import { isSecretDataClass } from '../../protocol/assignment.ts'
+import {
+  DEFAULT_MAX_TRANSCRIPT_BYTES,
+  MAX_TRANSCRIPT_ITEMS,
+  renderTicketTranscript,
+} from '../../hub/inspect/transcript.ts'
 import type {
   DeliverableFilter,
   DeliverableViewKind,
@@ -6,7 +12,9 @@ import type {
 } from '../../hub/inspect/views.ts'
 import { isSnoozeTargetKind, type SnoozeTargetKind } from '../../hub/services/snooze.ts'
 import {
+  ACTIVITY_TAIL,
   canGlobalDebug,
+  canReadTicket,
   fail,
   requireNonEmpty,
   resolveRequestId,
@@ -143,6 +151,66 @@ export const ticketRoutes: Record<string, RouteDef> = {
         return fail(403, 'only the person who asked or an admin can unarchive it')
       if (r === 'not_archived') return fail(409, 'that ticket is not archived')
       return {}
+    },
+  },
+  'tickets/export': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!user.admin && !canReadTicket(d, user, ticketId)) {
+        return fail(403, 'forbidden')
+      }
+      if (!d.queries.ticketExists(ticketId)) {
+        return fail(404, 'no such ticket')
+      }
+      const placement = d.queries.getTicketPlacement(ticketId)
+      if (
+        isSecretDataClass(placement?.dataClass) &&
+        (!user.admin || user.scope === 'readonly_debug')
+      ) {
+        return fail(403, 'transcript export is restricted to admins on secret data-class tickets')
+      }
+      const parseBoolOpt = (
+        val: unknown,
+        name: string,
+      ): { ok: true; value?: boolean } | { ok: false; error: string } => {
+        if (val === undefined || val === null || val === '') return { ok: true }
+        if (typeof val === 'boolean') return { ok: true, value: val }
+        if (val === 'true') return { ok: true, value: true }
+        if (val === 'false') return { ok: true, value: false }
+        return { ok: false, error: `${name} must be a boolean` }
+      }
+      const tsOpt = parseBoolOpt(b?.includeTimestamps, 'includeTimestamps')
+      if (!tsOpt.ok) return fail(400, tsOpt.error)
+      const toolOpt = parseBoolOpt(b?.includeToolSummaries, 'includeToolSummaries')
+      if (!toolOpt.ok) return fail(400, toolOpt.error)
+      const ticketView = d.inspect.ticket(ticketId)
+      const rawInputs = d.queries.listTicketInputs(ticketId, undefined, {
+        limit: MAX_TRANSCRIPT_ITEMS + 1,
+        excludeImages: true,
+      })
+      const rawMessages = d.queries.listTicketMessages(ticketId, 0, {
+        limit: MAX_TRANSCRIPT_ITEMS + 1,
+      })
+      const truncated =
+        rawInputs.length > MAX_TRANSCRIPT_ITEMS || rawMessages.length > MAX_TRANSCRIPT_ITEMS
+      const inputs = rawInputs.slice(0, MAX_TRANSCRIPT_ITEMS)
+      const messages = rawMessages.slice(0, MAX_TRANSCRIPT_ITEMS)
+      const activity =
+        toolOpt.value === false ? [] : d.queries.listTicketActivity(ticketId, 0, ACTIVITY_TAIL)
+      return renderTicketTranscript({
+        ticketId,
+        title: ticketView?.title,
+        phase: ticketView?.phase,
+        inputs,
+        messages,
+        activity,
+        includeTimestamps: tsOpt.value,
+        includeToolSummaries: toolOpt.value,
+        maxBytes: DEFAULT_MAX_TRANSCRIPT_BYTES,
+        truncated,
+        now: d.now?.(),
+      })
     },
   },
   'tickets/checkpoints': {

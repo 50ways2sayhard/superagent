@@ -1316,6 +1316,7 @@ export function listTicketInputsWithTriggers(
   db: Db,
   ticketId: string,
   afterId?: number,
+  opts?: { limit?: number; excludeImages?: boolean },
 ): {
   id: number
   item: ContextItem
@@ -1323,24 +1324,32 @@ export function listTicketInputsWithTriggers(
   roleClaimedAt: number | null
   receivedAt: number | null
   triggerData: string | null
+  imageCount?: number
 }[] {
+  const hasLimit = typeof opts?.limit === 'number' && Number.isFinite(opts.limit) && opts.limit > 0
+  const limitClause = hasLimit ? ' LIMIT ?' : ''
+  const limitParam = hasLimit ? [Math.floor(opts.limit!)] : []
+  const triggerSelect = opts?.excludeImages
+    ? "NULL AS trigger_data, CASE WHEN json_type(t.data, '$.meta.images') = 'array' THEN json_array_length(json_extract(t.data, '$.meta.images')) ELSE 0 END AS image_count"
+    : 't.data AS trigger_data, 0 AS image_count'
   const rows = (afterId !== undefined
     ? db
         .prepare(
-          'SELECT i.id, i.item, i.assignment_id, i.role_claimed_at, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
+          `SELECT i.id, i.item, i.assignment_id, i.role_claimed_at, t.received_at, ${triggerSelect} FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id${limitClause}`,
         )
-        .all(ticketId, afterId)
+        .all(ticketId, afterId, ...limitParam)
     : db
         .prepare(
-          'SELECT i.id, i.item, i.assignment_id, i.role_claimed_at, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
+          `SELECT i.id, i.item, i.assignment_id, i.role_claimed_at, t.received_at, ${triggerSelect} FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id${limitClause}`,
         )
-        .all(ticketId)) as unknown as {
+        .all(ticketId, ...limitParam)) as unknown as {
     id: number
     item: string
     assignment_id: string | null
     role_claimed_at: number | null
     received_at: number | null
     trigger_data: string | null
+    image_count: number
   }[]
   return rows.map((r) => ({
     id: r.id,
@@ -1349,6 +1358,7 @@ export function listTicketInputsWithTriggers(
     roleClaimedAt: r.role_claimed_at,
     receivedAt: r.received_at,
     triggerData: r.trigger_data,
+    ...(r.image_count > 0 ? { imageCount: r.image_count } : {}),
   }))
 }
 

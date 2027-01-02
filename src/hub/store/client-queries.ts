@@ -57,6 +57,7 @@ export interface TicketInputEntry {
   title?: string
   assignmentId?: string
   images?: { data: string; mimeType: string; bytes: number }[]
+  imageCount?: number
   at: number
 }
 
@@ -73,12 +74,20 @@ export interface ClientApiQueries {
     after: number,
     limit?: number,
   ): ReturnType<typeof listTicketActivityAfter>
-  listTicketMessages(ticketId: string, after: number): { id: number; body: string; at: number }[]
+  listTicketMessages(
+    ticketId: string,
+    after: number,
+    opts?: { limit?: number },
+  ): { id: number; body: string; at: number }[]
   listDirectReplyMessages(
     triggerId: string,
     after: number,
   ): { id: number; body: string; at: number }[]
-  listTicketInputs(ticketId: string, after?: number): TicketInputEntry[]
+  listTicketInputs(
+    ticketId: string,
+    after?: number,
+    opts?: { limit?: number; excludeImages?: boolean },
+  ): TicketInputEntry[]
   hasPendingRetry(ticketId: string): boolean
   hasUnsentOutput(ticketId: string): boolean
   readConversationPage(opts?: ConversationPageOptions): ConversationPage
@@ -137,12 +146,12 @@ export function createClientApiQueries(
       return listTicketActivityAfter(db, ticketId, after, limit)
     },
 
-    listTicketMessages(ticketId: string, after: number) {
+    listTicketMessages(ticketId: string, after: number, opts?: { limit?: number }) {
       const threads = listClientThreads(ticketId)
       if (threads.length > 0) {
-        return listCliMessagesAfter(db, threads, after)
+        return listCliMessagesAfter(db, threads, after, opts?.limit)
       }
-      return listSentOutboxForTicket(db, ticketId, { afterId: after })
+      return listSentOutboxForTicket(db, ticketId, { afterId: after, limit: opts?.limit })
     },
 
     listDirectReplyMessages(triggerId: string, after: number) {
@@ -156,18 +165,24 @@ export function createClientApiQueries(
       return out
     },
 
-    listTicketInputs(ticketId: string, after?: number): TicketInputEntry[] {
+    listTicketInputs(
+      ticketId: string,
+      after?: number,
+      opts?: { limit?: number; excludeImages?: boolean },
+    ): TicketInputEntry[] {
       const ticket = getTicketMandateAndCreatedAt(db, ticketId)
       if (!ticket) return []
       type InputImage = { data: string; mimeType: string; bytes: number }
       const inputs: TicketInputEntry[] = []
       let lastAt = ticket.createdAt
+      const excludeImages = opts?.excludeImages === true
       const push = (
         id: string,
         item: ContextItem,
         at: number,
         images?: InputImage[],
         assignmentId?: string | null,
+        imageCount?: number,
       ) => {
         inputs.push({
           id,
@@ -178,6 +193,7 @@ export function createClientApiQueries(
           ...(item.title ? { title: item.title } : {}),
           ...(assignmentId ? { assignmentId } : {}),
           ...(images?.length ? { images } : {}),
+          ...(typeof imageCount === 'number' && imageCount > 0 ? { imageCount } : {}),
           at,
         })
         lastAt = Math.max(lastAt, at)
@@ -188,10 +204,14 @@ export function createClientApiQueries(
           .map(({ data, mimeType, bytes }) => ({ data, mimeType, bytes }))
       if (after === undefined) {
         const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
-        const origin = originId ? getTriggerDataAndReceivedAt(db, originId) : undefined
+        const origin = originId
+          ? getTriggerDataAndReceivedAt(db, originId, { excludeImages })
+          : undefined
         if (origin) {
           const t = JSON.parse(origin.data) as Trigger
-          if (t.text || metaImages(t.meta).length) {
+          const originImages = excludeImages ? undefined : metaImages(t.meta)
+          const originImageCount = excludeImages ? (origin.imageCount ?? 0) : 0
+          if (t.text || originImages?.length || originImageCount > 0) {
             const initialAssignmentId = getFirstWorkAssignmentId(db, ticketId)
             push(
               `trigger:${originId}`,
@@ -203,13 +223,24 @@ export function createClientApiQueries(
                 text: t.text,
               },
               origin.receivedAt,
-              metaImages(t.meta),
+              originImages,
               initialAssignmentId,
+              originImageCount,
             )
           }
         }
       }
-      const rows = listTicketInputsWithTriggers(db, ticketId, after)
+      const remainingLimit =
+        typeof opts?.limit === 'number' && Number.isFinite(opts.limit) && opts.limit > 0
+          ? Math.max(0, Math.floor(opts.limit) - inputs.length)
+          : undefined
+      if (remainingLimit === 0) {
+        return inputs
+      }
+      const rows = listTicketInputsWithTriggers(db, ticketId, after, {
+        ...(remainingLimit !== undefined ? { limit: remainingLimit } : {}),
+        excludeImages,
+      })
       if (after !== undefined && rows.some((r) => r.receivedAt === null)) {
         const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
         const prevMaxAt = getMaxTicketInputReceivedAt(db, ticketId, after, originId)
@@ -218,11 +249,19 @@ export function createClientApiQueries(
         }
       }
       for (const r of rows) {
-        const images = r.triggerData
-          ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
-          : undefined
+        const images =
+          !excludeImages && r.triggerData
+            ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
+            : undefined
         const effectiveAssignmentId = r.assignmentId ?? (r.roleClaimedAt !== null ? 'role' : null)
-        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images, effectiveAssignmentId)
+        push(
+          `input:${r.id}`,
+          r.item,
+          r.receivedAt ?? lastAt,
+          images,
+          effectiveAssignmentId,
+          excludeImages ? r.imageCount : undefined,
+        )
       }
       return inputs.sort((a, b) => a.at - b.at)
     },

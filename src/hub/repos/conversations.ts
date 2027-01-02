@@ -401,19 +401,35 @@ export function countOlderConversationRows(db: Db, oldestId: number, to?: string
   return row?.n ?? 0
 }
 
-type RawConversationRow = { id: number; body: string; at: number }
+type RawConversationRow = { id: number; body: string; at: number; image_count?: number }
 
-function mapConversationRows(
-  rows: RawConversationRow[],
-): { id: number; body: string; at: number }[] {
-  return rows.map((r) => ({ id: r.id, body: r.body, at: r.at }))
+export interface ConversationPageRow {
+  id: number
+  body: string
+  at: number
+  imageCount?: number
 }
+
+function mapConversationRows(rows: RawConversationRow[]): ConversationPageRow[] {
+  return rows.map((r) => ({
+    id: r.id,
+    body: r.body,
+    at: r.at,
+    ...(typeof r.image_count === 'number' && r.image_count > 0
+      ? { imageCount: r.image_count }
+      : {}),
+  }))
+}
+
+const CONVERSATION_SELECT_NO_IMAGES =
+  "id, json_remove(body, '$.images') AS body, at, CASE WHEN json_type(body, '$.images') = 'array' THEN json_array_length(json_extract(body, '$.images')) ELSE 0 END AS image_count"
 
 export function queryConversationPageRows(
   db: Db,
-  opts: { after?: number; before?: number; limit?: number; to?: string },
-): { rows: { id: number; body: string; at: number }[]; hasMore: boolean; remainingOlder: number } {
+  opts: { after?: number; before?: number; limit?: number; to?: string; excludeImages?: boolean },
+): { rows: ConversationPageRow[]; hasMore: boolean; remainingOlder: number } {
   const cap = opts.limit
+  const selectCols = opts.excludeImages ? CONVERSATION_SELECT_NO_IMAGES : 'id, body, at'
   const filter = conversationToFilter(opts.to, undefined, hasConversationIndexColumns(db))
   const andFilter = filter.clause ? ` AND ${filter.clause}` : ''
 
@@ -422,7 +438,7 @@ export function queryConversationPageRows(
     if (cap !== undefined) {
       const raw = db
         .prepare(
-          `SELECT id, body, at FROM conversation WHERE id < ?${andFilter} ORDER BY id DESC LIMIT ?`,
+          `SELECT ${selectCols} FROM conversation WHERE id < ?${andFilter} ORDER BY id DESC LIMIT ?`,
         )
         .all(opts.before, ...filter.params, cap + 1) as unknown as RawConversationRow[]
       const hasMore = raw.length > cap
@@ -432,7 +448,7 @@ export function queryConversationPageRows(
       return { rows: sliced, hasMore, remainingOlder }
     }
     const raw = db
-      .prepare(`SELECT id, body, at FROM conversation WHERE id < ?${andFilter} ORDER BY id ASC`)
+      .prepare(`SELECT ${selectCols} FROM conversation WHERE id < ?${andFilter} ORDER BY id ASC`)
       .all(opts.before, ...filter.params) as unknown as RawConversationRow[]
     return { rows: mapConversationRows(raw), hasMore: false, remainingOlder: 0 }
   }
@@ -441,7 +457,7 @@ export function queryConversationPageRows(
   if (cap !== undefined && after <= 0) {
     const raw = db
       .prepare(
-        `SELECT id, body, at FROM conversation${filter.clause ? ` WHERE ${filter.clause}` : ''} ORDER BY id DESC LIMIT ?`,
+        `SELECT ${selectCols} FROM conversation${filter.clause ? ` WHERE ${filter.clause}` : ''} ORDER BY id DESC LIMIT ?`,
       )
       .all(...filter.params, cap + 1) as unknown as RawConversationRow[]
     const hasMore = raw.length > cap
@@ -454,7 +470,7 @@ export function queryConversationPageRows(
   if (cap !== undefined) {
     const raw = db
       .prepare(
-        `SELECT id, body, at FROM conversation WHERE id > ?${andFilter} ORDER BY id ASC LIMIT ?`,
+        `SELECT ${selectCols} FROM conversation WHERE id > ?${andFilter} ORDER BY id ASC LIMIT ?`,
       )
       .all(after, ...filter.params, cap + 1) as unknown as RawConversationRow[]
     const hasMore = raw.length > cap
@@ -462,7 +478,7 @@ export function queryConversationPageRows(
   }
 
   const raw = db
-    .prepare(`SELECT id, body, at FROM conversation WHERE id > ?${andFilter} ORDER BY id ASC`)
+    .prepare(`SELECT ${selectCols} FROM conversation WHERE id > ?${andFilter} ORDER BY id ASC`)
     .all(after, ...filter.params) as unknown as RawConversationRow[]
   return { rows: mapConversationRows(raw), hasMore: false, remainingOlder: 0 }
 }
@@ -592,20 +608,29 @@ export function queryConversationOwnerScanBatch(
 export function getConversationRowsByIds(
   db: Db,
   ids: readonly number[],
-): { id: number; body: string; at: number }[] {
+  opts?: { excludeImages?: boolean },
+): ConversationPageRow[] {
   if (ids.length === 0) return []
-  const out: { id: number; body: string; at: number }[] = []
+  const selectCols = opts?.excludeImages ? CONVERSATION_SELECT_NO_IMAGES : 'id, body, at'
+  const out: ConversationPageRow[] = []
   const chunkSize = 400
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize)
     const placeholders = chunk.map(() => '?').join(',')
     const rows = db
       .prepare(
-        `SELECT id, body, at FROM conversation WHERE id IN (${placeholders}) ORDER BY id ASC`,
+        `SELECT ${selectCols} FROM conversation WHERE id IN (${placeholders}) ORDER BY id ASC`,
       )
       .all(...chunk) as unknown as RawConversationRow[]
     for (const r of rows) {
-      out.push({ id: r.id, body: r.body, at: r.at })
+      out.push({
+        id: r.id,
+        body: r.body,
+        at: r.at,
+        ...(typeof r.image_count === 'number' && r.image_count > 0
+          ? { imageCount: r.image_count }
+          : {}),
+      })
     }
   }
   out.sort((a, b) => a.id - b.id)
@@ -643,14 +668,22 @@ export function listCliMessagesAfter(
   db: Db,
   threads: string[],
   afterId: number,
+  limit?: number,
 ): { id: number; body: string; at: number }[] {
   if (threads.length === 0) return []
   const placeholders = threads.map(() => '?').join(',')
-  const rows = db
-    .prepare(
-      `SELECT id, body, at FROM cli_message WHERE id > ? AND thread IN (${placeholders}) ORDER BY id`,
-    )
-    .all(afterId, ...threads) as unknown as { id: number; body: string; at: number }[]
+  const hasLimit = typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+  const rows = (hasLimit
+    ? db
+        .prepare(
+          `SELECT id, body, at FROM cli_message WHERE id > ? AND thread IN (${placeholders}) ORDER BY id LIMIT ?`,
+        )
+        .all(afterId, ...threads, Math.floor(limit))
+    : db
+        .prepare(
+          `SELECT id, body, at FROM cli_message WHERE id > ? AND thread IN (${placeholders}) ORDER BY id`,
+        )
+        .all(afterId, ...threads)) as unknown as { id: number; body: string; at: number }[]
   return rows.map((r) => ({ id: r.id, body: r.body, at: r.at }))
 }
 

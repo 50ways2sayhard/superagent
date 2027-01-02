@@ -221,7 +221,22 @@ export function getTriggerSummary(
 export function getTriggerDataAndReceivedAt(
   db: Db,
   triggerId: string,
-): { data: string; receivedAt: number } | undefined {
+  opts?: { excludeImages?: boolean },
+): { data: string; receivedAt: number; imageCount?: number } | undefined {
+  if (opts?.excludeImages) {
+    const row = db
+      .prepare(
+        "SELECT json_remove(data, '$.meta.images') AS data, CASE WHEN json_type(data, '$.meta.images') = 'array' THEN json_array_length(json_extract(data, '$.meta.images')) ELSE 0 END AS image_count, received_at FROM trigger WHERE id = ?",
+      )
+      .get(triggerId) as { data: string; image_count: number; received_at: number } | undefined
+    return row
+      ? {
+          data: row.data,
+          receivedAt: row.received_at,
+          ...(row.image_count > 0 ? { imageCount: row.image_count } : {}),
+        }
+      : undefined
+  }
   const row = db.prepare('SELECT data, received_at FROM trigger WHERE id = ?').get(triggerId) as
     | { data: string; received_at: number }
     | undefined

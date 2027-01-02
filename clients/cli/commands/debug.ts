@@ -46,6 +46,112 @@ function parsePositiveInt(raw: string | undefined, flag: string): number | undef
   return n
 }
 
+const MAX_DOCTOR_DETAIL_IDS = 5
+
+function formatBoundedList(items: string[], max = MAX_DOCTOR_DETAIL_IDS): string {
+  if (items.length <= max) return items.join(', ')
+  return `${items.slice(0, max).join(', ')} (+${items.length - max} more)`
+}
+
+function asNonEmptyStrings(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+}
+
+function formatQueueCounts(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const v = value as Record<string, unknown>
+  if (
+    typeof v.pending !== 'number' ||
+    typeof v.retrying !== 'number' ||
+    typeof v.dead !== 'number'
+  ) {
+    return undefined
+  }
+  return `dead=${v.dead}, retrying=${v.retrying}, pending=${v.pending}`
+}
+
+export function formatDoctorDetails(details?: Record<string, unknown>): string | undefined {
+  if (!details || typeof details !== 'object') return undefined
+
+  const assignmentIds = asNonEmptyStrings(details.assignmentIds)
+  if (assignmentIds.length > 0) {
+    return `assignments: ${formatBoundedList(assignmentIds)}`
+  }
+
+  const proposalIds = asNonEmptyStrings(details.proposalIds)
+  if (proposalIds.length > 0) {
+    return `proposals: ${formatBoundedList(proposalIds)}`
+  }
+
+  if (Array.isArray(details.items) && details.items.length > 0) {
+    const labels: string[] = []
+    for (const raw of details.items) {
+      if (!raw || typeof raw !== 'object') continue
+      const item = raw as Record<string, unknown>
+      const planSlug = typeof item.planSlug === 'string' ? item.planSlug : undefined
+      const stepKey = typeof item.stepKey === 'string' ? item.stepKey : undefined
+      const assignmentId =
+        typeof item.assignmentId === 'string'
+          ? item.assignmentId
+          : typeof item.id === 'string'
+            ? item.id
+            : undefined
+      const ticketId = typeof item.ticketId === 'string' ? item.ticketId : undefined
+
+      if (planSlug && stepKey && ticketId) {
+        labels.push(`${planSlug}:${stepKey} (${ticketId})`)
+      } else if (assignmentId && ticketId) {
+        labels.push(`${assignmentId} (${ticketId})`)
+      } else if (assignmentId) {
+        labels.push(assignmentId)
+      } else if (ticketId) {
+        labels.push(ticketId)
+      }
+    }
+    if (labels.length > 0) {
+      return `affected: ${formatBoundedList(labels)}`
+    }
+  }
+
+  const effectSummary = formatQueueCounts(details.effect)
+  const outboxSummary = formatQueueCounts(details.outbox)
+  if (effectSummary && outboxSummary) {
+    return `effect(${effectSummary}), outbox(${outboxSummary})`
+  }
+
+  if (typeof details.count === 'number') {
+    const parts = [`count=${details.count}`]
+    if (typeof details.oldestCreatedAt === 'number') {
+      parts.push(`oldest=${new Date(details.oldestCreatedAt).toISOString()}`)
+    }
+    return parts.join(', ')
+  }
+
+  if (typeof details.mode === 'string' && typeof details.sizeBytes === 'number') {
+    const sizeKiB = Math.round(details.sizeBytes / 1024)
+    const walKiB = Math.round(Number(details.walBytes ?? 0) / 1024)
+    return `mode=${details.mode}, size=${sizeKiB} KiB, wal=${walKiB} KiB`
+  }
+
+  const filePath =
+    typeof details.path === 'string'
+      ? details.path
+      : typeof details.dbPath === 'string'
+        ? details.dbPath
+        : undefined
+  if (filePath) {
+    return `path: ${filePath}`
+  }
+
+  const degradedReasons = asNonEmptyStrings(details.degradedReasons)
+  if (degradedReasons.length > 0) {
+    return `reasons: ${formatBoundedList(degradedReasons)}`
+  }
+
+  return undefined
+}
+
 export async function doctor(api: DebugApi, o: Opts): Promise<number> {
   const res = await api.call('debug/doctor')
   if (o.json) {
@@ -59,11 +165,18 @@ export async function doctor(api: DebugApi, o: Opts): Promise<number> {
     severity: string
     summary: string
     hint?: string
+    details?: Record<string, unknown>
   }[]) {
     const tag = ch.severity.toUpperCase().padEnd(4)
     console.log(`  [${tag}] ${ch.id.padEnd(28)} ${ch.summary}`)
-    if (ch.hint && (ch.severity === 'fail' || ch.severity === 'warn')) {
-      console.log(`         hint: ${ch.hint}`)
+    if (ch.severity === 'fail' || ch.severity === 'warn') {
+      const detailLine = formatDoctorDetails(ch.details)
+      if (detailLine) {
+        console.log(`         details: ${detailLine}`)
+      }
+      if (ch.hint) {
+        console.log(`         hint: ${ch.hint}`)
+      }
     }
   }
   return res.code ?? (res.ok ? 0 : 1)

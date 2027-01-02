@@ -1,5 +1,7 @@
 // Giving the agents work and talking to them: ask, reply, messages, stop, close.
 import { randomUUID } from 'node:crypto'
+import { constants as fsConstants, closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { type Client, UsageError } from '../client.ts'
 import { confirmAction } from '../confirm.ts'
 import {
@@ -346,9 +348,88 @@ export async function ticket(api: Client, o: Opts, rest: string[]): Promise<numb
   if (sub === 'messages') return messages(api, o, args)
   if (sub === 'checkpoints') return checkpoints(api, o, args)
   if (sub === 'rewind') return rewind(api, o, args)
+  if (sub === 'export') return exportTicket(api, o, args)
   throw new UsageError(
-    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, messages, checkpoints, or rewind)`,
+    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, messages, checkpoints, rewind, or export)`,
   )
+}
+
+interface TranscriptExportResponse {
+  markdown: string
+  suggestedFilename: string
+  messageCount: number
+  truncated?: boolean
+}
+
+function writeTranscriptExport(res: TranscriptExportResponse, o: Opts): number {
+  const content = res.markdown.endsWith('\n') ? res.markdown : `${res.markdown}\n`
+  if (o.output !== undefined) {
+    const rawOut = o.output.trim()
+    if (!rawOut || rawOut.includes('\0')) {
+      throw new UsageError('invalid --output path')
+    }
+    const targetPath = resolve(rawOut)
+    mkdirSync(dirname(targetPath), { recursive: true })
+    const flags =
+      fsConstants.O_WRONLY |
+      fsConstants.O_CREAT |
+      fsConstants.O_TRUNC |
+      (fsConstants.O_NOFOLLOW ?? 0)
+    let fd: number
+    try {
+      fd = openSync(targetPath, flags, 0o600)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (code === 'ELOOP' || code === 'EMLINK') {
+        throw new UsageError(`refusing to write --output through symlink: ${targetPath}`)
+      }
+      throw err
+    }
+    try {
+      const buf = Buffer.from(content, 'utf8')
+      let offset = 0
+      while (offset < buf.length) {
+        offset += writeSync(fd, buf, offset, buf.length - offset)
+      }
+    } finally {
+      closeSync(fd)
+    }
+    if (o.json) return print({ ...res, writtenPath: targetPath })
+    console.log(targetPath)
+    return 0
+  }
+  if (o.json) return print(res)
+  process.stdout.write(content)
+  return 0
+}
+
+export async function exportTicket(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1 || !rest[0]?.trim()) {
+    throw new UsageError(
+      'superagent ticket export <ticket> [--output <path>] [--no-timestamps] [--no-tool-summaries] [--json]',
+    )
+  }
+  const ticketId = rest[0].trim()
+  const res = await api.call<TranscriptExportResponse>('tickets/export', {
+    ticketId,
+    ...(o['no-timestamps'] ? { includeTimestamps: false } : {}),
+    ...(o['no-tool-summaries'] ? { includeToolSummaries: false } : {}),
+  })
+  return writeTranscriptExport(res, o)
+}
+
+export async function exportConversation(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length > 0) {
+    throw new UsageError(
+      'superagent conversation export [--output <path>] [--to <scope>] [--no-timestamps] [--no-tool-summaries] [--json]',
+    )
+  }
+  const res = await api.call<TranscriptExportResponse>('conversation/export', {
+    ...(o.to?.trim() ? { to: o.to.trim() } : {}),
+    ...(o['no-timestamps'] ? { includeTimestamps: false } : {}),
+    ...(o['no-tool-summaries'] ? { includeToolSummaries: false } : {}),
+  })
+  return writeTranscriptExport(res, o)
 }
 
 export async function instruct(api: Client, o: Opts, rest: string[]): Promise<number> {
@@ -512,7 +593,15 @@ async function printWaitingBlockers(api: Client, ticketId: string): Promise<void
   }
 }
 
-export async function conversation(api: Client, o: Opts): Promise<number> {
+export async function conversation(api: Client, o: Opts, rest: string[] = []): Promise<number> {
+  if (rest.length > 0) {
+    if (rest[0] === 'export') {
+      return exportConversation(api, o, rest.slice(1))
+    }
+    throw new UsageError(
+      `unknown conversation subcommand "${rest[0]}" (expected export, or omit for main session stream)`,
+    )
+  }
   if (!o.follow) {
     const r = await api.call('conversation', { after: 0 })
     if (o.json) return print(r.items)
