@@ -15,6 +15,7 @@ import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/live_status_region.dart';
+import '../../../core/widgets/status_indicators.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../adapter/preview_webview_adapter.dart';
 import '../state/preview_cubit.dart';
@@ -472,26 +473,28 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
           ),
         ),
         const SizedBox(width: 6),
-        FocusableInteractiveControl(
-          enabled: canToggleAutoVerify,
-          button: true,
-          semanticLabel: previewAutoVerifyLabel,
-          checked: state.autoVerify,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-          onTap: canToggleAutoVerify
-              ? () => cubit.setAutoVerify(!state.autoVerify)
-              : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-            child: Text(
-              previewAutoVerifyLabel,
-              maxLines: 1,
-              softWrap: false,
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 11.5,
-                color: canToggleAutoVerify
-                    ? tokens.textSecondary
-                    : tokens.textTertiary,
+        ExcludeSemantics(
+          child: ExcludeFocus(
+            child: FocusableInteractiveControl(
+              enabled: canToggleAutoVerify,
+              button: false,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              onTap: canToggleAutoVerify
+                  ? () => cubit.setAutoVerify(!state.autoVerify)
+                  : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Text(
+                  previewAutoVerifyLabel,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11.5,
+                    color: canToggleAutoVerify
+                        ? tokens.textSecondary
+                        : tokens.textTertiary,
+                  ),
+                ),
               ),
             ),
           ),
@@ -515,49 +518,57 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       children: [
         autoVerifyRow,
         if (ver.isVerified)
-          Container(
-            key: const Key('preview.toolbar.verifiedBadge'),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: tokens.statusSuccessSurface,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              border: Border.all(color: tokens.statusSuccessBorder),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  LucideIcons.circleCheck,
-                  size: 12,
-                  color: tokens.statusSuccess,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  previewVerifiedLabel,
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+          LiveStatusRegion(
+            label: previewVerifiedLabel,
+            kind: LiveStatusKind.status,
+            child: Container(
+              key: const Key('preview.toolbar.verifiedBadge'),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: tokens.statusSuccessSurface,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+                border: Border.all(color: tokens.statusSuccessBorder),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    LucideIcons.circleCheck,
+                    size: 12,
                     color: tokens.statusSuccess,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  Text(
+                    previewVerifiedLabel,
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.statusSuccess,
+                    ),
+                  ),
+                ],
+              ),
             ),
           )
         else if (ver.isFailed)
-          Container(
-            key: const Key('preview.toolbar.failedBadge'),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: tokens.dangerSurface,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              border: Border.all(color: tokens.alertBorder),
-            ),
-            child: Text(
-              previewVerifyFailedLabel,
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: tokens.dangerText,
+          LiveStatusRegion(
+            label: previewVerifyFailedLabel,
+            kind: LiveStatusKind.alert,
+            child: Container(
+              key: const Key('preview.toolbar.failedBadge'),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: tokens.dangerSurface,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+                border: Border.all(color: tokens.alertBorder),
+              ),
+              child: Text(
+                previewVerifyFailedLabel,
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.dangerText,
+                ),
               ),
             ),
           ),
@@ -646,18 +657,17 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
           ),
           if (ver.isVerified || ver.isFailed)
             Positioned(
-              top: -2,
-              right: -2,
-              child: Container(
+              top: -3,
+              right: -3,
+              child: AccessibleStatusIndicator(
                 key: const Key('preview.toolbar.controlsStatusDot'),
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: ver.isVerified
-                      ? tokens.statusSuccess
-                      : tokens.dangerText,
-                  shape: BoxShape.circle,
-                ),
+                tone: ver.isVerified
+                    ? StatusTone.success
+                    : StatusTone.attention,
+                iconSize: 10,
+                colorOverride: ver.isVerified
+                    ? tokens.statusSuccess
+                    : tokens.dangerText,
               ),
             ),
         ],

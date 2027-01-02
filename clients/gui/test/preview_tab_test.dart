@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +16,11 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/copy_button.dart';
 import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
+import 'package:superagent_gui/core/widgets/live_status_region.dart';
+import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/preview/adapter/preview_webview_adapter.dart';
+import 'package:superagent_gui/features/preview/adapter/preview_webview_adapter_stub.dart';
 import 'package:superagent_gui/features/preview/state/preview_cubit.dart';
 import 'package:superagent_gui/features/preview/ui/detect_servers_dialog.dart';
 import 'package:superagent_gui/features/preview/ui/preview_tab.dart';
@@ -481,7 +487,7 @@ void main() {
   );
 
   testWidgets(
-    'PreviewTab renders verified and failed status dots with sufficient contrast in light and dark themes',
+    'PreviewTab renders distinct verified and failed status icons with sufficient contrast in light and dark themes',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -514,18 +520,32 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          final dotFinder = find.byKey(
+          final indicatorFinder = find.byKey(
             const Key('preview.toolbar.controlsStatusDot'),
           );
-          expect(dotFinder, findsOneWidget);
-          final dotBox = tester.widget<Container>(dotFinder);
-          final decoration = dotBox.decoration! as BoxDecoration;
+          expect(indicatorFinder, findsOneWidget);
+          final indicator = tester.widget<AccessibleStatusIndicator>(
+            indicatorFinder,
+          );
+          expect(
+            indicator.tone,
+            status == 'verified' ? StatusTone.success : StatusTone.attention,
+          );
+          final icon = tester.widget<Icon>(
+            find.descendant(of: indicatorFinder, matching: find.byType(Icon)),
+          );
+          expect(
+            icon.icon,
+            status == 'verified'
+                ? LucideIcons.circleCheck
+                : LucideIcons.circleAlert,
+          );
           final expectedColor = status == 'verified'
               ? tokens.statusSuccess
               : tokens.dangerText;
-          expect(decoration.color, expectedColor);
+          expect(icon.color, expectedColor);
           expect(
-            _contrastRatio(decoration.color!, tokens.canvas),
+            _contrastRatio(icon.color!, tokens.canvas),
             greaterThanOrEqualTo(3.0),
           );
           expect(tester.takeException(), isNull);
@@ -2583,6 +2603,468 @@ void main() {
     expect(cubit.state.lastLogSeq, 5);
     expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3, 4, 5]);
   });
+
+  test('buildPreviewFrameAccessibleName and screenshot label include valid loopback URL', () {
+    expect(
+      buildPreviewFrameAccessibleName('http://localhost:3000/app'),
+      '应用预览：http://localhost:3000/app',
+    );
+    expect(buildPreviewFrameAccessibleName('https://example.com'), '应用预览');
+    expect(buildPreviewFrameAccessibleName(null), '应用预览');
+    expect(
+      buildPreviewScreenshotSemanticLabel('http://127.0.0.1:5173'),
+      '应用预览截图：http://127.0.0.1:5173',
+    );
+    expect(buildPreviewScreenshotSemanticLabel(null), '应用预览截图');
+  });
+
+  testWidgets(
+    'PreviewFallbackCanvas exposes descriptive semanticLabel on fallback screenshot Image.memory (WCAG 2.2 SC 1.1.1)',
+    (tester) async {
+      // Minimal valid 1x1 transparent PNG.
+      const pngDataUrl =
+          'data:image/png;base64,'
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+      final (:conn, :transport) = await _makeConnectedBloc();
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewFallbackCanvas(
+            url: 'http://localhost:3000/dashboard',
+            reloadSeq: 1,
+            screenshotDataUrl: pngDataUrl,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final imageWithUrl = tester.widget<Image>(
+        find.descendant(
+          of: find.byKey(const Key('preview.canvas.screenshot')),
+          matching: find.byType(Image),
+        ),
+      );
+      expect(imageWithUrl.semanticLabel, isNotNull);
+      expect(
+        imageWithUrl.semanticLabel,
+        contains('http://localhost:3000/dashboard'),
+      );
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewFallbackCanvas(
+            url: null,
+            reloadSeq: 2,
+            screenshotDataUrl: pngDataUrl,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final imageNoUrl = tester.widget<Image>(
+        find.descendant(
+          of: find.byKey(const Key('preview.canvas.screenshot')),
+          matching: find.byType(Image),
+        ),
+      );
+      expect(imageNoUrl.semanticLabel, isNotNull);
+      expect(imageNoUrl.semanticLabel, isNotEmpty);
+    },
+  );
+
+  testWidgets(
+    'Auto-verify uses a single Tab stop while clicking the visible label still toggles the switch',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: false,
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-autoverify-tabstop',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Focus the switch directly, then press Tab once: focus must leave the
+      // Auto-verify group (not land on a duplicate label Tab stop).
+      final switchFinder = find.byKey(
+        const Key('preview.toolbar.autoVerifySwitch'),
+      );
+      final switchFocus = tester.widget<Focus>(
+        find.descendant(of: switchFinder, matching: find.byType(Focus)).first,
+      );
+      switchFocus.focusNode!.requestFocus();
+      await tester.pump();
+      expect(switchFocus.focusNode!.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(switchFocus.focusNode!.hasFocus, isFalse);
+
+      // The next focused widget must be verifyNow (not a second Auto-verify control).
+      final nextFocus = FocusManager.instance.primaryFocus;
+      expect(nextFocus, isNotNull);
+      expect(nextFocus!.context, isNotNull);
+      final verifyNowElement = tester.element(
+        find.byKey(const Key('preview.toolbar.verifyNow')),
+      );
+      var isInsideVerifyNow = false;
+      nextFocus.context!.visitAncestorElements((ancestor) {
+        if (ancestor == verifyNowElement) {
+          isInsideVerifyNow = true;
+          return false;
+        }
+        return true;
+      });
+      expect(isInsideVerifyNow, isTrue);
+
+      // Clicking the visible label still toggles Auto-verify.
+      expect(tester.widget<SaSwitch>(switchFinder).value, isFalse);
+      await tester.tap(find.text('自动验证'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SaSwitch>(switchFinder).value, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Verification verifiedBadge and failedBadge emit semantic live-region announcements via LiveStatusRegion (WCAG 2.2 SC 4.1.3)',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final semantics = tester.ensureSemantics();
+      try {
+        for (final entry in [
+          (
+            status: 'verified',
+            badgeKey: const Key('preview.toolbar.verifiedBadge'),
+            expectedKind: LiveStatusKind.status,
+            expectedLabel: '已验证',
+          ),
+          (
+            status: 'failed',
+            badgeKey: const Key('preview.toolbar.failedBadge'),
+            expectedKind: LiveStatusKind.alert,
+            expectedLabel: '验证失败',
+          ),
+        ]) {
+          final (:conn, :transport) = await _makeConnectedBloc(
+            initialPreviewState: WorkspacePreviewStateView(
+              workspaceRoot: '/repo/web',
+              configPath: '/repo/web/.superagent/launch.json',
+              hasConfig: true,
+              autoVerify: true,
+              verification: PreviewVerificationStateView(status: entry.status),
+            ),
+          );
+          addTearDown(conn.close);
+
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              conn: conn,
+              child: PreviewTab(
+                key: ValueKey('preview-live-${entry.status}'),
+                tabId: 'preview-live-${entry.status}',
+                rootPath: '/repo/web',
+                projectName: 'web-app',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final badgeFinder = find.byKey(entry.badgeKey);
+          expect(badgeFinder, findsOneWidget);
+
+          final liveRegionFinder = find.ancestor(
+            of: badgeFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(liveRegionFinder, findsOneWidget);
+          final liveRegion = tester.widget<LiveStatusRegion>(liveRegionFinder);
+          expect(liveRegion.kind, entry.expectedKind);
+          expect(liveRegion.label, entry.expectedLabel);
+
+          final sem = tester.getSemantics(liveRegionFinder);
+          expect(sem.flagsCollection.isLiveRegion, isTrue);
+          expect(sem.label, entry.expectedLabel);
+        }
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'DevServersPopover renders distinct StatusIcon glyphs, visible Chinese status text, semantic state, and reactive trigger expanded state',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final semantics = tester.ensureSemantics();
+      try {
+        final (:conn, :transport) = await _makeConnectedBloc(
+          initialPreviewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+            servers: [
+              PreviewServerStateView(
+                name: 'web',
+                command: 'npm run dev',
+                cwd: '/repo/web',
+                port: 3000,
+                url: 'http://localhost:3000',
+                status: 'running',
+                approved: true,
+              ),
+              PreviewServerStateView(
+                name: 'worker',
+                command: 'npm run worker',
+                cwd: '/repo/web',
+                port: 3001,
+                url: 'http://localhost:3001',
+                status: 'starting',
+                approved: true,
+              ),
+              PreviewServerStateView(
+                name: 'api',
+                command: 'npm run api',
+                cwd: '/repo/web',
+                port: 4000,
+                url: 'http://localhost:4000',
+                status: 'error',
+                lastError: 'EADDRINUSE',
+                approved: true,
+              ),
+              PreviewServerStateView(
+                name: 'docs',
+                command: 'npm run docs',
+                cwd: '/repo/web',
+                port: 4001,
+                url: 'http://localhost:4001',
+                status: 'stopped',
+                approved: true,
+              ),
+            ],
+          ),
+        );
+        addTearDown(conn.close);
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            conn: conn,
+            child: const PreviewTab(
+              tabId: 'preview-devservers-a11y',
+              rootPath: '/repo/web',
+              projectName: 'web-app',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final triggerFinder = find.byKey(
+          const Key('preview.devServers.trigger'),
+        );
+        expect(triggerFinder, findsOneWidget);
+        expect(
+          tester.getSemantics(triggerFinder).flagsCollection.isExpanded,
+          Tristate.isFalse,
+        );
+
+        // Opening popover updates trigger expanded state to true.
+        await tester.tap(triggerFinder);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSemantics(triggerFinder).flagsCollection.isExpanded,
+          Tristate.isTrue,
+        );
+
+        // Verify each server row has distinct StatusIcon glyph, visible text, and semantic label.
+        final expected = [
+          (name: 'web', label: '运行中', icon: LucideIcons.circleDot),
+          (name: 'worker', label: '启动中', icon: LucideIcons.clock),
+          (name: 'api', label: '异常', icon: LucideIcons.circleAlert),
+          (name: 'docs', label: '已停止', icon: LucideIcons.circleDashed),
+        ];
+        for (final row in expected) {
+          final statusFinder = find.byKey(
+            Key('preview.devServers.status.${row.name}'),
+          );
+          expect(statusFinder, findsOneWidget);
+          expect(
+            find.descendant(of: statusFinder, matching: find.text(row.label)),
+            findsOneWidget,
+          );
+          final iconWidget = tester.widget<Icon>(
+            find.descendant(of: statusFinder, matching: find.byType(Icon)),
+          );
+          expect(iconWidget.icon, row.icon);
+
+          final rowItemFinder = find.byKey(
+            Key('preview.devServers.item.${row.name}'),
+          );
+          final rowSem = tester.getSemantics(rowItemFinder);
+          expect(rowSem.label, contains(row.label));
+        }
+
+        // Closing popover resets trigger expanded state to false.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSemantics(triggerFinder).flagsCollection.isExpanded,
+          Tristate.isFalse,
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'ServerLogsDrawer exposes expanded state on logs toggle and single-pointer slider menu + keyboard resize on resizeHandle (WCAG 2.2 SC 2.5.7 & SC 4.1.2)',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final semantics = tester.ensureSemantics();
+      try {
+        final (:conn, :transport) = await _makeConnectedBloc(
+          initialPreviewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+          ),
+        );
+        addTearDown(conn.close);
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            conn: conn,
+            child: const PreviewTab(
+              tabId: 'preview-logs-a11y',
+              rootPath: '/repo/web',
+              projectName: 'web-app',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final toggleFinder = find.byKey(const Key('preview.logs.toggle'));
+        expect(toggleFinder, findsOneWidget);
+        expect(
+          tester.getSemantics(toggleFinder).flagsCollection.isExpanded,
+          Tristate.isFalse,
+        );
+
+        // Expand Server Logs drawer.
+        await tester.tap(toggleFinder);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSemantics(toggleFinder).flagsCollection.isExpanded,
+          Tristate.isTrue,
+        );
+
+        final handleFinder = find.byKey(const Key('preview.logs.resizeHandle'));
+        expect(handleFinder, findsOneWidget);
+        final handleSem = tester.getSemantics(handleFinder);
+        expect(handleSem.flagsCollection.isSlider, isTrue);
+        expect(handleSem.label, '调整服务日志高度');
+        expect(handleSem.value, '220px');
+
+        // Tap handle to open single-pointer resize menu: taller, shorter, reset.
+        final contentFinder = find.byKey(const Key('preview.logs.content'));
+        final initialHeight = tester.getSize(contentFinder).height;
+
+        await tester.tap(handleFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('preview.logs.resizeHandle.taller')),
+        );
+        await tester.pumpAndSettle();
+        final tallerHeight = tester.getSize(contentFinder).height;
+        expect(tallerHeight, closeTo(initialHeight + 24, 1.0));
+        expect(tester.getSemantics(handleFinder).value, '244px');
+
+        await tester.tap(handleFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('preview.logs.resizeHandle.shorter')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(contentFinder).height,
+          closeTo(initialHeight, 1.0),
+        );
+
+        // Shift+ArrowUp keyboard shortcut increases height by 48px.
+        final handleFocus = tester.widget<Focus>(
+          find
+              .descendant(
+                of: handleFinder,
+                matching: find.byWidgetPredicate(
+                  (w) =>
+                      w is Focus &&
+                      w.focusNode?.debugLabel == 'preview.logs.resizeHandle',
+                ),
+              )
+              .first,
+        );
+        handleFocus.focusNode!.requestFocus();
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(contentFinder).height,
+          closeTo(initialHeight + 48, 1.0),
+        );
+
+        // Reset via single-pointer menu restores default height.
+        await tester.tap(handleFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('preview.logs.resizeHandle.reset')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(contentFinder).height,
+          closeTo(ServerLogsDrawer.defaultPaneHeight, 1.0),
+        );
+
+        // Collapse drawer and verify toggle expanded state returns to false.
+        await tester.tap(toggleFinder);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSemantics(toggleFinder).flagsCollection.isExpanded,
+          Tristate.isFalse,
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 }
 
 class _CustomPreviewLogsTransport extends FakeTransport {

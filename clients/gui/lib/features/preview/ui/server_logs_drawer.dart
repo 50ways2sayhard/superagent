@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/rendering.dart' show ScrollDirection;
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +8,7 @@ import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
+import '../../../core/widgets/accessible_pane_resize_handle.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/copy_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
@@ -200,13 +200,11 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     );
   }
 
-  void _handleDragUpdate(
-    DragUpdateDetails details, {
-    required bool showStackedFilters,
-  }) {
-    _adjustPaneHeight(
-      -details.delta.dy,
-      showStackedFilters: showStackedFilters,
+  void _resetPaneHeight({required bool showStackedFilters}) {
+    final bounds = _heightBounds(showStackedFilters: showStackedFilters);
+    _paneHeight.value = ServerLogsDrawer.defaultPaneHeight.clamp(
+      bounds.minHeight,
+      bounds.maxHeight,
     );
   }
 
@@ -514,63 +512,44 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (widget.open)
-                FocusableInteractiveControl(
-                  key: const Key('preview.logs.resizeHandle'),
-                  onTap: null,
-                  button: false,
-                  semanticLabel: '调整服务日志高度',
-                  mouseCursor: SystemMouseCursors.resizeRow,
-                  borderRadius: BorderRadius.zero,
-                  onVerticalDragUpdate: (details) => _handleDragUpdate(
-                    details,
-                    showStackedFilters: showStackedFilters,
-                  ),
-                  shortcuts: const <ShortcutActivator, Intent>{
-                    SingleActivator(LogicalKeyboardKey.arrowUp):
-                        _ResizeLogsPaneIntent(24),
-                    SingleActivator(LogicalKeyboardKey.arrowDown):
-                        _ResizeLogsPaneIntent(-24),
-                    SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
-                        _ResizeLogsPaneIntent(48),
-                    SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
-                        _ResizeLogsPaneIntent(-48),
-                  },
-                  actions: <Type, Action<Intent>>{
-                    _ResizeLogsPaneIntent:
-                        CallbackAction<_ResizeLogsPaneIntent>(
-                          onInvoke: (intent) {
-                            _adjustPaneHeight(
-                              intent.deltaHeight,
-                              showStackedFilters: showStackedFilters,
-                            );
-                            return null;
-                          },
-                        ),
-                  },
-                  builder: (ctx, hovered, focused) => Container(
-                    height: AppVisualTokens.minTargetSize,
-                    decoration: BoxDecoration(
-                      color: hovered || focused
-                          ? tokens.hover
-                          : tokens.softCard,
-                      border: Border(
-                        bottom: BorderSide(color: tokens.hairline),
+                ValueListenableBuilder<double>(
+                  valueListenable: _paneHeight,
+                  builder: (context, rawHeight, _) {
+                    final bounds = _heightBounds(
+                      showStackedFilters: showStackedFilters,
+                    );
+                    final currentHeight = rawHeight.clamp(
+                      bounds.minHeight,
+                      bounds.maxHeight,
+                    );
+                    final defaultHeight = ServerLogsDrawer.defaultPaneHeight
+                        .clamp(bounds.minHeight, bounds.maxHeight);
+                    return AccessiblePaneResizeHandle(
+                      handleKey: const Key('preview.logs.resizeHandle'),
+                      menuKeyPrefix: 'preview.logs.resizeHandle',
+                      axis: Axis.vertical,
+                      semanticLabel: '调整服务日志高度',
+                      currentSize: currentHeight,
+                      minSize: bounds.minHeight,
+                      maxSize: bounds.maxHeight,
+                      defaultSize: defaultHeight,
+                      onDragDelta: (dy) => _adjustPaneHeight(
+                        -dy,
+                        showStackedFilters: showStackedFilters,
                       ),
-                    ),
-                    alignment: Alignment.center,
-                    child: Container(
-                      width: 32,
-                      height: 3,
-                      decoration: BoxDecoration(
-                        color: hovered || focused
-                            ? tokens.textSecondary
-                            : tokens.borderSubtle,
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusMicro,
-                        ),
+                      onKeyboardDelta: (delta) => _adjustPaneHeight(
+                        delta,
+                        showStackedFilters: showStackedFilters,
                       ),
-                    ),
-                  ),
+                      onStepSize: (delta) => _adjustPaneHeight(
+                        delta,
+                        showStackedFilters: showStackedFilters,
+                      ),
+                      onResetSize: () => _resetPaneHeight(
+                        showStackedFilters: showStackedFilters,
+                      ),
+                    );
+                  },
                 ),
               SizedBox(
                 height: 36,
@@ -579,6 +558,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                     FocusableInteractiveControl(
                       key: const Key('preview.logs.toggle'),
                       button: true,
+                      expanded: widget.open,
                       semanticLabel: widget.open ? '收起服务日志' : '展开服务日志',
                       onTap: widget.onToggle,
                       builder: (ctx, hovered, _) => Container(
@@ -792,10 +772,4 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
       ),
     );
   }
-}
-
-class _ResizeLogsPaneIntent extends Intent {
-  final double deltaHeight;
-
-  const _ResizeLogsPaneIntent(this.deltaHeight);
 }

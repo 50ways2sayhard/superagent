@@ -610,6 +610,7 @@ void main() {
 
   group('Static accessibility guardrails', () {
     const allowedGestureDetectorFiles = <String>{
+      'lib/core/widgets/accessible_pane_resize_handle.dart',
       'lib/core/widgets/focusable_interactive_control.dart',
       'lib/core/platform/macos_window_chrome.dart',
       'lib/features/conversation/ui/lazy_conversation_list.dart',
@@ -618,9 +619,10 @@ void main() {
     };
 
     const allowedFocusableActionDetectorFiles = <String>{
+      // Shared accessible horizontal/vertical pane splitter with custom Arrow
+      // resize shortcuts, drag gestures, and single-pointer SaMenu.
+      'lib/core/widgets/accessible_pane_resize_handle.dart',
       'lib/core/widgets/focusable_interactive_control.dart',
-      // Accessible horizontal pane splitter with custom ArrowLeft/ArrowRight
-      // resize shortcuts and horizontal drag gestures.
       'lib/features/shell/ui/lobe_shell_view.dart',
     };
 
