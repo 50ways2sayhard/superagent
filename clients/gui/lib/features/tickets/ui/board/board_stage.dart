@@ -1608,6 +1608,10 @@ class _BoardColumn extends StatelessWidget {
         leadingItems.isEmpty && tickets.isEmpty && trailingItems.isEmpty;
     final totalItems =
         leadingItems.length + tickets.length + trailingItems.length;
+    final ticketIndexById = <String, int>{
+      for (var i = 0; i < tickets.length; i++)
+        tickets[i].id: leadingItems.length + i,
+    };
     return Container(
       key: columnKey,
       padding: const EdgeInsets.all(8),
@@ -1665,6 +1669,12 @@ class _BoardColumn extends StatelessWidget {
                 : ListView.builder(
                     padding: const EdgeInsets.only(top: 8, bottom: 16),
                     itemCount: totalItems,
+                    findChildIndexCallback: (key) {
+                      if (key is ValueKey<String>) {
+                        return ticketIndexById[key.value];
+                      }
+                      return null;
+                    },
                     itemBuilder: (context, idx) {
                       if (idx < leadingItems.length) {
                         return Padding(
@@ -1676,8 +1686,10 @@ class _BoardColumn extends StatelessWidget {
                       if (ticketIdx < tickets.length) {
                         final t = tickets[ticketIdx];
                         return Padding(
+                          key: ValueKey<String>(t.id),
                           padding: const EdgeInsets.only(bottom: 8),
                           child: _KanbanTicketCard(
+                            key: ValueKey<String>(t.id),
                             ticket: t,
                             board: board,
                             gov: gov,
@@ -1726,6 +1738,7 @@ class _KanbanTicketCard extends StatefulWidget {
   final ValueChanged<Duration>? onSnooze;
 
   const _KanbanTicketCard({
+    super.key,
     required this.ticket,
     required this.board,
     required this.gov,
@@ -1781,15 +1794,27 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
       return KeyEventResult.ignored;
     }
     final hw = HardwareKeyboard.instance;
-    if (hw.isMetaPressed || hw.isControlPressed || hw.isAltPressed) {
+    if (hw.isMetaPressed ||
+        hw.isControlPressed ||
+        hw.isAltPressed ||
+        hw.isShiftPressed) {
       return KeyEventResult.ignored;
     }
     final primaryCtx = FocusManager.instance.primaryFocus?.context;
+    if (BoardShortcutIsolationScope.isIsolated(primaryCtx)) {
+      return KeyEventResult.ignored;
+    }
     if (primaryCtx != null &&
         (primaryCtx.widget is EditableText ||
             primaryCtx.findAncestorWidgetOfExactType<EditableText>() != null ||
             primaryCtx.widget is SelectableText ||
             primaryCtx.findAncestorWidgetOfExactType<SelectableText>() !=
+                null ||
+            primaryCtx.widget is SelectableRegion ||
+            primaryCtx.findAncestorWidgetOfExactType<SelectableRegion>() !=
+                null ||
+            primaryCtx.widget is UniformSelectionArea ||
+            primaryCtx.findAncestorWidgetOfExactType<UniformSelectionArea>() !=
                 null)) {
       return KeyEventResult.ignored;
     }

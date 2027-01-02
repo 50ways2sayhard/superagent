@@ -777,17 +777,49 @@ void main() {
         await tester.pumpAndSettle();
         expect(env.board.state.selectedTicketIds, isEmpty);
 
-        // 4. Modifier-gated Ctrl+X / Alt+X on a focused card must not toggle selection
+        // 4. Modifier-gated Ctrl+X / Alt+X / Shift+X on a focused card must not toggle selection or range-select
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.pumpAndSettle();
         expect(env.board.state.selectedTicketIds, isEmpty);
 
-        // 5. Focus on a card's selection checkbox also allows X to toggle that card
+        // Even with a prior anchor selected, Shift+X must not trigger range-select
+        env.board.toggleTicketSelection('T-10');
+        await tester.pumpAndSettle();
+        t11Card.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, {'T-10'});
+        env.board.clearTicketSelection();
+        await tester.pumpAndSettle();
+
+        // 5. Focus on EditableText (search field) after focusing a card: X must not toggle selection
+        t11Card.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.board.searchField')));
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus?.context?.widget is EditableText ||
+              FocusManager.instance.primaryFocus?.context
+                      ?.findAncestorWidgetOfExactType<EditableText>() !=
+                  null,
+          isTrue,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // 6. Focus on a card's selection checkbox also allows X to toggle that card
         final t12Card = tester.widget<FocusableInteractiveControl>(
           find.byKey(const Key('shell.board.card.T-12')),
         );
@@ -810,6 +842,74 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.pumpAndSettle();
         expect(env.board.state.selectedTicketIds, {'T-12'});
+      },
+    );
+
+    testWidgets(
+      'X does not toggle background card when EditorialSnoozeMenu popover is open',
+      (tester) async {
+        final env = await pumpBoardStage(tester, uiTickets);
+
+        // Open EditorialSnoozeMenu on T-10 (personReview)
+        final snoozeTrigger = find.byKey(
+          const Key('shell.ticketTile.snoozeTrigger.T-10'),
+        );
+        expect(snoozeTrigger, findsOneWidget);
+        await tester.tap(snoozeTrigger);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.ticketTile.snooze.4h.T-10')),
+          findsOneWidget,
+        );
+
+        // Pressing X while the snooze popover is open must not bubble to T-10's card Focus
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // Dismiss popover with Escape
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.ticketTile.snooze.4h.T-10')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'inserting a ticket at column head keeps card focus and X bound to the original ticket',
+      (tester) async {
+        final env = await pumpBoardStage(tester, uiTickets);
+
+        // Focus T-10 (first item in needsPerson column)
+        final t10Card = tester.widget<FocusableInteractiveControl>(
+          find.byKey(const Key('shell.board.card.T-10')),
+        );
+        t10Card.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        expect(t10Card.focusNode!.hasPrimaryFocus, isTrue);
+
+        // Prepend a new ticket T-00 to the head of the same needsPerson column
+        env.fake.currentTickets = [
+          const TicketSummary(
+            id: 'T-00',
+            shortName: 'review-0',
+            title: 'Newly arrived review',
+            phase: TicketPhase.personReview,
+          ),
+          ...uiTickets,
+        ];
+        await env.board.refresh();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('shell.board.card.T-00')), findsOneWidget);
+        expect(find.byKey(const Key('shell.board.card.T-10')), findsOneWidget);
+
+        // Pressing X must still toggle T-10 (never the newly inserted T-00 at index 0)
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, {'T-10'});
       },
     );
   });
