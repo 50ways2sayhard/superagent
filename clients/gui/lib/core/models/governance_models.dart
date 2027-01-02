@@ -308,6 +308,7 @@ class ProjectView extends Equatable {
   final String? githubRepo;
   final String? resolvedGithubRepo;
   final String? linearTeamKey;
+  final Map<String, String> env;
 
   const ProjectView({
     this.id,
@@ -323,6 +324,7 @@ class ProjectView extends Equatable {
     this.githubRepo,
     this.resolvedGithubRepo,
     this.linearTeamKey,
+    this.env = const {},
   });
 
   bool get isLocal => kind == 'local';
@@ -334,6 +336,17 @@ class ProjectView extends Equatable {
       final raw = (json[key] ?? (alt != null ? json[alt] : null)) as String?;
       final trimmed = raw?.trim();
       return trimmed == null || trimmed.isEmpty ? null : trimmed;
+    }
+
+    final rawEnv = json['env'];
+    final env = <String, String>{};
+    if (rawEnv is Map) {
+      for (final entry in rawEnv.entries) {
+        final k = entry.key.toString().trim();
+        if (k.isNotEmpty && entry.value != null) {
+          env[k] = entry.value.toString();
+        }
+      }
     }
 
     return ProjectView(
@@ -350,6 +363,7 @@ class ProjectView extends Equatable {
       githubRepo: opt('githubRepo', 'github_repo'),
       resolvedGithubRepo: opt('resolvedGithubRepo', 'resolved_github_repo'),
       linearTeamKey: opt('linearTeamKey', 'linear_team_key'),
+      env: env,
     );
   }
 
@@ -375,6 +389,7 @@ class ProjectView extends Equatable {
       'githubRepo': githubRepo!.trim(),
     if (linearTeamKey != null && linearTeamKey!.trim().isNotEmpty)
       'linearTeamKey': linearTeamKey!.trim(),
+    if (env.isNotEmpty) 'env': env,
   };
 
   @override
@@ -392,6 +407,7 @@ class ProjectView extends Equatable {
     githubRepo,
     resolvedGithubRepo,
     linearTeamKey,
+    env,
   ];
 }
 

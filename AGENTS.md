@@ -88,7 +88,7 @@ npm run format:ts:check                       # 仅检查 JS/TS 格式（oxfmt -
 npm run typecheck                             # tsc --noEmit 严格类型检查
 npm run lint                                  # oxlint --deny-warnings 静态检查（覆盖 src / clients/cli / plugins / scripts / test，含 import/no-cycle，warning 同样失败）
 npm run audit:deps                            # 审计生产依赖高危/严重漏洞（npm audit --omit=dev --audit-level=high）
-npm test                                      # 全量测试（node --test，含黄金 JSON 契约、package-lock.json 与 clients/gui/pubspec.lock 一致性及 https://pub.dev 源校验、.fvmrc 与 CI/Release 工作流 Flutter SDK 联动校验）
+npm test                                      # 全量测试（node --test，含黄金 JSON 契约、package-lock.json 依赖同步与 hasInstallScript 白名单校验、clients/gui/pubspec.lock 一致性及 https://pub.dev 源校验、.fvmrc 与 CI/Release 工作流 Flutter SDK 及 npm ci --ignore-scripts 校验）
 npm install --package-lock-only               # 修改 package.json 依赖后同步更新 package-lock.json
 npm run verify                                # 双端全量校验（format:check + typecheck + lint + test + gui:analyze + gui:test；自动按 FLUTTER_BIN → fvm → ~/fvm/versions/3.47.9/bin/flutter → flutter 解析，干净检出时自动补跑 pub get --enforce-lockfile）
 node --test test/hub/hub.test.ts              # 运行单个测试文件
@@ -100,6 +100,8 @@ sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit  # 校验 .githook
 ```
 
 > **Git Pre-commit 钩子（`.githooks/pre-commit`）**：运行 `npm install` 会自动执行 `prepare` 脚本（`scripts/setup-githooks.mjs`，在非 Git 目录中安全跳过）设置 `git config core.hooksPath .githooks`。提交时钩子通过 `git checkout-index` 仅校验暂存区（staged index）内容，不读取也不修改未暂存的工作区文件，未通过时阻断提交并提示本地修复命令。
+>
+> **`--ignore-scripts` 与 `node-pty` 规则**：若在 macOS 上使用 `npm ci --ignore-scripts` 或 `npm install --ignore-scripts`（会跳过根目录 `postinstall`），**必须**随后执行 `node scripts/fix-node-pty.mjs` 为 `node_modules/node-pty/prebuilds/darwin-*/spawn-helper` 赋予执行权限（详见 [`docs/postmortems/2026-12-30-node-pty-spawn-helper-mode.md`](docs/postmortems/2026-12-30-node-pty-spawn-helper-mode.md)）；如需本地 Git hooks，亦需补跑 `node scripts/setup-githooks.mjs`。
 
 ### GUI 客户端（`clients/gui/`，Flutter `3.47.9` / Dart `^3.13.7`）
 
@@ -125,7 +127,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 对 `master` 的每次 `pull_request` 和 `push` 都会并行运行工作流与脚本静态检查、后端、拆分的 GUI 检查以及按路径触发的 macOS 检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
 
 - **`ci-lint`**（`ubuntu-latest`）：运行 `raven-actions/actionlint`（启用 `shellcheck`）校验 `.github/workflows/*.yml`（含本地复合 Action 引用）的语法、表达式与内联 Shell，并执行 `sh -n .githooks/pre-commit` 与 `shellcheck .githooks/pre-commit`（本地复现：`actionlint`、`sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit`）
-- **后端并行作业**（`ubuntu-latest`，共享复合 Action [`.github/actions/setup-node/action.yml`](.github/actions/setup-node/action.yml) 配置 Node.js `24`、启用 `npm` 缓存并执行 `npm ci`）：
+- **后端并行作业**（`ubuntu-latest`，共享复合 Action [`.github/actions/setup-node/action.yml`](.github/actions/setup-node/action.yml) 配置 Node.js `24`、启用 `npm` 缓存并执行 `npm ci --ignore-scripts`；权衡说明：`node-pty@1.1.0` 仅内置 `darwin-*`/`win32-*` 预编译产物，`--ignore-scripts` 会跳过其 Linux `node-gyp rebuild`，因此 Linux CI 上 `test/hub/terminal.test.ts` 的 `real node-pty smoke test` 会按 `available: false` 预期跳过，其余终端管理与诊断单测照常执行；若后续在 macOS Runner 上使用 `npm ci --ignore-scripts`，须补跑 `node scripts/fix-node-pty.mjs`）：
   - **`backend-static`**：`npm run format:ts:check` → `npm run typecheck` → `npm run lint`（本地复现：`npm run format:ts:check && npm run typecheck && npm run lint`）
   - **`backend-test (1/3)` / `backend-test (2/3)` / `backend-test (3/3)`**（`fail-fast: false`，使用 Node.js 原生 `--test-shard` 将 `test/**/*.test.ts` 拆分为 3 个并行分片）：`node --test --test-timeout=10000 --test-reporter=spec --test-shard="${SHARD_INDEX}/${SHARD_TOTAL}" 'test/**/*.test.ts'`（本地复现全量：`npm test`；复现单个分片：`node --test --test-timeout=10000 --test-reporter=spec --test-shard=1/3 'test/**/*.test.ts'`）
 - **`backend-verify`**（轻量聚合门禁，`needs: [backend-static, backend-test]`，`if: always()`）：仅当 `backend-static` 与全部 `backend-test` 分片均为 `success` 时通过，否则失败，保持对外统一状态检查名称。
@@ -150,7 +152,7 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 
 1. **`prepare`**（`ubuntu-latest`）：严格校验 SemVer 标签与提交 SHA，派生 `--build-name` / `--build-number`、`is_prerelease` 与 `should_publish`，并从 `.fvmrc` 动态读取与输出 `flutter_version`（非法标签在此阶段秒级失败，不启动后续校验与构建 Runner）。
 2. **并行校验门禁**（`needs: [prepare]`，`ubuntu-latest`，各 `timeout-minutes: 15`，与 `.github/workflows/ci.yml` 对齐）：
-   - **`verify-backend`**：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`。
+   - **`verify-backend`**：`npm ci --ignore-scripts` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`。
    - **`verify-gui-static`**（复用复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml)）：`dart format --output=none --set-exit-if-changed lib test tool` → `flutter analyze --no-pub`。
    - **`verify-gui-test (1/2)` / `verify-gui-test (2/2)`**（`fail-fast: false`，复用 `./.github/actions/setup-flutter`，按 `LC_ALL=C` 排序索引取模确定性 2 分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`。
 3. **`build-macos`**（`macos-15`）与 **`build-web`**（`ubuntu-latest`）并行构建（`needs: [prepare, verify-backend, verify-gui-static, verify-gui-test]`）：复用 `prepare` 作业从 `.fvmrc` 动态读取并输出的 `flutter_version` 与发布元数据（由 `npm test` 中的 `test/lockfile.test.ts` 强制校验各工作流无硬编码版本号及 Release 校验门禁），先执行 `flutter pub get --enforce-lockfile` 锁定依赖；其中 `build-macos` 会先执行 `flutter build macos --debug --no-pub` 并在 `clients/gui/macos` 运行原生 `xcodebuild test`（`RunnerTests`），再以 `--no-pub` 构建 macOS Release（`build-web` 同样以 `--no-pub` 构建 Web Release），注入 `--dart-define=SA_COMMIT=<sha>` 与 `--dart-define=SA_DIRTY=clean`，对 `SuperAgent.app` 执行 Release AOT（`App.framework`）、`plutil -lint "$APP_BUNDLE/Contents/Info.plist"` 与 `Release.entitlements` 冒烟检查，并分别打包为 `superagent-macos-arm64-vX.Y.Z.zip` 与 `superagent-web-vX.Y.Z.tar.gz`。

@@ -1,7 +1,7 @@
 // Loads capabilities.yaml (§8.3 / §8.7) into Hub Settings. The file uses the documented
 // snake_case keys; anything left out falls back to the defaults.
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parse, stringify } from 'yaml'
 import { parseThinkingLevel } from '../protocol/assignment.ts'
@@ -287,6 +287,7 @@ interface ProjectFileEntry {
   github_repo?: unknown
   linearTeamKey?: unknown
   linear_team_key?: unknown
+  env?: unknown
 }
 
 export function loadProjectsWithMeta(path: string | undefined): {
@@ -321,6 +322,7 @@ export function loadProjectsWithMeta(path: string | undefined): {
       ...(typeof p?.description === 'string' ? { description: p.description } : {}),
       ...(typeof githubRepo === 'string' ? { githubRepo } : {}),
       ...(typeof linearTeamKey === 'string' ? { linearTeamKey } : {}),
+      ...(p?.env !== undefined && p?.env !== null ? { env: p.env as Record<string, string> } : {}),
     }
   })
   try {
@@ -352,9 +354,32 @@ export function saveProjects(path: string, projects: ProjectConfig[]): void {
       ...(p.description ? { description: p.description } : {}),
       ...(p.githubRepo ? { github_repo: p.githubRepo } : {}),
       ...(p.linearTeamKey ? { linear_team_key: p.linearTeamKey } : {}),
+      ...(p.env && Object.keys(p.env).length > 0 ? { env: p.env } : {}),
     })),
   }
-  writeFileSync(path, stringify(doc))
+  const hasEnv = normalized.some((p) => p.env && Object.keys(p.env).length > 0)
+  const content = stringify(doc)
+  if (hasEnv) {
+    const tmpPath = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    try {
+      writeFileSync(tmpPath, content, { mode: 0o600 })
+      try {
+        chmodSync(tmpPath, 0o600)
+      } catch {
+        // Ignore on filesystems without POSIX modes.
+      }
+      renameSync(tmpPath, path)
+    } catch (err) {
+      try {
+        unlinkSync(tmpPath)
+      } catch {
+        // Best-effort cleanup of temp file.
+      }
+      throw err
+    }
+  } else {
+    writeFileSync(path, content)
+  }
 }
 
 // rules.yaml (§6.2). A rule acts for `owner`, by default the Hub's admin.
