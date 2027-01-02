@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -24,6 +24,8 @@ import 'package:superagent_gui/features/tickets/ui/board/board_create_task_dialo
 import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class _GuardedDialogTestTransport extends FakeTransport {
   Completer<MemoryEntryView>? nextSaveMemory;
@@ -95,11 +97,9 @@ class _GuardedDialogTestTransport extends FakeTransport {
 Widget _wrapForui(Widget child) {
   return MaterialApp(
     theme: ThemeData.dark().copyWith(extensions: const [AppVisualTokens.dark]),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkDarkDesktopTheme,
-      child: FToaster(
-        child: ActionToastHost(child: Scaffold(body: child)),
-      ),
+      child: ActionToastHost(child: Scaffold(body: child)),
     ),
   );
 }
@@ -138,9 +138,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.guarded'),
-                  onPress: () async {
+                  onPressed: () async {
                     lastResult = await showGuardedAuthoringDialog<String>(
                       ctx,
                       dialogKey: const Key('test.guardedDialog'),
@@ -160,10 +160,10 @@ void main() {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
-                                FButton(
+                                SaButton.custom(
                                   key: const Key('test.cancel'),
-                                  variant: FButtonVariant.outline,
-                                  onPress: guard.requestClose,
+                                  variant: SaButtonVariant.outline,
+                                  onPressed: guard.requestClose,
                                   child: const Text('取消'),
                                 ),
                               ],
@@ -282,9 +282,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.govConfirm'),
-                  onPress: () async {
+                  onPressed: () async {
                     result = await confirmDiscardGovernanceChanges(ctx);
                   },
                   child: const Text('触发'),
@@ -341,9 +341,9 @@ void main() {
             child: _wrapForui(
               Builder(
                 builder: (ctx) => Center(
-                  child: FButton(
+                  child: SaButton.custom(
                     key: const Key('open.memoryEditor'),
-                    onPress: () => showMemoryEditorDialog(
+                    onPressed: () => showMemoryEditorDialog(
                       ctx,
                       projects: const [],
                       roles: const [],
@@ -508,9 +508,9 @@ void main() {
             child: _wrapForui(
               Builder(
                 builder: (ctx) => Center(
-                  child: FButton(
+                  child: SaButton.custom(
                     key: const Key('open.createTask'),
-                    onPress: () => showBoardCreateTaskDialog(
+                    onPressed: () => showBoardCreateTaskDialog(
                       ctx,
                       gov: const GovernanceState(),
                       existingTickets: const [],
@@ -631,9 +631,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.commit'),
-                  onPress: () async {
+                  onPressed: () async {
                     completed = false;
                     result = await showCommitAndPushDialog(
                       ctx,
@@ -717,9 +717,9 @@ void main() {
           _wrapForui(
             Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('open.createPr'),
-                  onPress: () async {
+                  onPressed: () async {
                     completed = false;
                     result = await showCreatePrDialog(
                       ctx,

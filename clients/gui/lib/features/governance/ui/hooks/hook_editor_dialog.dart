@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -16,6 +19,8 @@ import '../shared/governance_editor_dialog.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'hook_test_result_panel.dart';
 import '../../../../core/platform/system_fonts.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Opens a modal dialog to create or edit a global/project lifecycle Hook.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -505,7 +510,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                       ),
                     ),
                     child: Icon(
-                      FLucideIcons.webhook,
+                      LucideIcons.webhook,
                       size: 16,
                       color: tokens.textPrimary,
                     ),
@@ -565,22 +570,22 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                   Transform.scale(
                     scale: 0.72,
                     alignment: Alignment.centerRight,
-                    child: FSwitch(
+                    child: SaSwitch(
                       key: const Key('hooks.editor.enabled'),
-                      semanticsLabel: '启用 Hook',
+                      semanticLabel: '启用 Hook',
                       value: _enabled,
                       enabled: !isSaving,
-                      onChange: (v) => setState(() => _enabled = v),
+                      onChanged: (v) => setState(() => _enabled = v),
                     ),
                   ),
                   const SizedBox(width: 4),
                   AppIconButton(
                     key: const Key('hooks.editor.close'),
                     semanticLabel: '关闭',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: isSaving ? null : widget.onCancel,
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -595,52 +600,58 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                 child: LayoutBuilder(
                   builder: (ctx, constraints) {
                     final isNarrow = constraints.maxWidth < 420;
-                    final scopeSelect = FSelect<String>(
+                    final scopeSelect = SaSelect<String>(
                       key: const Key('hooks.editor.scope'),
-                      label: const Text('作用域'),
+                      labelWidget: const Text('作用域'),
                       enabled: !isSaving,
-                      items: const {'项目级': 'project', '全局（全部项目）': 'global'},
-                      control: FSelectControl.lifted(
-                        value: _scope,
-                        onChange: (v) {
-                          if (v == null || v == _scope) return;
-                          setState(() {
-                            _scope = v;
-                            if (v == 'project' &&
-                                (_projectKey == null ||
-                                    _projectKey!.trim().isEmpty) &&
-                                widget.projects.isNotEmpty) {
-                              _projectKey =
-                                  widget.projects.first.id ??
-                                  widget.projects.first.name;
-                            }
-                            _clearTestResultIfStaleLocked();
-                          });
-                        },
-                      ),
+                      options: [
+                        for (final entry in (const {
+                          '项目级': 'project',
+                          '全局（全部项目）': 'global',
+                        }).entries)
+                          SaSelectOption<String>(
+                            value: entry.value,
+                            label: entry.key,
+                          ),
+                      ],
+                      value: _scope,
+                      onChangedNullable: (v) {
+                        if (v == null || v == _scope) return;
+                        setState(() {
+                          _scope = v;
+                          if (v == 'project' &&
+                              (_projectKey == null ||
+                                  _projectKey!.trim().isEmpty) &&
+                              widget.projects.isNotEmpty) {
+                            _projectKey =
+                                widget.projects.first.id ??
+                                widget.projects.first.name;
+                          }
+                          _clearTestResultIfStaleLocked();
+                        });
+                      },
                     );
                     final projectField = projectOptions.isNotEmpty
-                        ? FSelect<String>.rich(
+                        ? SaSelect<String>(
                             key: const Key('hooks.editor.project'),
-                            label: const Text('绑定项目'),
+                            labelWidget: const Text('绑定项目'),
                             enabled: !isSaving,
+                            value: effectiveProjectKey,
                             format: (v) => projectLabels[v] ?? '@$v',
-                            control: FSelectControl.lifted(
-                              value: effectiveProjectKey,
-                              onChange: (v) {
-                                if (v == null || v == effectiveProjectKey) {
-                                  return;
-                                }
-                                setState(() {
-                                  _projectKey = v;
-                                  _clearTestResultIfStaleLocked();
-                                });
-                              },
-                            ),
-                            children: [
+                            options: [
                               for (final o in projectOptions)
-                                FSelectItem(title: Text(o.label), value: o.key),
+                                SaSelectOption<String>(
+                                  value: o.key,
+                                  label: o.label,
+                                ),
                             ],
+                            onChanged: (v) {
+                              if (v == effectiveProjectKey) return;
+                              setState(() {
+                                _projectKey = v;
+                                _clearTestResultIfStaleLocked();
+                              });
+                            },
                           )
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -690,24 +701,20 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           isNarrow: isNarrow,
                           firstFlex: 6,
                           secondFlex: 5,
-                          first: FTextField(
+                          first: SaTextField(
                             key: const Key('hooks.editor.name'),
                             enabled: !isSaving,
-                            control: FTextFieldControl.managed(
-                              controller: _nameCtrl,
-                              onChange: (_) => _onTestRelevantFieldChanged(),
-                            ),
-                            label: const Text('显示名称'),
+                            controller: _nameCtrl,
+                            onChanged: (_) => _onTestRelevantFieldChanged(),
+                            labelWidget: const Text('显示名称'),
                             hint: '例如：验收后清理工作区',
                           ),
-                          second: FTextField(
+                          second: SaTextField(
                             key: const Key('hooks.editor.id'),
                             enabled: !isSaving,
-                            control: FTextFieldControl.managed(
-                              controller: _idCtrl,
-                              onChange: (_) => _onTestRelevantFieldChanged(),
-                            ),
-                            label: Text(hookIdLabel),
+                            controller: _idCtrl,
+                            onChanged: (_) => _onTestRelevantFieldChanged(),
+                            labelWidget: Text(hookIdLabel),
                             hint: '例如：superagent-cleanup',
                           ),
                         ),
@@ -803,40 +810,16 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                         // Section 3: 执行脚本
                         const _SectionLabel('执行脚本'),
                         const SizedBox(height: 8),
-                        FTextField.multiline(
+                        SaTextField(
                           key: const Key('hooks.editor.command'),
                           enabled: !isSaving,
-                          control: FTextFieldControl.managed(
-                            controller: _commandCtrl,
-                            onChange: (_) => _onTestRelevantFieldChanged(),
-                          ),
-                          label: const Text('执行命令'),
+                          controller: _commandCtrl,
+                          onChanged: (_) => _onTestRelevantFieldChanged(),
+                          labelWidget: const Text('执行命令'),
                           minLines: 2,
                           maxLines: 5,
+                          mono: true,
                           hint: './scripts/clean-workspace.sh --context "\$SA_HOOK_CONTEXT_FILE"',
-                          style: () {
-                            final monoStyle = buildMonoTextStyle();
-                            return FTextFieldStyleDelta.delta(
-                              contentTextStyle: .delta([
-                                .all(
-                                  .delta(
-                                    fontFamily: monoStyle.fontFamily,
-                                    fontFamilyFallback:
-                                        monoStyle.fontFamilyFallback,
-                                  ),
-                                ),
-                              ]),
-                              hintTextStyle: .delta([
-                                .all(
-                                  .delta(
-                                    fontFamily: monoStyle.fontFamily,
-                                    fontFamilyFallback:
-                                        monoStyle.fontFamilyFallback,
-                                  ),
-                                ),
-                              ]),
-                            );
-                          }(),
                         ),
                         const SizedBox(height: 6),
                         Row(
@@ -845,7 +828,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             Padding(
                               padding: const EdgeInsets.only(top: 1.5),
                               child: Icon(
-                                FLucideIcons.info,
+                                LucideIcons.info,
                                 size: 12,
                                 color: tokens.textTertiary,
                               ),
@@ -873,18 +856,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           expanded: _advancedOpen,
                           onTap: () =>
                               setState(() => _advancedOpen = !_advancedOpen),
-                          builder: (context, hovered, _) => AnimatedContainer(
-                            duration:
-                                FocusableInteractiveControl.transitionDuration(
-                                  context,
-                                ),
-                            decoration: BoxDecoration(
-                              color: hovered
-                                  ? tokens.hover
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radiusSm,
-                              ),
+                          builder: (context, hovered, _) => SaAnimatedSurface(
+                            baseColor: tokens.elevated,
+                            color: hovered ? tokens.hover : null,
+                            borderWidth: 0,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
                             ),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 4,
@@ -929,18 +906,16 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  FTextField(
+                                  SaTextField(
                                     key: const Key('hooks.editor.cwd'),
                                     enabled: !isSaving,
-                                    control: FTextFieldControl.managed(
-                                      controller: _cwdCtrl,
-                                      onChange: (_) =>
-                                          _onTestRelevantFieldChanged(
-                                            updateAdvancedSummary: true,
-                                          ),
-                                    ),
-                                    label: const Text('工作目录'),
-                                    description: const Text(
+                                    controller: _cwdCtrl,
+                                    onChanged: (_) =>
+                                        _onTestRelevantFieldChanged(
+                                          updateAdvancedSummary: true,
+                                        ),
+                                    labelWidget: const Text('工作目录'),
+                                    descriptionWidget: const Text(
                                       '支持 project、hub_dir 或本机绝对路径',
                                     ),
                                     hint: 'project',
@@ -948,60 +923,60 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   const SizedBox(height: 12),
                                   _responsivePair(
                                     isNarrow: isNarrow,
-                                    first: FTextField(
+                                    first: SaTextField(
                                       key: const Key('hooks.editor.timeout'),
                                       enabled: !isSaving,
-                                      control: FTextFieldControl.managed(
-                                        controller: _timeoutCtrl,
-                                        onChange: (_) =>
-                                            _onTestRelevantFieldChanged(
-                                              updateAdvancedSummary: true,
-                                            ),
-                                      ),
-                                      label: const Text('超时时间（秒）'),
+                                      controller: _timeoutCtrl,
+                                      onChanged: (_) =>
+                                          _onTestRelevantFieldChanged(
+                                            updateAdvancedSummary: true,
+                                          ),
+                                      labelWidget: const Text('超时时间（秒）'),
                                       hint: '60',
                                       keyboardType: TextInputType.number,
                                     ),
-                                    second: FTextField(
+                                    second: SaTextField(
                                       key: const Key('hooks.editor.priority'),
                                       enabled: !isSaving,
-                                      control: FTextFieldControl.managed(
-                                        controller: _priorityCtrl,
-                                        onChange: (_) {
-                                          final nextKey = _advancedSummaryKey();
-                                          if (nextKey !=
-                                              _lastAdvancedSummaryKey) {
-                                            setState(
-                                              () => _lastAdvancedSummaryKey =
-                                                  nextKey,
-                                            );
-                                          }
-                                        },
-                                      ),
-                                      label: const Text('优先级'),
+                                      controller: _priorityCtrl,
+                                      onChanged: (_) {
+                                        final nextKey = _advancedSummaryKey();
+                                        if (nextKey !=
+                                            _lastAdvancedSummaryKey) {
+                                          setState(
+                                            () => _lastAdvancedSummaryKey =
+                                                nextKey,
+                                          );
+                                        }
+                                      },
+                                      labelWidget: const Text('优先级'),
                                       hint: '100',
                                       keyboardType: TextInputType.number,
                                     ),
                                   ),
                                   const SizedBox(height: 12),
-                                  FSelect<String>(
+                                  SaSelect<String>(
                                     key: const Key('hooks.editor.visibility'),
-                                    label: const Text('执行回执可见性'),
+                                    labelWidget: const Text('执行回执可见性'),
                                     enabled: !isSaving,
-                                    items: const {
-                                      '回执摘要（默认）': 'summary',
-                                      '仅失败时告警': 'on_failure',
-                                      '静默（失败仍告警）': 'silent',
+                                    options: [
+                                      for (final entry in (const {
+                                        '回执摘要（默认）': 'summary',
+                                        '仅失败时告警': 'on_failure',
+                                        '静默（失败仍告警）': 'silent',
+                                      }).entries)
+                                        SaSelectOption<String>(
+                                          value: entry.value,
+                                          label: entry.key,
+                                        ),
+                                    ],
+                                    value: _visibility,
+                                    onChangedNullable: (v) {
+                                      if (v == null || v == _visibility) {
+                                        return;
+                                      }
+                                      setState(() => _visibility = v);
                                     },
-                                    control: FSelectControl.lifted(
-                                      value: _visibility,
-                                      onChange: (v) {
-                                        if (v == null || v == _visibility) {
-                                          return;
-                                        }
-                                        setState(() => _visibility = v);
-                                      },
-                                    ),
                                   ),
                                 ],
                               ),
@@ -1076,7 +1051,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           Padding(
                             padding: const EdgeInsets.only(top: 1),
                             child: Icon(
-                              FLucideIcons.circleAlert,
+                              LucideIcons.circleAlert,
                               size: 14,
                               color: tokens.dangerText,
                             ),
@@ -1108,31 +1083,31 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                   ),
                   Row(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('hooks.editor.test'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: (isTesting || isSaving) ? null : _runTest,
-                        prefix: const Icon(FLucideIcons.play, size: 13),
+                        onPressed: (isTesting || isSaving) ? null : _runTest,
+                        leading: const Icon(LucideIcons.play, size: 13),
                         child: Text(isTesting ? '测试中…' : '测试$hookTabLabel'),
                       ),
                       const Spacer(),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('hooks.editor.cancel'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving ? null : widget.onCancel,
+                        onPressed: isSaving ? null : widget.onCancel,
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('hooks.editor.save'),
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.primary,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: isSaving ? null : _submit,
+                        onPressed: isSaving ? null : _submit,
                         child: Text(isSaving ? '保存中…' : (isEdit ? '保存' : '创建')),
                       ),
                     ],
@@ -1321,10 +1296,12 @@ class _TriggerEventTile extends StatelessWidget {
             IgnorePointer(
               child: ExcludeFocus(
                 child: ExcludeSemantics(
-                  child: FCheckbox(
-                    semanticsLabel: title,
+                  child: SaCheckbox(
+                    semanticLabel: title,
                     value: selected,
-                    onChange: (_) {},
+                    onChanged: (raw) {
+                      final _ = raw ?? false;
+                    },
                   ),
                 ),
               ),

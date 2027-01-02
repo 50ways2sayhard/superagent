@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -14,6 +16,8 @@ import '../../../connect/state/connection_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/ui_action_coordinator.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class ControlProposalCard extends StatefulWidget {
   final ControlProposalCardMeta card;
@@ -145,15 +149,15 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
       IconData? statusIconOverride,
     ) = switch (card.status) {
       'applied' => (StatusTone.success, null),
-      'rejected' => (StatusTone.muted, FLucideIcons.circleX),
+      'rejected' => (StatusTone.muted, LucideIcons.circleX),
       'expired' => (StatusTone.warning, null),
       'stale' => (StatusTone.attention, null),
       _ => (
         StatusTone.attention,
         card.isTerminalCommand
-            ? FLucideIcons.terminal
+            ? LucideIcons.terminal
             : card.isDestructive
-            ? FLucideIcons.triangleAlert
+            ? LucideIcons.triangleAlert
             : null,
       ),
     };
@@ -190,7 +194,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    FLucideIcons.ticket,
+                    LucideIcons.ticket,
                     size: 11,
                     color: tokens.textSecondary,
                   ),
@@ -214,22 +218,22 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
 
     final pendingActions = card.isPending
         ? <Widget>[
-            FButton(
+            SaButton.custom(
               key: Key('shell.controlProposal.cancel.${card.proposalId}'),
-              size: FButtonSizeVariant.xs,
-              variant: FButtonVariant.outline,
+              size: SaButtonSize.xs,
+              variant: SaButtonVariant.outline,
               mainAxisSize: MainAxisSize.min,
-              onPress: _submitting ? null : _cancel,
+              onPressed: _submitting ? null : _cancel,
               child: const Text('取消'),
             ),
-            FButton(
+            SaButton.custom(
               key: Key('shell.controlProposal.confirm.${card.proposalId}'),
-              size: FButtonSizeVariant.xs,
+              size: SaButtonSize.xs,
               variant: card.isDestructive
-                  ? FButtonVariant.destructive
-                  : FButtonVariant.primary,
+                  ? SaButtonVariant.destructive
+                  : SaButtonVariant.primary,
               mainAxisSize: MainAxisSize.min,
-              onPress: _submitting ? null : _confirm,
+              onPressed: _submitting ? null : _confirm,
               child: Text(_submitting ? '应用中…' : '确认应用'),
             ),
           ]
@@ -354,7 +358,7 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
   }
 
   Widget _diffItemRow(
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     ControlProposalDiffItem item,
   ) {

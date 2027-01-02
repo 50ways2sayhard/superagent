@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -73,11 +75,12 @@ class DevServersPopover extends StatelessWidget {
     final saveBusy = busyActions.containsKey(PreviewCubit.actionSaveConfig);
     final triggerBusy = _triggerBusyLabel;
 
-    return FPopover(
-      popoverAnchor: Alignment.topRight,
-      childAnchor: Alignment.bottomRight,
-      spacing: const FPortalSpacing(6),
-      popoverBuilder: (popoverCtx, controller) {
+    return SaPopover(
+      alignEnd: true,
+      popupGap: 6,
+      minWidth: 0,
+      bare: true,
+      contentBuilder: (popoverCtx, close) {
         final viewportWidth = MediaQuery.sizeOf(popoverCtx).width;
         final effectiveMaxWidth = availableWidth != null
             ? math.min(viewportWidth, availableWidth!)
@@ -126,7 +129,7 @@ class DevServersPopover extends StatelessWidget {
                           AppVisualTokens.radiusXs,
                         ),
                         onTap: () {
-                          controller.hide();
+                          close();
                           onEditLaunchJson!();
                         },
                         child: Padding(
@@ -158,7 +161,7 @@ class DevServersPopover extends StatelessWidget {
                         onTap: saveBusy
                             ? null
                             : () {
-                                controller.hide();
+                                close();
                                 onCreateLaunchJson!();
                               },
                         child: Padding(
@@ -213,7 +216,7 @@ class DevServersPopover extends StatelessWidget {
                         for (final s in servers)
                           _buildServerRow(
                             context: popoverCtx,
-                            controller: controller,
+                            close: close,
                             server: s,
                             tokens: tokens,
                             theme: theme,
@@ -225,23 +228,25 @@ class DevServersPopover extends StatelessWidget {
               Container(height: 1, color: tokens.hairline),
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('preview.devServers.detect'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  onPress: (!isAdmin || !canConfigure || detectBusy)
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
+                  onPressed: (!isAdmin || !canConfigure || detectBusy)
                       ? null
                       : () {
-                          controller.hide();
+                          close();
                           onDetectServers();
                         },
-                  prefix: detectBusy
+                  leading: detectBusy
                       ? const SizedBox(
                           width: 12,
                           height: 12,
-                          child: FCircularProgress(),
+                          child: FittedBox(
+                            child: SaSpinner(size: SaSpinnerSize.sm),
+                          ),
                         )
-                      : const Icon(FLucideIcons.sparkles, size: 13),
+                      : const Icon(LucideIcons.sparkles, size: 13),
                   child: Text(detectBusy ? '正在检测…' : '检测开发服务'),
                 ),
               ),
@@ -249,12 +254,12 @@ class DevServersPopover extends StatelessWidget {
           ),
         );
       },
-      builder: (context, controller, _) => FocusableInteractiveControl(
+      triggerBuilder: (context, _, toggle) => FocusableInteractiveControl(
         key: const Key('preview.devServers.trigger'),
         button: true,
         semanticLabel: '管理开发服务',
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-        onTap: controller.toggle,
+        onTap: toggle,
         builder: (ctx, hovered, _) => Container(
           constraints: const BoxConstraints(minHeight: 28),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -305,7 +310,9 @@ class DevServersPopover extends StatelessWidget {
                       const SizedBox(
                         width: 10,
                         height: 10,
-                        child: FCircularProgress(),
+                        child: FittedBox(
+                          child: SaSpinner(size: SaSpinnerSize.sm),
+                        ),
                       ),
                       const SizedBox(width: 4),
                       Text(
@@ -321,7 +328,7 @@ class DevServersPopover extends StatelessWidget {
               ],
               const SizedBox(width: 4),
               Icon(
-                FLucideIcons.chevronDown,
+                LucideIcons.chevronDown,
                 size: 12,
                 color: tokens.textSecondary,
               ),
@@ -334,10 +341,10 @@ class DevServersPopover extends StatelessWidget {
 
   Widget _buildServerRow({
     required BuildContext context,
-    required FPopoverController controller,
+    required VoidCallback close,
     required PreviewServerStateView server,
     required AppVisualTokens tokens,
-    required FThemeData theme,
+    required AppThemeData theme,
   }) {
     final serverBusy = busyActions.containsKey(
       PreviewCubit.serverActionKey(server.name),
@@ -354,7 +361,7 @@ class DevServersPopover extends StatelessWidget {
               semanticLabel: '切换到 ${server.name} (${server.url})',
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               onTap: () {
-                controller.hide();
+                close();
                 onSelectServer(server);
               },
               builder: (ctx, hovered, _) => Container(
@@ -429,7 +436,7 @@ class DevServersPopover extends StatelessWidget {
                 child: const SizedBox(
                   width: 13,
                   height: 13,
-                  child: FCircularProgress(),
+                  child: FittedBox(child: SaSpinner(size: SaSpinnerSize.sm)),
                 ),
               )
             else if (server.isRunning || server.isStarting) ...[
@@ -438,11 +445,11 @@ class DevServersPopover extends StatelessWidget {
                 semanticLabel: '重启 ${server.name}',
                 tooltip: '重启',
                 onPress: () {
-                  controller.hide();
+                  close();
                   onRestartServer(server);
                 },
                 child: Icon(
-                  FLucideIcons.rotateCw,
+                  LucideIcons.rotateCw,
                   size: 13,
                   color: tokens.textSecondary,
                 ),
@@ -452,11 +459,11 @@ class DevServersPopover extends StatelessWidget {
                 semanticLabel: '停止 ${server.name}',
                 tooltip: '停止',
                 onPress: () {
-                  controller.hide();
+                  close();
                   onStopServer(server);
                 },
                 child: Icon(
-                  FLucideIcons.square,
+                  LucideIcons.square,
                   size: 12,
                   color: tokens.dangerText,
                 ),
@@ -467,11 +474,11 @@ class DevServersPopover extends StatelessWidget {
                 semanticLabel: '启动 ${server.name}',
                 tooltip: '启动',
                 onPress: () {
-                  controller.hide();
+                  close();
                   onStartServer(server);
                 },
                 child: Icon(
-                  FLucideIcons.play,
+                  LucideIcons.play,
                   size: 13,
                   color: tokens.statusSuccess,
                 ),

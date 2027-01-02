@@ -1,12 +1,16 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../state/async_data_slice.dart';
 import '../theme/app_visual_tokens.dart';
 import 'live_status_region.dart';
 import 'motion_preferences.dart';
 
-/// Shared inline async loading indicator backed by [FCircularProgress] and
+/// Shared inline async loading indicator backed by [SaSpinner] and
 /// [LiveStatusRegion] (`LiveStatusKind.status`) so screen readers announce
 /// loading states programmatically without shifting keyboard focus (WCAG 2.2
 /// SC 4.1.3).
@@ -18,8 +22,8 @@ class AsyncLoadingIndicator extends StatelessWidget {
   /// visually when [showLabel] is `true`).
   final String label;
 
-  /// Optional [FCircularProgress] size variant.
-  final FCircularProgressSizeVariant? size;
+  /// Optional [SaSpinnerSize] variant.
+  final SaSpinnerSize? size;
 
   /// Optional fixed square dimension wrapping the progress indicator.
   final double? dimension;
@@ -50,9 +54,9 @@ class AsyncLoadingIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final Widget progress = size == null
-        ? const FCircularProgress()
-        : FCircularProgress(size: size!);
+    final Widget progress = ExcludeSemantics(
+      child: SaSpinner(size: size ?? SaSpinnerSize.md),
+    );
     final Widget spinner = dimension == null
         ? progress
         : SizedBox(width: dimension, height: dimension, child: progress);
@@ -102,7 +106,7 @@ class ButtonLoadingSpinner extends StatelessWidget {
       child: SizedBox(
         width: dimension,
         height: dimension,
-        child: const FCircularProgress(size: FCircularProgressSizeVariant.xs),
+        child: const SaSpinner(size: SaSpinnerSize.sm),
       ),
     );
   }
@@ -169,7 +173,7 @@ class AsyncErrorCard extends StatelessWidget {
     final messageColor = isWarning ? tokens.textSecondary : tokens.dangerText;
     final resolvedIcon =
         icon ??
-        (isWarning ? FLucideIcons.triangleAlert : FLucideIcons.circleAlert);
+        (isWarning ? LucideIcons.triangleAlert : LucideIcons.circleAlert);
 
     final retryButton = onRetry != null
         ? ConstrainedBox(
@@ -177,12 +181,12 @@ class AsyncErrorCard extends StatelessWidget {
               minWidth: AppVisualTokens.minTargetSize,
               minHeight: AppVisualTokens.minTargetSize,
             ),
-            child: FButton(
+            child: SaButton.custom(
               key: retryButtonKey,
-              variant: FButtonVariant.primary,
-              size: FButtonSizeVariant.sm,
+              variant: SaButtonVariant.primary,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: onRetry,
+              onPressed: onRetry,
               child: Text(retryLabel),
             ),
           )
@@ -195,12 +199,12 @@ class AsyncErrorCard extends StatelessWidget {
               minWidth: AppVisualTokens.minTargetSize,
               minHeight: AppVisualTokens.minTargetSize,
             ),
-            child: FButton(
+            child: SaButton.custom(
               key: secondaryButtonKey,
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: onSecondaryAction,
+              onPressed: onSecondaryAction,
               child: Text(secondaryActionLabel!),
             ),
           )
@@ -252,16 +256,11 @@ class AsyncErrorCard extends StatelessWidget {
 
     return Semantics(
       container: true,
-      child: FCard(
-        style: theme.cardStyle.copyWith(
-          decoration: DecorationDelta.value(
-            BoxDecoration(
-              color: surfaceColor,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-              border: Border.all(color: borderColor),
-            ),
-          ),
-        ),
+      child: SaCard(
+        padding: EdgeInsets.zero,
+        backgroundColor: surfaceColor,
+        borderColor: borderColor,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         child: Padding(
           padding: padding,
           child: LayoutBuilder(
@@ -356,13 +355,13 @@ class DetailBackHeader extends StatelessWidget {
                 minWidth: AppVisualTokens.minTargetSize,
                 minHeight: AppVisualTokens.minTargetSize,
               ),
-              child: FButton(
+              child: SaButton.custom(
                 key: backButtonKey,
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.arrowLeft, size: 14),
-                onPress: onBack,
+                leading: const Icon(LucideIcons.arrowLeft, size: 14),
+                onPressed: onBack,
                 child: Text(backLabel),
               ),
             ),
@@ -846,7 +845,6 @@ class DetailLoadingSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final tokens = context.visualTokens;
 
     return Material(
@@ -879,17 +877,12 @@ class DetailLoadingSkeleton extends StatelessWidget {
                     ),
                     const SizedBox(height: 20),
                     // Summary card placeholder
-                    FCard(
-                      style: theme.cardStyle.copyWith(
-                        decoration: DecorationDelta.value(
-                          BoxDecoration(
-                            color: tokens.card,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusMd,
-                            ),
-                            border: Border.all(color: tokens.hairline),
-                          ),
-                        ),
+                    SaCard(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: tokens.card,
+                      borderColor: tokens.hairline,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusMd,
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -911,17 +904,12 @@ class DetailLoadingSkeleton extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
                     // Steps / conversation placeholder
-                    FCard(
-                      style: theme.cardStyle.copyWith(
-                        decoration: DecorationDelta.value(
-                          BoxDecoration(
-                            color: tokens.card,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusMd,
-                            ),
-                            border: Border.all(color: tokens.hairline),
-                          ),
-                        ),
+                    SaCard(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: tokens.card,
+                      borderColor: tokens.hairline,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusMd,
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(16),

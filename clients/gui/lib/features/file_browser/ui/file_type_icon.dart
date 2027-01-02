@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Per-extension file type icons backed by a vendored subset of the
 /// [Material Icon Theme](https://github.com/PKief/vscode-material-icon-theme)
@@ -190,8 +190,8 @@ IconData fileTypeIconFor(String fileName) {
   final dot = lower.lastIndexOf('.');
   if (dot <= 0) {
     return dot == 0 && lower.length > 1
-        ? FLucideIcons.fileCog
-        : FLucideIcons.file;
+        ? LucideIcons.fileCog
+        : LucideIcons.file;
   }
   switch (lower.substring(dot + 1)) {
     case 'proto':
@@ -214,9 +214,9 @@ IconData fileTypeIconFor(String fileName) {
     case 'gradle':
     case 'zig':
     case 'scala':
-      return FLucideIcons.fileCode2;
+      return LucideIcons.fileCode2;
     default:
-      return FLucideIcons.file;
+      return LucideIcons.file;
   }
 }
 

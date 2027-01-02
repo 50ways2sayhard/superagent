@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -33,6 +33,8 @@ import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/worker_stream_tab.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class _ControllableLocalHubSupervisor extends UnsupportedLocalHubSupervisor {
   Completer<LocalHubInspection>? inspectCompleter;
@@ -149,7 +151,7 @@ Widget _wrapApp(Widget child) {
       brightness: Brightness.light,
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(data: systemCjkLightDesktopTheme, child: child),
+    home: AppTheme(data: systemCjkLightDesktopTheme, child: child),
   );
 }
 
@@ -215,7 +217,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('connect.localPanel')),
-            matching: find.byType(FCircularProgress),
+            matching: find.byType(SaSpinner),
           ),
           findsOneWidget,
         );
@@ -223,8 +225,8 @@ void main() {
         final buttonFinder = find.byKey(
           const Key('connect.localConnectButton'),
         );
-        final button = tester.widget<FButton>(buttonFinder);
-        expect(button.onPress, isNull);
+        final button = tester.widget<SaButton>(buttonFinder);
+        expect(button.onPressed, isNull);
         expect(find.text('正在检测本机服务…'), findsOneWidget);
         await tester.tap(buttonFinder);
         await tester.pump(const Duration(milliseconds: 200));
@@ -266,19 +268,13 @@ void main() {
         final localPanel = find.byKey(const Key('connect.localPanel'));
         final localButton = find.byKey(const Key('connect.localConnectButton'));
         expect(
-          find.descendant(
-            of: localButton,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: localButton, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         // Simultaneous localInspection == null && connecting == true aligns
         // status copy and avoids rendering a second competing spinner.
         expect(
-          find.descendant(
-            of: localPanel,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: localPanel, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(find.text('正在检测本机服务状态…'), findsNothing);
@@ -331,10 +327,7 @@ void main() {
 
         final submitButton = find.byKey(const Key('connect.submitButton'));
         expect(
-          find.descendant(
-            of: submitButton,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: submitButton, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(
@@ -470,7 +463,7 @@ void main() {
         expect(
           find.ancestor(
             of: find.byType(StageEmptyCard),
-            matching: find.byType(FCard),
+            matching: find.byType(SaCard),
           ),
           findsNothing,
         );
@@ -549,10 +542,12 @@ void main() {
           find.byKey(const Key('shell.skills.reloadButton')),
           findsNothing,
         );
-        final narrowCards = find.byType(FCard);
-        expect(narrowCards, findsNWidgets(2));
-        final narrowListRect = tester.getRect(narrowCards.at(0));
-        final narrowViewerRect = tester.getRect(narrowCards.at(1));
+        final narrowList = find.byKey(const Key('shell.skills.listPane'));
+        final narrowViewer = find.byKey(const Key('shell.skills.viewerPane'));
+        expect(narrowList, findsOneWidget);
+        expect(narrowViewer, findsOneWidget);
+        final narrowListRect = tester.getRect(narrowList);
+        final narrowViewerRect = tester.getRect(narrowViewer);
         expect(
           narrowViewerRect.top,
           greaterThanOrEqualTo(narrowListRect.bottom),
@@ -563,10 +558,12 @@ void main() {
         await tester.pumpWidget(buildAtWidth(900));
         await tester.pumpAndSettle();
 
-        final wideCards = find.byType(FCard);
-        expect(wideCards, findsNWidgets(2));
-        final wideListRect = tester.getRect(wideCards.at(0));
-        final wideViewerRect = tester.getRect(wideCards.at(1));
+        final wideList = find.byKey(const Key('shell.skills.listPane'));
+        final wideViewer = find.byKey(const Key('shell.skills.viewerPane'));
+        expect(wideList, findsOneWidget);
+        expect(wideViewer, findsOneWidget);
+        final wideListRect = tester.getRect(wideList);
+        final wideViewerRect = tester.getRect(wideViewer);
         expect(wideViewerRect.left, greaterThanOrEqualTo(wideListRect.right));
       },
     );
@@ -794,9 +791,9 @@ void main() {
               child: Scaffold(
                 body: Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('test.openHookEditor'),
-                      onPress: () => showHookEditorDialog(
+                      onPressed: () => showHookEditorDialog(
                         ctx,
                         existing: hook,
                         projects: const [],
@@ -907,15 +904,15 @@ void main() {
                 body: Builder(
                   builder: (ctx) => Column(
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.openAuth'),
-                        onPress: () =>
+                        onPressed: () =>
                             showPluginAuthDialog(ctx, integration: integration),
                         child: const Text('Auth'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('test.openLogs'),
-                        onPress: () =>
+                        onPressed: () =>
                             showPluginLogsDialog(ctx, pluginId: 'demo-plugin'),
                         child: const Text('Logs'),
                       ),
@@ -1037,10 +1034,7 @@ void main() {
         await tester.pump();
 
         expect(
-          find.descendant(
-            of: buttonFinder,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: buttonFinder, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(
@@ -1141,10 +1135,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(
-            of: progressRow,
-            matching: find.byType(FCircularProgress),
-          ),
+          find.descendant(of: progressRow, matching: find.byType(SaSpinner)),
           findsOneWidget,
         );
         expect(find.byType(CircularProgressIndicator), findsNothing);

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -17,6 +17,8 @@ import 'package:superagent_gui/features/tickets/ui/detail/checkpoint_rewind_dial
 import 'package:superagent_gui/features/tickets/ui/detail/right_panel_task_detail.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 void main() {
   group('Ticket checkpoint DTOs', () {
@@ -157,15 +159,15 @@ void main() {
     }) {
       return MaterialApp(
         theme: ThemeData(extensions: const [AppVisualTokens.light]),
-        home: FTheme(
+        home: AppTheme(
           data: systemCjkLightDesktopTheme,
           child: BlocProvider<TicketDetailBloc>.value(
             value: detail,
             child: Builder(
               builder: (ctx) => Center(
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('test.openRewind'),
-                  onPress: () =>
+                  onPressed: () =>
                       showCheckpointRewindDialog(ctx, ticket: ticket),
                   child: const Text('回退'),
                 ),
@@ -377,15 +379,15 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider<TicketDetailBloc>.value(
                 value: env.detail,
                 child: Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('test.openRewindPreselected'),
-                      onPress: () => showCheckpointRewindDialog(
+                      onPressed: () => showCheckpointRewindDialog(
                         ctx,
                         ticket: ticket,
                         initialCheckpointId: 'cp_earlier',
@@ -438,7 +440,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: Scaffold(
                 body: Center(
@@ -533,15 +535,15 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(extensions: const [AppVisualTokens.light]),
-            home: FTheme(
+            home: AppTheme(
               data: systemCjkLightDesktopTheme,
               child: BlocProvider<TicketDetailBloc>.value(
                 value: env.detail,
                 child: Builder(
                   builder: (ctx) => Center(
-                    child: FButton(
+                    child: SaButton.custom(
                       key: const Key('test.openCompactRewind'),
-                      onPress: () =>
+                      onPressed: () =>
                           showCheckpointRewindDialog(ctx, ticket: ticket),
                       child: const Text('回退'),
                     ),
@@ -760,7 +762,7 @@ void main() {
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: Scaffold(
                   body: RightPanelTaskDetail(

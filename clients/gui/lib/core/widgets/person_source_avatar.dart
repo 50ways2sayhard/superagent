@@ -3,7 +3,9 @@ import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
 
 import '../theme/app_visual_tokens.dart';
 
@@ -227,25 +229,25 @@ IconData? resolveLucideIcon(String? spec) {
   final s = spec?.trim().toLowerCase();
   if (s == null || !s.startsWith('lucide:')) return null;
   return switch (s.substring('lucide:'.length)) {
-    'send' => FLucideIcons.send,
-    'mail' => FLucideIcons.mail,
-    'message-square' => FLucideIcons.messageSquare,
-    'plug' => FLucideIcons.plug,
-    'bell' => FLucideIcons.bell,
-    'git-merge' => FLucideIcons.gitMerge,
-    'git-pull-request' => FLucideIcons.gitPullRequest,
-    'git-branch' => FLucideIcons.gitBranch,
-    'globe' => FLucideIcons.globe,
-    'bot' => FLucideIcons.bot,
-    'terminal' => FLucideIcons.terminal,
-    'sparkles' => FLucideIcons.sparkles,
-    'hash' => FLucideIcons.hash,
-    'webhook' => FLucideIcons.webhook,
-    'inbox' => FLucideIcons.inbox,
-    'radio' => FLucideIcons.radio,
-    'shield' => FLucideIcons.shield,
-    'cpu' => FLucideIcons.cpu,
-    'zap' => FLucideIcons.zap,
+    'send' => LucideIcons.send,
+    'mail' => LucideIcons.mail,
+    'message-square' => LucideIcons.messageSquare,
+    'plug' => LucideIcons.plug,
+    'bell' => LucideIcons.bell,
+    'git-merge' => LucideIcons.gitMerge,
+    'git-pull-request' => LucideIcons.gitPullRequest,
+    'git-branch' => LucideIcons.gitBranch,
+    'globe' => LucideIcons.globe,
+    'bot' => LucideIcons.bot,
+    'terminal' => LucideIcons.terminal,
+    'sparkles' => LucideIcons.sparkles,
+    'hash' => LucideIcons.hash,
+    'webhook' => LucideIcons.webhook,
+    'inbox' => LucideIcons.inbox,
+    'radio' => LucideIcons.radio,
+    'shield' => LucideIcons.shield,
+    'cpu' => LucideIcons.cpu,
+    'zap' => LucideIcons.zap,
     _ => null,
   };
 }
@@ -267,13 +269,13 @@ String defaultExternalSourceLabel(String? source) {
 
 /// Glyph identifying the source a person-authored message arrived through.
 IconData personSourceIcon(String? source) => switch (source) {
-  'cli' => FLucideIcons.terminal,
-  'github' => FLucideIcons.circleDot,
-  'cron' => FLucideIcons.clock,
-  'internal' || 'superagent' || 'decision_log' => FLucideIcons.bot,
-  'webhook' => FLucideIcons.webhook,
-  'lark' => FLucideIcons.send,
-  _ => FLucideIcons.user,
+  'cli' => LucideIcons.terminal,
+  'github' => LucideIcons.circleDot,
+  'cron' => LucideIcons.clock,
+  'internal' || 'superagent' || 'decision_log' => LucideIcons.bot,
+  'webhook' => LucideIcons.webhook,
+  'lark' => LucideIcons.send,
+  _ => LucideIcons.user,
 };
 
 /// Whether the source is a live human channel, honoring explicit plugin metadata

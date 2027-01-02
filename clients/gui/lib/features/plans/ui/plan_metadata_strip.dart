@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -31,6 +34,8 @@ class PlanMetadataStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final sa = context.saTokens;
+    final padH = MediaQuery.sizeOf(context).width < 500 ? 16.0 : 24.0;
     final project = plan.project?.trim();
     final orchestratorRole = plan.orchestratorRole?.trim();
     final sourceTicketId = plan.planningTicketId?.trim();
@@ -56,10 +61,10 @@ class PlanMetadataStrip extends StatelessWidget {
 
     return Container(
       key: const Key('plans.detail.metaStrip'),
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      padding: EdgeInsets.symmetric(horizontal: padH, vertical: 10),
       decoration: BoxDecoration(
-        color: tokens.panel,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
+        color: sa.surfaceContainerLow,
+        border: Border(bottom: BorderSide(color: sa.outlineVariant)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,11 +91,11 @@ class PlanMetadataStrip extends StatelessWidget {
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: tokens.softCard,
+                        color: sa.surface,
                         borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusXs,
+                          SaTokens.radiusFull,
                         ),
-                        border: Border.all(color: tokens.borderSubtle),
+                        border: Border.all(color: sa.outlineVariant),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -105,7 +110,7 @@ class PlanMetadataStrip extends StatelessWidget {
                           ),
                           const SizedBox(width: 4),
                           Icon(
-                            FLucideIcons.copy,
+                            LucideIcons.copy,
                             size: 11,
                             color: tokens.textTertiary,
                           ),
@@ -139,7 +144,7 @@ class PlanMetadataStrip extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        FLucideIcons.folderGit2,
+                        LucideIcons.folderGit2,
                         size: 11,
                         color: tokens.textTertiary,
                       ),
@@ -223,7 +228,7 @@ class PlanMetadataStrip extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              FLucideIcons.ticket,
+                              LucideIcons.ticket,
                               size: 11,
                               color: tokens.link,
                             ),
@@ -248,7 +253,7 @@ class PlanMetadataStrip extends StatelessWidget {
                             ),
                             const SizedBox(width: 3),
                             Icon(
-                              FLucideIcons.arrowUpRight,
+                              LucideIcons.arrowUpRight,
                               size: 11,
                               color: tokens.link,
                             ),
@@ -277,11 +282,11 @@ class PlanMetadataStrip extends StatelessWidget {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: tokens.canvas,
+                        color: sa.surface,
                         borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusSm,
+                          SaTokens.radiusDefault,
                         ),
-                        border: Border.all(color: tokens.hairline),
+                        border: Border.all(color: sa.outlineVariant),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -347,7 +352,7 @@ class PlanMetadataStrip extends StatelessWidget {
     );
   }
 
-  Widget _smallTag(FThemeData theme, String label) {
+  Widget _smallTag(AppThemeData theme, String label) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(

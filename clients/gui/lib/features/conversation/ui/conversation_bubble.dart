@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/composer_reply_target.dart';
 import '../../../core/models/hub_models.dart';
@@ -22,6 +24,8 @@ import 'cards/card_renderer_registry.dart';
 import 'child_report_receipt_tile.dart';
 import 'main_session_progress.dart';
 import 'telegram_widgets.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// G7 main-session bubble: renders `person`, `role`, or `router` messages
 /// with role/verdict badges and selectable Markdown.
@@ -249,9 +253,7 @@ class ConversationBubble extends StatelessWidget {
                     width: 16,
                     child: Center(
                       child: Icon(
-                        isDanger
-                            ? FLucideIcons.triangleAlert
-                            : FLucideIcons.info,
+                        isDanger ? LucideIcons.triangleAlert : LucideIcons.info,
                         size: 13.5,
                         color: isDanger
                             ? tokens.dangerText
@@ -372,22 +374,19 @@ class ConversationBubble extends StatelessWidget {
                         rewindButtonKey ??
                         Key('shell.conversation.rewind.${item.id}'),
                     semanticLabel: '回退到此处',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: onRewindToHere,
-                    child: const Icon(FLucideIcons.history, size: 13),
+                    child: const Icon(LucideIcons.history, size: 13),
                   ),
                 if (onReply != null)
                   AppIconButton(
                     key: replyButtonKey,
                     semanticLabel: '回复',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: onReply,
-                    child: const Icon(
-                      FLucideIcons.messageCircleReply,
-                      size: 13,
-                    ),
+                    child: const Icon(LucideIcons.messageCircleReply, size: 13),
                   ),
                 if (item.text.isNotEmpty)
                   CopyButton(
@@ -424,8 +423,8 @@ class ConversationBubble extends StatelessWidget {
                   MarkdownMessageBody(
                     data: item.text,
                     style: theme.typography.body.sm.copyWith(
-                      fontSize: 14.5,
-                      height: 1.62,
+                      fontSize: 13.5,
+                      height: 1.55,
                     ),
                   ),
                 ),
@@ -491,10 +490,9 @@ class ConversationBubble extends StatelessWidget {
             CardRendererRegistry.buildTrailingAttachments(context, cardContext);
         final isRouterFailed =
             emphasizeError || (item.isRouter && item.status == 'failed');
+        final sa = context.saTokens;
         final bodyRadius = BorderRadius.circular(
-          isRouterFailed
-              ? AppVisualTokens.radiusLg
-              : AppVisualTokens.radiusCard,
+          isRouterFailed ? SaTokens.radiusDefault : AppVisualTokens.radiusCard,
         );
 
         final hasQuote =
@@ -511,11 +509,11 @@ class ConversationBubble extends StatelessWidget {
                   stopTicketButtonKey ??
                   Key('shell.conversation.stopTicket.${item.id}'),
               semanticLabel: '停止执行',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onStopTicket,
               child: Icon(
-                FLucideIcons.circleStop,
+                LucideIcons.circleStop,
                 size: 13,
                 color: tokens.dangerText,
               ),
@@ -529,10 +527,10 @@ class ConversationBubble extends StatelessWidget {
             AppIconButton(
               key: replyButtonKey,
               semanticLabel: '回复',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onReply,
-              child: const Icon(FLucideIcons.messageCircleReply, size: 13),
+              child: const Icon(LucideIcons.messageCircleReply, size: 13),
             ),
           if (onRewindToHere != null)
             AppIconButton(
@@ -540,10 +538,10 @@ class ConversationBubble extends StatelessWidget {
                   rewindButtonKey ??
                   Key('shell.conversation.rewind.${item.id}'),
               semanticLabel: '回退到此处',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onRewindToHere,
-              child: const Icon(FLucideIcons.history, size: 13),
+              child: const Icon(LucideIcons.history, size: 13),
             ),
           if (hasOpenTicketAction)
             AppIconButton(
@@ -551,12 +549,12 @@ class ConversationBubble extends StatelessWidget {
                   openTicketButtonKey ??
                   Key('shell.conversation.openTicket.${item.id}'),
               semanticLabel: '查看工单详情',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress:
                   onOpenTicket ??
                   () => openTicketInRightPanel(context, item.ticketId!),
-              child: const Icon(FLucideIcons.squareArrowOutUpRight, size: 13),
+              child: const Icon(LucideIcons.squareArrowOutUpRight, size: 13),
             ),
           if (closeTicketId != null && onCloseTicket != null)
             AppIconButton(
@@ -564,10 +562,10 @@ class ConversationBubble extends StatelessWidget {
                   closeTicketButtonKey ??
                   Key('shell.conversation.closeTicket.${item.id}'),
               semanticLabel: '结束工单',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onCloseTicket,
-              child: const Icon(FLucideIcons.circleCheck, size: 13),
+              child: const Icon(LucideIcons.circleCheck, size: 13),
             ),
           if (archiveTicketId != null && onArchiveTicket != null)
             AppIconButton(
@@ -575,10 +573,10 @@ class ConversationBubble extends StatelessWidget {
                   archiveTicketButtonKey ??
                   Key('shell.conversation.archiveTicket.${item.id}'),
               semanticLabel: '归档工单',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: onArchiveTicket,
-              child: const Icon(FLucideIcons.archive, size: 13),
+              child: const Icon(LucideIcons.archive, size: 13),
             ),
         ];
 
@@ -598,13 +596,10 @@ class ConversationBubble extends StatelessWidget {
             color: isRouterFailed ? tokens.dangerSurface : null,
             borderRadius: isForwarded && !hasStructuredCard ? null : bodyRadius,
             border: isRouterFailed
-                ? Border.all(color: tokens.alertBorder)
+                ? Border.all(color: tokens.dangerBorder)
                 : (isForwarded && !hasStructuredCard
                       ? Border(
-                          left: BorderSide(
-                            color: tokens.borderSubtle,
-                            width: 2,
-                          ),
+                          left: BorderSide(color: sa.outlineVariant, width: 2),
                         )
                       : null),
           ),
@@ -651,9 +646,9 @@ class ConversationBubble extends StatelessWidget {
                         ? formatCardSummaryMarkdown(item.text, maxLines: 3)
                         : item.text,
                     style: theme.typography.body.sm.copyWith(
-                      fontSize: 14.5,
-                      height: 1.62,
-                      color: tokens.textPrimary,
+                      fontSize: 14,
+                      height: 1.58,
+                      color: sa.onSurface,
                     ),
                   ),
                 ),
@@ -681,7 +676,7 @@ class ConversationBubble extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            FLucideIcons.cornerDownRight,
+                            LucideIcons.cornerDownRight,
                             size: 12,
                             color: tokens.textTertiary,
                           ),
@@ -782,12 +777,12 @@ class _SoftBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: danger ? tokens.dangerSurface : tokens.hover,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
+        color: danger ? sa.badgeErrorBg : sa.surfaceContainer,
+        borderRadius: BorderRadius.circular(SaTokens.radiusFull),
       ),
       child: Text(
         label,
@@ -796,7 +791,7 @@ class _SoftBadge extends StatelessWidget {
           height: 1.2,
           leadingDistribution: TextLeadingDistribution.even,
           fontWeight: FontWeight.w500,
-          color: danger ? tokens.dangerText : tokens.textSecondary,
+          color: danger ? sa.badgeErrorFg : sa.onSurfaceVariant,
         ),
       ),
     );

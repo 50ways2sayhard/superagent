@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -11,6 +12,8 @@ import '../../../../core/widgets/status_indicators.dart';
 import '../../state/ticket_detail_bloc.dart';
 import '../shared/ticket_diagnostics_helpers.dart';
 import '../shared/ticket_diagnostics_widgets.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Inline diagnostics view (Run Analysis for both running and ended runs,
 /// Trace timeline with raw JSON toggle, Why routing summary, and Feedback).
@@ -317,7 +320,8 @@ class _TaskDiagnosticsTabState extends State<TaskDiagnosticsTab> {
     final summary = item.summary;
     final aid = run.assignmentId;
 
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: Key('shell.execution.run.${run.seq}'),
       child: Padding(
         padding: const EdgeInsets.all(10),
@@ -411,12 +415,12 @@ class _TaskDiagnosticsTabState extends State<TaskDiagnosticsTab> {
     final analysis = runDetail?.analysis;
 
     if (runDetail == null) {
-      return FButton(
+      return SaButton.custom(
         key: Key('shell.execution.loadRunAnalysis.$aid'),
-        variant: FButtonVariant.outline,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.outline,
+        size: SaButtonSize.xs,
         mainAxisSize: MainAxisSize.min,
-        onPress: loading
+        onPressed: loading
             ? null
             : () => context.read<TicketDetailBloc>().add(
                 TicketRunDetailRequested(aid),

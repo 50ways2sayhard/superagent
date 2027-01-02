@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -23,6 +23,8 @@ import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
 import 'package:superagent_gui/features/insights/ui/decisions_stage.dart';
 
 import 'support/fake_transport.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class _DecisionUpdateTransport extends FakeTransport {
   bool failNextDecisionUpdate = false;
@@ -63,11 +65,9 @@ Widget _wrapForui(Widget child) {
     theme: ThemeData.light().copyWith(
       extensions: const [AppVisualTokens.light],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
-      child: FToaster(
-        child: ActionToastHost(child: Scaffold(body: child)),
-      ),
+      child: ActionToastHost(child: Scaffold(body: child)),
     ),
   );
 }
@@ -656,7 +656,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.decisions.edit.1')));
         await tester.pumpAndSettle();
 
-        expect(find.byType(FDialog), findsOneWidget);
+        expect(find.byType(SaDialog), findsOneWidget);
         expect(
           find.byKey(const Key('shell.decisions.legacyEditorDialog')),
           findsOneWidget,
