@@ -20,6 +20,7 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/center/workbench_composer.dart';
 import '../shared/ticket_actions.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../conversation/ui/activity_widgets.dart';
@@ -584,14 +585,16 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           ),
                           child: const Text('待办'),
                         ),
-                      SaButton.custom(
+                      AppIconButton.compact(
                         key: const Key('shell.rightPanel.copyDeepLink'),
-                        variant: SaButtonVariant.ghost,
-                        size: SaButtonSize.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        leading: const Icon(LucideIcons.link, size: 11),
-                        onPressed: _copyDeepLink,
-                        child: const Text('复制深链接'),
+                        semanticLabel: '复制深链接',
+                        tooltip: '复制深链接',
+                        onPress: _copyDeepLink,
+                        child: Icon(
+                          LucideIcons.link,
+                          size: 12,
+                          color: context.visualTokens.textSecondary,
+                        ),
                       ),
                       SaButton.custom(
                         key: const Key('shell.rightPanel.branchTicket'),

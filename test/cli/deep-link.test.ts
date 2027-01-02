@@ -96,87 +96,138 @@ test('resolveDesktopLaunchSpec selects platform launcher or SA_DESKTOP_OPEN_CMD 
   )
 })
 
-test('CLI open and --desktop handoffs work without Hub login and pass canonical URIs to the OS launcher', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sa-deep-link-cli-'))
-  try {
-    const logPath = join(dir, 'opened.log')
-    const mockOpener = join(dir, 'mock-opener.sh')
-    writeFileSync(mockOpener, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${logPath}"\n`, 'utf8')
-    chmodSync(mockOpener, 0o755)
-
-    // Deliberately point HOME to empty temp dir with no saved Hub login or SA_HUB/SA_TOKEN.
-    const env: NodeJS.ProcessEnv = {
+function createMockOpener(
+  dir: string,
+  name: string,
+): {
+  openerPath: string
+  logPath: string
+  env: NodeJS.ProcessEnv
+} {
+  const logPath = join(dir, `${name}.log`)
+  const openerPath = join(dir, `${name}.sh`)
+  writeFileSync(openerPath, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${logPath}"\n`, 'utf8')
+  chmodSync(openerPath, 0o755)
+  // Deliberately point HOME to empty temp dir with no saved Hub login or SA_HUB/SA_TOKEN.
+  return {
+    openerPath,
+    logPath,
+    env: {
       HOME: dir,
       SA_HUB: '',
       SA_TOKEN: '',
-      SA_DESKTOP_OPEN_CMD: mockOpener,
-    }
+      SA_DESKTOP_OPEN_CMD: openerPath,
+    },
+  }
+}
 
-    const r1 = await runCli(['open', 'ticket', 'T-1234abcd'], env)
-    assert.equal(r1.code, 0, r1.stderr)
-    assert.match(r1.stdout, /superagent:\/\/ticket\/T-1234abcd/)
+test('CLI open subcommand works without Hub login and passes canonical URIs to the OS launcher', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-deep-link-open-'))
+  try {
+    const cases: Array<{ name: string; args: string[]; expectedUri: string; json?: boolean }> = [
+      {
+        name: 'ticket',
+        args: ['open', 'ticket', 'T-1234abcd'],
+        expectedUri: 'superagent://ticket/T-1234abcd',
+      },
+      {
+        name: 'plan',
+        args: ['open', 'plan', '42', '--json'],
+        expectedUri: 'superagent://plan/42',
+        json: true,
+      },
+      {
+        name: 'settings',
+        args: ['open', 'settings', 'providers'],
+        expectedUri: 'superagent://settings/providers',
+      },
+      {
+        name: 'raw',
+        args: ['open', 'superagent://question/Q-99'],
+        expectedUri: 'superagent://question/Q-99',
+      },
+    ]
 
-    const r2 = await runCli(['open', 'plan', '42', '--json'], env)
-    assert.equal(r2.code, 0, r2.stderr)
-    assert.deepEqual(JSON.parse(r2.stdout), {
-      ok: true,
-      uri: 'superagent://plan/42',
-      launched: true,
-    })
-
-    const r3 = await runCli(['open', 'settings', 'providers'], env)
-    assert.equal(r3.code, 0, r3.stderr)
-
-    const r4 = await runCli(['open', 'superagent://question/Q-99'], env)
-    assert.equal(r4.code, 0, r4.stderr)
-
-    const r5 = await runCli(
-      [
-        'ask',
-        'fix',
-        'flaky',
-        'test',
-        '--scope',
-        'web',
-        '--branch',
-        'main',
-        '--issue',
-        'ENG-142',
-        '--desktop',
-      ],
-      env,
+    await Promise.all(
+      cases.map(async (c) => {
+        const mock = createMockOpener(dir, c.name)
+        const res = await runCli(c.args, mock.env)
+        assert.equal(res.code, 0, res.stderr)
+        if (c.json) {
+          assert.deepEqual(JSON.parse(res.stdout), {
+            ok: true,
+            uri: c.expectedUri,
+            launched: true,
+          })
+        } else {
+          assert.ok(res.stdout.includes(c.expectedUri), res.stdout)
+        }
+        assert.deepEqual(readFileSync(mock.logPath, 'utf8').trim().split('\n'), [c.expectedUri])
+      }),
     )
-    assert.equal(r5.code, 0, r5.stderr)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
-    const r6 = await runCli(['ticket', 'open', 'T-555'], env)
-    assert.equal(r6.code, 0, r6.stderr)
+test('CLI --desktop handoffs work without Hub login and reject --desktop --wait', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-deep-link-handoff-'))
+  try {
+    const cases: Array<{ name: string; args: string[]; expectedUri: string }> = [
+      {
+        name: 'ask',
+        args: [
+          'ask',
+          'fix',
+          'flaky',
+          'test',
+          '--scope',
+          'web',
+          '--branch',
+          'main',
+          '--issue',
+          'ENG-142',
+          '--desktop',
+        ],
+        expectedUri:
+          'superagent://new?project=web&branch=main&prompt=fix%20flaky%20test&issue=ENG-142&source=cli',
+      },
+      {
+        name: 'ticket-open',
+        args: ['ticket', 'open', 'T-555'],
+        expectedUri: 'superagent://ticket/T-555',
+      },
+      {
+        name: 'ticket-messages',
+        args: ['ticket', 'messages', 'T-556', '--desktop'],
+        expectedUri: 'superagent://ticket/T-556',
+      },
+      {
+        name: 'plan-open',
+        args: ['plan', 'open', 'auth-refactor'],
+        expectedUri: 'superagent://plan/auth-refactor',
+      },
+      {
+        name: 'plan-show',
+        args: ['plan', 'show', '12', '--desktop'],
+        expectedUri: 'superagent://plan/12',
+      },
+    ]
 
-    const r7 = await runCli(['ticket', 'messages', 'T-556', '--desktop'], env)
-    assert.equal(r7.code, 0, r7.stderr)
-
-    const r8 = await runCli(['plan', 'open', 'auth-refactor'], env)
-    assert.equal(r8.code, 0, r8.stderr)
-
-    const r9 = await runCli(['plan', 'show', '12', '--desktop'], env)
-    assert.equal(r9.code, 0, r9.stderr)
+    const badMock = createMockOpener(dir, 'bad')
+    const [rBad] = await Promise.all([
+      runCli(['ask', 'fix', 'bug', '--desktop', '--wait'], badMock.env),
+      ...cases.map(async (c) => {
+        const mock = createMockOpener(dir, c.name)
+        const res = await runCli(c.args, mock.env)
+        assert.equal(res.code, 0, res.stderr)
+        assert.deepEqual(readFileSync(mock.logPath, 'utf8').trim().split('\n'), [c.expectedUri])
+      }),
+    ])
 
     // Combining --desktop with --wait must exit 64 (UsageError).
-    const rBad = await runCli(['ask', 'fix', 'bug', '--desktop', '--wait'], env)
     assert.equal(rBad.code, 64)
     assert.match(rBad.stderr, /--desktop cannot be combined with --wait/)
-
-    const opened = readFileSync(logPath, 'utf8').trim().split('\n')
-    assert.deepEqual(opened, [
-      'superagent://ticket/T-1234abcd',
-      'superagent://plan/42',
-      'superagent://settings/providers',
-      'superagent://question/Q-99',
-      'superagent://new?project=web&branch=main&prompt=fix%20flaky%20test&issue=ENG-142&source=cli',
-      'superagent://ticket/T-555',
-      'superagent://ticket/T-556',
-      'superagent://plan/auth-refactor',
-      'superagent://plan/12',
-    ])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
