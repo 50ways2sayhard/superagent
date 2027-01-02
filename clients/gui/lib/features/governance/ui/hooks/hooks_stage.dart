@@ -17,6 +17,7 @@ import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import 'hook_editor_dialog.dart';
 import 'hook_test_result_panel.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -43,9 +44,17 @@ class HooksStage extends StatefulWidget {
   State<HooksStage> createState() => _HooksStageState();
 }
 
-class _HooksStageState extends State<HooksStage> {
+class _HooksStageState extends State<HooksStage>
+    with GovernanceSliceActivationMixin<HooksStage> {
+  static const _requiredSlices = {
+    GovernanceSlice.hooks,
+    GovernanceSlice.hookRuns,
+  };
   String _searchQuery = '';
   String? _testedHookId;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   @override
   void didUpdateWidget(covariant HooksStage oldWidget) {

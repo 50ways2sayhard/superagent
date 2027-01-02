@@ -1,9 +1,11 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/platform/deep_link_parser.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../governance/state/governance_bloc.dart';
@@ -14,6 +16,7 @@ import 'plan_editor_dialog.dart';
 
 enum _PlanHeaderMenuAction {
   cite,
+  copyDeepLink,
   edit,
   export,
   cancel,
@@ -66,6 +69,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
     switch (action) {
       case _PlanHeaderMenuAction.cite:
         widget.onCitePlanInMainSession?.call(plan.slug);
+      case _PlanHeaderMenuAction.copyDeepLink:
+        final uri = buildPlanDeepLink(plan.id);
+        await Clipboard.setData(ClipboardData(text: uri));
+        if (context.mounted) {
+          ActionToastScope.maybeOf(context)?.showInfo('已复制深链接：$uri');
+        }
       case _PlanHeaderMenuAction.edit:
         await _openEditor(context);
       case _PlanHeaderMenuAction.export:
@@ -233,6 +242,12 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                   '在主会话中引用',
                   key: const Key('plans.detail.citeButton'),
                   enabled: widget.onCitePlanInMainSession != null,
+                ),
+                menuItem(
+                  _PlanHeaderMenuAction.copyDeepLink,
+                  LucideIcons.link,
+                  '复制深链接',
+                  key: const Key('plans.detail.copyDeepLinkButton'),
                 ),
                 menuItem(
                   _PlanHeaderMenuAction.edit,

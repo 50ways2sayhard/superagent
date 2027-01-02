@@ -65,10 +65,33 @@ class _ExternalIssuesDrawerOverlayState
   }
 
   @override
+  void didUpdateWidget(covariant ExternalIssuesDrawerOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.gov.projects != widget.gov.projects) {
+      final selectedExists =
+          _selectedProject != null &&
+          widget.gov.projects.any((p) => p.name == _selectedProject);
+      if (!selectedExists) {
+        _selectedProject = null;
+        _lastMatchedIssueKey = null;
+        _syncLaunchDefaultsForIssue(
+          context.read<ExternalIssuesCubit>().state.selectedIssue,
+        );
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _clearFilters() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
+    unawaited(context.read<ExternalIssuesCubit>().clearFilters());
   }
 
   String _shortcutLabel() {
@@ -88,36 +111,40 @@ class _ExternalIssuesDrawerOverlayState
   }
 
   void _syncLaunchDefaultsForIssue(ExternalIssueItem? issue) {
-    if (issue == null) return;
+    if (issue == null) {
+      _lastMatchedIssueKey = null;
+      _selectedProject = null;
+      return;
+    }
     if (_lastMatchedIssueKey == issue.uniqueKey) return;
     _lastMatchedIssueKey = issue.uniqueKey;
 
-    final targetRepo = issue.repo?.toLowerCase();
-    final targetTeam = issue.teamKey?.toUpperCase();
+    final targetRepo = issue.repo?.trim().toLowerCase();
+    final targetTeam = issue.teamKey?.trim().toUpperCase();
     String? matchedProject;
     for (final p in widget.gov.projects) {
-      final projRepo = p.githubRepo;
+      final projRepo = (p.resolvedGithubRepo ?? p.githubRepo)?.trim();
       if (issue.isGithub &&
           targetRepo != null &&
+          targetRepo.isNotEmpty &&
           projRepo != null &&
+          projRepo.isNotEmpty &&
           projRepo.toLowerCase() == targetRepo) {
         matchedProject = p.name;
         break;
       }
-      final projTeam = p.linearTeamKey;
+      final projTeam = p.linearTeamKey?.trim();
       if (issue.isLinear &&
           targetTeam != null &&
+          targetTeam.isNotEmpty &&
           projTeam != null &&
+          projTeam.isNotEmpty &&
           projTeam.toUpperCase() == targetTeam) {
         matchedProject = p.name;
         break;
       }
     }
-    if (matchedProject != null) {
-      _selectedProject = matchedProject;
-    } else if (_selectedProject == null && widget.gov.projects.isNotEmpty) {
-      _selectedProject = widget.gov.projects.first.name;
-    }
+    _selectedProject = matchedProject;
   }
 
   Future<void> _launchIssue(
@@ -125,14 +152,15 @@ class _ExternalIssuesDrawerOverlayState
     required String startMode,
   }) async {
     if (_submitting) return;
+    final scope = _selectedProject?.trim().isNotEmpty == true
+        ? _selectedProject!.trim()
+        : null;
+    if (scope == null) return;
     final toast = ActionToastScope.maybeOf(context);
     final mainSession = context.read<MainSessionBloc>();
     final issuesCubit = context.read<ExternalIssuesCubit>();
     setState(() => _submitting = true);
     try {
-      final scope = _selectedProject?.trim().isNotEmpty == true
-          ? _selectedProject!.trim()
-          : null;
       final role = _selectedRole.trim().isNotEmpty
           ? _selectedRole.trim()
           : null;
@@ -256,15 +284,75 @@ class _ExternalIssuesDrawerOverlayState
                             },
                             builder: (context, state) {
                               final selected = state.selectedIssue;
+                              final cubit = context.read<ExternalIssuesCubit>();
+
+                              final listPane = _IssueListPane(
+                                state: state,
+                                projects: widget.gov.projects,
+                                searchController: _searchController,
+                                onSearchChanged: _onSearchChanged,
+                                onSelectSource: cubit.setSourceFilter,
+                                onSelectProject: cubit.setProjectFilter,
+                                onSelectIssue: (issue) =>
+                                    cubit.selectIssue(issue, fetchDetail: true),
+                                onRetry: () => cubit.loadIssues(refresh: true),
+                                onClearFilters: _clearFilters,
+                                onJumpToTicket: (ticketId) {
+                                  widget.onClose();
+                                  widget.onJumpToTicket(ticketId);
+                                },
+                                monoFamilyOverride: monoFamilyOverride,
+                              );
+
+                              final detailPane = _IssueDetailPane(
+                                issue: selected,
+                                loadingDetail: state.loadingDetail,
+                                detailError: state.detailError,
+                                onRetryDetail: selected == null
+                                    ? null
+                                    : () => cubit.selectIssue(
+                                        selected,
+                                        fetchDetail: true,
+                                      ),
+                                projects: widget.gov.projects,
+                                roles: widget.gov.roles,
+                                selectedProject: _selectedProject,
+                                selectedRole: _selectedRole,
+                                submitting: _submitting,
+                                onProjectChanged: (v) =>
+                                    setState(() => _selectedProject = v),
+                                onRoleChanged: (v) =>
+                                    setState(() => _selectedRole = v),
+                                onOpenExternalUrl: (url) => _openExternalUrl(
+                                  url,
+                                  provider: selected?.provider,
+                                ),
+                                onJumpToTicket: (ticketId) {
+                                  widget.onClose();
+                                  widget.onJumpToTicket(ticketId);
+                                },
+                                onAddToBacklog: selected == null
+                                    ? null
+                                    : () => _launchIssue(
+                                        selected,
+                                        startMode: 'backlog',
+                                      ),
+                                onLaunchTask: selected == null
+                                    ? null
+                                    : () => _launchIssue(
+                                        selected,
+                                        startMode: 'immediate',
+                                      ),
+                                monoFamilyOverride: monoFamilyOverride,
+                              );
 
                               return Column(
                                 children: [
                                   _DrawerHeader(
                                     shortcutLabel: _shortcutLabel(),
                                     loading: state.loading,
-                                    onRefresh: () => context
-                                        .read<ExternalIssuesCubit>()
-                                        .loadIssues(refresh: true),
+                                    onRefresh: () =>
+                                        cubit.loadIssues(refresh: true),
                                     onClose: widget.onClose,
                                     monoFamilyOverride: monoFamilyOverride,
                                   ),
@@ -275,192 +363,26 @@ class _ExternalIssuesDrawerOverlayState
                                             children: [
                                               SizedBox(
                                                 width: 320,
-                                                child: _IssueListPane(
-                                                  state: state,
-                                                  projects: widget.gov.projects,
-                                                  searchController:
-                                                      _searchController,
-                                                  onSearchChanged:
-                                                      _onSearchChanged,
-                                                  onSelectSource: (s) => context
-                                                      .read<
-                                                        ExternalIssuesCubit
-                                                      >()
-                                                      .setSourceFilter(s),
-                                                  onSelectProject: (p) =>
-                                                      context
-                                                          .read<
-                                                            ExternalIssuesCubit
-                                                          >()
-                                                          .setProjectFilter(p),
-                                                  onSelectIssue: (issue) =>
-                                                      context
-                                                          .read<
-                                                            ExternalIssuesCubit
-                                                          >()
-                                                          .selectIssue(
-                                                            issue,
-                                                            fetchDetail: true,
-                                                          ),
-                                                  onJumpToTicket: (ticketId) {
-                                                    widget.onClose();
-                                                    widget.onJumpToTicket(
-                                                      ticketId,
-                                                    );
-                                                  },
-                                                  monoFamilyOverride:
-                                                      monoFamilyOverride,
-                                                ),
+                                                child: listPane,
                                               ),
                                               VerticalDivider(
                                                 width: 1,
                                                 thickness: 1,
                                                 color: tokens.borderSubtle,
                                               ),
-                                              Expanded(
-                                                child: _IssueDetailPane(
-                                                  issue: selected,
-                                                  loadingDetail:
-                                                      state.loadingDetail,
-                                                  projects: widget.gov.projects,
-                                                  roles: widget.gov.roles,
-                                                  selectedProject:
-                                                      _selectedProject,
-                                                  selectedRole: _selectedRole,
-                                                  submitting: _submitting,
-                                                  onProjectChanged: (v) =>
-                                                      setState(
-                                                        () => _selectedProject =
-                                                            v,
-                                                      ),
-                                                  onRoleChanged: (v) =>
-                                                      setState(
-                                                        () => _selectedRole = v,
-                                                      ),
-                                                  onOpenExternalUrl: (url) =>
-                                                      _openExternalUrl(
-                                                        url,
-                                                        provider:
-                                                            selected?.provider,
-                                                      ),
-                                                  onJumpToTicket: (ticketId) {
-                                                    widget.onClose();
-                                                    widget.onJumpToTicket(
-                                                      ticketId,
-                                                    );
-                                                  },
-                                                  onAddToBacklog:
-                                                      selected == null
-                                                      ? null
-                                                      : () => _launchIssue(
-                                                          selected,
-                                                          startMode: 'backlog',
-                                                        ),
-                                                  onLaunchTask: selected == null
-                                                      ? null
-                                                      : () => _launchIssue(
-                                                          selected,
-                                                          startMode:
-                                                              'immediate',
-                                                        ),
-                                                  monoFamilyOverride:
-                                                      monoFamilyOverride,
-                                                ),
-                                              ),
+                                              Expanded(child: detailPane),
                                             ],
                                           )
                                         : Column(
                                             children: [
                                               Expanded(
                                                 flex: 5,
-                                                child: _IssueListPane(
-                                                  state: state,
-                                                  projects: widget.gov.projects,
-                                                  searchController:
-                                                      _searchController,
-                                                  onSearchChanged:
-                                                      _onSearchChanged,
-                                                  onSelectSource: (s) => context
-                                                      .read<
-                                                        ExternalIssuesCubit
-                                                      >()
-                                                      .setSourceFilter(s),
-                                                  onSelectProject: (p) =>
-                                                      context
-                                                          .read<
-                                                            ExternalIssuesCubit
-                                                          >()
-                                                          .setProjectFilter(p),
-                                                  onSelectIssue: (issue) =>
-                                                      context
-                                                          .read<
-                                                            ExternalIssuesCubit
-                                                          >()
-                                                          .selectIssue(
-                                                            issue,
-                                                            fetchDetail: true,
-                                                          ),
-                                                  onJumpToTicket: (ticketId) {
-                                                    widget.onClose();
-                                                    widget.onJumpToTicket(
-                                                      ticketId,
-                                                    );
-                                                  },
-                                                  monoFamilyOverride:
-                                                      monoFamilyOverride,
-                                                ),
+                                                child: listPane,
                                               ),
                                               const AppDivider(),
                                               Expanded(
                                                 flex: 6,
-                                                child: _IssueDetailPane(
-                                                  issue: selected,
-                                                  loadingDetail:
-                                                      state.loadingDetail,
-                                                  projects: widget.gov.projects,
-                                                  roles: widget.gov.roles,
-                                                  selectedProject:
-                                                      _selectedProject,
-                                                  selectedRole: _selectedRole,
-                                                  submitting: _submitting,
-                                                  onProjectChanged: (v) =>
-                                                      setState(
-                                                        () => _selectedProject =
-                                                            v,
-                                                      ),
-                                                  onRoleChanged: (v) =>
-                                                      setState(
-                                                        () => _selectedRole = v,
-                                                      ),
-                                                  onOpenExternalUrl: (url) =>
-                                                      _openExternalUrl(
-                                                        url,
-                                                        provider:
-                                                            selected?.provider,
-                                                      ),
-                                                  onJumpToTicket: (ticketId) {
-                                                    widget.onClose();
-                                                    widget.onJumpToTicket(
-                                                      ticketId,
-                                                    );
-                                                  },
-                                                  onAddToBacklog:
-                                                      selected == null
-                                                      ? null
-                                                      : () => _launchIssue(
-                                                          selected,
-                                                          startMode: 'backlog',
-                                                        ),
-                                                  onLaunchTask: selected == null
-                                                      ? null
-                                                      : () => _launchIssue(
-                                                          selected,
-                                                          startMode:
-                                                              'immediate',
-                                                        ),
-                                                  monoFamilyOverride:
-                                                      monoFamilyOverride,
-                                                ),
+                                                child: detailPane,
                                               ),
                                             ],
                                           ),
@@ -583,6 +505,8 @@ class _IssueListPane extends StatelessWidget {
     required this.onSelectSource,
     required this.onSelectProject,
     required this.onSelectIssue,
+    required this.onRetry,
+    required this.onClearFilters,
     required this.onJumpToTicket,
     required this.monoFamilyOverride,
   });
@@ -594,6 +518,8 @@ class _IssueListPane extends StatelessWidget {
   final ValueChanged<String> onSelectSource;
   final ValueChanged<String?> onSelectProject;
   final ValueChanged<ExternalIssueItem> onSelectIssue;
+  final VoidCallback onRetry;
+  final VoidCallback onClearFilters;
   final ValueChanged<String> onJumpToTicket;
   final String? monoFamilyOverride;
 
@@ -711,6 +637,40 @@ class _IssueListPane extends StatelessWidget {
                 ],
               ),
             ),
+          if (state.error != null && state.issues.isNotEmpty)
+            Container(
+              key: const Key('shell.externalIssues.listErrorBanner'),
+              margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: tokens.dangerSurface,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                border: Border.all(color: tokens.dangerBorder),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      state.error!,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.35,
+                        color: tokens.dangerText,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SaButton.custom(
+                    key: const Key('shell.externalIssues.listRetryButton'),
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPressed: state.loading ? null : onRetry,
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            ),
           Expanded(child: _buildListBody(context)),
         ],
       ),
@@ -719,23 +679,76 @@ class _IssueListPane extends StatelessWidget {
 
   Widget _buildListBody(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     if (state.loading && state.issues.isEmpty) {
       return const Center(child: SaSpinner(size: SaSpinnerSize.md));
     }
     if (state.error != null && state.issues.isEmpty) {
       return Center(
+        key: const Key('shell.externalIssues.emptyErrorView'),
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Text(
-            state.error!,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: theme.colors.destructive),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                state.error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.45,
+                  color: tokens.dangerText,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SaButton.custom(
+                key: const Key('shell.externalIssues.listRetryButton'),
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
+                mainAxisSize: MainAxisSize.min,
+                leading: const Icon(LucideIcons.refreshCw, size: 13),
+                onPressed: state.loading ? null : onRetry,
+                child: const Text('重试'),
+              ),
+            ],
           ),
         ),
       );
     }
     if (state.issues.isEmpty) {
+      if (state.hasActiveFilters) {
+        return Center(
+          key: const Key('shell.externalIssues.filteredEmptyView'),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '没有符合当前筛选条件的外部 Issue。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.5,
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SaButton.custom(
+                  key: const Key('shell.externalIssues.clearFiltersButton'),
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPressed: state.loading ? null : onClearFilters,
+                  child: const Text('清除筛选'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       return Center(
+        key: const Key('shell.externalIssues.setupEmptyView'),
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Text(
@@ -1003,6 +1016,8 @@ class _IssueDetailPane extends StatelessWidget {
   const _IssueDetailPane({
     required this.issue,
     required this.loadingDetail,
+    required this.detailError,
+    required this.onRetryDetail,
     required this.projects,
     required this.roles,
     required this.selectedProject,
@@ -1019,6 +1034,8 @@ class _IssueDetailPane extends StatelessWidget {
 
   final ExternalIssueItem? issue;
   final bool loadingDetail;
+  final String? detailError;
+  final VoidCallback? onRetryDetail;
   final List<ProjectView> projects;
   final List<RoleView> roles;
   final String? selectedProject;
@@ -1047,14 +1064,14 @@ class _IssueDetailPane extends StatelessWidget {
     }
 
     final item = issue!;
-    final projectItems = <String, String>{
-      '自动匹配项目': '',
-      for (final p in projects) p.name: p.name,
-    };
+    final projectNames = projects.map((p) => p.name).toSet();
     final effectiveProject =
-        selectedProject != null && projectItems.containsValue(selectedProject)
-        ? selectedProject!
-        : '';
+        selectedProject != null && projectNames.contains(selectedProject)
+        ? selectedProject
+        : null;
+    final hasSelectedProject =
+        effectiveProject != null && effectiveProject.isNotEmpty;
+    final canLaunch = !submitting && hasSelectedProject;
 
     final roleItems = <String, String>{
       '自动分配': '',
@@ -1209,6 +1226,48 @@ class _IssueDetailPane extends StatelessWidget {
                 const SizedBox(height: 14),
                 const AppDivider(),
                 const SizedBox(height: 14),
+                if (detailError != null) ...[
+                  Container(
+                    key: const Key('shell.externalIssues.detailErrorBanner'),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.dangerSurface,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusSm,
+                      ),
+                      border: Border.all(color: tokens.dangerBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            detailError!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.35,
+                              color: tokens.dangerText,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SaButton.custom(
+                          key: const Key(
+                            'shell.externalIssues.detailRetryButton',
+                          ),
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPressed: loadingDetail ? null : onRetryDetail,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (item.body.trim().isEmpty)
                   Text(
                     '暂无描述。',
@@ -1235,6 +1294,42 @@ class _IssueDetailPane extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!hasSelectedProject)
+                Container(
+                  key: const Key('shell.externalIssues.unmatchedProjectBanner'),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.statusWarningSurface,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
+                    border: Border.all(color: tokens.statusWarningBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        LucideIcons.triangleAlert,
+                        size: 15,
+                        color: tokens.statusWarning,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '未匹配到对应项目，请手动选择目标项目',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.statusWarning,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Row(
                 children: [
                   Expanded(
@@ -1242,9 +1337,10 @@ class _IssueDetailPane extends StatelessWidget {
                       key: const Key('shell.externalIssues.launchProject'),
                       labelWidget: const Text('项目'),
                       semanticLabel: '项目',
+                      placeholder: '请选择项目',
                       options: [
-                        for (final e in projectItems.entries)
-                          SaSelectOption<String>(value: e.value, label: e.key),
+                        for (final p in projects)
+                          SaSelectOption<String>(value: p.name, label: p.name),
                       ],
                       value: effectiveProject,
                       onChanged: (v) => onProjectChanged(v.isEmpty ? null : v),
@@ -1276,7 +1372,7 @@ class _IssueDetailPane extends StatelessWidget {
                     size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
                     leading: const Icon(LucideIcons.listPlus, size: 14),
-                    onPressed: submitting ? null : onAddToBacklog,
+                    onPressed: canLaunch ? onAddToBacklog : null,
                     child: const Text('加入待办'),
                   ),
                   const SizedBox(width: 8),
@@ -1294,7 +1390,7 @@ class _IssueDetailPane extends StatelessWidget {
                             ),
                           )
                         : const Icon(LucideIcons.rocket, size: 14),
-                    onPressed: submitting ? null : onLaunchTask,
+                    onPressed: canLaunch ? onLaunchTask : null,
                     child: Text(submitting ? '启动中…' : '启动任务'),
                   ),
                 ],

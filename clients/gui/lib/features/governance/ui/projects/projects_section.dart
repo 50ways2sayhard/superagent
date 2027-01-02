@@ -14,6 +14,7 @@ import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../hooks/hook_editor_dialog.dart';
 import '../shared/governance_editor_dialog.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import 'project_card.dart';
 import 'project_editor_card.dart';
 
@@ -36,8 +37,13 @@ class ProjectsSection extends StatefulWidget {
   State<ProjectsSection> createState() => _ProjectsSectionState();
 }
 
-class _ProjectsSectionState extends State<ProjectsSection> {
+class _ProjectsSectionState extends State<ProjectsSection>
+    with GovernanceSliceActivationMixin<ProjectsSection> {
+  static const _requiredSlices = {GovernanceSlice.hooks};
   String _searchQuery = '';
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   Future<void> _openEditor([ProjectView? project]) {
     return showGovernanceEditorDialog(

@@ -15,6 +15,7 @@ import '../core/config/app_defaults.dart';
 import '../core/local_hub/local_hub_models.dart';
 import '../core/theme/app_material_theme.dart';
 import '../core/theme/app_visual_tokens.dart';
+import '../core/platform/deep_link_port.dart';
 import '../core/platform/desktop_notifications.dart';
 import '../core/platform/image_picker.dart';
 import '../core/platform/macos_window_chrome.dart';
@@ -74,6 +75,7 @@ class SuperAgentGuiApp extends StatefulWidget {
   final TerminalSessionRegistry? terminalSessionRegistry;
   final ImagePickerPort? imagePicker;
   final DesktopNotificationsPort? desktopNotifications;
+  final DeepLinkPort? deepLinks;
 
   const SuperAgentGuiApp({
     required this.connectionBloc,
@@ -90,6 +92,7 @@ class SuperAgentGuiApp extends StatefulWidget {
     this.terminalSessionRegistry,
     this.imagePicker,
     this.desktopNotifications,
+    this.deepLinks,
     super.key,
   });
 
@@ -100,6 +103,7 @@ class SuperAgentGuiApp extends StatefulWidget {
 class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   TerminalSessionRegistry? _ownedTerminalRegistry;
   DesktopNotificationsPort? _ownedDesktopNotifications;
+  DeepLinkPort? _ownedDeepLinks;
   final WindowFocusTracker _windowFocus = WindowFocusTracker();
   AppLifecycleListener? _lifecycleListener;
 
@@ -145,6 +149,12 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
     return _ownedDesktopNotifications ??= createDesktopNotificationsPort();
   }
 
+  DeepLinkPort _resolveDeepLinks() {
+    final injected = widget.deepLinks;
+    if (injected != null) return injected;
+    return _ownedDeepLinks ??= createDeepLinkPort();
+  }
+
   TerminalSessionRegistry _resolveTerminalRegistry() {
     final injected = widget.terminalSessionRegistry;
     if (injected != null) return injected;
@@ -162,6 +172,8 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
     _lifecycleListener = null;
     _ownedDesktopNotifications?.dispose();
     _ownedDesktopNotifications = null;
+    _ownedDeepLinks?.dispose();
+    _ownedDeepLinks = null;
     _ownedTerminalRegistry?.dispose();
     _ownedTerminalRegistry = null;
     super.dispose();
@@ -172,6 +184,7 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
     final connectionBloc = widget.connectionBloc;
     final terminalRegistry = _resolveTerminalRegistry();
     final desktopNotifications = _resolveDesktopNotifications();
+    final deepLinks = _resolveDeepLinks();
     return MultiBlocProvider(
       providers: [
         BlocProvider<ConnectionBloc>.value(value: connectionBloc),
@@ -237,6 +250,7 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
         RepositoryProvider<DesktopNotificationsPort>.value(
           value: desktopNotifications,
         ),
+        RepositoryProvider<DeepLinkPort>.value(value: deepLinks),
         RepositoryProvider<WindowFocusTracker>.value(value: _windowFocus),
         BlocProvider<RightDockCubit>(
           lazy: false,
@@ -369,6 +383,26 @@ class _SourceDisplaySnapshot {
 }
 
 _SourceDisplaySnapshot _selectSourceDisplaySnapshot(GovernanceState gov) {
+  final summarySources = gov.summaryPluginSources;
+  if (summarySources != null) {
+    if (summarySources.isEmpty) {
+      return const _SourceDisplaySnapshot(<String, SourceDisplayMeta>{});
+    }
+    final out = <String, SourceDisplayMeta>{};
+    for (final entry in summarySources) {
+      final src = entry.source.toLowerCase();
+      if (src.isEmpty) continue;
+      out[src] = SourceDisplayMeta(
+        source: src,
+        label: entry.label,
+        avatar: entry.avatar,
+        accentColorHex: entry.accentColorHex,
+        humanChannel: entry.humanChannel,
+        integrationId: entry.integrationId,
+      );
+    }
+    return _SourceDisplaySnapshot(out);
+  }
   Map<String, SourceDisplayMeta>? out;
   for (final intg in gov.integrations) {
     if (intg.isPlugin) {

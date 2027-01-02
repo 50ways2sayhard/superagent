@@ -318,10 +318,22 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         default: false,
         description: 'Add the task to the Backlog instead of launching it immediately',
       },
+      branch: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target Git branch when handing off to SuperAgent desktop via --desktop',
+      },
+      desktop: {
+        type: 'boolean',
+        default: false,
+        description:
+          'Open the prefilled task launch modal in SuperAgent desktop instead of submitting via Hub API',
+      },
     },
     examples: [
       'superagent ask "fix the failing tests" --wait',
       'superagent ask "add health endpoint" --scope backend --wait --timeout 10m',
+      'superagent ask "add health endpoint" --scope backend --branch main --desktop',
       'superagent ask --issue ENG-142 "focus on mobile Safari"',
       'superagent ask "prioritize release blockers" --main-session --wait',
       'superagent ask "split step S2 into two tasks" --plan 12 --wait',
@@ -528,6 +540,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Inspect changed files and unified diff for a checkpoint before rewinding',
       },
+      desktop: {
+        type: 'boolean',
+        default: false,
+        group: 'Interaction',
+        description: 'Open the target ticket in SuperAgent desktop via superagent:// deep link',
+      },
     },
     subcommands: {
       list: {
@@ -606,11 +624,18 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       messages: {
         summary: 'Show or follow messages on a ticket',
         args: '<ticket>',
-        optionNames: ['follow', 'timeout'],
+        optionNames: ['follow', 'timeout', 'desktop'],
         examples: [
           'superagent ticket messages T-1234abcd',
           'superagent ticket messages T-1234abcd --follow',
+          'superagent ticket messages T-1234abcd --desktop',
         ],
+      },
+      open: {
+        summary: 'Open a ticket in SuperAgent desktop via superagent:// deep link',
+        args: '<ticket>',
+        optionNames: ['desktop'],
+        examples: ['superagent ticket open T-1234abcd'],
       },
     },
     examples: [
@@ -753,6 +778,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Write exported Markdown to .superagent/plans/<slug>.md in the bound project',
       },
+      desktop: {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Open the target plan in SuperAgent desktop via superagent:// deep link',
+      },
     },
     subcommands: {
       list: {
@@ -763,8 +794,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       show: {
         summary: 'Show plan details, steps, and task progress',
         args: '<id|slug>',
-        optionNames: [],
-        examples: ['superagent plan show 12', 'superagent plan show auth-refactor --json'],
+        optionNames: ['desktop'],
+        examples: [
+          'superagent plan show 12',
+          'superagent plan show auth-refactor --json',
+          'superagent plan show 12 --desktop',
+        ],
       },
       activity: {
         summary: 'Show or follow plan session activity events',
@@ -829,6 +864,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         args: '<id|slug>',
         optionNames: ['write-to-project'],
         examples: ['superagent plan export 12', 'superagent plan export 12 --write-to-project'],
+      },
+      open: {
+        summary: 'Open a plan in SuperAgent desktop via superagent:// deep link',
+        args: '<id|slug>',
+        optionNames: ['desktop'],
+        examples: ['superagent plan open 12', 'superagent plan open auth-refactor'],
       },
     },
     examples: [
@@ -2497,6 +2538,46 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     },
     examples: ['superagent decisions --scope backend'],
   },
+  open: {
+    summary:
+      'Open a ticket, plan, question, thread, settings page, or new-task dialog in SuperAgent desktop',
+    group: 'advanced',
+    args: '<superagent://...|ticket <id>|plan <id|slug>|question <id>|thread <id>|settings [section]|new [prompt...]>',
+    options: {
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target registered project when opening `new`',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<project>',
+        description: 'Alias for --project when opening `new`',
+      },
+      branch: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target Git branch when opening `new`',
+      },
+      prompt: {
+        type: 'string',
+        valueHint: '<text>',
+        description: 'Prefilled task prompt when opening `new`',
+      },
+      issue: {
+        type: 'string',
+        valueHint: '<ref>',
+        description: 'External issue reference when opening `new`',
+      },
+    },
+    examples: [
+      'superagent open ticket T-1234abcd',
+      'superagent open plan 12',
+      'superagent open settings providers',
+      'superagent open new --project web --branch main --prompt "Fix failing tests"',
+      'superagent open superagent://ticket/T-1234abcd',
+    ],
+  },
   help: {
     summary: 'Show CLI help for all commands or a specific command',
     group: 'getting_started',
@@ -2851,6 +2932,8 @@ export interface Opts {
   issue?: string
   refresh: boolean
   backlog: boolean
+  // desktop deep-link handoff
+  desktop: boolean
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -3004,6 +3087,7 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         issue: typeof v.issue === 'string' ? v.issue : undefined,
         refresh: Boolean(v.refresh),
         backlog: Boolean(v.backlog),
+        desktop: Boolean(v.desktop),
       },
     }
   } catch (e) {
