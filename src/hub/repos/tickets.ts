@@ -1040,6 +1040,38 @@ export function listTicketInspectRowsByIds(
   return out
 }
 
+export interface ExternalIssueTicketRow {
+  id: string
+  shortName: string
+  placement: string | null
+  ended: string | null
+  archived: string | null
+  longLived: boolean
+}
+
+export function listNonArchivedExternalIssueTicketRows(db: Db): ExternalIssueTicketRow[] {
+  const rows = db
+    .prepare(
+      "SELECT id, short_name, placement, ended, archived, json_extract(mandate, '$.longLived') AS long_lived FROM ticket WHERE archived IS NULL AND placement IS NOT NULL AND json_valid(placement) AND json_extract(placement, '$.externalIssue') IS NOT NULL ORDER BY created_at, id",
+    )
+    .all() as unknown as {
+    id: string
+    short_name: string
+    placement: string | null
+    ended: string | null
+    archived: string | null
+    long_lived: string | null
+  }[]
+  return rows.map((r) => ({
+    id: r.id,
+    shortName: r.short_name,
+    placement: r.placement,
+    ended: r.ended,
+    archived: r.archived,
+    longLived: Boolean(r.long_lived),
+  }))
+}
+
 export interface LiveTicketPhaseRow {
   id: string
   shortName: string
