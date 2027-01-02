@@ -15,6 +15,7 @@ import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/live_status_region.dart';
+import '../../../../core/widgets/save_mutation_tracker.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../roles/role_card.dart';
@@ -70,9 +71,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
   String _thinkingLevel = kDefaultThinkingSentinel;
   bool _customModelMode = false;
   bool _dirty = false;
-  bool _awaitingSave = false;
-  int? _saveStartNonce;
-  int? _saveErrorStartNonce;
+  final SaveMutationTracker _saveTracker = SaveMutationTracker();
   String? _formError;
 
   @override
@@ -91,36 +90,30 @@ class _MainSessionSectionState extends State<MainSessionSection> {
   }
 
   void _onGovernanceState(BuildContext context, GovernanceState gov) {
-    if (!_awaitingSave) return;
-    final successAdvanced =
-        _saveStartNonce != null && gov.saveSuccessNonce != _saveStartNonce;
-    if (successAdvanced) {
-      if (gov.lastSaveAction == 'main_session.save') {
+    final errorCleared = _saveTracker.clearScopedErrorIfCleared(gov.saveError);
+    final outcome = _saveTracker.evaluate(
+      saveSuccessNonce: gov.saveSuccessNonce,
+      saveErrorNonce: gov.saveErrorNonce,
+      lastSaveAction: gov.lastSaveAction,
+      lastSaveTargetId: gov.lastSaveTargetId,
+      saveError: gov.saveError,
+      isReset: gov == const GovernanceState(),
+      hasLoaded: gov.hasLoaded,
+    );
+    switch (outcome) {
+      case SaveMutationOutcome.succeeded:
         setState(() {
-          _awaitingSave = false;
-          _saveStartNonce = null;
-          _saveErrorStartNonce = null;
           _dirty = false;
           _syncFromGov(gov);
         });
         ActionToastScope.maybeOf(context)?.showInfo('主会话模型已更新并生效');
-        return;
-      }
-      _saveStartNonce = gov.saveSuccessNonce;
-    }
-    final errorAdvanced =
-        _saveErrorStartNonce != null &&
-        gov.saveErrorNonce != _saveErrorStartNonce;
-    if (errorAdvanced) {
-      if (gov.lastSaveAction == 'main_session.save') {
-        setState(() {
-          _awaitingSave = false;
-          _saveStartNonce = null;
-          _saveErrorStartNonce = null;
-        });
-      } else {
-        _saveErrorStartNonce = gov.saveErrorNonce;
-      }
+      case SaveMutationOutcome.failed:
+      case SaveMutationOutcome.reset:
+        setState(() {});
+      case SaveMutationOutcome.none:
+        if (errorCleared) {
+          setState(() {});
+        }
     }
   }
 
@@ -248,7 +241,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
   }
 
   void _save() {
-    if (_awaitingSave) return;
+    if (_saveTracker.isAwaiting) return;
     final provider = _provider.trim();
     final modelId = (_customModelMode ? _customModelController.text : _modelId)
         .trim();
@@ -257,11 +250,17 @@ class _MainSessionSectionState extends State<MainSessionSection> {
       return;
     }
     final govState = context.read<GovernanceBloc>().state;
+    if (!_saveTracker.beginSave(
+      saveSuccessNonce: govState.saveSuccessNonce,
+      saveErrorNonce: govState.saveErrorNonce,
+      isBusy: govState.isSaving,
+      expectedAction: 'main_session.save',
+      startedLoaded: govState.hasLoaded,
+    )) {
+      return;
+    }
     setState(() {
       _formError = null;
-      _awaitingSave = true;
-      _saveStartNonce = govState.saveSuccessNonce;
-      _saveErrorStartNonce = govState.saveErrorNonce;
     });
     context.read<GovernanceBloc>().add(
       GovernanceMainSessionModelSaved(
@@ -563,7 +562,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                       },
                     ),
                     if (_formError != null ||
-                        (!_awaitingSave &&
+                        (!_saveTracker.isAwaiting &&
                             gov.lastSaveAction == 'main_session.save' &&
                             gov.saveError != null)) ...[
                       const SizedBox(height: 10),

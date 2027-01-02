@@ -10,6 +10,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/save_mutation_tracker.dart';
 import '../../state/governance_bloc.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
@@ -47,9 +48,7 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
   String _selectedModel = '';
   String _customApi = 'openai-completions';
   bool _obscureApiKey = true;
-  bool _awaitingActivation = false;
-  int? _saveStartNonce;
-  int? _saveErrorStartNonce;
+  final SaveMutationTracker _saveTracker = SaveMutationTracker();
   String? _formError;
 
   @override
@@ -59,37 +58,31 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
   }
 
   void _onGovernanceState(BuildContext context, GovernanceState gov) {
-    if (!_awaitingActivation) return;
-    final successAdvanced =
-        _saveStartNonce != null && gov.saveSuccessNonce != _saveStartNonce;
-    if (successAdvanced) {
-      if (gov.lastSaveAction == 'main_session.activate') {
+    final errorCleared = _saveTracker.clearScopedErrorIfCleared(gov.saveError);
+    final outcome = _saveTracker.evaluate(
+      saveSuccessNonce: gov.saveSuccessNonce,
+      saveErrorNonce: gov.saveErrorNonce,
+      lastSaveAction: gov.lastSaveAction,
+      lastSaveTargetId: gov.lastSaveTargetId,
+      saveError: gov.saveError,
+      isReset: gov == const GovernanceState(),
+      hasLoaded: gov.hasLoaded,
+    );
+    switch (outcome) {
+      case SaveMutationOutcome.succeeded:
         setState(() {
-          _awaitingActivation = false;
-          _saveStartNonce = null;
-          _saveErrorStartNonce = null;
           _formError = null;
         });
         _apiKeyController.clear();
         ActionToastScope.maybeOf(context)?.showInfo('主会话模型已启用');
         widget.onActivated?.call();
-        return;
-      }
-      _saveStartNonce = gov.saveSuccessNonce;
-    }
-    final errorAdvanced =
-        _saveErrorStartNonce != null &&
-        gov.saveErrorNonce != _saveErrorStartNonce;
-    if (errorAdvanced) {
-      if (gov.lastSaveAction == 'main_session.activate') {
-        setState(() {
-          _awaitingActivation = false;
-          _saveStartNonce = null;
-          _saveErrorStartNonce = null;
-        });
-      } else {
-        _saveErrorStartNonce = gov.saveErrorNonce;
-      }
+      case SaveMutationOutcome.failed:
+      case SaveMutationOutcome.reset:
+        setState(() {});
+      case SaveMutationOutcome.none:
+        if (errorCleared) {
+          setState(() {});
+        }
     }
   }
 
@@ -139,7 +132,7 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
   }
 
   void _submit() {
-    if (_awaitingActivation) return;
+    if (_saveTracker.isAwaiting) return;
     final govState = context.read<GovernanceBloc>().state;
     final apiKey = _apiKeyController.text.trim();
     if (_providerKind == _ActivationProviderKind.custom) {
@@ -150,11 +143,17 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
         setState(() => _formError = '请完整填写自定义服务商标识、Base URL 与模型标识');
         return;
       }
+      if (!_saveTracker.beginSave(
+        saveSuccessNonce: govState.saveSuccessNonce,
+        saveErrorNonce: govState.saveErrorNonce,
+        isBusy: govState.isSaving,
+        expectedAction: 'main_session.activate',
+        startedLoaded: govState.hasLoaded,
+      )) {
+        return;
+      }
       setState(() {
         _formError = null;
-        _awaitingActivation = true;
-        _saveStartNonce = govState.saveSuccessNonce;
-        _saveErrorStartNonce = govState.saveErrorNonce;
       });
       context.read<GovernanceBloc>().add(
         GovernanceMainSessionActivated(
@@ -180,11 +179,17 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
       setState(() => _formError = '请选择默认模型');
       return;
     }
+    if (!_saveTracker.beginSave(
+      saveSuccessNonce: govState.saveSuccessNonce,
+      saveErrorNonce: govState.saveErrorNonce,
+      isBusy: govState.isSaving,
+      expectedAction: 'main_session.activate',
+      startedLoaded: govState.hasLoaded,
+    )) {
+      return;
+    }
     setState(() {
       _formError = null;
-      _awaitingActivation = true;
-      _saveStartNonce = govState.saveSuccessNonce;
-      _saveErrorStartNonce = govState.saveErrorNonce;
     });
     context.read<GovernanceBloc>().add(
       GovernanceMainSessionActivated(
@@ -199,12 +204,12 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final theme = context.theme;
-    final isSaving = widget.gov.isSaving && _awaitingActivation;
+    final isSaving = widget.gov.isSaving && _saveTracker.isAwaiting;
     final scopedSaveError = widget.gov.lastSaveAction == 'main_session.activate'
         ? widget.gov.saveError
         : null;
     final errorMessage =
-        _formError ?? (_awaitingActivation ? null : scopedSaveError);
+        _formError ?? (_saveTracker.isAwaiting ? null : scopedSaveError);
     final models = _modelsFor(_providerKind);
     final modelItems = <String, String>{for (final m in models) m: m};
     if (_selectedModel.isNotEmpty &&

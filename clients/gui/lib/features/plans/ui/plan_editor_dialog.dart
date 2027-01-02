@@ -11,6 +11,7 @@ import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/form_error_banner.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/save_mutation_tracker.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 
@@ -118,12 +119,7 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
   bool _syncToProjectFile = false;
   late final List<_EditableStep> _steps;
   String? _error;
-  bool _awaitingSave = false;
-  int? _saveStartNonce;
-  int? _saveErrorStartNonce;
-  String? _expectedAction;
-  String? _expectedTargetId;
-  String? _scopedSaveError;
+  final SaveMutationTracker _saveTracker = SaveMutationTracker();
 
   @override
   void initState() {
@@ -195,20 +191,9 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
     });
   }
 
-  bool _matchesExpectedMutation(PlansState plans) {
-    if (_expectedAction != null && plans.lastSaveAction != _expectedAction) {
-      return false;
-    }
-    if (_expectedTargetId != null &&
-        plans.lastSaveTargetId != _expectedTargetId) {
-      return false;
-    }
-    return true;
-  }
-
   void _submit() {
     final plansBloc = context.read<PlansBloc>();
-    if (_awaitingSave || plansBloc.state.mutating) {
+    if (_saveTracker.isAwaiting || plansBloc.state.mutating) {
       return;
     }
     final title = _titleCtrl.text.trim();
@@ -256,14 +241,18 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
             widget.existing!.orchestratorRoleId!.trim().isNotEmpty);
 
     final existing = widget.existing;
+    if (!_saveTracker.beginSave(
+      saveSuccessNonce: plansBloc.state.saveSuccessNonce,
+      saveErrorNonce: plansBloc.state.saveErrorNonce,
+      isBusy: plansBloc.state.mutating,
+      expectedAction: existing == null ? 'plan.create' : 'plan.update',
+      expectedTargetId: existing != null ? '${existing.id}' : null,
+      startedLoaded: plansBloc.state.hasLoaded,
+    )) {
+      return;
+    }
     setState(() {
       _error = null;
-      _scopedSaveError = null;
-      _awaitingSave = true;
-      _saveStartNonce = plansBloc.state.saveSuccessNonce;
-      _saveErrorStartNonce = plansBloc.state.saveErrorNonce;
-      _expectedAction = existing == null ? 'plan.create' : 'plan.update';
-      _expectedTargetId = existing != null ? '${existing.id}' : null;
     });
     if (existing == null) {
       plansBloc.add(
@@ -311,50 +300,34 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
 
     return BlocListener<PlansBloc, PlansState>(
       listener: (ctx, plans) {
-        if (_scopedSaveError != null && plans.saveError == null) {
-          setState(() => _scopedSaveError = null);
-        }
-        if (!_awaitingSave) {
-          return;
-        }
-        final successAdvanced =
-            _saveStartNonce != null &&
-            plans.saveSuccessNonce != _saveStartNonce;
-        if (successAdvanced) {
-          if (_matchesExpectedMutation(plans)) {
-            _awaitingSave = false;
-            _saveStartNonce = null;
-            _saveErrorStartNonce = null;
-            _expectedAction = null;
-            _expectedTargetId = null;
-            _scopedSaveError = null;
+        final errorCleared = _saveTracker.clearScopedErrorIfCleared(
+          plans.saveError,
+        );
+        final outcome = _saveTracker.evaluate(
+          saveSuccessNonce: plans.saveSuccessNonce,
+          saveErrorNonce: plans.saveErrorNonce,
+          lastSaveAction: plans.lastSaveAction,
+          lastSaveTargetId: plans.lastSaveTargetId,
+          saveError: plans.saveError,
+          isReset: plans == const PlansState(),
+          hasLoaded: plans.hasLoaded,
+        );
+        switch (outcome) {
+          case SaveMutationOutcome.succeeded:
             Navigator.of(ctx).pop();
-            return;
-          }
-          _saveStartNonce = plans.saveSuccessNonce;
-        }
-        final errorAdvanced =
-            _saveErrorStartNonce != null &&
-            plans.saveErrorNonce != _saveErrorStartNonce;
-        if (errorAdvanced) {
-          if (_matchesExpectedMutation(plans) && plans.saveError != null) {
-            setState(() {
-              _awaitingSave = false;
-              _saveStartNonce = null;
-              _saveErrorStartNonce = null;
-              _expectedAction = null;
-              _expectedTargetId = null;
-              _scopedSaveError = plans.saveError;
-            });
-          } else {
-            _saveErrorStartNonce = plans.saveErrorNonce;
-          }
+          case SaveMutationOutcome.failed:
+          case SaveMutationOutcome.reset:
+            setState(() {});
+          case SaveMutationOutcome.none:
+            if (errorCleared) {
+              setState(() {});
+            }
         }
       },
       child: BlocBuilder<PlansBloc, PlansState>(
         builder: (ctx, plans) {
-          final isSaving = plans.mutating || _awaitingSave;
-          final displayError = _error ?? _scopedSaveError;
+          final isSaving = plans.mutating || _saveTracker.isAwaiting;
+          final displayError = _error ?? _saveTracker.scopedError;
 
           return PopScope(
             canPop: !isSaving,
