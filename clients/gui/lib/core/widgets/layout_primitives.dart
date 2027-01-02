@@ -456,22 +456,25 @@ class CompactActionCluster extends StatelessWidget {
 
   Widget _buildInlineButton(BuildContext context, CompactActionItem item) {
     final theme = context.theme;
-    return SaButton.custom(
-      key: item.key,
-      variant: item.variant,
-      size: SaButtonSize.xs,
-      mainAxisSize: MainAxisSize.min,
-      leading: item.isBusy
-          ? const ButtonLoadingSpinner(dimension: 12)
-          : (item.showIconInline && item.icon != null
-                ? Icon(item.icon, size: 12)
-                : null),
-      onPressed: item.enabled ? item.onPress : null,
-      child: Text(
-        item.label,
-        style: item.destructive && item.enabled
-            ? TextStyle(color: theme.colors.destructive)
-            : null,
+    return Semantics(
+      container: true,
+      child: SaButton.custom(
+        key: item.key,
+        variant: item.variant,
+        size: SaButtonSize.xs,
+        mainAxisSize: MainAxisSize.min,
+        leading: item.isBusy
+            ? const ButtonLoadingSpinner(dimension: 12)
+            : (item.showIconInline && item.icon != null
+                  ? Icon(item.icon, size: 12)
+                  : null),
+        onPressed: item.enabled ? item.onPress : null,
+        child: Text(
+          item.label,
+          style: item.destructive && item.enabled
+              ? TextStyle(color: theme.colors.destructive)
+              : null,
+        ),
       ),
     );
   }

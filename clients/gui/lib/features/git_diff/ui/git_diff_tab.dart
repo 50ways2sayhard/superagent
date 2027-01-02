@@ -2467,86 +2467,118 @@ class _GitDiffTabState extends State<GitDiffTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FocusableInteractiveControl(
-            semanticLabel: '切换仓库分组 ${entry.target.displayName}',
-            onTap: () => _cubit.toggleTargetCollapsed(entry.id),
+          _HoverRowSurface(
             borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-            builder: (context, hovered, _) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              decoration: BoxDecoration(
-                color: hovered ? sa.hoverOverlay : Colors.transparent,
-                borderRadius: BorderRadius.circular(SaTokens.radiusSm),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    entry.collapsed
-                        ? LucideIcons.chevronRight
-                        : LucideIcons.chevronDown,
-                    size: 13,
-                    color: sa.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+            hoverColor: sa.hoverOverlay,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FocusableInteractiveControl(
+                    key: Key('shell.gitDiff.repoGroupToggle.${entry.id}'),
+                    semanticLabel: '切换仓库分组 ${entry.target.displayName}',
+                    expanded: !entry.collapsed,
+                    onTap: () => _cubit.toggleTargetCollapsed(entry.id),
+                    borderRadius: BorderRadius.circular(SaTokens.radiusSm),
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                entry.target.displayName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11.5,
-                                  height: 1.25,
-                                  fontWeight: FontWeight.w600,
-                                  color: sa.onSurface,
-                                ),
-                              ),
-                            ),
-                            if (status != null &&
-                                status.isGitRepo &&
-                                files.isNotEmpty) ...[
-                              const SizedBox(width: 5),
-                              Text(
-                                '${files.length}',
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: sa.onSurfaceVariant,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
+                        Icon(
+                          entry.collapsed
+                              ? LucideIcons.chevronRight
+                              : LucideIcons.chevronDown,
+                          size: 13,
+                          color: sa.onSurfaceVariant,
                         ),
-                        if (branchHint != null && branchHint.isNotEmpty) ...[
-                          const SizedBox(height: 3),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      entry.target.displayName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontSize: 11.5,
+                                        height: 1.25,
+                                        fontWeight: FontWeight.w600,
+                                        color: sa.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                  if (status != null &&
+                                      status.isGitRepo &&
+                                      files.isNotEmpty) ...[
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      '${files.length}',
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: sa.onSurfaceVariant,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              if (branchHint != null &&
+                                  branchHint.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: sa.surface,
+                                    borderRadius: BorderRadius.circular(
+                                      SaTokens.radiusFull,
+                                    ),
+                                    border: Border.all(
+                                      color: sa.outlineVariant,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    branchHint,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: buildMonoTextStyle(
+                                      base: theme.typography.body.xs,
+                                      fontSize: 10,
+                                      height: 1.4,
+                                      color: sa.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (repoCommentCount > 0) ...[
+                          const SizedBox(width: 4),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
+                              horizontal: 5,
                               vertical: 1,
                             ),
                             decoration: BoxDecoration(
-                              color: sa.surface,
+                              color: sa.primary,
                               borderRadius: BorderRadius.circular(
                                 SaTokens.radiusFull,
                               ),
-                              border: Border.all(color: sa.outlineVariant),
                             ),
                             child: Text(
-                              branchHint,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: buildMonoTextStyle(
-                                base: theme.typography.body.xs,
-                                fontSize: 10,
-                                height: 1.4,
-                                color: sa.onSurfaceVariant,
+                              '$repoCommentCount',
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w600,
+                                color: sa.onPrimary,
                               ),
                             ),
                           ),
@@ -2554,47 +2586,24 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       ],
                     ),
                   ),
-                  if (repoCommentCount > 0) ...[
-                    const SizedBox(width: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sa.primary,
-                        borderRadius: BorderRadius.circular(
-                          SaTokens.radiusFull,
-                        ),
-                      ),
-                      child: Text(
-                        '$repoCommentCount',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w600,
-                          color: sa.onPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 2),
-                  AppIconButton(
-                    key: Key('shell.gitDiff.removeRepo.${entry.id}'),
-                    semanticLabel: '移出仓库 ${entry.target.displayName}',
-                    variant: SaButtonVariant.ghost,
-                    size: SaButtonSize.xs,
-                    onPress: () {
-                      _resetFileEditStateIfNeeded();
-                      unawaited(_cubit.removeTarget(entry.id));
-                    },
-                    child: Icon(
-                      LucideIcons.x,
-                      size: 11,
-                      color: sa.onSurfaceVariant,
-                    ),
+                ),
+                const SizedBox(width: 2),
+                AppIconButton(
+                  key: Key('shell.gitDiff.removeRepo.${entry.id}'),
+                  semanticLabel: '移出仓库 ${entry.target.displayName}',
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
+                  onPress: () {
+                    _resetFileEditStateIfNeeded();
+                    unawaited(_cubit.removeTarget(entry.id));
+                  },
+                  child: Icon(
+                    LucideIcons.x,
+                    size: 11,
+                    color: sa.onSurfaceVariant,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
           if (!entry.collapsed)
@@ -5266,6 +5275,48 @@ class _DiffEmptyState extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _HoverRowSurface extends StatefulWidget {
+  final BorderRadius borderRadius;
+  final Color hoverColor;
+  final EdgeInsetsGeometry padding;
+  final Widget child;
+
+  const _HoverRowSurface({
+    required this.borderRadius,
+    required this.hoverColor,
+    required this.padding,
+    required this.child,
+  });
+
+  @override
+  State<_HoverRowSurface> createState() => _HoverRowSurfaceState();
+}
+
+class _HoverRowSurfaceState extends State<_HoverRowSurface> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      opaque: false,
+      onEnter: (_) {
+        if (!_hovered && mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered && mounted) setState(() => _hovered = false);
+      },
+      child: Container(
+        padding: widget.padding,
+        decoration: BoxDecoration(
+          color: _hovered ? widget.hoverColor : Colors.transparent,
+          borderRadius: widget.borderRadius,
+        ),
+        child: widget.child,
       ),
     );
   }

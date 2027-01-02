@@ -8,11 +8,15 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/storage/connection_storage.dart';
+import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/markdown_message_body.dart';
 import 'package:superagent_gui/core/widgets/mermaid_code_block.dart';
 import 'package:superagent_gui/core/widgets/message_image_thumbnails.dart';
@@ -24,12 +28,20 @@ import 'package:superagent_gui/core/widgets/web_context_menu_scope.dart';
 import 'package:superagent_gui/main.dart' as app_main;
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/connect/ui/connect_view.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/conversation/ui/cards/question_context_block.dart';
 import 'package:superagent_gui/features/file_browser/ui/file_type_icon.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
+import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/mcp_form_sections.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/board/board_stage.dart';
+import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart';
 
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
@@ -848,6 +860,539 @@ graph TD
           await tester.pumpAndSettle();
           final fileAfter = tester.getSemantics(fileFinder);
           expect(fileAfter.flagsCollection.isSelected, Tristate.isTrue);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+  });
+
+  group('Decoupled sibling controls, headings, ghost actions, and delete labels', () {
+    bool isSemanticsDescendant(
+      SemanticsNode ancestor,
+      SemanticsNode candidate,
+    ) {
+      var current = candidate.parent;
+      while (current != null) {
+        if (identical(current, ancestor)) return true;
+        current = current.parent;
+      }
+      return false;
+    }
+
+    testWidgets(
+      'GitDiffTab multi-repo header exposes expanded toggle and sibling removeRepo button',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        const repoA = '/tmp/repo-a';
+        const repoB = '/tmp/repo-b';
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(name: 'repo-a', kind: 'local', path: repoA),
+            ProjectView(name: 'repo-b', kind: 'local', path: repoB),
+          ],
+        );
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(bloc.close);
+        try {
+          bloc.add(
+            const ConnectionRequested(
+              hubUrl: 'http://127.0.0.1:7788',
+              token: 'alice-token',
+            ),
+          );
+          await tester.pumpWidget(
+            BlocProvider<ConnectionBloc>.value(
+              value: bloc,
+              child: MaterialApp(
+                theme: ThemeData(
+                  brightness: Brightness.light,
+                  extensions: const [AppVisualTokens.light],
+                ),
+                home: AppTheme(
+                  data: systemCjkLightDesktopTheme,
+                  child: const Scaffold(
+                    body: SizedBox(
+                      width: 1020,
+                      height: 760,
+                      child: GitDiffTab(
+                        tab: RightPanelTab(
+                          id: 'diff-multi-a11y',
+                          kind: RightPanelTabKind.diff,
+                          ordinal: 1,
+                          diffTargets: [
+                            GitDiffTarget(
+                              key: 'svc-a',
+                              label: 'Service A',
+                              repoPath: repoA,
+                              scope: 'working',
+                            ),
+                            GitDiffTarget(
+                              key: 'svc-b',
+                              label: 'Service B',
+                              repoPath: repoB,
+                              scope: 'working',
+                            ),
+                          ],
+                        ),
+                        projects: [
+                          ProjectView(
+                            name: 'repo-a',
+                            kind: 'local',
+                            path: repoA,
+                          ),
+                          ProjectView(
+                            name: 'repo-b',
+                            kind: 'local',
+                            path: repoB,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final toggleFinder = find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'shell.gitDiff.repoGroupToggle.',
+                ),
+          );
+          final removeFinder = find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'shell.gitDiff.removeRepo.',
+                ),
+          );
+          expect(toggleFinder, findsNWidgets(2));
+          expect(removeFinder, findsNWidgets(2));
+
+          final firstToggle = toggleFinder.first;
+          final firstRemove = removeFinder.first;
+          final toggleNode = tester.getSemantics(firstToggle);
+          final removeNode = tester.getSemantics(firstRemove);
+
+          expect(toggleNode.flagsCollection.isButton, isTrue);
+          expect(toggleNode.flagsCollection.isExpanded, Tristate.isTrue);
+          expect(removeNode.flagsCollection.isButton, isTrue);
+          expect(removeNode.label, contains('Service A'));
+          expect(
+            removeNode.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+          expect(isSemanticsDescendant(toggleNode, removeNode), isFalse);
+          expect(isSemanticsDescendant(removeNode, toggleNode), isFalse);
+
+          await tester.tap(firstToggle);
+          await tester.pumpAndSettle();
+          final collapsedToggleNode = tester.getSemantics(firstToggle);
+          expect(
+            collapsedToggleNode.flagsCollection.isExpanded,
+            Tristate.isFalse,
+          );
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'BoardStage exposes level-2 archived heading and non-nested row, PR, and backlog start buttons',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+
+        final tickets = <TicketSummary>[
+          const TicketSummary(
+            id: 'T-pr',
+            shortName: 'pr-ticket',
+            title: 'Review PR ticket',
+            phase: TicketPhase.personReview,
+            follows: [
+              FollowedLink(
+                url: 'https://github.com/acme/repo/pull/42',
+                closed: false,
+              ),
+            ],
+          ),
+          const TicketSummary(
+            id: 'T-backlog',
+            shortName: 'backlog-ticket',
+            title: 'Backlog ticket',
+            phase: TicketPhase.personReview,
+            statusReason: 'backlog',
+          ),
+          const TicketSummary(
+            id: 'T-archived',
+            shortName: 'archived-ticket',
+            title: 'Archived ticket',
+            phase: TicketPhase.archived,
+            endedReason: 'ready',
+            archivedAt: 1700000000000,
+          ),
+          TicketSummary(
+            id: 'T-snoozed',
+            shortName: 'snoozed-ticket',
+            title: 'Snoozed ticket',
+            phase: TicketPhase.personReview,
+            snoozedUntil: DateTime.now()
+                .add(const Duration(hours: 2))
+                .millisecondsSinceEpoch,
+          ),
+        ];
+
+        final fake = FakeTransport(initialTickets: tickets);
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layout = ShellLayoutCubit();
+        layout.setBoardViewMode('list');
+        final board = TicketBoardCubit(connection: conn);
+        final gov = GovernanceBloc(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final plans = PlansBloc(connection: conn);
+        final session = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detail,
+        );
+        final scrollController = ScrollController();
+
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scrollController.dispose();
+          await session.close();
+          await plans.close();
+          await detail.close();
+          await gov.close();
+          await board.close();
+          await layout.close();
+          await conn.close();
+        });
+
+        try {
+          conn.add(
+            const ConnectionRequested(
+              hubUrl: 'http://127.0.0.1:7788',
+              token: 'alice-token',
+            ),
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(
+                brightness: Brightness.light,
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider<ConnectionBloc>.value(value: conn),
+                    BlocProvider<ShellLayoutCubit>.value(value: layout),
+                    BlocProvider<TicketBoardCubit>.value(value: board),
+                    BlocProvider<GovernanceBloc>.value(value: gov),
+                    BlocProvider<TicketDetailBloc>.value(value: detail),
+                    BlocProvider<PlansBloc>.value(value: plans),
+                    BlocProvider<MainSessionBloc>.value(value: session),
+                  ],
+                  child: ActionToastHost(
+                    child: Scaffold(
+                      body: BlocBuilder<TicketBoardCubit, TicketBoardState>(
+                        builder: (context, boardState) => BoardStage(
+                          board: boardState,
+                          gov: const GovernanceState(),
+                          scrollController: scrollController,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Enable "show archived" via display preferences so the archived heading renders.
+          await tester.tap(
+            find.byKey(const Key('shell.board.viewOptionsButton')),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(const Key('shell.board.toggleShowArchived')),
+          );
+          await tester.pumpAndSettle();
+          // Close the display preferences popover.
+          await tester.tap(
+            find.byKey(const Key('shell.board.viewOptionsButton')),
+          );
+          await tester.pumpAndSettle();
+
+          // Archived section exposes a level-2 heading.
+          final archivedHeading = tester.getSemantics(
+            find.descendant(
+              of: find.byType(SemanticHeading),
+              matching: find.text('已归档'),
+            ),
+          );
+          expect(archivedHeading.flagsCollection.isHeader, isTrue);
+          expect(archivedHeading.headingLevel, 2);
+
+          // PR ticket row and its PR action button are separate sibling nodes.
+          final prRowNode = tester.getSemantics(
+            find.byKey(const Key('shell.board.list.row.T-pr')),
+          );
+          final prOpenNode = tester.getSemantics(
+            find.byKey(const Key('shell.board.list.pr.T-pr.open')),
+          );
+          expect(prRowNode.flagsCollection.isButton, isTrue);
+          expect(prOpenNode.flagsCollection.isButton, isTrue);
+          expect(isSemanticsDescendant(prRowNode, prOpenNode), isFalse);
+          expect(isSemanticsDescendant(prOpenNode, prRowNode), isFalse);
+
+          // Backlog row and its start button are separate sibling nodes.
+          final backlogRowNode = tester.getSemantics(
+            find.byKey(const Key('shell.board.list.row.T-backlog')),
+          );
+          final startBtnNode = tester.getSemantics(
+            find.byKey(const Key('shell.board.start.T-backlog')),
+          );
+          expect(backlogRowNode.flagsCollection.isButton, isTrue);
+          expect(startBtnNode.flagsCollection.isButton, isTrue);
+          expect(isSemanticsDescendant(backlogRowNode, startBtnNode), isFalse);
+          expect(isSemanticsDescendant(startBtnNode, backlogRowNode), isFalse);
+
+          // In Kanban view, the snoozed section exposes a level-2 heading outside
+          // its disclosure toggle button (which reports expanded state).
+          layout.setBoardViewMode('kanban');
+          await tester.pumpAndSettle();
+          final snoozedToggle = tester.getSemantics(
+            find.byKey(const Key('shell.snoozedTicketsToggle')),
+          );
+          expect(snoozedToggle.flagsCollection.isButton, isTrue);
+          expect(snoozedToggle.flagsCollection.isExpanded, Tristate.isFalse);
+          final snoozedHeading = tester.getSemantics(
+            find.ancestor(
+              of: find.byKey(const Key('shell.snoozedTicketsToggle')),
+              matching: find.byType(SemanticHeading),
+            ),
+          );
+          expect(snoozedHeading.flagsCollection.isHeader, isTrue);
+          expect(snoozedHeading.headingLevel, 2);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'RightDockPane terminal tab chip exposes selection, rename, and close as sibling buttons',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        const projPath = '/Users/alice/Documents/projects/superagent';
+        final fake = _TreeSemanticsFakeTransport(projPath: projPath);
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layout = ShellLayoutCubit();
+        late RightDockCubit dock;
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layout.close();
+          dock.close();
+        });
+        final terminalRegistry = TerminalSessionRegistry(
+          connection: bloc,
+          adapterFactory: FakeTerminalEmulatorAdapter.new,
+        );
+        addTearDown(terminalRegistry.dispose);
+        dock = RightDockCubit(
+          connection: bloc,
+          onTabClosed: (tab) => terminalRegistry.disposeTabById(tab.id),
+          onReset: (tabs) =>
+              terminalRegistry.disposeAllByIds(tabs.map((t) => t.id)),
+        );
+        try {
+          await tester.pumpWidget(
+            SuperAgentGuiApp(
+              connectionBloc: bloc,
+              layoutCubit: layout,
+              rightDockCubit: dock,
+              terminalSessionRegistry: terminalRegistry,
+            ),
+          );
+          await tester.pumpAndSettle();
+          bloc.add(
+            const ConnectionRequested(
+              hubUrl: 'http://127.0.0.1:7788',
+              token: 'alice-token',
+            ),
+          );
+          await tester.pumpAndSettle();
+          layout.openInspector();
+          layout.setRightInspectorWidth(640);
+          await tester.pumpAndSettle();
+
+          await tester.tap(
+            find.byKey(const Key('shell.rightDock.addTabButton')),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(const Key('shell.rightDock.add.terminal')),
+          );
+          await tester.pumpAndSettle();
+
+          final termTabId = dock.state.activeTabId;
+          final tabNode = tester.getSemantics(
+            find.byKey(Key('shell.rightDock.tab.$termTabId')),
+          );
+          final renameNode = tester.getSemantics(
+            find.byKey(Key('shell.rightDock.rename.$termTabId')),
+          );
+          final closeNode = tester.getSemantics(
+            find.byKey(Key('shell.rightDock.close.$termTabId')),
+          );
+
+          expect(tabNode.flagsCollection.isButton, isTrue);
+          expect(tabNode.flagsCollection.isSelected, Tristate.isTrue);
+          expect(renameNode.flagsCollection.isButton, isTrue);
+          expect(renameNode.label, '重命名终端标签');
+          expect(closeNode.flagsCollection.isButton, isTrue);
+          expect(isSemanticsDescendant(tabNode, renameNode), isFalse);
+          expect(isSemanticsDescendant(tabNode, closeNode), isFalse);
+          expect(isSemanticsDescendant(renameNode, tabNode), isFalse);
+          expect(isSemanticsDescendant(closeNode, tabNode), isFalse);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'TicketListTile condensed quote EditorialGhostAction exposes button role and label',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(
+                brightness: Brightness.light,
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 340,
+                    child: TicketListTile(
+                      ticket: const TicketSummary(
+                        id: 'T-quote',
+                        shortName: 'quote-item',
+                        title: 'Quoted ticket',
+                        phase: TicketPhase.personReview,
+                      ),
+                      selected: false,
+                      onTap: () {},
+                      onQuote: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final quoteNode = tester.getSemantics(
+            find.byKey(const Key('shell.ticketTile.quote.T-quote')),
+          );
+          expect(quoteNode.flagsCollection.isButton, isTrue);
+          expect(quoteNode.label, '引用到主会话输入框');
+          expect(
+            quoteNode.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'ConnectView saved connection delete buttons include profile.name in semanticLabel',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        await storage.upsertProfile(
+          const HubProfile(
+            id: 'remote-staging',
+            name: 'Staging Hub',
+            mode: HubConnectionMode.remote,
+            hubUrl: 'https://staging.example.com',
+            token: 'token-1',
+          ),
+        );
+        await storage.upsertProfile(
+          const HubProfile(
+            id: 'remote-prod',
+            name: 'Prod Hub',
+            mode: HubConnectionMode.remote,
+            hubUrl: 'https://prod.example.com',
+            token: 'token-2',
+          ),
+        );
+        final bloc = ConnectionBloc(
+          storage: storage,
+          clientFactory: ({required baseUrl, required token}) =>
+              FakeTransport(),
+        );
+        addTearDown(bloc.close);
+        try {
+          bloc.add(const ConnectionBootstrapped());
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(
+                brightness: Brightness.light,
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: AppTheme(
+                data: systemCjkLightDesktopTheme,
+                child: BlocProvider<ConnectionBloc>.value(
+                  value: bloc,
+                  child: const ConnectView(guiCommit: 'aaaaaaa1111'),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final stagingDelete = tester.getSemantics(
+            find.byKey(const Key('connect.profile.delete.remote-staging')),
+          );
+          final prodDelete = tester.getSemantics(
+            find.byKey(const Key('connect.profile.delete.remote-prod')),
+          );
+
+          expect(stagingDelete.flagsCollection.isButton, isTrue);
+          expect(stagingDelete.label, contains('Staging Hub'));
+          expect(prodDelete.flagsCollection.isButton, isTrue);
+          expect(prodDelete.label, contains('Prod Hub'));
+          expect(stagingDelete.label, isNot(equals(prodDelete.label)));
         } finally {
           handle.dispose();
         }

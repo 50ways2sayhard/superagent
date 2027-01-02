@@ -7,9 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/conversation_scroll_to_bottom_button.dart';
+import 'package:superagent_gui/core/widgets/editorial_card_primitives.dart';
 import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/core/widgets/layout_primitives.dart';
 import 'package:superagent_gui/features/conversation/ui/telegram_widgets.dart';
@@ -606,6 +608,112 @@ void main() {
         expect(quoteCount, 1);
       },
     );
+  });
+
+  group('EditorialGhostAction', () {
+    testWidgets(
+      'exposes button semantics, keyboard focus ring, and Enter/Space activation',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        var taps = 0;
+        try {
+          await tester.pumpWidget(
+            _wrapTestApp(
+              EditorialGhostAction(
+                key: const Key('ghost.action'),
+                icon: LucideIcons.quote,
+                label: '引用',
+                onTap: () => taps++,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final finder = find.byKey(const Key('ghost.action'));
+          final node = tester.getSemantics(finder);
+          expect(node.flagsCollection.isButton, isTrue);
+          expect(node.label, '引用');
+          expect(
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(_findForegroundFocusRing(tester, finder), isNotNull);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.pump();
+          expect(taps, 2);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'condensed icon-only EditorialGhostAction uses semanticLabel or falls back to tooltip',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapTestApp(
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  EditorialGhostAction(
+                    key: const Key('ghost.explicit'),
+                    icon: LucideIcons.quote,
+                    label: '',
+                    semanticLabel: '引用到主会话输入框',
+                    tooltip: '引用提示',
+                    compact: true,
+                    onTap: () {},
+                  ),
+                  const SizedBox(width: 8),
+                  EditorialGhostAction(
+                    key: const Key('ghost.tooltipFallback'),
+                    icon: LucideIcons.quote,
+                    label: '',
+                    tooltip: '引用到主会话输入框',
+                    compact: true,
+                    onTap: () {},
+                  ),
+                ],
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final explicitNode = tester.getSemantics(
+            find.byKey(const Key('ghost.explicit')),
+          );
+          expect(explicitNode.flagsCollection.isButton, isTrue);
+          expect(explicitNode.label, '引用到主会话输入框');
+
+          final fallbackNode = tester.getSemantics(
+            find.byKey(const Key('ghost.tooltipFallback')),
+          );
+          expect(fallbackNode.flagsCollection.isButton, isTrue);
+          expect(fallbackNode.label, '引用到主会话输入框');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    test('asserts when semanticLabel, label, and tooltip are all empty', () {
+      expect(
+        () => EditorialGhostAction(
+          icon: LucideIcons.quote,
+          label: '',
+          onTap: () {},
+        ),
+        throwsAssertionError,
+      );
+    });
   });
 
   group('Static accessibility guardrails', () {

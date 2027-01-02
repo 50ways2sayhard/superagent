@@ -315,6 +315,8 @@ class _DockTabChip extends StatefulWidget {
 }
 
 class _DockTabChipState extends State<_DockTabChip> {
+  bool _hovered = false;
+
   RightPanelTab get tab => widget.tab;
   ({String title, String tooltip}) get label => widget.label;
   bool get active => widget.active;
@@ -377,20 +379,21 @@ class _DockTabChipState extends State<_DockTabChip> {
       RightPanelTabKind.context => const Key('shell.rightDock.tab.context'),
       _ => Key('shell.rightDock.tab.${tab.id}'),
     };
-    Widget chip = FocusableInteractiveControl(
-      key: chipKey,
-      button: true,
-      selected: active,
-      excludeSemantics: false,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-      onTap: () => cubit.selectTab(tab.id),
-      builder: (context, hovered, _) => Container(
+    Widget chip = MouseRegion(
+      opaque: false,
+      onEnter: (_) {
+        if (!_hovered && mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered && mounted) setState(() => _hovered = false);
+      },
+      child: Container(
         constraints: const BoxConstraints(minHeight: 30),
         padding: EdgeInsets.fromLTRB(9, 3, tab.pinned ? 9 : 3, 3),
         decoration: BoxDecoration(
           color: active
               ? context.visualTokens.active
-              : hovered
+              : _hovered
               ? context.visualTokens.hover
               : Colors.transparent,
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
@@ -398,36 +401,46 @@ class _DockTabChipState extends State<_DockTabChip> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onDoubleTap: isTerminal ? () => _renameTerminal(context) : null,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    _icon,
-                    size: 13,
-                    color: active
-                        ? context.visualTokens.textPrimary
-                        : context.visualTokens.textSecondary,
-                  ),
-                  const SizedBox(width: 5),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 132),
-                    child: Text(
-                      label.title,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                        color: active
-                            ? context.visualTokens.textPrimary
-                            : context.visualTokens.textSecondary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+            FocusableInteractiveControl(
+              key: chipKey,
+              button: true,
+              selected: active,
+              semanticLabel: label.title,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+              onTap: () => cubit.selectTab(tab.id),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTap: isTerminal ? () => _renameTerminal(context) : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _icon,
+                      size: 13,
+                      color: active
+                          ? context.visualTokens.textPrimary
+                          : context.visualTokens.textSecondary,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 132),
+                      child: Text(
+                        label.title,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: active
+                              ? context.visualTokens.textPrimary
+                              : context.visualTokens.textSecondary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (isTerminal)

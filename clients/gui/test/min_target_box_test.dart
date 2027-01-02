@@ -406,6 +406,7 @@ void main() {
                   key: const Key('ghost.iconOnly'),
                   icon: LucideIcons.x,
                   label: '',
+                  semanticLabel: '关闭',
                   compact: true,
                   onTap: () {},
                 ),
