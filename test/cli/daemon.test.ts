@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import {
   matchesManagedHubCommandLine,
+  persistHubYamlPort,
   pidAlive,
   probeHealth,
   stopManaged,
@@ -563,3 +564,117 @@ test('matchesManagedHubCommandLine matches symlinked --dir paths symmetrically',
     false,
   )
 })
+
+test('persistHubYamlPort updates port while preserving comments and unrelated keys', () => {
+  const dir = tempDir('sa-persist-port-')
+  const hubYaml = join(dir, 'hub.yaml')
+  const original = [
+    '# SuperAgent Hub config',
+    'port: 8787 # default port',
+    '# Admin section',
+    'admin:',
+    '  token_hash: deadbeef',
+    'timing:',
+    '  max_retries: 4 # custom retry count',
+    '',
+  ].join('\n')
+  writeFileSync(hubYaml, original)
+
+  assert.equal(persistHubYamlPort(hubYaml, 8787), false)
+  assert.equal(readFileSync(hubYaml, 'utf8'), original)
+
+  assert.equal(persistHubYamlPort(hubYaml, 8788), true)
+  const updated = readFileSync(hubYaml, 'utf8')
+  assert.match(updated, /# SuperAgent Hub config/)
+  assert.match(updated, /^port: 8788 # default port$/m)
+  assert.match(updated, /# Admin section/)
+  assert.match(updated, /token_hash: deadbeef/)
+  assert.match(updated, /max_retries: 4 # custom retry count/)
+
+  // Also adds port when omitted while preserving comments and keys.
+  const hubYamlNoPort = join(dir, 'hub-no-port.yaml')
+  writeFileSync(hubYamlNoPort, '# No port key\nadmin:\n  token_hash: cafe\n')
+  assert.equal(persistHubYamlPort(hubYamlNoPort, 9001), true)
+  const added = readFileSync(hubYamlNoPort, 'utf8')
+  assert.match(added, /# No port key/)
+  assert.match(added, /token_hash: cafe/)
+  assert.match(added, /^port: 9001$/m)
+
+  // Missing file is a no-op.
+  assert.equal(persistHubYamlPort(join(dir, 'missing.yaml'), 9002), false)
+})
+
+test(
+  'daemon start --port persists port to hub.yaml after health check and survives restart without --port',
+  { timeout: 30_000 },
+  async (t) => {
+    const home = tempDir('sa-daemon-persist-')
+    const dir = join(home, '.superagent')
+    const initialPort = await freePort()
+    const overridePort = await freePort()
+    const env = {
+      HOME: home,
+      SA_CLIENT_CONFIG: join(dir, 'client.json'),
+      SA_INIT_NO_MAIN_SESSION: '1',
+    }
+
+    t.after(async () => {
+      await sa(['daemon', 'stop', '--dir', dir], env)
+    })
+
+    const init = await sa(
+      ['init', '--dir', dir, '--port', String(initialPort), '--no-start', '--no-project', '--json'],
+      env,
+    )
+    assert.equal(init.code, 0, init.err)
+
+    // Add comments and an unrelated key to verify preservation.
+    const hubYaml = join(dir, 'hub.yaml')
+    const withComments = `# custom header comment\n${readFileSync(hubYaml, 'utf8')}# footer comment\n`
+    writeFileSync(hubYaml, withComments)
+
+    // Starting on a busy port must fail and NOT overwrite hub.yaml.
+    const blocker = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('occupied')
+    })
+    await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()))
+    t.after(() => new Promise<void>((r) => blocker.close(() => r())))
+    const busyPort = (blocker.address() as AddressInfo).port
+
+    const failedStart = await sa(
+      ['daemon', 'start', '--dir', dir, '--port', String(busyPort), '--json'],
+      env,
+    )
+    assert.notEqual(failedStart.code, 0)
+    assert.equal(readFileSync(hubYaml, 'utf8'), withComments)
+
+    // Starting on a free override port succeeds and updates hub.yaml while keeping comments.
+    const started = await sa(
+      ['daemon', 'start', '--dir', dir, '--port', String(overridePort), '--json'],
+      env,
+    )
+    assert.equal(started.code, 0, started.err)
+    const startBody = JSON.parse(started.out) as { running: boolean; port: number; pid: number }
+    assert.equal(startBody.running, true)
+    assert.equal(startBody.port, overridePort)
+
+    const persistedYaml = readFileSync(hubYaml, 'utf8')
+    assert.match(persistedYaml, /# custom header comment/)
+    assert.match(persistedYaml, /# footer comment/)
+    assert.match(persistedYaml, new RegExp(`^port: ${overridePort}$`, 'm'))
+
+    // Subsequent restart without --port uses the persisted override port without port mismatch.
+    const restarted = await sa(['daemon', 'restart', '--dir', dir, '--json'], env)
+    assert.equal(restarted.code, 0, restarted.err)
+    const restartBody = JSON.parse(restarted.out) as {
+      running: boolean
+      restarted: boolean
+      port: number
+      pid: number
+    }
+    assert.equal(restartBody.running, true)
+    assert.equal(restartBody.restarted, true)
+    assert.equal(restartBody.port, overridePort)
+    assert.notEqual(restartBody.pid, startBody.pid)
+  },
+)

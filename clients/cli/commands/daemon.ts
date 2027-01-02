@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { parse } from 'yaml'
+import { isMap, parse, parseDocument } from 'yaml'
 import { expandHome } from '../../../src/adapters/runner/runtime.ts'
 import { UsageError } from '../client.ts'
 import { print } from '../format.ts'
@@ -180,6 +180,25 @@ function writePidAtomic(pidFile: string, pid: number): void {
   const tmp = `${pidFile}.tmp.${process.pid}`
   writeFileSync(tmp, `${pid}\n`)
   renameSync(tmp, pidFile)
+}
+
+export function persistHubYamlPort(hubYamlPath: string, port: number): boolean {
+  if (!existsSync(hubYamlPath)) return false
+  const raw = readFileSync(hubYamlPath, 'utf8')
+  const doc = parseDocument(raw)
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return false
+  if (doc.get('port') === port) return false
+  const mode = statSync(hubYamlPath).mode & 0o777
+  doc.set('port', port)
+  const tmp = `${hubYamlPath}.tmp.${process.pid}`
+  try {
+    writeFileSync(tmp, doc.toString(), { mode })
+    renameSync(tmp, hubYamlPath)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+  return true
 }
 
 function readLogTail(logFile: string, fromByteOffset: number, maxLines = 20): string {
@@ -427,6 +446,10 @@ export async function startDaemon(
     }
     const probe = await probeHealth(port, 400)
     if (probe.ok) {
+      if (o.port !== undefined) {
+        const hubYamlPath = process.env.SA_HUB_CONFIG ?? join(dir, 'hub.yaml')
+        persistHubYamlPort(hubYamlPath, port)
+      }
       return {
         running: true,
         pid: child.pid,
