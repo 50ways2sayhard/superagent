@@ -61,6 +61,7 @@ abstract interface class GovernanceRepository {
     String? controlConfirmMode,
   });
   Future<({List<CronJobView> jobs, bool configurable})> cronJobs();
+  Future<GovernanceSummaryView> governanceSummary();
   Future<List<CronJobView>> saveCronJob(CronJobView job, {String? renameFrom});
   Future<List<CronJobView>> deleteCronJob(String job);
   Future<({String triggerId, String job})> runCronJobNow(String job);
@@ -298,6 +299,10 @@ class TransportGovernanceRepository implements GovernanceRepository {
   @override
   Future<({List<CronJobView> jobs, bool configurable})> cronJobs() =>
       _transport.cronJobs();
+
+  @override
+  Future<GovernanceSummaryView> governanceSummary() =>
+      _transport.governanceSummary();
 
   @override
   Future<List<CronJobView>> saveCronJob(

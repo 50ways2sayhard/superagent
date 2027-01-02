@@ -104,16 +104,12 @@ export function getScheduledWakeupById(db: Db, id: string): ScheduledWakeupRecor
   return row ? rowToRecord(row) : null
 }
 
-export function listScheduledWakeups(
-  db: Db,
-  opts?: {
-    ownerKind?: WakeupOwnerKind
-    ownerId?: string
-    ownerLogin?: string
-    status?: WakeupStatus
-    limit?: number
-  },
-): ScheduledWakeupRecord[] {
+function buildScheduledWakeupFilterClauses(opts?: {
+  ownerKind?: WakeupOwnerKind
+  ownerId?: string
+  ownerLogin?: string
+  status?: WakeupStatus
+}): { where: string; params: (string | number)[] } {
   const clauses: string[] = []
   const params: (string | number)[] = []
   if (opts?.ownerKind) {
@@ -138,12 +134,42 @@ export function listScheduledWakeups(
     params.push(opts.status)
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+  return { where, params }
+}
+
+export function listScheduledWakeups(
+  db: Db,
+  opts?: {
+    ownerKind?: WakeupOwnerKind
+    ownerId?: string
+    ownerLogin?: string
+    status?: WakeupStatus
+    limit?: number
+  },
+): ScheduledWakeupRecord[] {
+  const { where, params } = buildScheduledWakeupFilterClauses(opts)
   const limit = Math.max(1, Math.min(200, opts?.limit ?? 100))
   params.push(limit)
   const rows = db
     .prepare(`SELECT * FROM scheduled_wakeup ${where} ORDER BY wake_at ASC LIMIT ?`)
     .all(...params) as unknown as RawWakeupRow[]
   return rows.map(rowToRecord)
+}
+
+export function countScheduledWakeups(
+  db: Db,
+  opts?: {
+    ownerKind?: WakeupOwnerKind
+    ownerId?: string
+    ownerLogin?: string
+    status?: WakeupStatus
+  },
+): number {
+  const { where, params } = buildScheduledWakeupFilterClauses(opts)
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM scheduled_wakeup ${where}`).get(...params) as
+    | { cnt?: number }
+    | undefined
+  return Number(row?.cnt ?? 0)
 }
 
 export function listDueWakeups(db: Db, now: number, limit = 50): ScheduledWakeupRecord[] {

@@ -20,7 +20,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { parse } from 'yaml'
+import { isMap, parse, parseDocument } from 'yaml'
 import { expandHome } from '../../../src/adapters/runner/runtime.ts'
 import { redactString } from '../../../src/protocol/redact.ts'
 import { UsageError } from '../client.ts'
@@ -190,6 +190,32 @@ function writePidAtomic(pidFile: string, pid: number): void {
   renameSync(tmp, pidFile)
 }
 
+function resolveHubYamlPath(dir: string): string {
+  return process.env.SA_HUB_CONFIG ? expandHome(process.env.SA_HUB_CONFIG) : join(dir, 'hub.yaml')
+}
+
+export function persistHubYamlPort(hubYamlPath: string, port: number): boolean {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new RangeError(`invalid port ${port} (must be an integer in 1-65535)`)
+  }
+  if (!existsSync(hubYamlPath)) return false
+  const raw = readFileSync(hubYamlPath, 'utf8')
+  const doc = parseDocument(raw)
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return false
+  if (doc.get('port') === port) return false
+  const mode = statSync(hubYamlPath).mode & 0o777
+  doc.set('port', port)
+  const tmp = `${hubYamlPath}.tmp.${process.pid}`
+  try {
+    writeFileSync(tmp, doc.toString(), { mode })
+    renameSync(tmp, hubYamlPath)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+  return true
+}
+
 function readLogTail(logFile: string, fromByteOffset: number, maxLines = 20): string {
   try {
     const opened = openLogFileReadOnly(logFile)
@@ -223,7 +249,7 @@ function resolveDaemonTarget(dir: string, o: Opts): { port: number; hubUrl: stri
       return { port, hubUrl: `http://127.0.0.1:${port}` }
     }
   }
-  const hubYamlPath = process.env.SA_HUB_CONFIG ?? join(dir, 'hub.yaml')
+  const hubYamlPath = resolveHubYamlPath(dir)
   if (existsSync(hubYamlPath)) {
     try {
       const parsed = parse(readFileSync(hubYamlPath, 'utf8')) as { port?: unknown } | null
@@ -437,6 +463,15 @@ export async function startDaemon(
     }
     const probe = await probeHealth(port, 400)
     if (probe.ok) {
+      if (o.port !== undefined) {
+        const hubYamlPath = resolveHubYamlPath(dir)
+        try {
+          persistHubYamlPort(hubYamlPath, port)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          console.error(`warning: failed to persist port ${port} to ${hubYamlPath}: ${msg}`)
+        }
+      }
       return {
         running: true,
         pid: child.pid,
