@@ -4249,9 +4249,10 @@ class _ChangedFileTile extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (onToggleViewed != null) ...[
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                InkWell(
                   onTap: onToggleViewed,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusXs),
+                  canRequestFocus: false,
                   child: SizedBox(
                     width: AppVisualTokens.minTargetSize,
                     height: AppVisualTokens.minTargetSize,
